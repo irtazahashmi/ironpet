@@ -50,7 +50,7 @@ final class Announcer {
     init(notifier: Notifier) {
         self.notifier = notifier
         notifier.onOpen = { [weak self] id in self?.openSession(id) }
-        notifier.onOpenChat = { [weak self] in self?.openChat() }
+        notifier.onOpenChat = { [weak self] agent in self?.opener(for: Self.bubbleAgent(agent))() }
         notifier.onApprovalAction = { [weak self] id, allow in self?.decide(id, allow) }
         notifier.onAutomationAction = { [weak self] ids, snooze in self?.automationAction(ids, snooze) }
     }
@@ -79,7 +79,7 @@ final class Announcer {
         bubbles.show(Self.approvalBubble(id: id, heading: heading, detail: detail, decide: { [weak self] allow in self?.decide(id, allow) },
                                          openChat: opener(for: owner), open: open, agentID: owner))
         chime()
-        if alsoSystemNotifications { notifier.announceApproval(id: id, title: title, detail: detail) }
+        if alsoSystemNotifications { notifier.announceApproval(id: id, title: title, detail: detail, agent: owner) }
     }
 
     /// The Allow and Deny bubble of a chat tool request. Only the Mac answers it.
@@ -94,7 +94,7 @@ final class Announcer {
     }
 
     /// The id a bubble carries for the pet that raised it. Agent 1 and no pet carry none.
-    static func bubbleAgent(_ id: String?) -> String? {
+    nonisolated static func bubbleAgent(_ id: String?) -> String? {
         guard let id, !id.isEmpty, id != AgentOwner.defaultID else { return nil }
         return id
     }
@@ -224,8 +224,8 @@ final class Announcer {
     /// `agent` is the pet whose chat raised it. The bubble id is shared, so every show sets the agent and a replaced bubble never keeps
     /// the previous pet's.
     func chat(_ title: String, detail: String = "Click to open the chat.", agent: String? = nil) {
+        let owner = Self.bubbleAgent(agent)
         if !Self.holdsBubble(id: "chat", desktopModeOn: desktopModeOn()) {
-            let owner = Self.bubbleAgent(agent)
             let open = opener(for: owner)
             bubbles.show(BubbleDraft(id: "chat", symbol: "bubble.left.fill", tint: .accent, title: title, body: detail,
                                 actions: [.init("open-chat", "Open chat", style: .primary, run: open)],
@@ -233,7 +233,7 @@ final class Announcer {
                                 expires: Date().addingTimeInterval(20), agentID: owner))
             chime()
         }
-        if alsoSystemNotifications { notifier.announceChat(title) }
+        if alsoSystemNotifications { notifier.announceChat(title, agent: owner) }
     }
 
     /// A meeting summary was written. Clicking opens it.

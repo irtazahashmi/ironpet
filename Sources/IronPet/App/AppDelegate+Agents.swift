@@ -149,8 +149,10 @@ extension AppDelegate {
         showChat(agent: api.chats.activeAgentID)
     }
 
-    /// Opens an agent's chat: the main window comes up on that pet's row. The agent becomes the active one.
+    /// Opens an agent's chat: the main window comes up on that pet's row. The agent becomes the active one. An id that is no longer
+    /// running (a pet turned off since its notification was sent) opens agent 1's chat.
     func openAgentChat(_ id: String) {
+        let id = (id == AgentOwner.defaultID || agentPets?.pets[id] != nil) ? id : AgentOwner.defaultID
         selectAgent(id)
         showChat(agent: id)
     }
