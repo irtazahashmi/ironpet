@@ -12,6 +12,16 @@ pub enum Row {
     /// Consecutive tool calls, folded. `lines` are the host's text for each call, shown when the row is opened.
     Tools { id: String, summary: String, status: ToolStatus, lines: Vec<String> },
     Error { id: String, text: String },
+    /// A picture or another file sent with a message. The host has its bytes under the row's id.
+    Attachment { id: String, name: String, is_image: bool, time: Option<String> },
+}
+
+impl Row {
+    pub fn id(&self) -> &str {
+        match self {
+            Row::User { id, .. } | Row::Assistant { id, .. } | Row::Tools { id, .. } | Row::Error { id, .. } | Row::Attachment { id, .. } => id,
+        }
+    }
 }
 
 /// The icon of a tool row.
@@ -113,6 +123,16 @@ pub fn rows(items: &[ChatItem], offset_secs: i32) -> Vec<Row> {
     for item in items {
         if item.kind == "tool" {
             tools.push(item);
+            continue;
+        }
+        if item.kind == "screenshot" {
+            flush(&mut rows, &mut tools);
+            rows.push(Row::Attachment {
+                id: item.id.clone(),
+                name: item.file_name.clone().unwrap_or_else(|| "Picture".into()),
+                is_image: item.is_image.unwrap_or(true),
+                time: item.date.as_deref().and_then(|d| clock(d, offset_secs)),
+            });
             continue;
         }
         let text = item.text.clone().unwrap_or_default();
@@ -266,6 +286,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_file_of_a_message_is_a_row_with_or_without_text() {
+        let picture = ChatItem { text: None, ..item("p", "screenshot", "") };
+        let log = ChatItem { file_name: Some("a.log".into()), is_image: Some(false), ..item("f", "screenshot", "") };
+        let rows = rows(&[picture, log], 0);
+        assert!(matches!(&rows[0], Row::Attachment { is_image: true, id, name, .. } if id == "p" && name == "Picture"));
+        assert!(matches!(&rows[1], Row::Attachment { is_image: false, name, .. } if name == "a.log"));
+    }
+
     fn tool(id: &str, name: &str, ok: Option<bool>) -> ChatItem {
         ChatItem {
             ok,
@@ -330,7 +359,7 @@ mod tests {
     fn messages_carry_their_clock_and_empty_or_unknown_items_are_skipped() {
         let mut user = item("1", "user", "hi");
         user.date = Some("2026-12-13T08:00:00Z".into());
-        let items = vec![user, item("2", "assistant", ""), item("3", "screenshot", "x")];
+        let items = vec![user, item("2", "assistant", ""), item("3", "a kind of a newer host", "x")];
         let rows = rows(&items, 0);
         assert_eq!(rows.len(), 1);
         assert!(matches!(&rows[0], Row::User { time: Some(t), .. } if t == "08:00"));

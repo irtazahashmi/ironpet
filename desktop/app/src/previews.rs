@@ -277,6 +277,7 @@ fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), Str
 /// The chat states the previews draw. The text follows the Mac app's sample chat (`ChatSession.loadPreview`), so the two line up.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChatCase {
+    Files,
     Empty,
     Streaming,
     Done,
@@ -304,6 +305,22 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
     ];
     let (items, running, activity) = match case {
         ChatCase::Empty => (vec![], false, None),
+        ChatCase::Files => {
+            let file = |id: &str, order: i64, name: &str, image: bool| ChatItem {
+                file_name: Some(name.into()),
+                is_image: Some(image),
+                date: Some("2026-12-14T09:39:00Z".into()),
+                ..item(id, "screenshot", order, "")
+            };
+            let all = vec![
+                dated(item("1", "user", 1, "here are the failing screens and the log")),
+                file("pic1", 2, "checkout.png", true),
+                file("pic2", 3, "mobile.png", true),
+                file("log1", 4, "server-2026-12-12.log", false),
+                dated(item("3", "assistant", 5, "Thanks, I can see the checkout error in both screens and the log.")),
+            ];
+            (all, false, None)
+        }
         ChatCase::Streaming => {
             let mut all = first.to_vec();
             all.push(tool("5", 6, "Edit", true, "src/auth/login.ts"));
@@ -1502,6 +1519,10 @@ enum PanelCase {
     AutomationLogs,
     /// Two files attached to a message and a third uploading.
     ChatAttach,
+    /// A chat with two pictures drawn and a file chip.
+    ChatPictures,
+    /// An inbox item open on its own page.
+    InboxPage,
     /// The chat's options popover.
     ChatPopover,
     /// The microphone held down, 7 seconds in.
@@ -1599,7 +1620,98 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 106] = [
+const SHOTS: [Shot; 113] = [
+    Shot {
+        name: "main-chat-files",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Files),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatPictures,
+    },
+    Shot {
+        name: "main-inbox-page",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::InboxPage,
+    },
+    Shot {
+        name: "wide-chat",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "wide-inbox",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "wide-automations",
+        item: NavItem::Automations,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "wide-dashboard",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardView,
+    },
+    Shot {
+        name: "wide-settings",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
     Shot {
         name: "main-pets-sidebar",
         item: NavItem::Chat,
@@ -2850,12 +2962,20 @@ fn open_shot(
     let journal_on = shot.item == NavItem::Timeline;
     state.update(cx, |s, _| {
         s.chrome.journal_on = journal_on;
+        s.chrome.pet_name = "Ghost".into();
         s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0, notifications: 1 };
     });
     if matches!(shot.panel, PanelCase::PetRows) {
         state.update(cx, |s, cx| apply_sample_pets(s, cx));
     }
-    let mut opts = if shot.onboarding_step.is_some() { options(900.0, 640.0, false) } else { options(780.0, 560.0, false) };
+    let mut opts = if shot.onboarding_step.is_some() {
+        options(900.0, 640.0, false)
+    } else if shot.name.starts_with("wide-") {
+        // 1,600 points wide, to check that titles and content line up on a wide window.
+        options(1600.0, 900.0, false)
+    } else {
+        options(780.0, 560.0, false)
+    };
     opts.titlebar = None;
     let memory_page = match shot.panel {
         PanelCase::MemoryPage(n) => Some(n),
@@ -2872,6 +2992,7 @@ fn open_shot(
                 let mut view = ChatView::for_preview(state.clone(), window, open_tools, cx);
                 match panel {
                     PanelCase::ChatAttach => view.preview_attachments(cx),
+                    PanelCase::ChatPictures => view.preview_pictures(),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
                     PanelCase::ChatVoiceRecording => view.preview_voice(true),
                     PanelCase::ChatVoiceUnavailable => view.preview_voice(false),
@@ -2882,7 +3003,11 @@ fn open_shot(
             tasks: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
                 let (group_by, edit) = inbox.unwrap_or((GroupBy::Source, None));
-                TasksView::for_preview(state.clone(), window, now, group_by, edit, cx)
+                let mut view = TasksView::for_preview(state.clone(), window, now, group_by, edit, cx);
+                if matches!(panel, PanelCase::InboxPage) {
+                    view.preview_open("t1");
+                }
+                view
             }),
             automations: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);

@@ -13,6 +13,23 @@ pub struct DesktopSettings {
     /// The sidebar shows only icons.
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    /// The width of the open sidebar in pixels, once the person dragged it. None is the default width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<u16>,
+    /// The sidebar's sections in the person's order, hidden ones included. Empty is the default order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_order: Vec<String>,
+    /// The sections the person hid with a right-click.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_hidden: Vec<String>,
+    /// The ids of the dashboards in the person's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_dashboard_order: Vec<String>,
+    /// The pet's name and the background the host last reported, shown at the next start until the host answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_pet_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_background: Option<String>,
     /// The first-run screens (agent, sign-in, pet) were finished once. They do not come back.
     #[serde(default)]
     pub onboarding_done: bool,

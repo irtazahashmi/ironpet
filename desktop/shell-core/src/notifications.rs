@@ -176,10 +176,10 @@ pub fn filter<'a>(items: &'a [Item], query: &str) -> Vec<&'a Item> {
 }
 
 /// The empty state: its title depends on whether a filter is on, and its detail is the Mac's.
-pub fn empty_state(type_filter: bool, source_filter: bool) -> (&'static str, &'static str) {
+pub fn empty_state(type_filter: bool, source_filter: bool, pet: &str) -> (&'static str, String) {
     (
         if type_filter || source_filter { "Nothing matches" } else { "No notifications" },
-        "Every bubble Ghost shows is kept here with its full text and links.",
+        format!("Every bubble {pet} shows is kept here with its full text and links."),
     )
 }
 
@@ -233,8 +233,9 @@ mod tests {
         assert_eq!(filter(&items, "glass water").len(), 1);
         assert_eq!(filter(&items, "").len(), 2);
         assert_eq!(filter(&items, "nothing").len(), 0);
-        assert_eq!(empty_state(false, false).0, "No notifications");
-        assert_eq!(empty_state(true, false).0, "Nothing matches");
+        assert_eq!(empty_state(false, false, "Mochi").0, "No notifications");
+        assert_eq!(empty_state(true, false, "Mochi").0, "Nothing matches");
+        assert_eq!(empty_state(false, false, "Mochi").1, "Every bubble Mochi shows is kept here with its full text and links.");
     }
 
     #[test]

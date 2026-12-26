@@ -3,6 +3,7 @@
 
 mod actions_view;
 mod app_icons;
+mod app_menu;
 mod assets;
 mod backdrop;
 mod automations_view;
@@ -97,6 +98,7 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             text_input::bind_keys(cx);
+            app_menu::install(cx);
             let first_run = !setup.settings.load().onboarding_done;
             let saved_hotkey = setup.settings.load().hotkey;
             let state = cx.new(|_| {

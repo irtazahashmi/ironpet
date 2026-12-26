@@ -60,14 +60,13 @@ fn tag(label: String) -> gpui::Div {
 }
 
 fn mono_chip(text: String) -> gpui::Div {
-    let p = ui::palette();
     div()
         .px_1p5()
         .h(px(18.0))
         .flex()
         .items_center()
         .rounded_md()
-        .bg(rgb(p.field_bg))
+        .bg(crate::ui::field_fill())
         .font_family(crate::chat_view::MONO)
         .text_size(px(11.0))
         .child(SharedString::from(text))
@@ -452,7 +451,7 @@ impl BrowseView {
             .flex_col()
             .text_color(rgb(p.text))
             .child(self.trail_header(cx))
-            .child(div().id("memory-body").flex_1().min_h_0().overflow_y_scroll().child(body))
+            .child(div().id("memory-body").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(0.0)).child(body))
             .children(merge)
             .into_any_element()
     }
@@ -494,7 +493,7 @@ impl BrowseView {
             let hint = if let Some(e) = &self.ui.rename_error {
                 (e.clone(), p.bad)
             } else if is_me {
-                ("Ghost learns your name from your mail accounts and chats. Leave it empty to clear it.".to_string(), p.muted)
+                (format!("{} learns your name from your mail accounts and chats. Leave it empty to clear it.", ironpet_shell_core::background::sentence_name(&self.state.read(cx).chrome.pet_name)), p.muted)
             } else {
                 (format!("Keeps \"{}\" as an alias and updates mentions in this page's facts.", page.title), p.muted)
             };
@@ -546,7 +545,7 @@ impl BrowseView {
                     .items_center()
                     .gap_1()
                     .rounded_md()
-                    .bg(rgb(p.field_bg))
+                    .bg(crate::ui::field_fill())
                     .text_size(px(12.0))
                     .when(mono, |c| c.font_family(crate::chat_view::MONO))
                     .child(SharedString::from(value))
@@ -1064,7 +1063,7 @@ impl BrowseView {
                     .flex_none()
                     .p_2()
                     .rounded(px(8.0))
-                    .bg(rgb(p.field_bg))
+                    .bg(crate::ui::field_fill())
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -1096,7 +1095,7 @@ impl BrowseView {
                         .rounded(px(12.0))
                         .bg(rgb(p.content_bg))
                         .border_1()
-                        .border_color(rgb(p.field_hover))
+                        .border_color(crate::ui::field_edge())
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -1185,7 +1184,7 @@ fn modal(title: gpui::AnyElement, parts: Vec<gpui::AnyElement>) -> gpui::AnyElem
                 .rounded(px(12.0))
                 .bg(rgb(p.content_bg))
                 .border_1()
-                .border_color(rgb(p.field_hover))
+                .border_color(crate::ui::field_edge())
                 .flex()
                 .flex_col()
                 .gap_2()

@@ -28,7 +28,7 @@ cpal = "=0.15.3"
 symphonia = { version = "=0.5.4", default-features = false, features = ["aac", "isomp4"] }
 # whisper.cpp for "Hey <pet name>": the room audio is transcribed in this process and never leaves the computer.
 whisper-rs = { version = "0.16", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif", "tiff", "bmp"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = "=0.28.0"

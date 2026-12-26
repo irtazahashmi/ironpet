@@ -477,7 +477,7 @@ impl OnboardingView {
                         .rounded_md()
                         .text_size(px(13.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .hover(|s| s.bg(crate::ui::hover_fill()))
                         .child(div().w(px(12.0)).when(picked, |c| c.child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(p.text)))))
                         .child(SharedString::from(text))
                         .on_click(cx.listener(move |this, _, _, cx| {

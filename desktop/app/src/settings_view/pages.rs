@@ -76,7 +76,7 @@ fn group_with(title: Option<SharedString>, rows: Vec<Div>, note: Option<String>)
         card = card.child(if ix == 0 {
             row
         } else {
-            row.border_t_1().border_color(rgb(p.field_bg))
+            row.border_t_1().border_color(crate::ui::field_edge())
         });
     }
     div()
@@ -172,7 +172,7 @@ fn stepper(
             .flex()
             .items_center()
             .justify_center()
-            .when(enabled, |c| c.cursor_pointer().hover(|s| s.bg(rgb(p.field_hover))).on_click(handler))
+            .when(enabled, |c| c.cursor_pointer().hover(|s| s.bg(crate::ui::field_hover_fill())).on_click(handler))
             .child(glyph(icon, 8.0, p.text))
     };
     div()
@@ -180,7 +180,7 @@ fn stepper(
         .flex_col()
         .rounded(px(5.0))
         .overflow_hidden()
-        .bg(rgb(p.field_bg))
+        .bg(crate::ui::field_fill())
         .opacity(if enabled { 1.0 } else { 0.4 })
         .child(half("up", "icons/chevron-up.svg", Box::new(up)))
         .child(half("down", "icons/chevron-down.svg", Box::new(down)))
@@ -188,14 +188,13 @@ fn stepper(
 
 /// One choice of a segmented control. The caller adds the click.
 fn segment(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: bool, enabled: bool) -> Stateful<Div> {
-    let p = ui::palette();
     div()
         .id(id.into())
         .px_3()
         .py_1()
         .rounded(px(5.0))
         .text_size(px(12.0))
-        .when(chosen, |c| c.bg(rgb(p.field_hover)).font_weight(gpui::FontWeight::SEMIBOLD))
+        .when(chosen, |c| c.bg(crate::ui::field_hover_fill()).font_weight(gpui::FontWeight::SEMIBOLD))
         .when(!enabled, |c| c.opacity(0.4))
         .when(enabled, |c| c.cursor_pointer())
         .child(label.into())
@@ -203,7 +202,7 @@ fn segment(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: 
 
 /// Two or more choices side by side in one capsule, as the Mac draws "Voice runs on".
 fn segmented(items: Vec<Stateful<Div>>) -> Div {
-    div().flex().p(px(2.0)).rounded_md().bg(rgb(ui::palette().field_bg)).children(items)
+    div().flex().p(px(2.0)).rounded_md().bg(crate::ui::field_fill()).children(items)
 }
 
 fn id(prefix: &str, key: &str) -> SharedString {
@@ -728,7 +727,7 @@ impl SettingsView {
                         .px_3()
                         .py_1()
                         .rounded_md()
-                        .bg(rgb(p.field_bg))
+                        .bg(crate::ui::field_fill())
                         .text_size(px(12.0))
                         .cursor_pointer()
                         .child(label)
@@ -1038,7 +1037,7 @@ impl SettingsView {
                     .px_2()
                     .py_0p5()
                     .rounded(px(5.0))
-                    .bg(rgb(ui::palette().field_bg))
+                    .bg(crate::ui::field_fill())
                     .text_size(px(12.0))
                     .child(format!("{hour:02}:{minute:02}")),
             )
@@ -2020,7 +2019,7 @@ impl SettingsView {
                 .px_1()
                 .h(px(22.0))
                 .rounded_md()
-                .when(asked, |c| c.bg(rgb(p.field_bg)).text_color(rgb(p.bad)).text_size(px(12.0)).child("Remove?"))
+                .when(asked, |c| c.bg(crate::ui::field_fill()).text_color(rgb(p.bad)).text_size(px(12.0)).child("Remove?"))
                 .when(!asked, |c| c.child(glyph("icons/trash.svg", 14.0, p.muted)))
                 .opacity(if can_remove { 1.0 } else { 0.3 })
                 .when(can_remove, |c| {
@@ -2159,7 +2158,7 @@ impl SettingsView {
                 .overflow_hidden()
                 .border(px(if selected { 2.5 } else { 1.0 }))
                 .border_color(if selected { rgb(p.accent) } else { ui::divider() })
-                .bg(rgb(p.field_bg))
+                .bg(crate::ui::field_fill())
                 .when(tile_id != CUSTOM_ID && tile_id != DEFAULT_ID, |c| c.child(crate::backdrop::backdrop_scaled(&tile_id, mode, 0.45)))
                 .when(tile_id == CUSTOM_ID, |c| {
                     c.flex().items_center().justify_center().child(glyph("icons/image-plus.svg", 18.0, p.muted))
@@ -2370,7 +2369,7 @@ impl SettingsView {
                         .rounded_md()
                         .text_size(px(13.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .hover(|s| s.bg(crate::ui::hover_fill()))
                         .child(div().w(px(12.0)).when(picked, |c| c.child(glyph("icons/check.svg", 11.0, p.text))))
                         .child(SharedString::from(text))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -3404,7 +3403,7 @@ impl SettingsView {
                 .p_3()
                 .min_h(px(180.0))
                 .rounded_md()
-                .bg(rgb(p.field_bg))
+                .bg(crate::ui::field_fill())
                 .text_size(px(12.0))
                 .font_family(crate::chat_view::MONO)
                 .text_color(rgb(p.text))
@@ -3561,7 +3560,7 @@ impl SettingsView {
                         div()
                             .p_2()
                             .rounded_md()
-                            .bg(rgb(p.field_bg))
+                            .bg(crate::ui::field_fill())
                             .text_size(px(11.0))
                             .font_family(crate::chat_view::MONO)
                             .whitespace_normal()
@@ -4105,7 +4104,7 @@ impl SettingsView {
                 .p_2()
                 .my_1()
                 .rounded_md()
-                .bg(rgb(p.field_bg))
+                .bg(crate::ui::field_fill())
                 .child(
                     div()
                         .flex()

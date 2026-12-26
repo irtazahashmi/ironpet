@@ -474,7 +474,7 @@ impl OnboardingView {
             };
             dots = dots.child(div().h(px(7.0)).w(px(if dot == step { 22.0 } else { 7.0 })).rounded_full().bg(fill));
         }
-        div().flex_none().h(px(52.0)).w_full().flex().justify_center().child(
+        div().flex_none().h(px(ui::HEADER_HEIGHT)).w_full().when(cfg!(target_os = "macos"), |d| d.px(px(78.0))).flex().justify_center().child(
             div()
                 .relative()
                 .h_full()

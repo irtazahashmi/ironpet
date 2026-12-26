@@ -229,7 +229,7 @@ impl BrowseView {
                 .items_center()
                 .justify_center()
                 .rounded_md()
-                .bg(rgb(p.field_bg))
+                .bg(crate::ui::field_fill())
                 .cursor_pointer()
                 .child(gpui::svg().path("icons/wand.svg").size(px(12.0)).text_color(rgb(p.text)))
                 .on_click(cx.listener(|this, _, _, cx| this.start_cleanup(cx))),
@@ -305,33 +305,37 @@ impl BrowseView {
                 .items_center()
                 .gap_1()
                 .rounded_md()
-                .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                .bg(crate::ui::button_fill())
+                .when(crate::ui::is_light(), |b| b.border_1().border_color(crate::ui::field_edge()))
                 .text_size(px(11.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(p.field_hover)))
+                .hover(|s| s.bg(crate::ui::field_hover_fill()))
                 .when(with_icon, |b| b.child(gpui::svg().path("icons/sparkle.svg").size(px(11.0)).text_color(rgb(p.text))))
                 .child(SharedString::from(label))
         };
-        let (open_id, ask_id, dismiss_id) = (card.url.clone(), row.id.clone(), row.id.clone());
+        let (open_id, ask_id, dismiss_id, close_id) = (card.url.clone(), row.id.clone(), row.id.clone(), row.id.clone());
+        let group = SharedString::from(format!("alert-{ix}"));
+        let title = one_line_title(&row.title);
         div()
+            .group(group.clone())
             .flex_none()
             .flex()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .rounded(px(8.0))
+            .gap(px(10.0))
+            .px(px(12.0))
+            .py(px(9.0))
+            .rounded(px(10.0))
             .bg(crate::ui::card_fill())
-            .child(div().pt_0p5().child(gpui::svg().path(icon).size(px(16.0)).flex_none().text_color(rgb(colour))))
+            .child(div().flex_none().mt(px(1.0)).size(px(18.0)).flex().items_center().justify_center().child(gpui::svg().path(icon).size(px(16.0)).flex_none().text_color(rgb(colour))))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
-                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(row.title.clone())))
+                    .gap(px(3.0))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).line_height(px(16.0)).font_weight(gpui::FontWeight::MEDIUM).child(SharedString::from(title)))
                     .when(!row.subtitle.is_empty(), |c| {
-                        c.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone())))
+                        c.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.0)).line_height(px(13.0)).text_color(rgb(p.muted)).child(SharedString::from(row.subtitle.clone())))
                     })
                     .child(
                         div()
@@ -360,7 +364,28 @@ impl BrowseView {
                     .gap_2()
                     .text_size(px(11.0))
                     .child(div().font_weight(gpui::FontWeight::BOLD).text_color(rgb(colour)).child(SharedString::from(row.badge.as_ref().map(|b| b.0.clone()).unwrap_or_default())))
-                    .child(div().text_color(rgb(p.muted)).child(SharedString::from(card.elapsed.clone()))),
+                    // The time gives way to the dismiss button while the pointer is over the card.
+                    .child(
+                        div()
+                            .relative()
+                            .child(div().text_color(rgb(p.muted)).group_hover(group.clone(), |s| s.invisible()).child(SharedString::from(card.elapsed.clone())))
+                            .child(
+                                div()
+                                    .id(("alert-dismiss", ix))
+                                    .absolute()
+                                    .top_0()
+                                    .right_0()
+                                    .size(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .invisible()
+                                    .group_hover(group, |s| s.visible())
+                                    .child(gpui::svg().path("icons/x.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.dismiss(close_id.clone(), cx))),
+                            ),
+                    ),
             )
     }
 
@@ -496,7 +521,7 @@ fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
                         .flex()
                         .items_center()
                         .rounded_full()
-                        .bg(rgb(p.field_bg))
+                        .bg(crate::ui::field_fill())
                         .text_color(rgb(p.muted))
                         .child(SharedString::from(card.source.clone())),
                 )
@@ -633,7 +658,7 @@ impl BrowseView {
             .id("browse-list")
             .flex_1()
             .overflow_y_scroll()
-            .px_3()
+            .px(ui::gutter(12.0))
             .flex()
             .flex_col()
             .gap_2();
@@ -656,7 +681,7 @@ impl BrowseView {
                             .text_color(rgb(p.muted))
                             .text_center()
                             .whitespace_normal()
-                            .child("Ghost writes a page for each person, project and tool it learns about from your chats and meetings. Pages appear after the first learning pass."),
+                            .child(SharedString::from(format!("{} writes a page for each person, project and tool it learns about from your chats and meetings. Pages appear after the first learning pass.", ironpet_shell_core::background::sentence_name(&pet)))),
                     )
                     .child(
                         div()
@@ -859,12 +884,36 @@ impl BrowseView {
             .children(detail)
             .child(
                 div()
-                    .px_3()
+                    .px(ui::gutter(12.0))
                     .h(px(24.0))
                     .text_xs()
                     .text_color(rgb(p.bad))
                     .child(SharedString::from(error.unwrap_or_else(|| notice.to_string()))),
             )
             .children(sheet)
+    }
+}
+
+/// The title of an alert card on one line, as on the Mac. A title may hold line breaks, which would add empty lines to the card.
+fn one_line_title(title: &str) -> String {
+    let mut lines = title.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() {
+        format!("{first} \u{2026}")
+    } else {
+        first.to_string()
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::one_line_title;
+
+    #[test]
+    fn an_alert_title_is_one_line() {
+        assert_eq!(one_line_title("Build failed"), "Build failed");
+        assert_eq!(one_line_title("  Build failed \n"), "Build failed");
+        assert_eq!(one_line_title("Build failed\n\nmain, 3 jobs"), "Build failed \u{2026}");
+        assert_eq!(one_line_title(""), "");
     }
 }

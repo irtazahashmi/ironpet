@@ -93,9 +93,19 @@ pub struct Chrome {
     pub journal_on: bool,
 }
 
+/// What a text calls the pet before the host has told its name and when none was saved. The pet's own name replaces it as soon as it
+/// is known.
+pub const NEUTRAL_PET_NAME: &str = "your pet";
+
+/// `name` for the start of a sentence: "your pet" becomes "Your pet" and a name such as "Mochi" stays.
+pub fn sentence_name(name: &str) -> String {
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
 impl Default for Chrome {
     fn default() -> Self {
-        Self { background: FALLBACK_ID.into(), pet_name: "Ghost".into(), journal_on: false }
+        Self { background: FALLBACK_ID.into(), pet_name: NEUTRAL_PET_NAME.into(), journal_on: false }
     }
 }
 
@@ -107,10 +117,36 @@ impl Chrome {
                 .pointer("/pet/name")
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or("Ghost")
+                .unwrap_or(NEUTRAL_PET_NAME)
                 .to_string(),
             journal_on: settings.pointer("/journal/enabled").and_then(|v| v.as_bool()).unwrap_or(false),
         }
+    }
+
+    /// The pet's name and the background this computer last saw, for the first frames of a start before the host answers. The journal
+    /// switch is not kept, so a page that depends on it waits for the host.
+    pub fn from_saved(saved: &crate::desktop_settings::DesktopSettings) -> Self {
+        let mut chrome = Self::default();
+        if let Some(name) = saved.last_pet_name.as_deref().filter(|n| !n.trim().is_empty()) {
+            chrome.pet_name = name.to_string();
+        }
+        if let Some(id) = saved.last_background.as_deref().filter(|b| !b.is_empty()) {
+            chrome.background = id.to_string();
+        }
+        chrome
+    }
+
+    /// Keeps the name and the background for the next start. Returns whether the file changed.
+    pub fn remember(&self, store: &crate::desktop_settings::SettingsStore) -> bool {
+        let saved = store.load();
+        if saved.last_pet_name.as_deref() == Some(self.pet_name.as_str()) && saved.last_background.as_deref() == Some(self.background.as_str()) {
+            return false;
+        }
+        store.update(|s| {
+            s.last_pet_name = Some(self.pet_name.clone());
+            s.last_background = Some(self.background.clone());
+        });
+        true
     }
 }
 
@@ -133,6 +169,33 @@ pub fn doodle_cell(doodles: &[Doodle], row: i32, col: i32, scale: f32) -> Option
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_name_known_means_the_neutral_text_and_never_ghost() {
+        assert_eq!(Chrome::default().pet_name, NEUTRAL_PET_NAME);
+        assert_eq!(Chrome::from_settings(&serde_json::json!({})).pet_name, NEUTRAL_PET_NAME);
+        assert_eq!(Chrome::from_settings(&serde_json::json!({"pet": {"name": "  "}})).pet_name, NEUTRAL_PET_NAME);
+        assert_eq!(Chrome::from_settings(&serde_json::json!({"pet": {"name": "Mochi"}})).pet_name, "Mochi");
+        assert_eq!(sentence_name("your pet"), "Your pet");
+        assert_eq!(sentence_name("Mochi"), "Mochi");
+        assert_eq!(sentence_name(""), "");
+    }
+
+    #[test]
+    fn the_last_name_and_background_come_back_at_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::desktop_settings::SettingsStore::new(dir.path().join("desktop-settings.json"));
+        // Nothing saved yet: the neutral defaults.
+        assert_eq!(Chrome::from_saved(&store.load()), Chrome::default());
+        let seen = Chrome { background: "ghosts".into(), pet_name: "Mochi".into(), journal_on: true };
+        assert!(seen.remember(&store));
+        assert!(!seen.remember(&store), "an unchanged value writes nothing");
+        let start = Chrome::from_saved(&store.load());
+        assert_eq!((start.pet_name.as_str(), start.background.as_str(), start.journal_on), ("Mochi", "ghosts", false));
+        // A file written before these fields existed still loads.
+        std::fs::write(store.path(), r#"{"sidebar_collapsed":true}"#).unwrap();
+        assert_eq!(Chrome::from_saved(&store.load()), Chrome::default());
+    }
+
     use super::*;
 
     #[test]

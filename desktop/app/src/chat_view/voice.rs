@@ -33,7 +33,50 @@ struct Conversation {
     silence: f64,
 }
 
+/// The bars of a recording, newest last: 25 a second, each the loudest moment of its 40 ms, falling slower than the voice.
+#[derive(Default)]
+struct Waveform {
+    bars: std::collections::VecDeque<f32>,
+    peak: f32,
+    samples: usize,
+}
+
+impl Waveform {
+    const BAR_SAMPLES: usize = 16_000 / 25;
+    const KEPT: usize = 400;
+
+    fn push(&mut self, mut samples: &[i16]) {
+        while !samples.is_empty() {
+            let (now, rest) = samples.split_at(samples.len().min(Self::BAR_SAMPLES - self.samples));
+            samples = rest;
+            self.peak = self.peak.max(turn_detector::level(now));
+            self.samples += now.len();
+            if self.samples == Self::BAR_SAMPLES {
+                let bar = self.peak.max(self.bars.back().copied().unwrap_or(0.0) * 0.7);
+                self.bars.push_back(bar);
+                if self.bars.len() > Self::KEPT {
+                    self.bars.pop_front();
+                }
+                (self.peak, self.samples) = (0.0, 0);
+            }
+        }
+    }
+}
+
+/// How opaque a bar is at `x` points from the left edge of a bar area `room` points wide: the left third fades out, never fully.
+fn bar_fade(x: f32, room: f32) -> f32 {
+    (x / (room * 0.35)).clamp(0.15, 1.0)
+}
+
+/// The clock beside the bars: the time so far and the 5:00 the recording ends at.
+fn clock_text(seconds: u32) -> String {
+    let limit = ironpet_shell_core::voice::MAX_FRAMES / 10;
+    let seconds = seconds.min(limit);
+    format!("{}:{:02} / {}:{:02}", seconds / 60, seconds % 60, limit / 60, limit % 60)
+}
+
 pub(super) struct VoiceState {
+    waveform: Waveform,
     /// What the last spoken message said, for the pill.
     last_said: Option<String>,
     jobs: JobUpdates,
@@ -59,6 +102,7 @@ pub(super) struct VoiceState {
 impl VoiceState {
     pub(super) fn new() -> Self {
         Self {
+            waveform: Waveform::default(),
             conversation: None,
         last_said: None,
         jobs: JobUpdates::new(),
@@ -92,7 +136,8 @@ impl VoiceState {
 
     /// The line above the composer for voice, or none.
     pub(super) fn status(&self) -> Option<String> {
-        let dictation = self.dictation.status();
+        // The bar in the message field says it while a recording is on.
+        let dictation = if self.dictation.busy() { String::new() } else { self.dictation.status() };
         if !dictation.is_empty() {
             return Some(dictation);
         }
@@ -108,6 +153,9 @@ impl VoiceState {
         self.dictation.connected();
         // 7.4 seconds of audio.
         self.dictation.audio(&vec![0i16; 16_000 * 7 + 6_400]);
+        for ix in 0..180u32 {
+            self.waveform.bars.push_back(0.2 + 0.7 * (ix as f32 * 0.37).sin().abs() * (ix as f32 * 0.11).cos().abs());
+        }
     }
 
     #[cfg(feature = "previews")]
@@ -369,7 +417,10 @@ impl ChatView {
         while let Some(action) = queue.pop_front() {
             match action {
                 Action::StartMic => match Mic::start() {
-                    Ok(mic) => self.voice.mic = Some(mic),
+                    Ok(mic) => {
+                        self.voice.waveform = Waveform::default();
+                        self.voice.mic = Some(mic);
+                    }
                     Err(e) => queue.extend(self.voice.dictation.mic_failed(e)),
                 },
                 Action::StopMic => self.voice.mic = None,
@@ -500,6 +551,8 @@ impl ChatView {
         for event in mic_events {
             let actions = match event {
                 MicEvent::Samples(samples) => {
+                    self.voice.waveform.push(&samples);
+                    cx.notify();
                     self.conversation_samples(&samples, cx);
                     self.voice.dictation.audio(&samples)
                 }
@@ -582,6 +635,52 @@ impl ChatView {
         self.voice.mic.is_some() || self.voice.link.is_some() || self.voice.dictation.busy() || self.voice.reading() || self.voice.conversation.is_some()
     }
 
+    /// The bars and the clock that take the place of the message field's text while a recording is on or its text is being made.
+    pub(super) fn voice_bar(&self) -> Option<gpui::Div> {
+        let dictation = &self.voice.dictation;
+        let caption = match dictation.phase() {
+            _ if !dictation.busy() => return None,
+            Phase::Transcribing => Some("Transcribing\u{2026}"),
+            _ if self.voice.mic.is_none() && dictation.seconds() == 0 => Some("Opening microphone\u{2026}"),
+            _ => None,
+        };
+        let bars: Vec<f32> = self.voice.waveform.bars.iter().copied().collect();
+        let accent = gpui::Hsla::from(rgb(ui::palette().accent));
+        let waveform = gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let (width, pitch) = (3.0_f32, 5.5_f32);
+                let (room, tall) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                for (age, level) in bars.iter().rev().enumerate() {
+                    let x = room - (age as f32 + 1.0) * pitch;
+                    if x < 0.0 {
+                        break;
+                    }
+                    let height = (level * tall).max(width);
+                    // Older bars fade out toward the left edge.
+                    let fade = bar_fade(x, room);
+                    let at = bounds.origin + gpui::point(px(x), px((tall - height) / 2.0));
+                    window.paint_quad(
+                        gpui::fill(gpui::Bounds::new(at, gpui::size(px(width), px(height))), accent.opacity(fade)).corner_radii(px(width / 2.0)),
+                    );
+                }
+            },
+        )
+        .size_full();
+        let seconds = dictation.seconds();
+        let words = caption.map_or_else(|| clock_text(seconds), str::to_string);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(6.0))
+                .h(px(28.0))
+                .child(div().flex_1().min_w_0().h_full().opacity(if caption.is_some() { 0.3 } else { 1.0 }).child(waveform))
+                .child(div().flex_none().text_size(px(12.0)).text_color(rgb(ui::palette().muted)).child(SharedString::from(words))),
+        )
+    }
+
     /// The microphone button, or the stop button while a reply is read aloud.
     pub(super) fn voice_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
@@ -604,13 +703,16 @@ impl ChatView {
         let base = div()
             .id("voice")
             .flex_none()
-            .size(px(28.0))
+            .size(px(36.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(rgb(background))
-            .opacity(if off || waiting { 0.5 } else { 1.0 })
+            .bg(if recording { rgb(background) } else { ui::composer_fill() })
+            .border_1()
+            .border_color(if recording { rgb(background) } else { ui::composer_edge() })
+            // While the text is made the button keeps its room, so the field does not change its width.
+            .opacity(if waiting { 0.0 } else if off { 0.5 } else { 1.0 })
             .cursor_pointer();
         if reading {
             return base
@@ -619,8 +721,12 @@ impl ChatView {
                 .on_click(cx.listener(|this, _, _, cx| this.stop_reading(cx)))
                 .into_any_element();
         }
-        base.hover(|s| s.bg(rgb(ui::palette().field_hover)))
-            .child(gpui::svg().path("icons/microphone.svg").size(px(16.0)).text_color(rgb(colour)))
+        base.when(!recording, |b| b.hover(|s| s.bg(crate::ui::field_hover_fill())))
+            .child(if recording {
+                div().size(px(12.0)).rounded(px(2.5)).bg(rgb(colour)).into_any_element()
+            } else {
+                gpui::svg().path("icons/microphone.svg").size(px(18.0)).text_color(rgb(colour)).into_any_element()
+            })
             // The press and the release are separate: hold to talk records between them.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
@@ -635,4 +741,46 @@ impl ChatView {
 /// The id of one stream, which the host echoes in the transcript.
 pub(super) fn new_stream_id() -> String {
     ironpet_shell_core::chat::new_client_id()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_waveform_makes_25_bars_a_second_that_fall_slowly() {
+        let mut wave = Waveform::default();
+        wave.push(&vec![20_000; 16_000]);
+        assert_eq!(wave.bars.len(), 25);
+        let loud = wave.bars[24];
+        assert!(loud > 0.8);
+        // Two chunks of half a bar make one bar, and silence falls to 70% first.
+        wave.push(&[0; 320]);
+        assert_eq!(wave.bars.len(), 25);
+        wave.push(&[0; 320]);
+        assert!((wave.bars[25] - loud * 0.7).abs() < 0.001);
+        wave.push(&vec![0; 16_000 * 60]);
+        assert_eq!(wave.bars.len(), Waveform::KEPT);
+    }
+
+    #[test]
+    fn the_bars_keep_the_last_400_and_the_oldest_fade_out_on_the_left() {
+        let mut wave = Waveform::default();
+        wave.push(&vec![5_000; Waveform::BAR_SAMPLES * 430]);
+        assert_eq!(wave.bars.len(), 400);
+        // Newest bar at the right edge is solid, older ones are fainter, and none vanishes.
+        let room = 200.0;
+        let fades: Vec<f32> = [190.0, 100.0, 40.0, 10.0, 0.0].iter().map(|x| bar_fade(*x, room)).collect();
+        assert_eq!(fades[0], 1.0);
+        assert!(fades.windows(2).all(|w| w[0] >= w[1]));
+        assert_eq!(fades[4], 0.15);
+    }
+
+    #[test]
+    fn the_clock_counts_up_to_five_minutes_and_stops_there() {
+        assert_eq!(clock_text(0), "0:00 / 5:00");
+        assert_eq!(clock_text(65), "1:05 / 5:00");
+        assert_eq!(clock_text(300), "5:00 / 5:00");
+        assert_eq!(clock_text(900), "5:00 / 5:00");
+    }
 }

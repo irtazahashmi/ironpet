@@ -38,6 +38,8 @@ pub struct TasksView {
     filter: InboxFilter,
     menu: Option<Menu>,
     editing: Option<Editing>,
+    /// The item whose page shows instead of the list.
+    opened: Option<String>,
     /// Seconds since 1970 for the relative times. The previews fix it so a capture does not change from one run to the next.
     now: Option<i64>,
 }
@@ -48,6 +50,7 @@ impl TasksView {
         state.read(cx).refresh_lists();
         let add = cx.new(|cx| TextInput::new("Add a task and press Enter", cx));
         cx.subscribe(&add, |this, input, event: &InputEvent, cx| match event {
+            InputEvent::Files(_) => {}
             InputEvent::Submit => {
                 let draft = input.read(cx).text().to_string();
                 if this.state.read(cx).add_task(&draft) {
@@ -72,6 +75,7 @@ impl TasksView {
             filter: InboxFilter::default(),
             menu: None,
             editing: None,
+            opened: None,
             now: None,
         }
     }
@@ -96,6 +100,12 @@ impl TasksView {
             }
         }
         view
+    }
+
+    /// Opens the page of one item, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_open(&mut self, id: &str) {
+        self.opened = Some(id.to_string());
     }
 
     fn now(&self) -> i64 {
@@ -156,7 +166,7 @@ impl TasksView {
             .text_size(px(13.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .hover(|s| s.bg(crate::ui::hover_fill()))
             .child(gpui::svg().path(icon).size(px(14.0)).text_color(rgb(p.text)))
             .child(label.into())
             .child(gpui::svg().path("icons/chevron-down.svg").size(px(11.0)).text_color(rgb(p.muted)))
@@ -180,7 +190,7 @@ impl TasksView {
             .px_3()
             .py_1p5()
             .rounded_md()
-            .bg(rgb(ui::palette().field_bg))
+            .bg(crate::ui::field_fill())
             .text_sm()
             .child(input.clone())
     }
@@ -231,7 +241,7 @@ impl TasksView {
     fn row(&self, ix: usize, task: &Task, now: i64, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let p = ui::palette();
         let done_id = task.id.clone();
-        let edit_task = task.clone();
+        let open_id = task.id.clone();
         let url = inbox::open_url(task).map(str::to_string);
         let due = task
             .due
@@ -253,6 +263,14 @@ impl TasksView {
             .h(px(34.0))
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
+            .cursor_pointer()
+            .hover(|s| s.bg(ui::field_hover_fill()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.opened = Some(open_id.clone());
+                this.editing = None;
+                this.menu = None;
+                cx.notify();
+            }))
             .child(
                 div()
                     .id(("complete", ix))
@@ -262,24 +280,20 @@ impl TasksView {
                     .border_1()
                     .border_color(rgb(p.muted))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(p.field_hover)))
+                    .hover(|s| s.bg(crate::ui::field_hover_fill()))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.state.read(cx).complete_task(&done_id)
                     })),
             )
             .child(
                 div()
-                    .id(("title", ix))
                     .flex_1()
                     .min_w_0()
                     .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(SharedString::from(task.title.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.begin_edit(&edit_task, cx))),
+                    .truncate()
+                    .child(SharedString::from(task.title.clone())),
             )
             .children(task.labels.iter().map(|l| self.chip(SharedString::from(l.clone()))))
             .when_some(due, |row, due| {
@@ -298,15 +312,125 @@ impl TasksView {
                         .px_2()
                         .h(px(20.0))
                         .rounded_md()
-                        .bg(rgb(p.field_bg))
+                        .bg(crate::ui::field_fill())
                         .text_size(px(11.0))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(p.field_hover)))
+                        .hover(|s| s.bg(crate::ui::field_hover_fill()))
                         .child("Open")
                         .child(gpui::svg().path("icons/arrow-up-right.svg").size(px(10.0)).text_color(rgb(p.text)))
-                        .on_click(move |_, _, _| open_in_browser(&url)),
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            open_in_browser(&url)
+                        }),
                 )
             })
+    }
+
+    /// The page of one item: its title and facts, the actions, the notes and where it came from.
+    fn detail(&self, task: &Task, now: i64, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = ui::palette();
+        let card = || div().flex_none().flex().flex_col().gap_2().p(px(14.0)).rounded(px(10.0)).bg(ui::card_fill());
+        let heading = |text: &'static str| div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(text);
+        let fact = |icon: &'static str, text: String| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(12.0))
+                .text_color(rgb(p.muted))
+                .child(gpui::svg().path(icon).size(px(13.0)).flex_none().text_color(rgb(p.muted)))
+                .child(SharedString::from(text))
+        };
+        let mut page = div()
+            .id("task-page")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(ui::gutter(20.0))
+            .py(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0));
+        if let Some(editing) = self.editing.as_ref().filter(|e| e.id == task.id) {
+            return page.child(self.edit_form(editing, cx)).into_any_element();
+        }
+        let origin = task.sources.first().and_then(|s| s.label.clone()).filter(|l| !l.is_empty());
+        let found = task.created.as_deref().and_then(|c| inbox::ago(c, now));
+        let origin = match (origin, found) {
+            (Some(from), Some(when)) => Some(format!("{from}, {when}")),
+            (from, when) => from.or(when),
+        };
+        let (edit, done, remove) = (task.clone(), task.id.clone(), task.id.clone());
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .pt_1()
+            .child(ui::button("page-edit", "Edit", p.text).on_click(cx.listener(move |this, _, _, cx| this.begin_edit(&edit, cx))))
+            .child(ui::button("page-done", "Done", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                this.state.read(cx).complete_task(&done);
+                this.opened = None;
+                cx.notify();
+            })))
+            .child(ui::button("page-remove", "Remove", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                this.state.read(cx).delete_task(&remove);
+                this.opened = None;
+                cx.notify();
+            })));
+        if let Some(url) = inbox::open_url(task).map(str::to_string) {
+            actions = actions.child(ui::button("page-open", "Open \u{2197}", p.text).on_click(move |_, _, _| open_in_browser(&url)));
+        }
+        page = page.child(
+            card()
+                .child(
+                    div()
+                        .text_size(px(22.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .whitespace_normal()
+                        .child(SharedString::from(task.title.clone())),
+                )
+                .children(origin.map(|o| fact("icons/clock.svg", o)))
+                .children(task.due.clone().filter(|d| !d.is_empty()).map(|d| fact("icons/calendar.svg", format!("Due {d}"))))
+                .when(!task.labels.is_empty(), |c| {
+                    c.child(div().flex().flex_wrap().gap_1p5().children(task.labels.iter().map(|l| self.chip(SharedString::from(l.clone())))))
+                })
+                .child(actions),
+        );
+        if !task.notes.trim().is_empty() {
+            let blocks = ironpet_shell_core::transcript::markdown(&task.notes);
+            page = page.child(card().child(heading("Notes")).child(crate::chat_view::blocks_view(&blocks, window)));
+        }
+        if !task.sources.is_empty() {
+            let mut sources = card().child(heading("Sources"));
+            for (ix, source) in task.sources.iter().enumerate() {
+                let label = source.label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| source.kind.clone());
+                let mut line = div()
+                    .id(("source", ix))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_h(px(32.0))
+                    .text_size(px(13.0))
+                    .when(ix > 0, |d| d.border_t_1().border_color(ui::field_edge()))
+                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)));
+                if let Some(url) = source.url.clone().filter(|u| !u.is_empty()) {
+                    line = line
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .max_w(gpui::relative(0.6))
+                                .truncate()
+                                .text_size(px(12.0))
+                                .text_color(rgb(p.accent))
+                                .child(SharedString::from(url.trim_start_matches("https://").to_string())),
+                        )
+                        .on_click(move |_, _, _| open_in_browser(&url));
+                }
+                sources = sources.child(line);
+            }
+            page = page.child(sources);
+        }
+        page.into_any_element()
     }
 
     fn menu_panel(&self, menu: Menu, labels: Vec<String>, cx: &mut Context<Self>) -> gpui::Div {
@@ -319,7 +443,9 @@ impl TasksView {
             .p_1()
             .w(px(200.0))
             .rounded_md()
-            .bg(rgb(p.field_bg));
+            .bg(ui::popover_bg())
+            .border_1()
+            .border_color(ui::divider());
         match menu {
             Menu::Group => {
                 for (ix, group) in GroupBy::ALL.into_iter().enumerate() {
@@ -386,7 +512,7 @@ pub(crate) fn open_in_browser(url: &str) {
 }
 
 impl Render for TasksView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let now = self.now();
         self.filter.search = self.search.read(cx).text().to_string();
@@ -421,7 +547,7 @@ impl Render for TasksView {
             .id("task-list")
             .flex_1()
             .overflow_y_scroll()
-            .px_3()
+            .px(ui::gutter(12.0))
             .flex()
             .flex_col()
             .gap_2();
@@ -470,6 +596,43 @@ impl Render for TasksView {
             }
         }
 
+        // An item that is gone, for example done on another device, closes its page.
+        if open_item_is_gone(self.opened.as_deref(), loaded, all.iter().map(|t| t.id.as_str())) {
+            self.opened = None;
+        }
+        if let Some(task) = self.opened.as_ref().and_then(|id| all.iter().find(|t| t.id == *id)) {
+            return div()
+                .id("tasks")
+                .track_focus(&self.focus)
+                .size_full()
+                .flex()
+                .flex_col()
+                .text_color(rgb(p.text))
+                .child(
+                    ui::view_header("").child(
+                        div()
+                            .id("task-back")
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_1p5()
+                            .h(px(26.0))
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(ui::hover_fill()))
+                            .text_size(px(13.0))
+                            .child(gpui::svg().path("icons/chevron-left.svg").size(px(14.0)).text_color(rgb(p.text)))
+                            .child("Inbox")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.opened = None;
+                                this.editing = None;
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(self.detail(task, now, window, cx));
+        }
+
         div()
             .id("tasks")
             .track_focus(&self.focus)
@@ -508,12 +671,12 @@ impl Render for TasksView {
                             .h(px(22.0))
                             .rounded_md()
                             .flex_none()
-                            .bg(rgb(ui::button_fill()))
+                            .bg(ui::button_fill())
                             .border_1()
                             .border_color(if ui::mode() == ironpet_shell_core::theme::Mode::Light { gpui::rgba(0x00000026) } else { gpui::rgba((p.accent << 8) | 0x40) })
                             .text_size(px(12.0))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(p.field_hover)))
+                            .hover(|s| s.bg(crate::ui::field_hover_fill()))
                             .child(gpui::svg().path("icons/plus.svg").size(px(11.0)).text_color(rgb(p.text)))
                             .child("Add task")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -528,12 +691,12 @@ impl Render for TasksView {
             )
             .when_some(menu, |col, m| col.child(self.menu_panel(m, labels, cx)))
             .when(self.adding, |col| {
-                col.child(div().px_3().child(Self::field(&self.add)))
+                col.child(div().px(ui::gutter(12.0)).child(Self::field(&self.add)))
             })
             .child(list)
             .child(
                 div()
-                    .px_3()
+                    .px(ui::gutter(12.0))
                     .h(px(24.0))
                     .text_xs()
                     .text_color(rgb(p.bad))
@@ -542,8 +705,29 @@ impl Render for TasksView {
     }
 }
 
+/// Whether the open item has left the list, for example because it was done on another device. Until the list has loaded nothing is
+/// gone.
+fn open_item_is_gone<'a>(opened: Option<&str>, loaded: bool, mut ids: impl Iterator<Item = &'a str>) -> bool {
+    loaded && opened.is_some_and(|open| !ids.any(|id| id == open))
+}
+
 /// The local zone in seconds east of UTC, for the Inbox's day buckets.
 fn local_offset() -> i32 {
     use chrono::Offset;
     chrono::Local::now().offset().fix().local_minus_utc()
+}
+
+#[cfg(test)]
+mod gone_tests {
+    use super::open_item_is_gone;
+
+    #[test]
+    fn an_open_item_that_left_the_list_closes_its_page() {
+        let ids = ["a", "b"];
+        assert!(!open_item_is_gone(Some("a"), true, ids.into_iter()), "still listed");
+        assert!(open_item_is_gone(Some("c"), true, ids.into_iter()), "done on another device");
+        assert!(!open_item_is_gone(Some("c"), false, ids.into_iter()), "the list has not loaded yet");
+        assert!(!open_item_is_gone(None, true, ids.into_iter()), "no page is open");
+        assert!(open_item_is_gone(Some("a"), true, std::iter::empty()), "the list is empty now");
+    }
 }

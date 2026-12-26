@@ -44,7 +44,6 @@ pub struct Palette {
     pub field_bg: u32,
     /// A field or button under the pointer.
     pub field_hover: u32,
-    pub hover_bg: u32,
     pub accent: u32,
     /// Text on the accent colour and on the person's chat bubble.
     pub on_accent: u32,
@@ -61,9 +60,8 @@ pub struct Palette {
 pub const DARK: Palette = Palette {
     sidebar_bg: 0x15171c,
     content_bg: 0x1b1d23,
-    field_bg: 0x2a2d36,
-    field_hover: 0x343843,
-    hover_bg: 0x24272e,
+    field_bg: 0x2e2a29,
+    field_hover: 0x3f3a38,
     accent: 0x0a6cf0,
     on_accent: 0xffffff,
     text: 0xe0e0e0,
@@ -78,9 +76,8 @@ pub const DARK: Palette = Palette {
 pub const LIGHT: Palette = Palette {
     sidebar_bg: 0xececee,
     content_bg: 0xf6f6f8,
-    field_bg: 0xe3e5ea,
-    field_hover: 0xd6d9e0,
-    hover_bg: 0xdfe1e6,
+    field_bg: 0xe6e5e4,
+    field_hover: 0xd9d8d6,
     accent: 0x0a6cf0,
     on_accent: 0xffffff,
     text: 0x1d1f24,
@@ -99,6 +96,10 @@ static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
 /// Switches every view to the palette of `mode`. The caller redraws the windows.
 pub fn set_mode(mode: Mode) {
     LIGHT_MODE.store(mode == Mode::Light, Ordering::Relaxed);
+}
+
+pub fn is_light() -> bool {
+    LIGHT_MODE.load(Ordering::Relaxed)
 }
 
 pub fn mode() -> Mode {
@@ -121,15 +122,91 @@ pub fn palette_for(mode: Mode) -> Palette {
     }
 }
 
-/// The fill of a card or row: white at low opacity over the backdrop, so the pattern shows faintly through, as on the Mac.
 /// The fill of a button or pill: white with a thin border in the light theme, as on the Mac.
-pub fn button_fill() -> u32 {
+pub fn button_fill() -> gpui::Rgba {
     match mode() {
-        Mode::Dark => palette().field_bg,
-        Mode::Light => 0xffffff,
+        Mode::Dark => gpui::rgba(0xffffff1f),
+        Mode::Light => gpui::rgb(0xffffff),
     }
 }
 
+/// The fill of a text field and of a quiet control. It is translucent, so the backdrop shows through as on the Mac.
+pub fn field_fill() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff0e),
+        Mode::Light => gpui::rgba(0xffffff8c),
+    }
+}
+
+/// The message field and the round buttons beside it, which are brighter than other fields.
+/// The messages scroll under them. The Mac blurs what is behind; GPUI cannot, so they are nearly solid and stay readable.
+pub fn composer_fill() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0x423d3bf2),
+        Mode::Light => gpui::rgba(0xf8faf8f2),
+    }
+}
+
+pub fn composer_edge() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff33),
+        Mode::Light => gpui::rgba(0x0000001a),
+    }
+}
+
+/// The thin line around a text field.
+pub fn field_edge() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff1c),
+        Mode::Light => gpui::rgba(0x0000001a),
+    }
+}
+
+/// A control under the pointer.
+pub fn field_hover_fill() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff2b),
+        Mode::Light => gpui::rgba(0x00000017),
+    }
+}
+
+/// A row under the pointer, and the pill behind a count.
+pub fn hover_fill() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff17),
+        Mode::Light => gpui::rgba(0x0000000f),
+    }
+}
+
+/// The background of a menu or popover. It is opaque, because the content under it must not show through.
+pub fn popover_bg() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgb(0x2b2827),
+        Mode::Light => gpui::rgb(0xffffff),
+    }
+}
+
+thread_local! {
+    static CONTENT_WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The width of the area beside the sidebar. The main window sets it before the screens of a frame draw.
+pub fn set_content_width(width: f32) {
+    CONTENT_WIDTH.with(|w| w.set(width));
+}
+
+/// The side padding of a scroll area whose content is at most `max` wide and centred, and at least `least`. The scroll area itself
+/// stays as wide as the window.
+pub fn gutter_for(max: f32, least: f32) -> gpui::Pixels {
+    px(((CONTENT_WIDTH.with(|w| w.get()) - max) / 2.0).max(least))
+}
+
+/// The side padding that keeps a list or a page to the Mac's 768 px column.
+pub fn gutter(least: f32) -> gpui::Pixels {
+    gutter_for(768.0, least)
+}
+
+/// The fill of a card or row: white at low opacity over the backdrop, so the pattern shows faintly through, as on the Mac.
 pub fn card_fill() -> gpui::Rgba {
     match mode() {
         Mode::Dark => gpui::rgba(0xffffff17),
@@ -159,14 +236,18 @@ pub fn group_title(text: impl Into<SharedString>) -> Div {
         .child(SharedString::from(text.to_uppercase()))
 }
 
+/// The height of a page header. On the Mac it is also the height of the title bar.
+pub const HEADER_HEIGHT: f32 = 52.0;
+
 pub fn view_header(title: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
         .flex()
         .items_center()
         .gap_3()
-        .h(px(44.0))
-        .px_4()
+        .h(px(HEADER_HEIGHT))
+        // The same side gutter as the content under it, so the title lines up with the column on a wide window.
+        .px(gutter(16.0))
         .overflow_hidden()
         .border_b_1()
         .border_color(divider())
@@ -195,7 +276,9 @@ pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
         .items_center()
         .gap_2()
         .rounded_lg()
-        .bg(gpui::rgba((p.field_bg << 8) | 0xb0))
+        .bg(field_fill())
+        .border_1()
+        .border_color(field_edge())
         .text_size(px(13.0))
         .text_color(rgb(p.text))
         .child(
@@ -223,23 +306,32 @@ pub fn muted(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// Keeps a press on a control in a page header from moving the window or zooming it on a double click. On the Mac the header is the
+/// title bar, and the main view starts a window move from any press there that nobody claimed.
+pub fn claims_press<T: gpui::InteractiveElement>(element: T) -> T {
+    if cfg!(target_os = "macos") {
+        element.on_mouse_down(gpui::MouseButton::Left, |_, _, _| crate::text_input::PRESSED_IN_FIELD.set(true))
+    } else {
+        element
+    }
+}
+
 /// A rounded button. The caller gives it an id and an `on_click`.
 pub fn button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
     colour: u32,
 ) -> Stateful<Div> {
-    div()
-        .id(id)
+    claims_press(div().id(id))
         .px_3()
         .py_1()
         .rounded_md()
-        .bg(rgb(button_fill()))
+        .bg(button_fill())
         .when(mode() == Mode::Light, |s| s.border_1().border_color(gpui::rgba(0x00000026)))
         .text_size(px(12.0))
         .text_color(rgb(colour))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(palette().field_hover)))
+        .hover(|s| s.bg(crate::ui::field_hover_fill()))
         .child(label.into())
 }
 
@@ -251,7 +343,7 @@ pub fn framed(input: Entity<crate::text_input::TextInput>) -> Div {
         .px_3()
         .py_1p5()
         .rounded_md()
-        .bg(rgb(palette().field_bg))
+        .bg(crate::ui::field_fill())
         .text_size(px(12.0))
         .text_color(rgb(palette().text))
         .child(input)
@@ -265,7 +357,7 @@ pub fn pill(text: impl Into<SharedString>, colour: u32) -> Div {
         .flex()
         .items_center()
         .rounded_full()
-        .bg(rgb(button_fill()))
+        .bg(button_fill())
         .when(mode() == Mode::Light, |s| s.border_1().border_color(gpui::rgba(0x00000026)))
         .text_xs()
         .text_color(rgb(colour))
@@ -275,8 +367,7 @@ pub fn pill(text: impl Into<SharedString>, colour: u32) -> Div {
 /// An on and off switch. The caller gives it an id and an `on_click`, and ignores the click while `enabled` is false.
 pub fn switch(id: impl Into<gpui::ElementId>, on: bool, enabled: bool) -> Stateful<Div> {
     let p = palette();
-    div()
-        .id(id)
+    claims_press(div().id(id))
         .flex()
         .items_center()
         .flex_none()
@@ -319,7 +410,7 @@ pub fn runtime_card(
         .gap_2()
         .p_3()
         .rounded_md()
-        .bg(rgb(palette().field_bg))
+        .bg(crate::ui::field_fill())
         .child(div().text_sm().whitespace_normal().child(offer.prompt()))
         .when_some(error.map(str::to_string), |card, e| {
             card.child(div().text_xs().text_color(rgb(palette().bad)).child(e))
@@ -379,5 +470,20 @@ mod tests {
     fn each_mode_picks_its_palette() {
         assert_eq!(palette_for(Mode::Light).content_bg, LIGHT.content_bg);
         assert_eq!(palette_for(Mode::Dark).content_bg, DARK.content_bg);
+    }
+
+    #[test]
+    fn the_gutter_centres_a_768_column_and_never_drops_under_its_least() {
+        // 1,600 points wide with a 160 point sidebar: (1,440 - 768) / 2.
+        set_content_width(1440.0);
+        assert_eq!(gutter(16.0), px(336.0));
+        assert_eq!(gutter_for(840.0, 12.0), px(300.0));
+        // Narrower than the column: the least is kept.
+        set_content_width(700.0);
+        assert_eq!(gutter(16.0), px(16.0));
+        assert_eq!(gutter_for(840.0, 12.0), px(12.0));
+        // Exactly the cap.
+        set_content_width(768.0);
+        assert_eq!(gutter(0.0), px(0.0));
     }
 }
