@@ -51,4 +51,12 @@ final class AnnouncerAgentChatTests: XCTestCase {
         try press(agentOne.id, action: "open-chat")
         XCTAssertEqual(opened, ["bunny", "agent 1"])
     }
+
+    func testANotificationClickOpensThePetItNames() {
+        announcer.notifier.onOpenChat?("bunny")
+        announcer.notifier.onOpenChat?(nil)
+        announcer.notifier.onOpenChat?("")
+        announcer.notifier.onOpenChat?(AgentOwner.defaultID)
+        XCTAssertEqual(opened, ["bunny", "agent 1", "agent 1", "agent 1"])
+    }
 }
