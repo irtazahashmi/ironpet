@@ -51,11 +51,12 @@ use gpui::{App, AppContext as _, QuitMode};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
+use ironpet_shell_core::nav::PetChoice;
 use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::pairing::{self, Pairing, PairingLink, PairingStore, Reconnect};
 
 use crate::state::{AppState, Setup};
-use crate::windows::{open_pet, open_target, Windows};
+use crate::windows::{open_pet, open_target, open_target_for, Windows};
 
 fn main() {
     #[cfg(feature = "previews")]
@@ -138,11 +139,13 @@ fn main() {
                     while let Ok(update) = updates.try_recv() {
                         poll_state.update(cx, |state, cx| state.apply(update, cx));
                     }
-                    while let Ok((target, notification)) = clicks_rx.try_recv() {
-                        if notification.is_some() {
-                            poll_state.update(cx, |s, _| s.pending_notification = notification);
+                    while let Ok(click) = clicks_rx.try_recv() {
+                        if click.notification.is_some() {
+                            poll_state.update(cx, |s, _| s.pending_notification = click.notification);
                         }
-                        open_target(cx, &poll_state, &poll_windows, target);
+                        // A toast for a chat opens that pet's chat. The first pet when the toast names none.
+                        let pet = if click.target == Target::Chat { PetChoice::Of(click.agent) } else { PetChoice::Keep };
+                        open_target_for(cx, &poll_state, &poll_windows, click.target, pet);
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     {

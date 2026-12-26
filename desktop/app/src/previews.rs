@@ -163,6 +163,7 @@ fn sample_lists() -> Lists {
         body: Some("All 412 tests passed on main.".into()),
         lines: vec![],
         notification_id: None,
+        agent_id: None,
     };
     Lists {
         tasks: ironpet_shell_core::tasks::TasksOutcome {

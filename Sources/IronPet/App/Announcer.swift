@@ -15,6 +15,8 @@ final class Announcer {
     var urlOpener: URLOpener = UnsupportedURLOpener()
     var openSession: (String) -> Void = { _ in }
     var openChat: () -> Void = {}
+    /// Shows the chat of a pet other than agent 1. A bubble raised by that pet's chat opens it, not agent 1's.
+    var openAgentChat: (String) -> Void = { _ in }
     /// Desktop mode is on. The helper's avatar is then the only thing on screen, so the pet's narrating bubbles wait.
     var desktopModeOn: () -> Bool = { false }
 
@@ -70,24 +72,37 @@ final class Announcer {
     /// `agentName` is the agent that asks, when it is not agent 1, so the bubble says who wants what. `agent` is its id, for the
     /// notification and the change log.
     func approval(id: UUID, title: String, detail: String, agentName: String? = nil, agent: AgentID? = nil) {
+        let owner = Self.bubbleAgent(agent?.rawValue)
         let heading = "\(agentName ?? ConfigStore.shared.config.pet.name) wants to: \(title)"
         let open = store(NotificationDraft(type: .approval, title: heading, summary: NotificationDraft.summary(of: detail), description: detail,
                                            agent: agent))
         bubbles.show(Self.approvalBubble(id: id, heading: heading, detail: detail, decide: { [weak self] allow in self?.decide(id, allow) },
-                                         openChat: { [weak self] in self?.openChat() }, open: open))
+                                         openChat: opener(for: owner), open: open, agentID: owner))
         chime()
         if alsoSystemNotifications { notifier.announceApproval(id: id, title: title, detail: detail) }
     }
 
     /// The Allow and Deny bubble of a chat tool request. Only the Mac answers it.
     static func approvalBubble(id: UUID, heading: String, detail: String, decide: @escaping (Bool) -> Void, openChat: @escaping () -> Void,
-                               open: (() -> Void)?) -> BubbleDraft {
+                               open: (() -> Void)?, agentID: String? = nil) -> BubbleDraft {
         BubbleDraft(id: approvalID(id), symbol: SharedSymbols.approval, tint: .orange, title: heading, body: String(detail.prefix(240)),
                actions: [
                    .init("allow", "Allow", style: .primary) { decide(true) },
                    .init("deny", "Deny", style: .destructive) { decide(false) },
                    .init("open-chat", "Open chat", run: openChat),
-               ], onTap: open, macOnly: true)
+               ], onTap: open, macOnly: true, agentID: agentID)
+    }
+
+    /// The id a bubble carries for the pet that raised it. Agent 1 and no pet carry none.
+    static func bubbleAgent(_ id: String?) -> String? {
+        guard let id, !id.isEmpty, id != AgentOwner.defaultID else { return nil }
+        return id
+    }
+
+    /// What opens the chat of the pet a bubble names: that pet's chat, or agent 1's when it names none.
+    private func opener(for agent: String?) -> () -> Void {
+        guard let agent else { return { [weak self] in self?.openChat() } }
+        return { [weak self] in self?.openAgentChat(agent) }
     }
 
     /// A job or automation session asked for permission. The bubble has one button per option the agent offered, with the agent's
@@ -206,12 +221,16 @@ final class Announcer {
                       notificationID: notice.notificationID)
     }
 
-    func chat(_ title: String, detail: String = "Click to open the chat.") {
+    /// `agent` is the pet whose chat raised it. The bubble id is shared, so every show sets the agent and a replaced bubble never keeps
+    /// the previous pet's.
+    func chat(_ title: String, detail: String = "Click to open the chat.", agent: String? = nil) {
         if !Self.holdsBubble(id: "chat", desktopModeOn: desktopModeOn()) {
+            let owner = Self.bubbleAgent(agent)
+            let open = opener(for: owner)
             bubbles.show(BubbleDraft(id: "chat", symbol: "bubble.left.fill", tint: .accent, title: title, body: detail,
-                                actions: [.init("open-chat", "Open chat", style: .primary) { [weak self] in self?.openChat() }],
-                                onTap: { [weak self] in self?.openChat() },
-                                expires: Date().addingTimeInterval(20)))
+                                actions: [.init("open-chat", "Open chat", style: .primary, run: open)],
+                                onTap: open,
+                                expires: Date().addingTimeInterval(20), agentID: owner))
             chime()
         }
         if alsoSystemNotifications { notifier.announceChat(title) }

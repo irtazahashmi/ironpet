@@ -57,13 +57,13 @@ extension AppDelegate {
         session.onSpokenTurnEnded = { [weak self] failed in self?.spokenMessages.turnEnded(failed: failed) }
         session.onAttention = { [weak self, weak session] title in
             guard let session else { return }
-            self?.announcer.chat("\(session.agentDisplayName): \(title)")
+            self?.announcer.chat("\(session.agentDisplayName): \(title)", agent: id)
         }
         session.onApprovalNeeded = { [weak self, weak session] approval in
             self?.announcer.approval(id: approval.id, title: approval.title, detail: approval.detail, agentName: session?.agentDisplayName,
                                          agent: AgentID(id))
         }
-        session.onFormNeeded = { [weak self] title, detail in self?.announcer.chat(title, detail: detail) }
+        session.onFormNeeded = { [weak self] title, detail in self?.announcer.chat(title, detail: detail, agent: id) }
         session.onApprovalResolved = { [weak self] approval in self?.announcer.clearApproval(id: approval) }
         agentSessionTokens[id] = session.changes.observe { [weak self] in
             DispatchQueue.main.async {

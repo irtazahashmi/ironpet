@@ -348,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }
         announcer.openChat = { [weak self] in self?.showChat() }
+        announcer.openAgentChat = { [weak self] id in self?.openAgentChat(id) }
         announcer.ask = { [weak self] prompt in self?.ask(prompt) }
         announcer.decide = { [weak self] id, allow in
             guard let self else { return }

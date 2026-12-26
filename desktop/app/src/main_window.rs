@@ -8,7 +8,7 @@ use gpui::{
 use ironpet_shell_core::browse::Kind;
 use ironpet_shell_core::background::Chrome;
 use ironpet_shell_core::atlas::{AtlasRow, CELL_HEIGHT, CELL_WIDTH};
-use ironpet_shell_core::nav::{Nav, NavItem, Screen};
+use ironpet_shell_core::nav::{Nav, NavItem, PetChoice, Screen};
 use ironpet_shell_core::pet_chats::{PetRow, RowState};
 use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::theme::Mode;
@@ -285,8 +285,14 @@ impl MainView {
         &self.nav
     }
 
-    /// Shows the item a tray action, the hotkey or a notification click names.
-    pub fn open(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the item a tray action, the hotkey or a notification click names. For Chat, a notification's pet choice picks the pet. A new window may not know the pets yet, so the nav keeps the
+    /// id until the list arrives.
+    pub fn open_for(&mut self, target: Target, pet: &PetChoice, window: &mut Window, cx: &mut Context<Self>) {
+        if let (Target::Chat, PetChoice::Of(id)) = (target, pet) {
+            let pets = self.state.read(cx).pets.pets().to_vec();
+            self.nav.open_chat_for(id.as_deref(), &pets);
+            self.push_pet(cx);
+        }
         self.select(NavItem::for_target(target), window, cx);
         if target == Target::Integrations {
             self.screens.settings.update(cx, |v, cx| v.open_integrations_tab(cx));

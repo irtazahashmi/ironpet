@@ -23,7 +23,8 @@ package struct Bubble: Identifiable, Codable, Equatable {
         expires: Date? = nil,
         contentKind: ContentKind = .standard,
         macOnly: Bool = false,
-        notificationID: String? = nil
+        notificationID: String? = nil,
+        agentID: String? = nil
     ) {
         self.id = id
         self.symbol = symbol
@@ -38,6 +39,7 @@ package struct Bubble: Identifiable, Codable, Equatable {
         self.contentKind = contentKind
         self.macOnly = macOnly
         self.notificationID = notificationID
+        self.agentID = agentID
     }
 
     package struct Action: Identifiable, Codable, Equatable {
@@ -98,4 +100,6 @@ package struct Bubble: Identifiable, Codable, Equatable {
     package var macOnly = false
     /// The notification this bubble announces, so a click on it (here or on the OS notification of a desktop app) opens that entry.
     package var notificationID: String?
+    /// The pet whose chat raised the bubble, when it is not agent 1. A click opens that pet's chat.
+    package var agentID: String?
 }
