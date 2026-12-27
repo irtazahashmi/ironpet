@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// One reminder, watcher or scheduled job. `~/.ironpet/automations.json` holds a list of these.
 ///
@@ -699,11 +700,9 @@ package enum AutomationClock {
         return nil
     }
 
-    package static func format(_ date: Date) -> String {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        f.timeZone = .current
-        return f.string(from: date)
+    /// `date` in `zone`, the Mac's current zone unless a caller says otherwise.
+    package static func format(_ date: Date, in zone: TimeZone = .current) -> String {
+        ISO8601Formats.string(from: date, timeZone: zone)
     }
 
     /// Minutes after midnight for `HH:mm`.

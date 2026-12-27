@@ -38,7 +38,10 @@ package struct RemoteAutomations {
     private var automations: AutomationsAPI { api.automations }
 
     private func dto(_ a: Automation, detail: Bool = false) -> RemoteAutomation {
-        let status = (try? automations.status(a.id)) ?? AutomationStatus(id: a.id, trigger: "")
+        dto(a, status: (try? automations.status(a.id)) ?? AutomationStatus(id: a.id, trigger: ""), detail: detail)
+    }
+
+    private func dto(_ a: Automation, status: AutomationStatus, detail: Bool = false) -> RemoteAutomation {
         var item = RemoteAutomation(id: a.id, name: a.name, enabled: a.enabled, trigger: status.trigger, triggerType: a.trigger.type,
                                     action: a.action.type, createdBy: a.createdBy, nextRun: status.nextRun,
                                     lastRun: status.lastRun.map { RemoteAutomationRun(date: $0.date, outcome: $0.outcome, output: $0.output) },
@@ -51,14 +54,21 @@ package struct RemoteAutomations {
         return item
     }
 
-    package func list() -> [String: Any] { ["automations": RemoteWire.array(automations.list().map { dto($0) })] }
-
-    /// The automations one agent owns, plus the node-level ones. Nil is agent 1.
-    package func list(agentId: String?) throws -> [String: Any] {
-        ["automations": RemoteWire.array(try automations.list(agentId: agentId).map { dto($0) })]
+    /// The automations one agent owns, plus the node-level ones. Nil is agent 1. The devices their hosts name are read once, off the main
+    /// thread, and the reply is the value the route encodes once, also off it.
+    package func list(agentId: String?) async throws -> AutomationListResponse {
+        let items = try automations.list(agentId: agentId)
+        let devices = items.contains { $0.host != nil } ? await automations.devicesForRequest() : nil
+        return AutomationListResponse(automations: items.map { a in
+            dto(a, status: (try? automations.status(a.id, devices: devices)) ?? AutomationStatus(id: a.id, trigger: ""))
+        })
     }
 
-    package func get(_ id: String) throws -> [String: Any] { RemoteWire.object(dto(try automations.get(id), detail: true)) }
+    package func get(_ id: String) async throws -> RemoteAutomation {
+        let found = try automations.get(id)
+        let devices = found.host != nil ? await automations.devicesForRequest() : nil
+        return dto(found, status: (try? automations.status(id, devices: devices)) ?? AutomationStatus(id: id, trigger: ""), detail: true)
+    }
 
     package func history(_ id: String, query: [String: [String]]) throws -> [String: Any] {
         let limit = min(100, max(1, query["limit"]?.first.flatMap(Int.init) ?? 20))

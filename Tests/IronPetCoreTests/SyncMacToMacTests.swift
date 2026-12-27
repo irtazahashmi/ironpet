@@ -576,7 +576,7 @@ private final class ServingMac: SyncPeer, @unchecked Sendable { // `state` is to
         try call()
         let sent = try Self.wire(push)
         let api = api
-        return try Self.wire(try await MainActor.run { try api.push(sent) })
+        return try Self.wire(try await api.push(sent))
     }
 }
 
