@@ -14,6 +14,9 @@ use crate::models::{ChatItem, ItemReply};
 pub enum Row {
     User { id: String, text: String, time: Option<String>, reply: Option<ItemReply> },
     Assistant { id: String, blocks: Arc<[Block]>, time: Option<String> },
+    /// An assistant message that carries a widget. The card is drawn from the tree the view keeps for `id`, so a row holds only what
+    /// tells that it changed, which is the revision.
+    Widget { id: String, title: Option<String>, revision: i64, time: Option<String> },
     /// Consecutive tool calls, folded. The steps show when the row is opened.
     Tools { id: String, steps: Vec<ToolStep> },
     Error { id: String, text: String },
@@ -24,7 +27,7 @@ pub enum Row {
 impl Row {
     pub fn id(&self) -> &str {
         match self {
-            Row::User { id, .. } | Row::Assistant { id, .. } | Row::Tools { id, .. } | Row::Error { id, .. } | Row::Attachment { id, .. } => id,
+            Row::User { id, .. } | Row::Assistant { id, .. } | Row::Widget { id, .. } | Row::Tools { id, .. } | Row::Error { id, .. } | Row::Attachment { id, .. } => id,
         }
     }
 }
@@ -221,8 +224,24 @@ pub fn rows(items: &[ChatItem], offset_secs: i32, cache: &mut MarkdownCache, pet
     }
     for item in items {
         if item.kind == "tool" {
+            // The two tools that make a widget are not steps to show: the card is their result.
+            if item.run.as_ref().and_then(|r| r.name.as_deref()).is_some_and(crate::chat_widget::is_widget_tool) {
+                continue;
+            }
             tools.push(item);
             continue;
+        }
+        if item.kind == "assistant" {
+            if let Some(widget) = &item.widget {
+                flush(&mut rows, &mut tools);
+                rows.push(Row::Widget {
+                    id: item.id.clone(),
+                    title: widget.title.clone().filter(|t| !t.trim().is_empty()),
+                    revision: widget.revision,
+                    time: item.date.as_deref().and_then(|d| clock(d, offset_secs)),
+                });
+                continue;
+            }
         }
         if item.kind == "screenshot" {
             flush(&mut rows, &mut tools);
@@ -733,6 +752,37 @@ mod tests {
         let rows = rows_of(&[picture, log]);
         assert!(matches!(&rows[0], Row::Attachment { is_image: true, id, name, .. } if id == "p" && name == "Picture"));
         assert!(matches!(&rows[1], Row::Attachment { is_image: false, name, .. } if name == "a.log"));
+    }
+
+    #[test]
+    fn an_assistant_message_with_a_widget_is_a_widget_row_and_one_without_stays_a_reply() {
+        let widget = |title: Option<&str>| crate::chat_widget::ChatWidget {
+            tree: Default::default(),
+            title: title.map(String::from),
+            revision: 3,
+        };
+        let with = ChatItem { widget: Some(widget(Some("Weather"))), ..item("w", "assistant", "It rains.") };
+        let untitled = ChatItem { widget: Some(widget(Some("  "))), ..item("u", "assistant", "It rains.") };
+        let plain = item("p", "assistant", "It rains.");
+        let rows = rows_of(&[with, untitled, plain]);
+        assert!(matches!(&rows[0], Row::Widget { id, title, revision: 3, .. } if id == "w" && title.as_deref() == Some("Weather")));
+        assert!(matches!(&rows[1], Row::Widget { title: None, .. }));
+        assert!(matches!(&rows[2], Row::Assistant { .. }));
+    }
+
+    #[test]
+    fn the_rows_of_the_widget_tools_are_not_drawn_with_or_without_the_prefix() {
+        let rows = rows_of(&[
+            tool("a", "mcp__ironpet__chat_widget_guide", Some(true)),
+            tool("b", "chat_widget_show", Some(true)),
+            tool("c", "mcp__ironpet__chat_widget_show", Some(true)),
+            item("r", "assistant", "Here it is."),
+        ]);
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(&rows[0], Row::Assistant { .. }));
+        // Another tool beside them still folds into a row.
+        let rows = rows_of(&[tool("a", "mcp__ironpet__chat_widget_show", Some(true)), tool("b", "Bash", Some(true))]);
+        assert!(matches!(&rows[..], [Row::Tools { steps, .. }] if steps.len() == 1 && steps[0].id == "b"));
     }
 
     fn tool(id: &str, name: &str, ok: Option<bool>) -> ChatItem {

@@ -94,6 +94,7 @@ pub struct ChatModel {
     approvals: Vec<Approval>,
     forms: usize,
     agent_name: Option<String>,
+    thread_id: Option<String>,
     cursor: Option<(i64, String)>,
     background: BackgroundWork,
 }
@@ -153,6 +154,11 @@ impl ChatModel {
     /// The name of the agent the chat uses, for the header.
     pub fn agent_name(&self) -> Option<&str> {
         self.agent_name.as_deref()
+    }
+
+    /// The saved session the chat is, which a click on a widget names. None until the host says.
+    pub fn thread_id(&self) -> Option<&str> {
+        self.thread_id.as_deref()
     }
 
     /// `after` and `epoch` for the next read, so the host sends only what changed.
@@ -294,6 +300,9 @@ impl ChatModel {
         self.background.apply(snapshot.background);
         if let Some(agent) = snapshot.agent {
             self.agent_name = Some(agent.name);
+        }
+        if snapshot.thread_id.is_some() {
+            self.thread_id = snapshot.thread_id;
         }
         if let (Some(seq), Some(epoch)) = (snapshot.seq, snapshot.epoch) {
             self.cursor = Some((seq, epoch));
@@ -560,6 +569,7 @@ mod tests {
 
     fn snap(items: Vec<ChatItem>, running: bool, delta: bool, seq: i64) -> ChatSnapshot {
         ChatSnapshot {
+            thread_id: None,
             title: String::new(),
             state: if running { "running" } else { "idle" }.into(),
             running,

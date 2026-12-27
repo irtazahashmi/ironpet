@@ -28,16 +28,17 @@ pub struct ItemAction {
 
 /// One element of a view. `kind` is `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`, `chart`, `button`, `divider`,
 /// `markdown`, `web`, `terminal`, `textfield`, `search`, `sheet`, `image`, `progress`, `toggle`, `picker`, `datepicker`, `stepper` or
-/// `slider`, and `spacer` inside a row or column. A newer host may send others, which are skipped.
+/// `slider`, `tabs`, `more` and `range`, and `spacer` inside a row or column. A newer host may send others, which are skipped.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Node {
     #[serde(rename = "type")]
     pub kind: String,
     /// The content of a `text`, the source of a `markdown`, the title of a `card`, `chart`, `item` or `sheet`, the alt text of an
-    /// `image` and the label of a `progress`.
+    /// `image` and the label of a `progress`. The title of `tabs` and the label of a `range`.
     pub text: Option<String>,
-    /// `title`, `heading`, `caption` or `code` for a `text`. `menu` or `segmented` for a `picker`.
+    /// `title`, `heading`, `caption` or `code` for a `text`. `menu` or `segmented` for a `picker`. `scroll` for a `row` that scrolls sideways
+    /// at the natural width of its children.
     pub style: Option<String>,
     pub label: Option<String>,
     /// The number of a `stat`, the text of a field, the state of a control.
@@ -73,7 +74,12 @@ pub struct Node {
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub step: Option<f64>,
+    /// For a `more`: how many children show before the "Show more" button.
+    pub lines: Option<i64>,
 }
+
+// A view holds no NaN, so equality is total.
+impl Eq for Node {}
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -380,6 +386,86 @@ impl Node {
     pub fn grows(&self, in_row: bool) -> bool {
         self.grow.unwrap_or(in_row && matches!(self.kind.as_str(), "stat" | "picker"))
     }
+
+    /// A `row` with `style: "scroll"`: its children keep their natural width and never share leftover room, and the row scrolls sideways.
+    pub fn scrolls(&self) -> bool {
+        self.kind == "row" && self.style.as_deref() == Some("scroll")
+    }
+}
+
+// The four components a client handles by itself: `tabs`, `more`, `range` and the scrolling `row`. The choices they make are pure
+// functions here. The Mac's `DashboardLocalViews.swift` is the reference.
+
+/// The index of the option of a `tabs` node that shows. A pick inside the options wins, then the option equal to `value`, then the first.
+/// None when there are no options.
+pub fn tabs_selected_index(node: &Node, picked: Option<usize>) -> Option<usize> {
+    if node.options.is_empty() {
+        return None;
+    }
+    if let Some(picked) = picked.filter(|p| *p < node.options.len()) {
+        return Some(picked);
+    }
+    Some(node.value.as_ref().and_then(|v| node.options.iter().position(|o| o == v)).unwrap_or(0))
+}
+
+/// The child under the selected option, or none when the node has no such child.
+pub fn tabs_selected_child(node: &Node, picked: Option<usize>) -> Option<&Node> {
+    node.children.get(tabs_selected_index(node, picked)?)
+}
+
+/// How many children of a `more` node show before the button: `lines`, or 5 when it is missing or negative.
+pub fn more_count(node: &Node) -> usize {
+    node.lines.filter(|n| *n >= 0).map_or(5, |n| n as usize)
+}
+
+/// True when a `more` node has more children than its count, so the button shows.
+pub fn more_has_button(node: &Node) -> bool {
+    node.children.len() > more_count(node)
+}
+
+/// The children of a `more` node that show: the first `count` while collapsed, all of them once expanded.
+pub fn more_visible(node: &Node, expanded: bool) -> impl Iterator<Item = (usize, &Node)> {
+    let shown = if expanded || !more_has_button(node) { node.children.len() } else { more_count(node) };
+    node.children.iter().enumerate().take(shown)
+}
+
+/// The button of a `more` node: `label` replaces "Show more", and "Show less" is fixed.
+pub fn more_button_title(node: &Node, expanded: bool) -> String {
+    if expanded {
+        return "Show less".into();
+    }
+    node.label.clone().filter(|l| !l.is_empty()).unwrap_or_else(|| "Show more".into())
+}
+
+/// The limits of a `range` and its two ends, cut to the limits and in order. A missing or non-finite value falls back to 0, 1 and the
+/// limits. Returns `(min, max, low, high)`.
+pub fn range_bounds(node: &Node) -> (f64, f64, f64, f64) {
+    let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
+    let (mut lo, mut hi) = (finite(node.min).unwrap_or(0.0), finite(node.max).unwrap_or(1.0));
+    if lo > hi {
+        std::mem::swap(&mut lo, &mut hi);
+    }
+    let a = finite(node.points.first().copied()).unwrap_or(lo).clamp(lo, hi);
+    let b = finite(node.points.get(1).copied()).unwrap_or(hi).clamp(lo, hi);
+    (lo, hi, a.min(b), a.max(b))
+}
+
+/// Where the filled part of a `range` starts and ends along the track, each from 0 to 1. A zero-width track fills nothing.
+pub fn range_fractions(node: &Node) -> (f64, f64) {
+    let (lo, hi, low, high) = range_bounds(node);
+    let span = hi - lo;
+    if span > 0.0 {
+        ((low - lo) / span, (high - lo) / span)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+/// "8 to 21". A whole number has no decimals, anything else at most two.
+pub fn range_value_text(node: &Node) -> String {
+    let (_, _, low, high) = range_bounds(node);
+    let number = |v: f64| format_number((v * 100.0).round() / 100.0);
+    format!("{} to {}", number(low), number(high))
 }
 
 /// Calls `visit` with each node of the tree and its path, parents first.
@@ -1769,5 +1855,87 @@ mod viewer_tests {
         let view: DashboardView = serde_json::from_str(r#"{"dashboard":{"id":"a","title":"A","host":"n","host_name":"Mac A"},"notice":"Runs on Mac A, not reachable"}"#).unwrap();
         assert_eq!(view.dashboard.host_name.as_deref(), Some("Mac A"));
         assert_eq!(view.notice.as_deref(), Some(NOTICE));
+    }
+
+    fn node_of(json: serde_json::Value) -> Node {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn the_four_components_decode_from_the_wire() {
+        let tabs = node_of(serde_json::json!({ "type": "tabs", "text": "Units", "options": ["a", "b"], "value": "b", "children": [{ "type": "text" }, { "type": "text" }] }));
+        assert_eq!((tabs.kind.as_str(), tabs.options.len(), tabs.children.len()), ("tabs", 2, 2));
+        let more = node_of(serde_json::json!({ "type": "more", "lines": 2, "label": "All" }));
+        assert_eq!(more.lines, Some(2));
+        let range = node_of(serde_json::json!({ "type": "range", "min": 0, "max": 30, "points": [8, 21], "text": "Today" }));
+        assert_eq!((range.min, range.max, range.points.clone()), (Some(0.0), Some(30.0), vec![8.0, 21.0]));
+        let row = node_of(serde_json::json!({ "type": "row", "style": "scroll" }));
+        assert!(row.scrolls());
+        assert!(!node_of(serde_json::json!({ "type": "column", "style": "scroll" })).scrolls());
+    }
+
+    #[test]
+    fn a_pick_inside_the_options_wins_then_the_value_then_the_first_option() {
+        let tabs = node_of(serde_json::json!({ "type": "tabs", "options": ["a", "b", "c"], "value": "c", "children": [{}, {}, {}] }));
+        assert_eq!(tabs_selected_index(&tabs, None), Some(2));
+        assert_eq!(tabs_selected_index(&tabs, Some(1)), Some(1));
+        assert_eq!(tabs_selected_index(&tabs, Some(9)), Some(2), "a pick outside the options is ignored");
+        let unknown = Node { value: Some("z".into()), ..tabs.clone() };
+        assert_eq!(tabs_selected_index(&unknown, None), Some(0));
+        assert_eq!(tabs_selected_index(&Node::default(), None), None);
+    }
+
+    #[test]
+    fn the_child_under_the_picked_tab_shows_and_a_missing_child_shows_nothing() {
+        let tabs = node_of(serde_json::json!({ "type": "tabs", "options": ["a", "b", "c"], "children": [{ "text": "one" }, { "text": "two" }] }));
+        assert_eq!(tabs_selected_child(&tabs, Some(1)).and_then(|c| c.text.as_deref()), Some("two"));
+        assert!(tabs_selected_child(&tabs, Some(2)).is_none(), "the third option has no child");
+    }
+
+    #[test]
+    fn a_more_node_shows_five_children_unless_lines_says_otherwise() {
+        let kids = |n: usize| (0..n).map(|i| serde_json::json!({ "type": "text", "text": i.to_string() })).collect::<Vec<_>>();
+        let seven = node_of(serde_json::json!({ "type": "more", "children": kids(7) }));
+        assert_eq!(more_count(&seven), 5);
+        assert!(more_has_button(&seven));
+        assert_eq!(more_visible(&seven, false).count(), 5);
+        assert_eq!(more_visible(&seven, true).count(), 7);
+        let five = node_of(serde_json::json!({ "type": "more", "children": kids(5) }));
+        assert!(!more_has_button(&five), "with count children or fewer there is no button");
+        let two = node_of(serde_json::json!({ "type": "more", "lines": 2, "children": kids(7) }));
+        assert_eq!(more_visible(&two, false).map(|(ix, _)| ix).collect::<Vec<_>>(), vec![0, 1]);
+        let negative = node_of(serde_json::json!({ "type": "more", "lines": -1, "children": kids(7) }));
+        assert_eq!(more_count(&negative), 5);
+        let none = node_of(serde_json::json!({ "type": "more", "lines": 0, "children": kids(2) }));
+        assert_eq!(more_visible(&none, false).count(), 0);
+    }
+
+    #[test]
+    fn the_more_button_reads_show_more_the_label_or_show_less() {
+        let plain = Node::default();
+        assert_eq!(more_button_title(&plain, false), "Show more");
+        assert_eq!(more_button_title(&plain, true), "Show less");
+        let labelled = Node { label: Some("All 12".into()), ..Node::default() };
+        assert_eq!(more_button_title(&labelled, false), "All 12");
+        assert_eq!(more_button_title(&labelled, true), "Show less");
+        assert_eq!(more_button_title(&Node { label: Some(String::new()), ..Node::default() }, false), "Show more");
+    }
+
+    #[test]
+    fn a_range_fills_from_low_to_high_on_the_track() {
+        let range = |json: serde_json::Value| node_of(json);
+        let r = range(serde_json::json!({ "type": "range", "min": 0, "max": 30, "points": [6, 21] }));
+        assert_eq!(range_fractions(&r), (0.2, 0.7));
+        assert_eq!(range_value_text(&r), "6 to 21");
+        // Values outside the track are cut, and a low above the high is swapped.
+        let cut = range(serde_json::json!({ "type": "range", "min": 10, "max": 20, "points": [40, 5] }));
+        assert_eq!(range_fractions(&cut), (0.0, 1.0));
+        let swapped = range(serde_json::json!({ "type": "range", "min": 0, "max": 10, "points": [8, 2] }));
+        assert_eq!(range_fractions(&swapped), (0.2, 0.8));
+        // Missing limits are 0 and 1, missing ends are the limits, and a flat track fills nothing.
+        assert_eq!(range_bounds(&Node::default()), (0.0, 1.0, 0.0, 1.0));
+        assert_eq!(range_fractions(&range(serde_json::json!({ "min": 5, "max": 5, "points": [5, 5] }))), (0.0, 0.0));
+        assert_eq!(range_bounds(&range(serde_json::json!({ "min": 9, "max": 3 }))), (3.0, 9.0, 3.0, 9.0));
+        assert_eq!(range_value_text(&range(serde_json::json!({ "min": 0, "max": 1, "points": [0.125, 0.5] }))), "0.13 to 0.5");
     }
 }
