@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import IronPetCore
@@ -798,6 +799,54 @@ final class ChatViewModel: ObservableObject {
     func retryAfterFix() { read { _ in await self.api.retryAfterFix() } }
 
     // MARK: Voice
+
+    // MARK: Widgets
+
+    /// Why a click on a widget did nothing, by message, until `widgetProblemSeconds` pass. The card shows it under itself.
+    @Published private(set) var widgetProblems: [UUID: String] = [:]
+    static let widgetProblemSeconds: Double = 5
+    private var widgetProblemTokens: [UUID: Int] = [:]
+
+    /// Runs the handler of the widget on message `id`. The card shows the new view as soon as the click returns, without a new turn
+    /// and without a message in the chat. A prompt the handler sends is the person's message, which the chat shows like a typed one.
+    /// A link the handler opens goes to the browser, for `http` and `https` only.
+    func widgetClick(item id: UUID, handler: String, value: String?) async {
+        // The revision is read now, not when the card was drawn: the click before this one may have raised it.
+        guard let widget = items.last(where: { $0.id == id })?.widget else { return }
+        let result: ChatWidgetClickResult
+        do {
+            result = try await api.widgetClick(thread: nil, item: id, handler: handler, value: value, revision: widget.revision, origin: nil)
+        } catch {
+            showWidgetProblem((error as? APIError)?.message ?? error.localizedDescription, for: id)
+            return
+        }
+        if let index = items.lastIndex(where: { $0.id == id }), items[index].widget != result.widget {
+            items[index].widget = result.widget
+        }
+        for effect in result.effects where effect.kind == "open" {
+            if let url = Self.openableLink(effect.value) { NSWorkspace.shared.open(url) }
+        }
+        if let problem = result.problem { showWidgetProblem(problem, for: id) }
+    }
+
+    /// The link of an `open` effect, when it is a web address. Nothing else leaves the chat: a widget cannot start an app or open a file.
+    static func openableLink(_ text: String?) -> URL? {
+        guard let text, let url = URL(string: text), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host?.isEmpty == false else { return nil }
+        return url
+    }
+
+    private func showWidgetProblem(_ text: String, for id: UUID) {
+        widgetProblems[id] = text
+        widgetProblemTokens[id, default: 0] += 1
+        let token = widgetProblemTokens[id]
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.widgetProblemSeconds * 1_000_000_000))
+            // A newer problem on the same message owns the line now, even when its text is the same.
+            guard self?.widgetProblemTokens[id] == token else { return }
+            self?.widgetProblems[id] = nil
+        }
+    }
 
     /// Reads a reply aloud, or stops it when it is the one being read.
     func toggleSpeech(_ item: ChatItem) {
