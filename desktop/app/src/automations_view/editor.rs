@@ -58,19 +58,6 @@ fn run(command: &OpenCommand) {
     let _ = std::process::Command::new(command.program).args(&command.args).spawn();
 }
 
-/// The computer's name, to tell whether the host runs on it.
-fn this_machine() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .filter(|name| !name.is_empty())
-        .or_else(|| {
-            let out = std::process::Command::new("hostname").output().ok()?;
-            Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-        })
-        .unwrap_or_default()
-}
-
 impl AutomationsView {
     pub(super) fn open_new(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
@@ -181,24 +168,29 @@ impl AutomationsView {
     pub(super) fn open_file(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
-        let base = setup.client.base_url().to_string();
-        let name = setup.host_name.clone();
+        let local = setup.same_computer();
         self.on_host(
             cx,
             move |client| client.file(),
             move |this, result, cx| match result {
                 Err(e) => this.notice = Some(e),
-                Ok(file) => this.handle_file(&base, &name, &file, cx),
+                Ok(file) => this.handle_file(local, &file, cx),
             },
         );
     }
 
-    fn handle_file(&mut self, base: &str, host_name: &str, file: &AutomationFile, cx: &mut Context<Self>) {
-        let local = editor::host_is_local(base, host_name, &this_machine());
+    fn handle_file(&mut self, local: bool, file: &AutomationFile, cx: &mut Context<Self>) {
         match editor::file_action(local, file, std::env::consts::OS) {
             FileAction::Open(command) => run(&command),
             FileAction::Message(m) => self.notice = Some(m),
-            FileAction::ShowJson => self.show_json(cx),
+            FileAction::ShowJson => {
+                // On another computer the file stays there: say so with its path and a Copy path button, and show the list here.
+                if !local && !file.path.is_empty() {
+                    let path = file.path.clone();
+                    self.state.update(cx, |state, cx| state.open_server_path(&path, false, cx));
+                }
+                self.show_json(cx)
+            }
         }
     }
 

@@ -1960,6 +1960,16 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_the_server_marks_server_computer_only_shows_its_reason_and_opens_no_page() {
+        let host = host_with_catalog();
+        let mut model = model_with(&host);
+        let reason = "This sign-in returns to the server's own computer. Sign in on that computer.";
+        *host.fail_call.borrow_mut() = Some(("connections_connect".into(), reason.into()));
+        assert_eq!(model.start_connect(&host, "notion"), None, "no page for the browser here");
+        assert_eq!(model.flow_message().as_deref(), Some(reason));
+    }
+
+    #[test]
     fn an_app_that_is_connected_already_is_not_connected_again() {
         let host = host_with_catalog();
         host.connection_list.borrow_mut().connections = vec![direct("notion", "Notion", "https://mcp.notion.example/mcp")];

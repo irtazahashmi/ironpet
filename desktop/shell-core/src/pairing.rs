@@ -147,8 +147,13 @@ impl Pairing {
 
     /// Whether the server is on this computer (a loopback address), so paths, pickers and the phone front refer to this machine.
     pub fn is_same_computer(&self) -> bool {
-        Url::parse(&self.base_url).is_ok_and(|u| is_loopback_host(&u))
+        base_is_same_computer(&self.base_url)
     }
+}
+
+/// `Pairing::is_same_computer` for an address, for code that holds a client and not the pairing.
+pub fn base_is_same_computer(base_url: &str) -> bool {
+    Url::parse(base_url).is_ok_and(|u| is_loopback_host(&u))
 }
 
 /// The file's shape. The token is in `token` as text, or in `token_protected` as hex of what the platform protector made of it.

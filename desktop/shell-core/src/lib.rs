@@ -64,6 +64,7 @@ pub mod voice;
 pub mod voice_activity;
 pub mod voice_page;
 pub mod voice_link;
+pub mod where_is;
 pub mod writing_style;
 
 /// The client kind this app sends when it pairs.

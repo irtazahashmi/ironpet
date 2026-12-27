@@ -796,19 +796,14 @@ impl DashboardsView {
     fn edit_code(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.model.open_id().map(str::to_string) else { return };
         self.menu = false;
-        self.on_host(cx, move |client| client.dashboard_script(&id).map_err(|e| host_message(&e)), |this, result, _| match result {
+        self.on_host(cx, move |client| client.dashboard_script(&id).map_err(|e| host_message(&e)), |this, result, cx| match result {
             Ok(path) => {
-                let path = std::path::PathBuf::from(path);
-                if !path.exists() {
+                let same = this.state.read(cx).setup.as_ref().is_none_or(|s| s.same_computer());
+                if same && !std::path::Path::new(&path).exists() {
                     this.problem = Some("The dashboard's code is not on this computer.".into());
                     return;
                 }
-                #[cfg(target_os = "macos")]
-                let _ = std::process::Command::new("open").arg(&path).spawn();
-                #[cfg(windows)]
-                let _ = std::process::Command::new("explorer").arg(&path).spawn();
-                #[cfg(not(any(target_os = "macos", windows)))]
-                let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                this.state.update(cx, |state, cx| state.open_server_path(&path, false, cx));
             }
             Err(e) => this.problem = Some(e),
         });
