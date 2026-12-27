@@ -149,6 +149,7 @@ package final class RemoteStore: @unchecked Sendable {
             ALTER TABLE remote_devices ADD COLUMN local_pairing INTEGER NOT NULL DEFAULT 0;
             """),
         RemoteToolLog.migration,
+        RemoteToolLog.shellMigration,
     ]
 
     package let database: Database

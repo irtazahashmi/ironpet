@@ -11,7 +11,9 @@ package enum RemoteMacControl {
     package static let listName = "files_list"
     package static let searchName = "files_search"
     /// The tools the switch adds. `files_read` is not in the list: it exists with the switch off, in its folder-limited form.
-    package static let toolNames = [writeName, editName, listName, searchName]
+    package static let toolNames = [writeName, editName, listName, searchName] + RemoteShell.names
+
+    private final class StartedFlag: @unchecked Sendable { var value = false } // Set by the start hook on the calling task before any await, read after.
 
     /// True for a Mac that holds the control scope.
     package static func allowed(_ device: RemoteDevice) -> Bool { device.kind == .mac && device.has(RemoteScope.control) }
@@ -75,7 +77,7 @@ package enum RemoteMacControl {
                     "ignore_case": ["type": "boolean", "description": "Match without regard to case. Default false."],
                 ], required: ["pattern", "path"]),
             ],
-        ]
+        ] + RemoteShell.definitions
     }
 
     // MARK: Running
@@ -84,16 +86,35 @@ package enum RemoteMacControl {
     /// (the folder-limited tool answers it) and every tool that is not a file tool. A call of a new tool while the switch is off is
     /// refused and logged, so the Mac keeps a record of the attempt.
     package static func run(_ name: String, _ arguments: [String: Any], device: RemoteDevice, agent: String, jobScope: Bool,
-                            ledger: RemoteReadLedger, log: @Sendable (RemoteToolLogRow) -> Void, now: () -> Date = Date.init) async -> [String: Any]? {
+                            ledger: RemoteReadLedger, shell: RemoteShell, log: @escaping @Sendable (RemoteToolLogRow) -> Void,
+                            logExit: @escaping @Sendable (_ deviceID: String, _ runID: String, _ exitCode: Int?) -> Void = { _, _, _ in },
+                            now: @escaping @Sendable () -> Date = Date.init) async -> [String: Any]? {
         let isNew = toolNames.contains(name)
         let open = name == RemoteFileTool.name && allowed(device) && !jobScope
         guard isNew || open else { return nil }
         let result: Result<String, RemoteFailure>
+        // `shell_run` writes its own row when the command starts, and fills the exit code when it ends.
+        let started = StartedFlag()
         if !allowed(device) || jobScope {
             result = .failure(RemoteFailure(status: 403, code: "control_off",
                                             message: jobScope && allowed(device) ? "\(name) is not available in a background job." : offMessage))
         } else {
             let id = device.id
+            if RemoteShell.names.contains(name) {
+                let hooks = RemoteShell.Hooks(
+                    started: { runID, command, cwd in
+                        started.value = true
+                        log(RemoteToolLogRow(at: now(), deviceID: id, deviceName: device.name, agent: agent, tool: name, path: nil, ok: true,
+                                             command: String(command.prefix(4096)), cwd: cwd, runID: runID))
+                    },
+                    ended: { runID, code in logExit(id, runID, code) })
+                switch name {
+                case RemoteShell.shellRunName:
+                    result = await shell.run(arguments, device: id, hooks: hooks)
+                case RemoteShell.shellOutputName: result = await shell.output(arguments, device: id)
+                default: result = await shell.stop(arguments, device: id)
+                }
+            } else {
             result = await Task.detached {
                 switch name {
                 case RemoteFileTool.name: return RemoteFileTools.read(arguments, device: id, ledger: ledger)
@@ -103,6 +124,7 @@ package enum RemoteMacControl {
                 default: return RemoteFileTools.search(arguments)
                 }
             }.value
+            }
         }
         var ok = true
         let text: String
@@ -110,8 +132,15 @@ package enum RemoteMacControl {
         case .success(let value): text = value
         case .failure(let failure): text = failure.message; ok = false
         }
-        log(RemoteToolLogRow(at: now(), deviceID: device.id, deviceName: device.name, agent: agent, tool: name,
-                             path: (arguments["path"] as? String).map { String($0.prefix(1024)) }, ok: ok))
+        let shellRow = RemoteShell.names.contains(name)
+        // A `shell_run` that started has its row. One that was refused or had a bad argument has none yet.
+        if !started.value {
+            log(RemoteToolLogRow(at: now(), deviceID: device.id, deviceName: device.name, agent: agent, tool: name,
+                                 path: (arguments["path"] as? String).map { String($0.prefix(1024)) }, ok: ok,
+                                 command: shellRow ? (arguments["command"] as? String).map { String($0.prefix(4096)) } : nil,
+                                 cwd: shellRow ? arguments["cwd"] as? String : nil,
+                                 runID: shellRow ? (arguments["id"] as? String ?? arguments["run_id"] as? String) : nil))
+        }
         return ["content": [["type": "text", "text": text]], "isError": !ok]
     }
 }

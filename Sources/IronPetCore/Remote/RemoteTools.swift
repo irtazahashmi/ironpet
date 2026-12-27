@@ -61,9 +61,12 @@ package final class RemoteTools {
     package static let approvalTimeout: TimeInterval = 120
 
     package init(api: IronPetAPI, macName: @escaping () -> String, macNode: @escaping () -> String?,
-                 approvalTimeout: TimeInterval = RemoteTools.approvalTimeout, toolLog: @escaping @Sendable (RemoteToolLogRow) -> Void = { _ in }) {
+                 approvalTimeout: TimeInterval = RemoteTools.approvalTimeout, toolLog: @escaping @Sendable (RemoteToolLogRow) -> Void = { _ in },
+                 toolLogExit: @escaping @Sendable (String, String, Int?) -> Void = { _, _, _ in }, shell: RemoteShell = RemoteShell()) {
         self.api = api
+        self.shell = shell
         self.toolLog = toolLog
+        self.toolLogExit = toolLogExit
         self.macName = macName
         self.macNode = macNode
         self.timeout = approvalTimeout
@@ -74,6 +77,9 @@ package final class RemoteTools {
     private let macNode: () -> String?
     private let timeout: TimeInterval
     private let toolLog: @Sendable (RemoteToolLogRow) -> Void
+    private let toolLogExit: @Sendable (String, String, Int?) -> Void
+    /// The commands paired Macs run here (`shell_run`).
+    package let shell: RemoteShell
     /// What each Mac's agent has read, for `files_edit` (see `RemoteMacControl`).
     private let ledger = RemoteReadLedger()
 
@@ -210,7 +216,7 @@ package final class RemoteTools {
     /// The MCP result of the call: `content` and `isError`, as the Mac's agent gets it.
     private func execute(_ name: String, _ arguments: [String: Any], device: RemoteDevice, jobScope: Bool, agent: String?, author: String) async -> [String: Any] {
         if let controlled = await RemoteMacControl.run(name, arguments, device: device, agent: agent ?? ToolRun.defaultAgent, jobScope: jobScope,
-                                                       ledger: ledger, log: toolLog) { return controlled }
+                                                       ledger: ledger, shell: shell, log: toolLog, logExit: toolLogExit) { return controlled }
         if name == RemoteFileTool.name {
             let options = await api.chat.options()
             let roots = ChatPreviewRoots.compute(folder: options.folder, agentId: options.agent.id)

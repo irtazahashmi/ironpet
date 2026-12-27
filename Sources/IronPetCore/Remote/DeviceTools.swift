@@ -165,10 +165,21 @@ package final class DeviceTools {
         guard let tool = list.tools.first(where: { MacTools.deviceToolName(prefix: seen.prefix, tool: $0.name) == name }) else {
             return Outcome(result: Self.text("\(display) has no tool \(name)", isError: true))
         }
+        var arguments = arguments
+        var shellRunID: String?
+        if tool.name == RemoteShell.shellRunName {
+            // The same id on a second send makes the other Mac start nothing, so a dropped connection never runs a command twice.
+            shellRunID = (arguments["run_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString.lowercased()
+            arguments["run_id"] = shellRunID
+        }
         var outcome: RemoteToolOutcome
         do {
             outcome = try await target.remote.call(tool.name, arguments: arguments, agent: agent)
         } catch {
+            if let shellRunID, Self.isTransportFailure(error) {
+                let output = MacTools.deviceToolName(prefix: seen.prefix, tool: RemoteShell.shellOutputName)
+                return Outcome(result: Self.text("The connection to \(display) dropped while the command was starting. It may be running there as \(shellRunID). Do not run it again: call \(output) with id \(shellRunID) once \(display) is reachable.", isError: true))
+            }
             return Self.failure(error, device: display)
         }
         // The device answers an approval with the result, so one round is enough. The bound stops a device that asks again and again.
@@ -235,6 +246,18 @@ package final class DeviceTools {
 
     private static func unreachable(_ device: String) -> Outcome {
         Outcome(result: text("\(device) is not reachable, so nothing was run and nothing is queued. Tell the user.", isError: true))
+    }
+
+    /// A timeout or a connection that could not be made or kept, as opposed to an answer from the device.
+    private static func isTransportFailure(_ error: Error) -> Bool {
+        if let failure = error as? RemoteFailure { return failure.code == "not_reachable" || failure.code == "timeout" }
+        if let client = error as? ClientError {
+            switch client {
+            case .transport, .timedOut: return true
+            default: return false
+            }
+        }
+        return false
     }
 
     /// A refusal from the device keeps its words. A call that could not reach the device says so.

@@ -376,7 +376,7 @@ final class RemoteToolsTests: XCTestCase {
         let mac = try await pairMac()
         XCTAssertTrue(h.service.setControlAccess(mac.id, granted: true))
         let names = try await toolNames(mac.token)
-        XCTAssertEqual(Array(names.suffix(4)), RemoteMacControl.toolNames)
+        XCTAssertEqual(Array(names.suffix(RemoteMacControl.toolNames.count)), RemoteMacControl.toolNames)
         let jobNames = try await toolNames(mac.token, scope: "job")
         XCTAssertFalse(jobNames.contains(RemoteMacControl.writeName))
         let plain = outside.appendingPathComponent("plain.txt"), env = outside.appendingPathComponent(".env")
@@ -436,5 +436,112 @@ final class RemoteToolsTests: XCTestCase {
         let reply = try await call(RemoteMacControl.writeName, ["path": target.path, "content": "x"], token: "watch-token")
         XCTAssertTrue(isError(reply))
         XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+    }
+
+    // MARK: Shell tools (#1250)
+
+    private func git(_ arguments: [String], in folder: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git"] + arguments
+        process.currentDirectoryURL = folder
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    private func controlledMac() async throws -> (token: String, id: String) {
+        let mac = try await pairMac()
+        XCTAssertTrue(h.service.setControlAccess(mac.id, granted: true))
+        return mac
+    }
+
+    /// S1: `git status` in a repo outside the chat's folders runs without any approval and leaves one log row.
+    func testAMacWithTheSwitchOnRunsGitStatusAndLogsTheCommandFolderAndExitCode() async throws {
+        let mac = try await controlledMac()
+        let repo = outside.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: repo)
+        let names = try await toolNames(mac.token)
+        XCTAssertTrue(RemoteShell.names.allSatisfy(names.contains))
+        let reply = try await call("shell_run", ["command": "git status", "cwd": repo.path], token: mac.token)
+        XCTAssertEqual(reply.status, 200)
+        XCTAssertFalse(isError(reply), text(reply))
+        XCTAssertTrue(text(reply).hasPrefix("Exit code 0."), text(reply))
+        XCTAssertTrue(text(reply).contains("On branch"), text(reply))
+        let rows = h.service.store.toolLog().filter { $0.tool == "shell_run" }
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual([row.command, row.cwd], ["git status", repo.path])
+        XCTAssertEqual(row.exitCode, 0)
+        XCTAssertEqual([row.deviceID, row.agent], [mac.id, "claude"])
+        XCTAssertTrue(row.ok)
+    }
+
+    /// S3: with the switch off, a call by name is refused and no process starts.
+    func testShellRunWithTheSwitchOffIsRefusedAndStartsNothing() async throws {
+        let mac = try await pairMac()
+        let marker = outside.appendingPathComponent("marker.txt")
+        let reply = try await call("shell_run", ["command": "touch '\(marker.path)'", "cwd": outside.path], token: mac.token)
+        XCTAssertTrue(isError(reply))
+        XCTAssertTrue(text(reply).contains("is off"))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        let row = try XCTUnwrap(h.service.store.toolLog().first)
+        XCTAssertEqual([row.tool, row.command], ["shell_run", "touch '\(marker.path)'"])
+        XCTAssertFalse(row.ok)
+        let output = try await call("shell_output", ["id": "x"], token: mac.token)
+        XCTAssertTrue(isError(output))
+    }
+
+    /// S4 through the server: a run that outlives the call, new output only, and a stop that takes its child with it.
+    func testALongCommandKeepsRunningUnderAnIdAndStopsWithItsChild() async throws {
+        let mac = try await controlledMac()
+        let pidFile = outside.appendingPathComponent("child.pid")
+        let command = "echo one; sleep 30 & echo $! > '\(pidFile.path)'; wait"
+        let started = try await call("shell_run", ["command": command, "cwd": outside.path, "wait_seconds": 1], token: mac.token)
+        XCTAssertTrue(text(started).hasPrefix("Still running as "), text(started))
+        let id = try XCTUnwrap(text(started).split(separator: " ").dropFirst(3).first.map(String.init))
+        let child = try XCTUnwrap(Int32((try String(contentsOf: pidFile, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(kill(child, 0), 0)
+        let more = try await call("shell_output", ["id": id, "wait_seconds": 0], token: mac.token)
+        XCTAssertTrue(text(more).contains("(no new output)"), text(more))
+        let all = try await call("shell_output", ["id": id, "wait_seconds": 0, "from_start": true], token: mac.token)
+        XCTAssertTrue(text(all).contains("one"))
+        let stop = try await call("shell_stop", ["id": id], token: mac.token)
+        XCTAssertTrue(text(stop).contains("Stopped"), text(stop))
+        var gone = false
+        for _ in 0..<60 where !gone {
+            gone = kill(child, 0) != 0
+            if !gone { try await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        XCTAssertTrue(gone)
+        let tools = h.service.store.toolLog().map(\.tool)
+        XCTAssertEqual(tools, ["shell_stop", "shell_output", "shell_output", "shell_run"])
+    }
+
+    /// S6: turning the switch off, and revoking the device, stop what it started.
+    func testTurningTheSwitchOffOrRevokingStopsTheCommands() async throws {
+        let mac = try await controlledMac()
+        let pidFile = outside.appendingPathComponent("a.pid")
+        _ = try await call("shell_run", ["command": "sleep 30 & echo $! > '\(pidFile.path)'; wait", "cwd": outside.path, "wait_seconds": 1], token: mac.token)
+        let first = try XCTUnwrap(Int32((try String(contentsOf: pidFile, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(h.controller.server!.shell.count(device: mac.id), 1)
+        XCTAssertTrue(h.service.setControlAccess(mac.id, granted: false))
+        try await waitUntilGone(first)
+        XCTAssertEqual(h.controller.server!.shell.count(device: mac.id), 0)
+
+        XCTAssertTrue(h.service.setControlAccess(mac.id, granted: true))
+        _ = try await call("shell_run", ["command": "sleep 30 & echo $! > '\(pidFile.path)'; wait", "cwd": outside.path, "wait_seconds": 1], token: mac.token)
+        let second = try XCTUnwrap(Int32((try String(contentsOf: pidFile, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertTrue(h.service.revoke(mac.id))
+        try await waitUntilGone(second)
+    }
+
+    private func waitUntilGone(_ pid: Int32) async throws {
+        for _ in 0..<80 where kill(pid, 0) == 0 { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertNotEqual(kill(pid, 0), 0, "the command outlived the revoke")
     }
 }

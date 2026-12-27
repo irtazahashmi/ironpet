@@ -186,4 +186,66 @@ final class MacUsesDeviceToolsTests: XCTestCase {
         let result = ((try? JSONSerialization.jsonObject(with: answer.body)) as? [String: Any])?["result"] as? [String: Any] ?? [:]
         XCTAssertFalse(names(result).contains("studio__files_read"))
     }
+
+    /// A Mac that answers `shell_run` like `RemoteTools`, or fails after the call went out.
+    private final class ShellMac: DeviceToolRemote, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _arguments: [[String: Any]] = []
+        var failure: Error?
+        var arguments: [[String: Any]] { lock.lock(); defer { lock.unlock() }; return _arguments }
+
+        func list() async throws -> DeviceToolList {
+            DeviceToolList(name: "Mini", node: "node-mini", tools: [RemoteTool(name: "shell_run", description: "Runs a command."), RemoteTool(name: "shell_output", description: "Reads.")])
+        }
+
+        func call(_ name: String, arguments: [String: Any], agent: String?) async throws -> RemoteToolOutcome {
+            lock.lock(); _arguments.append(arguments); lock.unlock()
+            if let failure { throw failure }
+            return .finished(RemoteToolResult(text: "Exit code 0.\nstdout:\nclean", isError: false), run: nil)
+        }
+
+        func decide(_ approval: RemoteToolApprovalRequest, approve: Bool) async throws -> RemoteToolOutcome { throw ClientError.invalidResponse }
+    }
+
+    /// S2: a shell_run on the other Mac reaches the agent, and the tool row names that Mac.
+    func testShellRunOnAnotherMacReachesTheAgentAndNamesThatMac() async throws {
+        let mini = ShellMac()
+        let devices = DeviceTools(asker: { "node-this-mac" }, approver: { _, _, _ in false }, targets: { [DeviceToolTarget(id: "node-mini", name: "Mini", remote: mini)] })
+        _ = await devices.list()
+        let outcome = await devices.call("mini__shell_run", arguments: ["command": "git status"], agent: nil)
+        XCTAssertEqual(outcome.result["isError"] as? Bool, false)
+        let text = ((outcome.result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(text.contains("clean"), text)
+        XCTAssertEqual(outcome.run?.name, "shell_run")
+        XCTAssertEqual(outcome.run?.ranNode, "node-mini")
+        XCTAssertEqual(outcome.run?.askedNode, "node-this-mac")
+    }
+
+    /// S5: DeviceTools adds a run id, keeps one the agent set, and names the id when the connection drops after the call.
+    func testAShellRunGetsARunIdAndATransportFailureTellsTheAgentToReadItInsteadOfRunningItAgain() async throws {
+        let mini = ShellMac()
+        let devices = DeviceTools(asker: { "node-this-mac" }, approver: { _, _, _ in false }, targets: { [DeviceToolTarget(id: "node-mini", name: "Mini", remote: mini)] })
+        _ = await devices.list()
+        _ = await devices.call("mini__shell_run", arguments: ["command": "echo hi"], agent: nil)
+        let id = try XCTUnwrap(mini.arguments.last?["run_id"] as? String)
+        XCTAssertNotNil(UUID(uuidString: id))
+        XCTAssertEqual(id, id.lowercased())
+        _ = await devices.call("mini__shell_run", arguments: ["command": "echo hi", "run_id": "mine"], agent: nil)
+        XCTAssertEqual(mini.arguments.last?["run_id"] as? String, "mine")
+
+        for failure in [ClientError.timedOut, ClientError.transport("offline")] {
+            mini.failure = failure
+            let outcome = await devices.call("mini__shell_run", arguments: ["command": "echo hi"], agent: nil)
+            XCTAssertEqual(outcome.result["isError"] as? Bool, true)
+            let text = ((outcome.result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+            let sent = try XCTUnwrap(mini.arguments.last?["run_id"] as? String)
+            XCTAssertTrue(text.contains(sent), text)
+            XCTAssertTrue(text.contains("mini__shell_output"), text)
+            XCTAssertTrue(text.contains("Do not run it again"), text)
+        }
+        // Another tool keeps the message it always had.
+        let other = await devices.call("mini__shell_output", arguments: ["id": "x"], agent: nil)
+        let otherText = ((other.result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(otherText.contains("not reachable"), otherText)
+    }
 }
