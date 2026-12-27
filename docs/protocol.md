@@ -1108,6 +1108,14 @@ Each frame is one JSON object in a text message of at most 1 MiB. The listener t
 
 The device runs a call under its own rules. The phone uses the same tools as its own agent (`calendar_events`, `reminder_add`, the inbox and memory tools, and the rest) under the iOS permission prompts, and cuts tool text at 12,000 bytes. A refusal, such as calendar access being off, is a result with `isError` set. The `ToolRun` for a call names the server as the asking node. It names a phone by its node id. For a desktop client it names the device id the server gave it, never a node id the client claimed, and it carries `ran_name`, the device's name, which a chat shows when it has no name for the node.
 
+#### The desktop app as the device
+
+The desktop app (`desktop/shell-core/src/device_tools/`) opens the channel to a server on another computer, and never to one on its own computer. It finds out which with `GET /v1/devices/me` (`same_machine`). It sends `Authorization: Bearer <device token>` and reconnects after 1, 2, 5, 15 and then 30 seconds. A link that stayed up for 30 seconds resets the wait. A channel that gets no frame for 60 seconds is closed and opened again. Close code 4001 means another connection of the same device took the channel, and the app waits 60 seconds before it tries again. A 401 or 403 on the upgrade stops the app from retrying.
+
+The app lists these tools only while the switch "Commands and files" is on for the pairing: `shell_run`, `shell_output`, `shell_stop`, `files_read`, `files_write`, `files_edit`, `files_list` and `files_search`. The Mac's own tools of the same names have the same arguments and result texts. With the switch off `tools.list.result` has no tools, and a `tools.call` for one of these names answers a result with `isError` set that says where to turn it on. An unknown name answers an `error` frame with `unknown_tool`. The app runs at most 16 calls at once and answers more with an `error` frame (`busy`). `tools.cancel` makes the app drop the answer of that call, and it does not stop a command that is already running, which `shell_stop` does. The app sends each message as a text frame plus continuation frames of at most 16 KiB, and cuts a tool's text so the whole frame stays under 1 MiB.
+
+A `shell_run` has a run id. When the connection drops while it runs, the server tells the agent the result is unknown and gives the id. The command keeps running on the desktop, and `shell_output` with that id reads it after the channel is back. The desktop keeps the output of a finished run for an hour.
+
 ### Sessions by id
 
 Since sync step 4 a paired device can chat in a given session of a Mac, not only in the open one.

@@ -253,6 +253,8 @@ fn main() {
         });
     // `run` returns when the app quits. Closing the front here ends every phone connection.
     phone::apply(false);
+    // The tool channel closes, and every command the server's agents started on this computer stops with the app.
+    ironpet_shell_core::device_tools::service::global().shutdown();
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -303,6 +305,8 @@ fn connect_or_pair() -> Option<Pairing> {
     match server::start(&store, link.as_deref(), &server::this_device_name(), Duration::from_secs(1), || {
         eprintln!("ironpet: waiting for you to allow this device on the host");
     }) {
+        // A pairing saved before pairing ids existed gets its id now. The switch "Commands and files" is keyed to it.
+        Start::Paired(p) if p.pairing_id.is_none() => store.ensure_pairing_id().or(Some(p)),
         Start::Paired(p) => Some(p),
         Start::NeedsLink { note } => {
             if let Some(note) = note {

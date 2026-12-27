@@ -1,0 +1,319 @@
+//! The tool channel against a real `IronPetHost`: the desktop client's channel module opens `GET /v1/phone-tools` through
+//! `ironpet-front` (pinned TLS on this computer's LAN address), and the host's agent calls its tools through an MCP `tools/call`
+//! posted to the agent listener with the token from the throwaway root. No model runs. It needs the Swift products, so it is ignored
+//! in a plain `cargo test`. Set `IRONPET_HOST_EXE` and `IRONPET_STUB_EXE` to `IronPetHost` and `IronPetStubAgent`.
+//!
+//! - S1, S2: a command and the file tools run on the client, and `files_edit` after a change on disk fails.
+//! - S3: two clients on one host, and the agent names one.
+//! - S4: a closed channel fails the call at once and nothing runs after the channel opens again.
+//! - S5: with the switch off the host lists no tool of the client.
+//! - S7: the connection drops during a call, the command keeps running, and `shell_output` reads it after the reconnect.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use ironpet_front::{lan_address, phone_link, Front, FrontConfig, Identity};
+use ironpet_shell_core::device_tools::channel::Status;
+use ironpet_shell_core::device_tools::service::{Availability, ToolService};
+use ironpet_shell_core::pairing::{pair, Pairing, PairingLink, PairingStore};
+use serde_json::{json, Value};
+
+struct Host {
+    child: Child,
+    lines: Mutex<Receiver<String>>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn env_path(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set")))
+}
+
+fn wait_for_line(host: &Host, prefix: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match host.lines.lock().unwrap().recv_timeout(left) {
+            Ok(line) => {
+                if let Some(rest) = line.strip_prefix(prefix) {
+                    return rest.trim().to_string();
+                }
+            }
+            Err(_) => panic!("the host did not print a line starting with {prefix:?}"),
+        }
+    }
+}
+
+fn wait_until(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < deadline {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+struct Rig {
+    _host: Host,
+    work: tempfile::TempDir,
+    data: PathBuf,
+    front_port: u16,
+    fingerprint: String,
+    lan: std::net::IpAddr,
+    loopback_link: String,
+    port: u16,
+    front: Mutex<Option<Front>>,
+    /// A device paired over loopback, which asks the host for the next single-use pairing code.
+    helper: Mutex<Option<Pairing>>,
+}
+
+impl Rig {
+    fn start() -> Self {
+        let work = tempfile::tempdir().unwrap();
+        let data = work.path().join("data");
+        let bin = work.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::copy(env_path("IRONPET_STUB_EXE"), bin.join("cursor-agent")).unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut path = vec![bin.clone()];
+        path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+        let path = std::env::join_paths(path).unwrap();
+        let mut child = Command::new(env_path("IRONPET_HOST_EXE"))
+            .args(["--port", &port.to_string(), "--auto-allow", "--name", "Test host"])
+            .env("IRONPET_ROOT", &data)
+            .env("IRONPET_LOGIN_PATH", &path)
+            .env("PATH", &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("cannot start IronPetHost");
+        let stdout = child.stdout.take().unwrap();
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        let host = Host { child, lines: Mutex::new(lines) };
+        wait_for_line(&host, "ironpet host listening");
+        let loopback_link = wait_for_line(&host, "pairing loopback ");
+        let identity = Identity::load(&data.join("tls")).unwrap();
+        let fingerprint = identity.fingerprint();
+        let lan = lan_address().expect("this computer has a LAN address");
+        // A fixed port, so the front can be stopped and started again at the same address.
+        let front_port = std::net::TcpListener::bind((lan, 0)).unwrap().local_addr().unwrap().port();
+        let front = Front::start(FrontConfig { listen: (lan, front_port).into(), upstream: ([127, 0, 0, 1], port + 1).into(), identity }).unwrap();
+        Self { _host: host, work, data, front_port, fingerprint, lan, loopback_link, port, front: Mutex::new(Some(front)), helper: Mutex::new(None) }
+    }
+
+    fn drop_front(&self) {
+        if let Some(front) = self.front.lock().unwrap().take() {
+            front.stop();
+        }
+    }
+
+    fn start_front(&self) {
+        wait_until("the front's port", 10, || {
+            let identity = Identity::load(&self.data.join("tls")).unwrap();
+            match Front::start(FrontConfig { listen: (self.lan, self.front_port).into(), upstream: ([127, 0, 0, 1], self.port + 1).into(), identity }) {
+                Ok(front) => {
+                    *self.front.lock().unwrap() = Some(front);
+                    true
+                }
+                Err(_) => false,
+            }
+        });
+    }
+
+    /// A new single-use loopback link. The first is the one the host printed. The next ones come from a device paired over loopback.
+    fn next_loopback_link(&self) -> String {
+        let mut helper = self.helper.lock().unwrap();
+        let Some(helper_pairing) = helper.as_ref() else {
+            // The printed link goes to the helper, so the clients under test always get a link the helper asked for.
+            let link = PairingLink::parse(&self.loopback_link).unwrap();
+            let store = PairingStore::new(self.work.path().join("helper/desktop-pairing.json"));
+            *helper = Some(pair(&link, "Helper", &store, Duration::from_millis(200), || {}).expect("the helper pairs over loopback"));
+            drop(helper);
+            return self.next_loopback_link();
+        };
+        let answer: Value = ureq::post(&format!("{}/v1/devices/pairing", helper_pairing.base_url))
+            .set("Authorization", &format!("Bearer {}", helper_pairing.token))
+            .send_json(json!({}))
+            .expect("the helper asks for a pairing code")
+            .into_json()
+            .unwrap();
+        answer["link"].as_str().unwrap().to_string()
+    }
+
+    /// Pairs a client named `name` with its own config folder, and opens its channel.
+    fn client(&self, name: &str) -> Client {
+        let loopback = self.next_loopback_link();
+        let link = phone_link(&loopback, &self.lan.to_string(), self.front_port, &self.fingerprint).unwrap();
+        let link = PairingLink::parse(&link).unwrap();
+        let config = self.work.path().join(format!("config-{}", name.replace(' ', "-")));
+        let store = PairingStore::new(config.join("desktop-pairing.json"));
+        let pairing = pair(&link, name, &store, Duration::from_millis(200), || {}).expect("pairing over pinned TLS");
+        Client { service: ToolService::new(&config), pairing, config }
+    }
+
+    /// What `ironpet mcp` does: one JSON-RPC message to the host's agent listener with the local token.
+    fn mcp(&self, method: &str, params: Value) -> Value {
+        let port = std::fs::read_to_string(self.data.join("port")).unwrap().trim().to_string();
+        let token = std::fs::read_to_string(self.data.join("token")).unwrap().trim().to_string();
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let answer = ureq::post(&format!("http://127.0.0.1:{port}/mcp"))
+            .set("x-ironpet-token", &token)
+            .set("x-ironpet-agent", "claude")
+            .timeout(Duration::from_secs(90))
+            .send_json(body)
+            .expect("the agent listener answers");
+        answer.into_json().unwrap()
+    }
+
+    fn tool_names(&self) -> Vec<String> {
+        self.mcp("tools/list", json!({}))["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// Calls `<prefix>__<tool>` and returns its text and whether it is an error.
+    fn call(&self, prefix: &str, tool: &str, arguments: Value) -> (String, bool) {
+        let answer = self.mcp("tools/call", json!({"name": format!("{prefix}__{tool}"), "arguments": arguments}));
+        let result = &answer["result"];
+        let text = result["content"][0]["text"].as_str().unwrap_or_else(|| panic!("no text in {answer}")).to_string();
+        (text, result["isError"].as_bool().unwrap_or(false))
+    }
+}
+
+struct Client {
+    service: ToolService,
+    pairing: Pairing,
+    config: PathBuf,
+}
+
+impl Client {
+    fn open(&self) {
+        self.service.start(&self.pairing);
+        wait_until("the channel to connect", 30, || {
+            let snapshot = self.service.snapshot(1);
+            snapshot.availability == Availability::Available && snapshot.channel == Status::Connected
+        });
+    }
+}
+
+fn text_of(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+fn shell(unix: &str, windows: &str) -> String {
+    (if cfg!(windows) { windows } else { unix }).to_string()
+}
+
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+fn commands_and_files_run_on_the_client_and_follow_the_switch_and_the_channel() {
+    let rig = Rig::start();
+    let client = rig.client("Test PC");
+    client.open();
+    let work = tempfile::tempdir().unwrap();
+    let file = work.path().join("note.txt");
+    let file_text = file.to_str().unwrap();
+
+    // S5: with the switch off the host lists no tool of the client.
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")), "{:?}", rig.tool_names());
+    assert!(client.service.snapshot(10).rows.is_empty());
+
+    // S1: with it on, a command runs on the client and its exit code and output come back.
+    client.service.set_switch(true).unwrap();
+    assert!(rig.tool_names().iter().any(|n| n == "test_pc__shell_run"), "{:?}", rig.tool_names());
+    let (text, is_error) = rig.call("test_pc", "shell_run", json!({"command": shell("echo hello && echo oops >&2 && exit 3", "Write-Output hello; [Console]::Error.WriteLine('oops'); exit 3"), "cwd": work.path()}));
+    assert!(!is_error, "{text}");
+    assert!(text.starts_with("Exit code 3.") && text.contains("stdout:\nhello") && text.contains("stderr:\noops"), "{text}");
+    let rows = client.service.snapshot(10).rows;
+    assert_eq!((rows[0].tool.as_str(), rows[0].exit_code, rows[0].ok), ("shell_run", Some(3), true));
+    assert_eq!(rows[0].server, format!("Test host (pin {})", &rig.fingerprint[..8]));
+
+    // S2: write, read and edit a file on the client. An edit after the file changed on disk fails and leaves it as it was.
+    let (text, is_error) = rig.call("test_pc", "files_write", json!({"path": file_text, "content": "one\ntwo\n"}));
+    assert!(!is_error && text.starts_with("Wrote 8 bytes"), "{text}");
+    let (text, _) = rig.call("test_pc", "files_read", json!({"path": file_text}));
+    assert_eq!(text, "lines 1-2 of 2\none\ntwo");
+    let (text, is_error) = rig.call("test_pc", "files_edit", json!({"path": file_text, "old_text": "two", "new_text": "three"}));
+    assert!(!is_error && text.starts_with("Edited "), "{text}");
+    assert_eq!(text_of(&file), "one\nthree\n");
+    std::fs::write(&file, "changed behind the agent\n").unwrap();
+    let (text, is_error) = rig.call("test_pc", "files_edit", json!({"path": file_text, "old_text": "changed", "new_text": "x"}));
+    assert!(is_error && text.contains("changed since you read it"), "{text}");
+    assert_eq!(text_of(&file), "changed behind the agent\n");
+    assert!(!rig.data.join("note.txt").exists());
+
+    // S4: with the channel closed the call fails at once, and nothing runs after the channel opens again.
+    let late = work.path().join("late.txt");
+    client.service.close();
+    wait_until("the host to see the channel close", 20, || rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")));
+    let started = Instant::now();
+    let (text, is_error) = rig.call("test_pc", "files_write", json!({"path": late.to_str().unwrap(), "content": "never"}));
+    assert!(is_error && text.contains("not reachable"), "{text}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let before = client.service.snapshot(100).rows.len();
+    client.open();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!late.exists());
+    assert_eq!(client.service.snapshot(100).rows.len(), before, "the log has no row for the call that failed");
+
+    // S7: the connection drops during a call. The result is unknown and carries the run id, the command keeps running, and after the
+    // reconnect `shell_output` reads its output. The call is not sent again.
+    let counter = work.path().join("runs.txt");
+    let command = shell(
+        &format!("echo started >> '{}'; sleep 6; echo finished", counter.display()),
+        &format!("Add-Content '{}' started; Start-Sleep 6; Write-Output finished", counter.display()),
+    );
+    let asker = std::thread::scope(|scope| {
+        let call = scope.spawn(|| rig.call("test_pc", "shell_run", json!({"command": command, "cwd": work.path(), "wait_seconds": 10})));
+        wait_until("the command to start", 20, || counter.exists());
+        rig.drop_front();
+        call.join().unwrap()
+    });
+    let (text, is_error) = asker;
+    assert!(is_error && text.contains("dropped"), "{text}");
+    let run_id = text.split(|c: char| !(c.is_ascii_hexdigit() || c == '-')).find(|w| w.len() == 36).unwrap_or_else(|| panic!("no run id in {text}")).to_string();
+    rig.start_front();
+    wait_until("the channel to reconnect", 60, || client.service.snapshot(1).channel == Status::Connected);
+    let (text, is_error) = rig.call("test_pc", "shell_output", json!({"id": run_id, "wait_seconds": 10, "from_start": true}));
+    assert!(!is_error && text.starts_with("Exit code 0.") && text.contains("finished"), "{text}");
+    assert_eq!(text_of(&counter).lines().count(), 1, "the command ran once");
+    drop(client.config);
+}
+
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+fn the_agent_names_one_of_two_clients_and_only_that_one_runs_the_call() {
+    let rig = Rig::start();
+    let alpha = rig.client("Alpha PC");
+    let beta = rig.client("Beta PC");
+    alpha.open();
+    beta.open();
+    alpha.service.set_switch(true).unwrap();
+    beta.service.set_switch(true).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let for_beta = work.path().join("for-beta.txt");
+    let (text, is_error) = rig.call("beta_pc", "files_write", json!({"path": for_beta.to_str().unwrap(), "content": "beta only"}));
+    assert!(!is_error, "{text}");
+    assert_eq!(text_of(&for_beta), "beta only");
+    assert_eq!(beta.service.snapshot(10).rows.len(), 1);
+    assert!(alpha.service.snapshot(10).rows.is_empty(), "the other client ran nothing");
+    let (text, _) = rig.call("alpha_pc", "files_list", json!({"path": work.path().to_str().unwrap()}));
+    assert!(text.contains("for-beta.txt"), "{text}");
+    assert_eq!(alpha.service.snapshot(10).rows.len(), 1);
+    assert_eq!(beta.service.snapshot(10).rows.len(), 1);
+}

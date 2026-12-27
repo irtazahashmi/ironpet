@@ -15,6 +15,7 @@ pub mod connections;
 pub mod dashboards;
 pub mod data_actions;
 pub mod desktop_settings;
+pub mod device_tools;
 pub mod devices;
 pub mod events;
 pub mod host_parts;

@@ -13,6 +13,8 @@ Nobody has run the Linux app on a real desktop yet. KDE, GNOME with the AppIndic
 
 Settings > Permissions says that Linux asks ironpet for no permissions. On Wayland it adds that dictated text cannot be pasted into other apps and stays on the clipboard.
 
+The same page has the switch **Commands and files**, which lets the agents of a server on another computer run commands (in `sh`) and read and change files on this computer. It is off until you turn it on for that server. The [Windows app page](/docs/windows/) says what it allows and where the log is. On Linux the log is `device-tools-log.jsonl` in `~/.config/ironpet`.
+
 ## Tray
 
 The app shows a tray icon through StatusNotifierItem, the protocol that AppIndicator also uses. The icon is a blue circle. Its menu has the same entries as on Windows:

@@ -28,6 +28,13 @@ for adapter in claude codex pi; do
   fi
 done
 
+# The test-only e2e-hooks build can switch "Commands and files" on and read its log, so it never ships. Its script driver reads
+# IRONPET_E2E_SCRIPT, a name that is in the binary only when the feature is on.
+if grep -aq IRONPET_E2E_SCRIPT "$DESKTOP_EXE"; then
+  echo "error: $DESKTOP_EXE was built with the e2e-hooks feature, which a release must not have" >&2
+  exit 1
+fi
+
 rm -rf "$stage"
 mkdir -p "$stage/pets" "$stage/acp"
 cp "$HOST_EXE" "$stage/IronPetHost.exe"

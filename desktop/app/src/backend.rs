@@ -253,6 +253,10 @@ pub fn start(pairing: Option<Pairing>, notifier: Notifier) -> Backend {
     let (update_tx, update_rx) = channel::<Update>();
 
     let stop = Arc::new(AtomicBool::new(false));
+    if let Some(tools_pairing) = &pairing {
+        // The tool channel stays open while the app runs, with or without a window.
+        ironpet_shell_core::device_tools::service::global().start(tools_pairing);
+    }
     if let Some(events_pairing) = pairing.clone() {
         let events_commands = command_tx.clone();
         let events_updates = update_tx.clone();
@@ -297,6 +301,8 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
         match EventStream::connect(&pairing.base_url, &pairing.trust(), &pairing.token, resume) {
             Err(EventError::Unauthorized) => {
                 if !stop.load(Ordering::SeqCst) {
+                    // The server no longer knows the token: the tool channel and its commands end too.
+                    ironpet_shell_core::device_tools::service::global().close();
                     let _ = updates.send(Update::Unpaired);
                 }
                 return;
@@ -434,6 +440,7 @@ fn run_worker(
                     let (events_commands, events_updates, events_stop) = (restart.commands.clone(), restart.updates.clone(), restart.stop.clone());
                     let events_pairing = (*next).clone();
                     thread::spawn(move || run_events(events_pairing, events_commands, events_updates, events_stop));
+                    ironpet_shell_core::device_tools::service::global().start(&next);
                     client = Client::for_pairing(&next);
                     chats = ChatReader::default();
                     sheet_sha = None;
@@ -799,6 +806,7 @@ mod tests {
             node_id: None,
             host_name: None,
             fingerprint: None,
+            pairing_id: None,
         }
     }
 

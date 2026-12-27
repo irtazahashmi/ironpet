@@ -1919,6 +1919,62 @@ impl SettingsView {
         for note in page.notes {
             sections.push(muted(note));
         }
+        sections.extend(self.commands_sections(cx));
+        sections
+    }
+
+    /// "Commands and files": the toggle that lets the server's agents use this computer, what it allows, and the last 20 calls.
+    fn commands_sections(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        use chrono::TimeZone;
+        let p = ui::palette();
+        let group_model = {
+            let mut state = self.commands.borrow_mut();
+            state.refresh(false);
+            ironpet_shell_core::permissions::commands_group(&state.snapshot)
+        };
+        let mut sections = Vec::new();
+        let mut rows = Vec::new();
+        if let Some(toggle) = &group_model.toggle {
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_2()
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(SharedString::from(toggle.label.clone())))
+                    .child(div().flex_none().child(
+                        ui::switch("commands-and-files", toggle.on, true).on_click(cx.listener(|this, _, _, cx| this.toggle_commands(cx))),
+                    )),
+            );
+        }
+        if let Some(sentence) = group_model.public_certificate {
+            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(sentence));
+        }
+        for note in &group_model.notes {
+            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
+        }
+        sections.push(group(Some(group_model.title), rows, None));
+        let mut log = Vec::new();
+        for line in &group_model.log {
+            let when = chrono::Local
+                .timestamp_opt(line.at, 0)
+                .single()
+                .map(|t| t.format("%b %-d, %H:%M").to_string())
+                .unwrap_or_default();
+            log.push(
+                div()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(div().text_size(px(12.0)).text_color(rgb(if line.ok { p.text } else { p.warn })).child(SharedString::from(line.summary.clone())))
+                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("{when}, {}", line.source)))),
+            );
+        }
+        if log.is_empty() {
+            log.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(ironpet_shell_core::permissions::LOG_EMPTY));
+        }
+        sections.push(group(Some("Recent calls"), log, None));
         sections
     }
 

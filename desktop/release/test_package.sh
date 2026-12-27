@@ -50,3 +50,12 @@ rm acp/pi.mjs; echo "export {}" > acp/codex.mjs
 if run 2> log; then echo "FAIL: a missing adapter did not fail" >&2; exit 1; fi
 grep -q 'pi.mjs' log
 echo "ok   fails when an adapter is missing or empty"
+
+# A desktop build with the e2e-hooks feature (its script driver names IRONPET_E2E_SCRIPT) never ships.
+echo "export {}" > acp/pi.mjs
+echo "app IRONPET_E2E_SCRIPT" > ironpet.exe
+if run 2> log; then echo "FAIL: an e2e-hooks build was staged" >&2; exit 1; fi
+grep -q 'e2e-hooks' log
+echo app > ironpet.exe
+run 2> log
+echo "ok   refuses a build with the e2e-hooks feature"

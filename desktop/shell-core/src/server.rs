@@ -185,16 +185,20 @@ impl std::error::Error for SwitchError {}
 
 /// Pairs with the server of `link`, checks the new token with `GET /v1/devices/me`, and only then replaces the stored pairing. Any
 /// failure leaves the file as it was, so the app never has no working pairing. `on_waiting` runs when the server shows its Allow.
+/// `before_save` runs after the new token works and before the file is written: the app closes the old tool channel and stops the
+/// old commands there, so nothing of the old pairing runs once the new one is saved.
 pub fn switch_server(
     link: &str,
     device_name: &str,
     store: &PairingStore,
     poll_interval: Duration,
     on_waiting: impl FnOnce(),
+    before_save: impl FnOnce(),
 ) -> Result<Pairing, SwitchError> {
     let link = PairingLink::parse(link.trim()).map_err(SwitchError::BadLink)?;
     let pairing = request_pairing(&link, device_name, poll_interval, on_waiting).map_err(SwitchError::Pair)?;
     Client::for_pairing(&pairing).check_token().map_err(SwitchError::Check)?;
+    before_save();
     store.save(&pairing).map_err(SwitchError::Store)?;
     Ok(pairing)
 }
@@ -258,6 +262,7 @@ mod tests {
             node_id: None,
             host_name: name.map(str::to_string),
             fingerprint: None,
+            pairing_id: None,
         }
     }
 
@@ -360,7 +365,7 @@ mod tests {
         let store = stored_old(dir.path());
         let link = format!("ironpet://pair?u={}&c=123456", fake.url);
         let mut waited = false;
-        let new = switch_server(&link, "My PC", &store, Duration::from_millis(1), || waited = true).unwrap();
+        let new = switch_server(&link, "My PC", &store, Duration::from_millis(1), || waited = true, || {}).unwrap();
         assert!(waited);
         assert_eq!(new.token, "new-token-456");
         assert_eq!(store.load(), Some(new));
@@ -370,12 +375,43 @@ mod tests {
     }
 
     #[test]
+    fn the_hook_runs_after_the_new_token_works_and_before_the_file_is_saved() {
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let old = store.load().unwrap();
+        let link = format!("ironpet://pair?u={}&c=123456", fake.url);
+        let mut stored_in_hook = None;
+        let mut requests_in_hook = 0;
+        let new = switch_server(&link, "My PC", &store, Duration::from_millis(1), || {}, || {
+            stored_in_hook = store.load();
+            requests_in_hook = fake.seen.lock().unwrap().len();
+        })
+        .unwrap();
+        assert_eq!(stored_in_hook, Some(old), "the old pairing is still stored when the hook runs");
+        assert_eq!(requests_in_hook, 3, "the new token was checked before the hook ran");
+        assert_eq!(store.load(), Some(new));
+    }
+
+    #[test]
+    fn a_failed_check_does_not_run_the_hook() {
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED), (401, r#"{"code":"unauthorized"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let mut ran = false;
+        let link = format!("ironpet://pair?u={}&c=123456", fake.url);
+        let result = switch_server(&link, "My PC", &store, Duration::from_millis(1), || {}, || ran = true);
+        assert!(result.is_err());
+        assert!(!ran, "the old channel stays open when the new server does not accept the token");
+    }
+
+    #[test]
     fn a_denied_link_keeps_the_old_pairing_and_says_why() {
         let fake = serve(vec![ACCEPTED, (200, r#"{"status":"denied"}"#)]);
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
         let before = store.load();
-        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(err.to_string().contains("refused"), "{err}");
         assert_eq!(store.load(), before);
     }
@@ -386,7 +422,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
         let before = store.load();
-        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(err.to_string().contains("expired"), "{err}");
         assert_eq!(store.load(), before);
     }
@@ -396,7 +432,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
         let before = store.load();
-        let err = switch_server("hello", "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        let err = switch_server("hello", "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(matches!(err, SwitchError::BadLink(_)), "{err}");
         assert!(err.to_string().starts_with("That is not a pairing link"));
         assert_eq!(store.load(), before);
@@ -408,7 +444,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
         let before = store.load();
-        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(matches!(err, SwitchError::Check(_)), "{err}");
         assert_eq!(store.load(), before);
         assert!(!err.to_string().contains("new-token-456"));

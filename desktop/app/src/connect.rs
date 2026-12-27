@@ -31,7 +31,7 @@ pub fn connect<V: 'static>(
         let Some(path) = path else {
             return Err("Cannot find the folder for the pairing file.".to_string());
         };
-        switch_server(&link, &this_device_name(), &PairingStore::new(path), Duration::from_secs(1), || {}).map_err(|e| e.to_string())
+        switch_server(&link, &this_device_name(), &PairingStore::new(path), Duration::from_secs(1), || {}, || ironpet_shell_core::device_tools::service::global().close()).map_err(|e| e.to_string())
     });
     let state = state.clone();
     cx.spawn(async move |this, cx| {
