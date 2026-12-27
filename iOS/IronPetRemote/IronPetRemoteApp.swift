@@ -8,6 +8,8 @@ struct IronPetRemoteApp: App {
     @State private var phone: PhoneCore
 
     init() {
+        // Off unless the launch argument `-mainThreadProbe <file>` is set. scripts/main_thread_bench.py passes it.
+        MainThreadProbe.startIfRequested(defaults: .standard)
         let store = KeychainCredentialStore()
         #if DEBUG
         // UI tests start from an unpaired app.

@@ -203,13 +203,17 @@ package final class Database {
     /// does nothing while a reader holds the log, and an in-memory database has none.
     package func checkpoint() {
         guard path != nil else { return }
+        let probe = MainThreadIOProbe.begin(.write)
+        defer { probe?.end() }
         writeQueue.sync { try? writer.script("PRAGMA wal_checkpoint(TRUNCATE);") }
     }
 
     /// Rebuilds the file with `VACUUM` and sets its auto-vacuum mode (2 is incremental, 0 is none), so free pages are returned.
     /// `VACUUM` cannot run in a transaction.
     package func vacuumIncremental(autoVacuum: Int64 = Database.incrementalAutoVacuum) throws {
-        try writeQueue.sync {
+        let probe = MainThreadIOProbe.begin(.write)
+        defer { probe?.end() }
+        return try writeQueue.sync {
             try writer.script("PRAGMA auto_vacuum = \(autoVacuum);")
             try writer.script("VACUUM;")
         }
@@ -218,7 +222,9 @@ package final class Database {
     /// Runs `body` on the write queue inside one transaction. A throw rolls the transaction back and rethrows.
     @discardableResult
     package func write<T>(_ body: (Connection) throws -> T) throws -> T {
-        try writeQueue.sync { try transaction(body) }
+        let probe = MainThreadIOProbe.begin(.write)
+        defer { probe?.end() }
+        return try writeQueue.sync { try transaction(body) }
     }
 
     /// One transaction on the write queue. Call it only from there.
@@ -304,6 +310,8 @@ package final class Database {
     /// Runs `body` on the calling thread with a read-only connection of its own, so it sees every write that returned before it
     /// started. Several reads can run at once, and in a file database a read can run another read.
     package func read<T>(_ body: (Connection) throws -> T) throws -> T {
+        let probe = MainThreadIOProbe.begin(.read)
+        defer { probe?.end() }
         guard let path else { return try writeQueue.sync { try body(writer) } }
         readLock.lock()
         let idle = idleReaders.popLast()

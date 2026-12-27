@@ -339,6 +339,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Off unless IRONPET_MAIN_THREAD_PROBE names a file. scripts/main_thread_bench.py sets it.
+        MainThreadProbe.startIfRequested()
         // Older builds kept the voice button mode. The button no longer switches, so drop the saved value.
         UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
         NSApp.mainMenu = makeMainMenu()
@@ -2284,6 +2286,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             control.memory = memory
             control.memorySettings = settingsModel.memory
             control.benchDesktop = benchDesktopRoutes()
+            control.benchSeed = { [weak self] body in
+                guard let self, let api = self.api else { return ["ok": false, "error": "no api"] }
+                return BenchSeed.run(body, api: api, meetingsRoot: meetings.root) { [weak self] in self?.meetings.reload() }
+            }
+            control.benchSync = { [weak self] count in
+                guard let api = self?.api else { return ["ok": false] }
+                return BenchSeed.sync(count, api: api)
+            }
             testControl = control
             server.onTest = { request, respond in
                 DispatchQueue.main.async { respond(control.handle(request)) }

@@ -90,6 +90,10 @@ package final class NotificationsAPI {
     }
 
     package func markAllRead() { store.markAllRead() }
+
+    /// Stores a notification as an owner that shows a bubble does. For `/test/bench/*`, which fills the history for a measurement.
+    @discardableResult
+    package func add(_ draft: NotificationDraft) -> NotificationItem? { store.add(draft) }
 }
 
 #if canImport(Combine)

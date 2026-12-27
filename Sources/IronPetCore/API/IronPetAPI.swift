@@ -427,7 +427,7 @@ package final class IronPetAPI {
     }
 
     /// Changes from another node were applied: the stores read their tables again.
-    private func syncedChanges() {
+    package func syncedChanges() {
         alertLog?.applyDismissals()
         automations.syncedInboxItemsArrived(tasks.reloadSynced())
         // A limit another device set applies to this Mac's audio.

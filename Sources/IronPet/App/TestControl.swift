@@ -85,6 +85,9 @@ final class TestControl {
     var memorySettings: MemorySettingsModel?
     /// The desktop helper's routes for the bench copy (part BC), `/test/desktop/*`.
     var benchDesktop: BenchDesktopRoutes?
+    /// `/test/bench/seed` and `/test/bench/sync`, for scripts/main_thread_bench.py. Set by the app delegate.
+    var benchSeed: (([String: Any]) -> [String: Any])?
+    var benchSync: ((Int) -> [String: Any])?
 
     init(chat: ChatSession, actions: Actions) {
         self.chat = chat
@@ -189,6 +192,21 @@ final class TestControl {
             return Self.encode(["windowId": actions.showSettings(body["tab"] as? String, body["snapshot"] as? String)])
         case ("POST", "/test/stop"):
             chat.stop()
+        case ("POST", "/test/bench/seed"):
+            // Fills the stores of a fresh root for scripts/main_thread_bench.py: counts of notifications, dashboards, memory pages and
+            // meetings through the app's own APIs, and a chat thread of `thread` items.
+            var result = benchSeed?(body) ?? [:]
+            let thread = max(0, min((body["thread"] as? Int) ?? 0, 100_000))
+            if thread > 0 {
+                chat.newChat()
+                actions.showChat()
+                chat.items = BenchSeed.thread(items: thread)
+                result["thread"] = thread
+            }
+            return Self.encode(result.merging(["ok": true]) { a, _ in a })
+        case ("POST", "/test/bench/sync"):
+            // Writes `changes` notification rows and runs the reload a pushed sync batch runs (`IronPetAPI.syncedChanges`).
+            return Self.encode(benchSync?(max(1, min((body["changes"] as? Int) ?? 200, 5000))) ?? ["ok": false])
         case ("POST", "/test/seed-transcript"):
             // Replaces the open chat's items with the `items` of a saved thread JSON, as a resumed long session would.
             guard let path = body["file"] as? String, let data = FileManager.default.contents(atPath: path) else {
