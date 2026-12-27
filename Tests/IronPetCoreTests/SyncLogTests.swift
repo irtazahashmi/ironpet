@@ -64,6 +64,7 @@ final class SyncLogTests: XCTestCase {
             try tasks.addNote(itemID, text: "She asked twice", by: "cli")
             notificationID = try XCTUnwrap(NotificationStore(database: old).add(NotificationDraft(title: "Build failed",
                                                                                                    links: [NotificationLink(.thread, "chat_1")]))).id
+            old.waitForPendingWrites()
             // The rows as a build of that version wrote them; today's store reads columns added later.
             claimRef = "claim_0a0b0c"
             try old.write { db in
@@ -77,7 +78,8 @@ final class SyncLogTests: XCTestCase {
         XCTAssertEqual(database.schemaVersion, AppMigrations.latestVersion)
         let node = try node(database)
         XCTAssertEqual(TaskStore(database: database).suggestions.map(\.id), [itemID])
-        XCTAssertNotNil(NotificationStore(database: database).get(notificationID))
+        let migrated = await NotificationStore(database: database).get(notificationID)
+        XCTAssertNotNil(migrated)
         XCTAssertEqual(EntityMemoryStore(database: database).claims(of: "person:maya").map(\.ref), [claimRef])
 
         let log = try changes(database)
@@ -215,6 +217,7 @@ final class SyncLogTests: XCTestCase {
 
         let item = try file(tasks, "Reply to Maya")
         let notification = try XCTUnwrap(notifications.add(NotificationDraft(title: "Old")))
+        database.waitForPendingWrites()
         let agent = try agents.create(name: "Scout", agentCli: "claude")
         _ = try memory.remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
         let claim = try XCTUnwrap(memory.claims(of: "person:maya").first)
@@ -222,6 +225,7 @@ final class SyncLogTests: XCTestCase {
         try tasks.done(item.id)
         // Notifications are removed only by age.
         NotificationStore(database: database, now: { Date(timeIntervalSince1970: 1_000_000 + NotificationStore.retention + 60) }).prune()
+        database.waitForPendingWrites()
         try agents.delete(agent.id)
         XCTAssertTrue(memory.forgetClaim(claim.id, source: "chat:a"))
 
@@ -252,7 +256,8 @@ final class SyncLogTests: XCTestCase {
             throw Boom()
         })
         XCTAssertEqual(try changes(database), before)
-        XCTAssertNil(NotificationStore(database: database).get("n1"))
+        let rolledBack = await NotificationStore(database: database).get("n1")
+        XCTAssertNil(rolledBack)
         XCTAssertEqual(try database.read { try $0.rows("SELECT COUNT(*) FROM sync_dirty") }.first?[0] as? Int64, 0)
 
         let item = try file(TaskStore(database: database), "Reply to Maya")

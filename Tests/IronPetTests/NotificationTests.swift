@@ -1,6 +1,21 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetKit
+
+/// Polls until `condition` holds, for work that finishes on the main actor after a background read.
+@MainActor
+func notificationsUntil(_ condition: () -> Bool) async {
+    let deadline = Date().addingTimeInterval(5)
+    while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 2_000_000) }
+}
+
+/// A store whose first background load has finished, so counts and events start from a known state.
+@MainActor
+func loaded(_ store: NotificationStore) async -> NotificationStore {
+    await notificationsUntil { store.isLoaded }
+    return store
+}
 
 /// The notification store: every bubble kept with its full text and links.
 @MainActor
@@ -17,8 +32,8 @@ final class NotificationStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    private func memoryStore() throws -> NotificationStore {
-        NotificationStore(database: try Database(path: nil, migrations: AppMigrations.all), now: { [unowned self] in clock })
+    private func memoryStore() async throws -> NotificationStore {
+        await loaded(NotificationStore(database: try Database(path: nil, migrations: AppMigrations.all), now: { [unowned self] in clock }))
     }
 
     private func draft(_ title: String, source: String = "mail", type: NotificationType = .reminder, description: String = "",
@@ -27,23 +42,26 @@ final class NotificationStoreTests: XCTestCase {
     }
 
     // S3
-    func testReadStateAndTheUnreadCount() throws {
-        let store = try memoryStore()
+    func testReadStateAndTheUnreadCount() async throws {
+        let store = try await memoryStore()
         let a = try XCTUnwrap(store.add(draft("A")))
         _ = store.add(draft("B"))
         XCTAssertEqual(store.unreadCount, 2)
         store.markRead(a.id)
         XCTAssertEqual(store.unreadCount, 1)
-        XCTAssertEqual(store.get(a.id)?.read, clock)
+        let readItem = await store.get(a.id)
+        XCTAssertEqual(readItem?.read, clock)
         store.markRead(a.id)
         XCTAssertEqual(store.unreadCount, 1, "reading twice changes nothing")
         store.markAllRead()
         XCTAssertEqual(store.unreadCount, 0)
-        XCTAssertEqual(store.list(.init(unreadOnly: true)).count, 0)
+        let unreadLeft = await store.list(.init(unreadOnly: true))
+        XCTAssertEqual(unreadLeft.count, 0)
     }
 
     // S4
-    func testRowsAndReadStateSurviveReopeningTheDatabase() throws {
+    // S7
+    func testRowsAndReadStateSurviveReopeningTheDatabase() async throws {
         let file = dir.appendingPathComponent("ironpet.db")
         var store: NotificationStore? = NotificationStore(database: try Database(path: file, migrations: AppMigrations.all), now: { [unowned self] in clock })
         let link = NotificationLink(.thread, "t1", label: "Run")
@@ -51,10 +69,12 @@ final class NotificationStoreTests: XCTestCase {
         _ = store?.add(draft("Other"))
         store?.markRead(first.id)
         store = nil
+        await BackgroundIO.waitForAll()
 
-        let reopened = NotificationStore(database: try Database(path: file, migrations: AppMigrations.all), now: { [unowned self] in clock })
+        let reopened = await loaded(NotificationStore(database: try Database(path: file, migrations: AppMigrations.all), now: { [unowned self] in clock }))
         XCTAssertEqual(reopened.unreadCount, 1)
-        let item = try XCTUnwrap(reopened.get(first.id))
+        let reopenedItem = await reopened.get(first.id)
+        let item = try XCTUnwrap(reopenedItem)
         XCTAssertEqual(item.description, "Line one\n\nLine two")
         XCTAssertEqual(item.links, [link])
         XCTAssertEqual(item.read, clock)
@@ -70,24 +90,31 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(NotificationStore.migrations.map(\.version), [530, 555])
     }
 
-    func testListIsNewestFirstAndFilters() throws {
-        let store = try memoryStore()
+    func testListIsNewestFirstAndFilters() async throws {
+        let store = try await memoryStore()
         _ = store.add(draft("Old", source: "mail"))
         clock = clock.addingTimeInterval(60)
         _ = store.add(draft("Mid", source: "ci", type: .scriptBubble))
         clock = clock.addingTimeInterval(60)
         _ = store.add(draft("New", source: "mail", type: .backgroundResult))
-        XCTAssertEqual(store.list().map(\.title), ["New", "Mid", "Old"])
-        XCTAssertEqual(store.list(.init(source: "mail")).map(\.title), ["New", "Old"])
-        XCTAssertEqual(store.list(.init(type: .scriptBubble)).map(\.title), ["Mid"])
-        XCTAssertEqual(store.list(.init(since: clock.addingTimeInterval(-60))).map(\.title), ["New", "Mid"])
-        XCTAssertEqual(store.list(.init(until: clock.addingTimeInterval(-60))).map(\.title), ["Old"])
-        XCTAssertEqual(store.list(.init(limit: 1)).map(\.title), ["New"])
-        XCTAssertEqual(store.sources(), ["ci", "mail"])
+        let titles0 = await store.list().map(\.title)
+        XCTAssertEqual(titles0, ["New", "Mid", "Old"])
+        let titles1 = await store.list(.init(source: "mail")).map(\.title)
+        XCTAssertEqual(titles1, ["New", "Old"])
+        let titles2 = await store.list(.init(type: .scriptBubble)).map(\.title)
+        XCTAssertEqual(titles2, ["Mid"])
+        let titles3 = await store.list(.init(since: clock.addingTimeInterval(-60))).map(\.title)
+        XCTAssertEqual(titles3, ["New", "Mid"])
+        let titles4 = await store.list(.init(until: clock.addingTimeInterval(-60))).map(\.title)
+        XCTAssertEqual(titles4, ["Old"])
+        let titles5 = await store.list(.init(limit: 1)).map(\.title)
+        XCTAssertEqual(titles5, ["New"])
+        let sources = await store.sources()
+        XCTAssertEqual(sources, ["ci", "mail"])
     }
 
-    func testSummaryDefaultsToTheFirstLineOrFirst140Characters() throws {
-        let store = try memoryStore()
+    func testSummaryDefaultsToTheFirstLineOrFirst140Characters() async throws {
+        let store = try await memoryStore()
         let heading = try XCTUnwrap(store.add(draft("T", description: "## Findings\nSecond line")))
         XCTAssertEqual(heading.summary, "Findings")
         let long = try XCTUnwrap(store.add(draft("T", description: String(repeating: "word ", count: 60))))
@@ -98,25 +125,27 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(bare.summary, "Only a title")
     }
 
-    func testDescriptionIsCappedAtSixtyFourKiBWithoutSplittingACharacter() throws {
-        let store = try memoryStore()
+    func testDescriptionIsCappedAtSixtyFourKiBWithoutSplittingACharacter() async throws {
+        let store = try await memoryStore()
         let big = String(repeating: "é", count: 40_000)
         let item = try XCTUnwrap(store.add(draft("Big", description: big)))
         XCTAssertLessThanOrEqual(item.description.utf8.count, NotificationDraft.maxDescription + "\n(cut off)".utf8.count)
         XCTAssertTrue(item.description.hasSuffix("(cut off)"))
-        XCTAssertEqual(store.get(item.id)?.description, item.description)
+        let stored = await store.list()
+        XCTAssertEqual(stored.first?.description, item.description)
     }
 
-    func testRowsOlderThanNinetyDaysArePrunedAndNothingElseIs() throws {
-        let store = try memoryStore()
+    func testRowsOlderThanNinetyDaysArePrunedAndNothingElseIs() async throws {
+        let store = try await memoryStore()
         let old = try XCTUnwrap(store.add(draft("Old", links: [NotificationLink(.task, "t")])))
         clock = clock.addingTimeInterval(89 * 86_400)
         let recent = try XCTUnwrap(store.add(draft("Recent")))
         store.markRead(old.id)
         clock = clock.addingTimeInterval(2 * 86_400)
         store.prune()
-        XCTAssertNil(store.get(old.id))
-        XCTAssertNotNil(store.get(recent.id))
+        await notificationsUntil { !store.page.contains { $0.id == old.id } }
+        let rows = await store.list()
+        XCTAssertEqual(rows.map(\.id), [recent.id])
         XCTAssertEqual(store.unreadCount, 1)
     }
 
@@ -154,10 +183,11 @@ final class NotificationStoreTests: XCTestCase {
     }
 
     // S2
-    func testABubbleClickSelectsTheEntryAndMarksItRead() throws {
-        let store = try memoryStore()
+    func testABubbleClickSelectsTheEntryAndMarksItRead() async throws {
+        let store = try await memoryStore()
         let item = try XCTUnwrap(store.add(draft("Report", description: "Full text")))
         let model = NotificationsModel(api: NotificationsAPI(store: store))
+        await notificationsUntil { model.isLoaded }
         XCTAssertEqual(model.unread, 1)
         let window = IronPetWindowModel(defaults: makeTestDefaults("notif").defaults)
         window.openNotification(item.id)
@@ -165,6 +195,7 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertEqual(window.focusNotification, item.id)
         model.select(item.id)
         XCTAssertEqual(model.expanded, item.id)
+        await notificationsUntil { model.unread == 0 }
         XCTAssertEqual(model.unread, 0)
         XCTAssertEqual(model.items.first?.description, "Full text")
         model.toggle(item.id)
@@ -213,9 +244,9 @@ final class NotificationServiceTests: AutomationTestCase {
         rig.service.latestThread = { _ in "thread-7" }
         rig.service.runSession = { [report] _, _, _ in .success(report) }
         run(rig, minutes: 60)
-        await until("the notification") { self.store.list().count == 1 }
+        await until("the notification") { self.store.page.count == 1 }
 
-        let item = store.list()[0]
+        let item = store.page[0]
         XCTAssertEqual(item.title, "Check mail")
         XCTAssertEqual(item.source, "mail")
         XCTAssertEqual(item.type, .backgroundResult)
@@ -235,7 +266,7 @@ final class NotificationServiceTests: AutomationTestCase {
         rig.service.runSession = { _, _, _ in .success("NOTHING_NEW") }
         run(rig, minutes: 60)
         await until("the quiet run") { rig.service.history("mail", limit: 5).first?["output"] as? String == "no changes" }
-        XCTAssertTrue(store.list().isEmpty)
+        XCTAssertTrue(store.page.isEmpty)
         XCTAssertNil(rig.notices.last("automation:mail"))
     }
 
@@ -246,7 +277,7 @@ final class NotificationServiceTests: AutomationTestCase {
         run(rig, minutes: 5)
         let notice = rig.notices.last("automation:water")
         XCTAssertEqual(store.unreadCount, 1)
-        XCTAssertEqual(store.list().first?.type, .reminder)
+        XCTAssertEqual(store.page.first?.type, .reminder)
         let snooze = notice?.buttons.first { $0.title.hasPrefix("Snooze") }
         snooze?.run()
         XCTAssertEqual(store.unreadCount, 1)
@@ -264,7 +295,7 @@ final class NotificationServiceTests: AutomationTestCase {
                                         ["kind": "task", "ref": "ship-v2"],
                                         ["kind": "carrier-pigeon", "ref": "x"],
                                         ["kind": "url", "ref": "ftp://example.com/x"]]]], for: a, firstRun: false)
-        let item = store.list().first
+        let item = store.page.first
         XCTAssertEqual(item?.type, .scriptBubble)
         XCTAssertEqual(item?.title, "Release ready")
         XCTAssertEqual(item?.description, "## Notes\nAll green.")
@@ -295,7 +326,7 @@ final class NotificationServiceTests: AutomationTestCase {
         rig.service.notifications = store
         // The first ask came while the rig started; a run asks again.
         run(rig, minutes: 5)
-        let item = store.list().first
+        let item = store.page.first
         XCTAssertEqual(item?.type, .approval)
         XCTAssertEqual(item?.source, "danger")
         XCTAssertTrue(item?.description.contains("echo hi") == true)
@@ -337,20 +368,21 @@ final class NotificationMCPTests: XCTestCase {
     private var store: NotificationStore!
     private var api: NotificationsAPI!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         store = NotificationStore(database: try Database(path: nil, migrations: AppMigrations.all), now: { [unowned self] in clock })
         api = NotificationsAPI(store: store)
+        await notificationsUntil { store.isLoaded }
     }
 
-    private func result(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
-        switch NotificationMCP.call(name, args, api: api, now: clock) {
+    private func result(_ name: String, _ args: [String: Any]) async throws -> [String: Any] {
+        switch await NotificationMCP.call(name, args, api: api, now: clock) {
         case .success(let value): return try XCTUnwrap(value as? [String: Any])
         case .failure(let error): throw error
         }
     }
 
     // S6
-    func testListReturnsTodaysNotificationsNewestFirstAndGetReturnsTheFullText() throws {
+    func testListReturnsTodaysNotificationsNewestFirstAndGetReturnsTheFullText() async throws {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: clock)
         clock = today.addingTimeInterval(-3600)
@@ -360,7 +392,7 @@ final class NotificationMCPTests: XCTestCase {
         clock = today.addingTimeInterval(7200)
         let report = try XCTUnwrap(store.add(NotificationDraft(source: "ci", type: .backgroundResult, title: "Report", description: "Long text\nmore",
                                                                links: [NotificationLink(.url, "https://example.com/r", label: "Run")])))
-        let list = try result("notifications_list", ["since": "today"])
+        let list = try await result("notifications_list", ["since": "today"])
         let rows = try XCTUnwrap(list["notifications"] as? [[String: Any]])
         XCTAssertEqual(rows.map { $0["title"] as? String }, ["Report", "First today"])
         XCTAssertEqual(rows[0]["source"] as? String, "ci")
@@ -369,27 +401,30 @@ final class NotificationMCPTests: XCTestCase {
         XCTAssertEqual(rows[0]["summary"] as? String, "Long text")
         XCTAssertNil(rows[0]["description"], "the list leaves the full text to notifications_get")
 
-        let full = try result("notifications_get", ["id": report.id])
+        let full = try await result("notifications_get", ["id": report.id])
         XCTAssertEqual(full["description"] as? String, "Long text\nmore")
         XCTAssertEqual((full["links"] as? [[String: Any]])?.first?["ref"] as? String, "https://example.com/r")
         XCTAssertEqual((full["links"] as? [[String: Any]])?.first?["kind"] as? String, "url")
     }
 
-    func testListFiltersAndNeverMarksAnythingRead() throws {
+    func testListFiltersAndNeverMarksAnythingRead() async throws {
         _ = store.add(NotificationDraft(source: "mail", type: .reminder, title: "A"))
         let b = try XCTUnwrap(store.add(NotificationDraft(source: "ci", type: .digest, title: "B")))
         store.markRead(b.id)
-        XCTAssertEqual((try result("notifications_list", ["source": "ci"])["notifications"] as? [Any])?.count, 1)
-        XCTAssertEqual((try result("notifications_list", ["type": "reminder"])["notifications"] as? [Any])?.count, 1)
-        XCTAssertEqual((try result("notifications_list", ["unread_only": true])["notifications"] as? [[String: Any]])?.first?["title"] as? String, "A")
-        _ = try result("notifications_get", ["id": b.id])
+        let bySource = try await result("notifications_list", ["source": "ci"])
+        XCTAssertEqual((bySource["notifications"] as? [Any])?.count, 1)
+        let byType = try await result("notifications_list", ["type": "reminder"])
+        XCTAssertEqual((byType["notifications"] as? [Any])?.count, 1)
+        let unreadOnly = try await result("notifications_list", ["unread_only": true])
+        XCTAssertEqual((unreadOnly["notifications"] as? [[String: Any]])?.first?["title"] as? String, "A")
+        _ = try await result("notifications_get", ["id": b.id])
         XCTAssertEqual(store.unreadCount, 1)
     }
 
-    func testBadArgumentsAnswerWithAMessage() {
+    func testBadArgumentsAnswerWithAMessage() async {
         for (name, args) in [("notifications_list", ["type": "nope"]), ("notifications_list", ["since": "last tuesday-ish"]),
                              ("notifications_get", [:]), ("notifications_get", ["id": "missing"])] as [(String, [String: Any])] {
-            if case .success = NotificationMCP.call(name, args, api: api) { XCTFail("\(name) \(args) should fail") }
+            if case .success = await NotificationMCP.call(name, args, api: api) { XCTFail("\(name) \(args) should fail") }
         }
     }
 
@@ -408,7 +443,7 @@ final class NotificationMCPTests: XCTestCase {
         XCTAssertTrue(String(decoding: without.body, as: UTF8.self).contains("not available"))
     }
 
-    func testTheCLIBuildsRequests() throws {
+    func testTheCLIBuildsRequests() async throws {
         let list = try NotificationCLI.request(["list", "--since", "today", "--source", "mail", "--type", "digest", "--unread", "--limit", "5"])
         XCTAssertEqual(list.op, "list")
         XCTAssertEqual(list.args["since"] as? String, "today")
@@ -422,7 +457,7 @@ final class NotificationMCPTests: XCTestCase {
         XCTAssertThrowsError(try NotificationCLI.request(["show"]))
         XCTAssertThrowsError(try NotificationCLI.request(["list", "--bogus", "x"]))
         XCTAssertThrowsError(try NotificationCLI.request(["list", "--limit", "many"]))
-        let reply = NotificationMCP.handleCLI(Data(#"{"op":"list","args":{}}"#.utf8), api: api)
+        let reply = await NotificationMCP.handleCLI(Data(#"{"op":"list","args":{}}"#.utf8), api: api)
         XCTAssertEqual(reply.status, "200 OK")
     }
 }
@@ -436,10 +471,11 @@ final class NotificationsAPITests: XCTestCase {
     private var api: IronPetAPI!
     private var seen: [APIEvent] = []
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         store = NotificationStore(database: try Database(path: nil, migrations: AppMigrations.all), now: { [unowned self] in clock })
         events = APIEventBus()
         api = APITestSupport.makeAPI(events: events, notifications: store)
+        await notificationsUntil { store.isLoaded }
         events.subscribe { [unowned self] in if $0.kind == .notificationsChanged { seen.append($0) } }
     }
 
@@ -449,40 +485,45 @@ final class NotificationsAPITests: XCTestCase {
                                                   links: [NotificationLink(.task, "t1", label: "Task")])))
     }
 
-    func testListFiltersAndCountsUnreadAcrossAllRows() throws {
+    func testListFiltersAndCountsUnreadAcrossAllRows() async throws {
         _ = try add("A")
         let b = try add("B", source: "ci", type: .digest)
         _ = try add("C", source: "ci", type: .reminder)
-        try api.notifications.markRead(b.id)
-        XCTAssertEqual(api.notifications.list().notifications.map(\.title), ["C", "B", "A"])
-        XCTAssertEqual(api.notifications.list(.init(source: "ci")).notifications.map(\.title), ["C", "B"])
-        XCTAssertEqual(api.notifications.list(.init(type: .digest)).notifications.map(\.title), ["B"])
-        let unread = api.notifications.list(.init(source: "ci", unreadOnly: true))
+        try await api.notifications.markRead(b.id)
+        let everything = await api.notifications.list()
+        XCTAssertEqual(everything.notifications.map(\.title), ["C", "B", "A"])
+        let fromCI = await api.notifications.list(.init(source: "ci"))
+        XCTAssertEqual(fromCI.notifications.map(\.title), ["C", "B"])
+        let digests = await api.notifications.list(.init(type: .digest))
+        XCTAssertEqual(digests.notifications.map(\.title), ["B"])
+        let unread = await api.notifications.list(.init(source: "ci", unreadOnly: true))
         XCTAssertEqual(unread.notifications.map(\.title), ["C"])
         XCTAssertEqual(unread.unread, 2, "the count covers every notification, not the filtered ones")
-        XCTAssertEqual(api.notifications.list(.init(limit: 1)).notifications.count, 1)
-        XCTAssertEqual(api.notifications.sources(), ["ci", "mail"])
+        let one = await api.notifications.list(.init(limit: 1))
+        XCTAssertEqual(one.notifications.count, 1)
+        let sources = await api.notifications.sources()
+        XCTAssertEqual(sources, ["ci", "mail"])
     }
 
-    func testGetReturnsTheFullEntryAndItRoundTripsAsJSON() throws {
+    func testGetReturnsTheFullEntryAndItRoundTripsAsJSON() async throws {
         let item = try add("Report")
-        let got = try api.notifications.get(item.id)
+        let got = try await api.notifications.get(item.id)
         XCTAssertEqual(got.description, "Full Report")
         XCTAssertEqual(got.links, [NotificationLink(.task, "t1", label: "Task")])
-        let data = try JSONEncoder().encode(api.notifications.list())
+        let data = try await JSONEncoder().encode(api.notifications.list())
         XCTAssertEqual(try JSONDecoder().decode(NotificationList.self, from: data).notifications, [got])
-        XCTAssertThrowsError(try api.notifications.get("missing")) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
-        XCTAssertThrowsError(try api.notifications.markRead("missing")) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
+        do { _ = try await api.notifications.get("missing"); XCTFail("expected notFound") } catch { XCTAssertEqual((error as? APIError)?.code, .notFound) }
+        do { try await api.notifications.markRead("missing"); XCTFail("expected notFound") } catch { XCTAssertEqual((error as? APIError)?.code, .notFound) }
     }
 
-    func testAddingAndReadingPublishEvents() throws {
+    func testAddingAndReadingPublishEvents() async throws {
         let a = try add("A")
         XCTAssertEqual(seen.map(\.id), [a.id])
         XCTAssertEqual(api.notifications.unreadCount, 1)
-        try api.notifications.markRead(a.id)
+        try await api.notifications.markRead(a.id)
         XCTAssertEqual(seen.map(\.id), [a.id, a.id])
         XCTAssertEqual(api.notifications.unreadCount, 0)
-        try api.notifications.markRead(a.id)
+        try await api.notifications.markRead(a.id)
         XCTAssertEqual(seen.count, 2, "reading a read entry changes nothing")
         _ = try add("B")
         api.notifications.markAllRead()
@@ -491,24 +532,29 @@ final class NotificationsAPITests: XCTestCase {
         XCTAssertEqual(api.notifications.unreadCount, 0)
     }
 
-    func testPruningPublishesAnEvent() throws {
+    func testPruningPublishesAnEvent() async throws {
         _ = try add("Old")
         seen = []
         clock = clock.addingTimeInterval(NotificationStore.retention + 1)
         store.prune()
+        await notificationsUntil { !seen.isEmpty }
         XCTAssertEqual(seen.count, 1)
-        XCTAssertTrue(api.notifications.list().notifications.isEmpty)
+        let left = await api.notifications.list()
+        XCTAssertTrue(left.notifications.isEmpty)
     }
 
-    func testTheModelFollowsTheEventsAndSetsReadStateThroughTheAPI() throws {
+    func testTheModelFollowsTheEventsAndSetsReadStateThroughTheAPI() async throws {
         let model = NotificationsModel(api: api.notifications, events: events)
         let a = try add("A")
         _ = try add("B")
+        await notificationsUntil { model.items.count == 2 && model.unread == 2 }
         XCTAssertEqual(model.items.count, 2, "an event reloads the list")
         XCTAssertEqual(model.unread, 2)
         model.select(a.id)
+        await notificationsUntil { model.unread == 1 }
         XCTAssertEqual(model.unread, 1)
         model.markAllRead()
+        await notificationsUntil { model.unread == 0 && model.items.allSatisfy { !$0.isUnread } }
         XCTAssertEqual(model.unread, 0)
         XCTAssertTrue(model.items.allSatisfy { !$0.isUnread })
     }

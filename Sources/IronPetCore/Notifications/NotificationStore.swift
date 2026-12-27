@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 #if canImport(Combine)
 import Combine
 #endif
@@ -28,7 +29,15 @@ package final class NotificationStore {
             """),
     ]
 
-    /// How many are unread. Drives the sidebar badge.
+    /// What the store keeps in memory: the newest page with its links, how many rows are unread in all, and the sources.
+    package struct State: Sendable, Equatable {
+        package var page: [NotificationItem] = []
+        package var unread = 0
+        package var sources: [String] = []
+    }
+
+    /// How many are unread. Drives the sidebar badge. Kept in memory: `add` and the mark functions change it at once and each
+    /// background reload corrects it.
     package private(set) var unreadCount = 0 { willSet { changes.send() } }
     /// Changes whenever a row is added or marked read, so a view knows to read the list again.
     package private(set) var revision = 0 { willSet { changes.send() } }
@@ -39,18 +48,34 @@ package final class NotificationStore {
     private let database: Database
     private let now: () -> Date
     private var lastPrune = Date.distantPast
+    private let snapshot = LoadedSnapshot(initial: State())
+    /// True while this store changes the snapshot itself, so `onChange` can tell that apart from a finished reload.
+    private var changing = false
+    /// The state the views and dashboards were last told about.
+    private var published = State()
 
     /// The public ids of the notifications (`notif_…`), kept in the same database.
     package var records: RecordRefs { RecordRefs(database: database) }
 
+    /// Starts a background load and a background prune. Neither blocks.
     package init(database: Database, now: @escaping () -> Date = Date.init) {
         self.database = database
         self.now = now
+        snapshot.onChange = { [weak self] in self?.snapshotChanged() }
+        reload()
         prune()
-        unreadCount = countUnread()
     }
 
-    package struct Filter: Equatable {
+    /// False until the first background load has finished. Until then `page`, `unreadCount` and `knownSources` are empty.
+    package var isLoaded: Bool { snapshot.isLoaded }
+
+    /// The newest 200 notifications with their links, as of the last load and every change since. What a dashboard reads.
+    package var page: [NotificationItem] { snapshot.value.page }
+
+    /// The sources in memory. Empty until `isLoaded`.
+    package var knownSources: [String] { snapshot.value.sources }
+
+    package struct Filter: Equatable, Sendable {
         package init(
             since: Date? = nil,
             until: Date? = nil,
@@ -78,7 +103,31 @@ package final class NotificationStore {
     /// The agent that owns an automation, by id. A notification an automation raised is stamped with it in the change log.
     package var owner: ((String) -> AgentID?)?
 
-    /// Stores a notification and returns it. Nil when the database refused the write.
+    private static let pageSize = 200
+
+    private func change(_ mutate: (inout State) -> Void) {
+        changing = true
+        snapshot.change(mutate)
+        changing = false
+    }
+
+    private func snapshotChanged() {
+        unreadCount = snapshot.value.unread
+        revision += 1
+        // A finished reload that brought something new is news to the views and the dashboards. A change this store made publishes
+        // its own event, and a reload that finds what the store already holds publishes none.
+        let known = published
+        published = snapshot.value
+        if !changing && snapshot.value != known { events?.publish(.notificationsChanged, id: nil) }
+    }
+
+    /// Whether `a` comes before `b` in the list: newest first, then by id.
+    private static func before(_ a: NotificationItem, _ b: NotificationItem) -> Bool {
+        a.created != b.created ? a.created > b.created : a.id < b.id
+    }
+
+    /// Stores a notification and returns it. The count and the page change at once; the row and its change log entry commit later,
+    /// in call order, in one transaction. A write the database refuses is logged and the next reload drops the notification.
     @discardableResult
     package func add(_ draft: NotificationDraft) -> NotificationItem? {
         if now().timeIntervalSince(lastPrune) > 86_400 { prune() }
@@ -90,122 +139,92 @@ package final class NotificationStore {
                                     summary: summary, description: description, read: nil,
                                     links: Array(draft.links.prefix(NotificationLink.maxLinks)))
         let agent = draft.agent ?? owner?(draft.source) ?? .default
-        do {
-            try database.write { db in
-                try db.execute("INSERT INTO notification_items(id, created, source, type, title, summary, description, read, node_id, agent_id) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
-                               [item.id, item.created.timeIntervalSince1970, item.source, item.type.rawValue, item.title, item.summary, item.description]
-                               + Provenance.current(db, agent: agent).columns)
-                for (position, link) in item.links.enumerated() {
-                    try db.execute("INSERT INTO notification_links(notification, position, kind, ref, label) VALUES(?, ?, ?, ?, ?)",
-                                   [item.id, position, link.kind.rawValue, link.ref, link.label])
-                }
-                try SyncLog.record(db, agent: agent, now: item.created)
-            }
-        } catch {
+        let failed = reloadAfterChange()
+        database.enqueueWrite({ db in try NotificationDisk(db).insert(item, agent: agent) }, onError: { error in
             NSLog("ironpet: notification not stored: \(error.localizedDescription)")
-            return nil
+            failed()
+        })
+        change { state in
+            let index = state.page.firstIndex { !Self.before($0, item) } ?? state.page.count
+            state.page.insert(item, at: index)
+            if state.page.count > Self.pageSize { state.page.removeLast() }
+            state.unread += 1
+            if !state.sources.contains(item.source) { state.sources = (state.sources + [item.source]).sorted() }
         }
-        unreadCount += 1
-        revision += 1
         events?.publish(.notificationsChanged, id: item.id)
         return item
     }
 
-    /// Newest first. Links are filled in.
-    package func list(_ filter: Filter = Filter()) -> [NotificationItem] {
-        var clauses: [String] = []
-        var args: [Database.Value] = []
-        if let since = filter.since { clauses.append("created >= ?"); args.append(since.timeIntervalSince1970) }
-        if let until = filter.until { clauses.append("created < ?"); args.append(until.timeIntervalSince1970) }
-        if let source = filter.source { clauses.append("source = ?"); args.append(source) }
-        if let type = filter.type { clauses.append("type = ?"); args.append(type.rawValue) }
-        if filter.unreadOnly { clauses.append("read IS NULL") }
-        let limit = min(max(filter.limit, 1), 1000)
-        let sql = "SELECT id, created, source, type, title, summary, description, read FROM notification_items"
-            + (clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")) + " ORDER BY created DESC, id LIMIT \(limit)"
-        let rows = (try? database.read { try $0.rows(sql, args) }) ?? []
-        return rows.compactMap(Self.item).map { withLinks($0) }
+    /// Reads from the database in the background, after every write queued before the call. Newest first. Links are filled in.
+    package func list(_ filter: Filter = Filter()) async -> [NotificationItem] {
+        (try? await database.readInBackground { db in try NotificationDisk(db).list(filter) }) ?? []
     }
 
-    package func get(_ id: String) -> NotificationItem? {
-        let rows = (try? database.read {
-            try $0.rows("SELECT id, created, source, type, title, summary, description, read FROM notification_items WHERE id = ?", [id])
-        }) ?? []
-        return rows.compactMap(Self.item).first.map { withLinks($0) }
+    package func get(_ id: String) async -> NotificationItem? {
+        // The page answers for the newest rows without a read.
+        if let item = snapshot.value.page.first(where: { $0.id == id }) { return item }
+        return (try? await database.readInBackground { db in try NotificationDisk(db).get(id) }) ?? nil
     }
 
     /// The automations that have notifications, for the source filter.
-    package func sources() -> [String] {
-        let rows = (try? database.read { try $0.rows("SELECT DISTINCT source FROM notification_items ORDER BY source") }) ?? []
-        return rows.compactMap { $0.first as? String }
+    package func sources() async -> [String] {
+        if snapshot.isLoaded { return snapshot.value.sources }
+        return (try? await database.readInBackground { db in try NotificationDisk(db).sources() }) ?? []
     }
 
-    /// Marking read is the user's, in the app or on a bubble: the change log names no agent.
+    /// Marking read is the user's, in the app or on a bubble: the change log names no agent. An id that no row has does nothing.
     package func markRead(_ id: String) {
-        let changed = (try? database.write { db -> Bool in
-            let unread = try db.rows("SELECT 1 FROM notification_items WHERE id = ? AND read IS NULL", [id]).count
-            guard unread > 0 else { return false }
-            try db.execute("UPDATE notification_items SET read = ? WHERE id = ?", [self.now().timeIntervalSince1970, id])
-            try SyncLog.record(db, agent: nil, now: self.now())
-            return true
-        }) ?? false
-        if changed { refresh(id: id) }
-    }
-
-    package func markAllRead() {
-        _ = try? database.write { db in
-            try db.execute("UPDATE notification_items SET read = ? WHERE read IS NULL", [self.now().timeIntervalSince1970])
-            try SyncLog.record(db, agent: nil, now: self.now())
+        let at = now()
+        var inPage = false, wasUnread = false
+        change { state in
+            guard let index = state.page.firstIndex(where: { $0.id == id }) else { return }
+            inPage = true
+            guard state.page[index].read == nil else { return }
+            wasUnread = true
+            state.page[index].read = at
+            state.unread -= 1
         }
-        refresh()
-    }
-
-    /// Deletes rows past the retention. Runs at launch and at most once a day after that.
-    package func prune() {
-        lastPrune = now()
-        let cutoff = now().addingTimeInterval(-Self.retention).timeIntervalSince1970
-        let expired = ((try? database.read { try $0.rows("SELECT COUNT(*) FROM notification_items WHERE created < ?", [cutoff]) })?.first?.first as? Int64) ?? 0
-        _ = try? database.write { db in
-            try db.execute("DELETE FROM notification_links WHERE notification IN (SELECT id FROM notification_items WHERE created < ?)", [cutoff])
-            try db.execute("DELETE FROM notification_items WHERE created < ?", [cutoff])
-            try SyncLog.record(db, now: self.now())
-        }
-        if expired > 0 { refresh() }
-    }
-
-    /// Reads the count again and tells views and the event bus, after sync wrote the table.
-    package func reload() { refresh() }
-
-    /// Reads the count again and tells views and the event bus. `id` is the one notification that changed, when it is one.
-    private func refresh(id: String? = nil) {
-        unreadCount = countUnread()
-        revision += 1
+        // A row in the page that is read already has nothing to change.
+        if inPage && !wasUnread { return }
+        database.enqueueWrite({ db in try NotificationDisk(db).markRead(id, at: at) }, onError: Self.logFailure)
+        // A row past the page is not in memory: the count comes from the database.
+        if !inPage { reload() }
         events?.publish(.notificationsChanged, id: id)
     }
 
-    private func countUnread() -> Int {
-        let rows = (try? database.read { try $0.rows("SELECT COUNT(*) FROM notification_items WHERE read IS NULL") }) ?? []
-        return (rows.first?.first as? Int64).map(Int.init) ?? 0
-    }
-
-    private static func item(_ row: [Database.Value]) -> NotificationItem? {
-        guard let id = row[0] as? String, let created = row[1] as? Double, let source = row[2] as? String, let type = row[3] as? String,
-              let title = row[4] as? String, let summary = row[5] as? String, let description = row[6] as? String else { return nil }
-        return NotificationItem(id: id, created: Date(timeIntervalSince1970: created), source: source,
-                                type: NotificationType(rawValue: type) ?? .other, title: title, summary: summary, description: description,
-                                read: (row[7] as? Double).map(Date.init(timeIntervalSince1970:)), links: [])
-    }
-
-    private func withLinks(_ item: NotificationItem) -> NotificationItem {
-        var item = item
-        let rows = (try? database.read {
-            try $0.rows("SELECT kind, ref, label FROM notification_links WHERE notification = ? ORDER BY position", [item.id])
-        }) ?? []
-        item.links = rows.compactMap { row in
-            guard let kind = (row[0] as? String).flatMap(NotificationLink.Kind.init(rawValue:)), let ref = row[1] as? String else { return nil }
-            return NotificationLink(kind, ref, label: row[2] as? String)
+    package func markAllRead() {
+        let at = now()
+        change { state in
+            for index in state.page.indices where state.page[index].read == nil { state.page[index].read = at }
+            state.unread = 0
         }
-        return item
+        database.enqueueWrite({ db in try NotificationDisk(db).markAllRead(at: at) }, onError: Self.logFailure)
+        events?.publish(.notificationsChanged, id: nil)
+    }
+
+    /// Deletes rows past the retention in the background. Runs at launch and at most once a day after that.
+    package func prune() {
+        lastPrune = now()
+        let cutoff = lastPrune.addingTimeInterval(-Self.retention)
+        let at = lastPrune
+        let changed = reloadAfterChange()
+        database.enqueueWrite({ db in
+            if try NotificationDisk(db).prune(before: cutoff, now: at) > 0 { changed() }
+        }, onError: Self.logFailure)
+    }
+
+    /// Reads the page, the count and the sources again in the background, after sync wrote the table. Views and dashboards hear of
+    /// it when it arrives.
+    package func reload() {
+        let database = database
+        snapshot.reload { try await database.readInBackground { db in try NotificationDisk(db).state() } }
+    }
+
+    private static let logFailure: @Sendable (Error) -> Void = { NSLog("ironpet: a notification change was not stored: \($0.localizedDescription)") }
+
+    /// A closure the write queue calls, which reloads on the main actor. It holds the store weakly.
+    private func reloadAfterChange() -> @Sendable () -> Void {
+        { [weak self] in Task { @MainActor in self?.reload() } }
     }
 }
 

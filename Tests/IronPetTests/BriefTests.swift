@@ -496,14 +496,14 @@ final class BriefBubbleTests: XCTestCase {
 
         announcer.brief(brief, automation: RetiredBuiltIns.morningBrief())
 
-        let stored = try XCTUnwrap(store.list().first { $0.type == .digest })
+        let stored = try XCTUnwrap(store.page.first { $0.type == .digest })
         XCTAssertEqual(stored.description, "a\nb\nc\nd\ne")
         try announcer.bubbles.actions.runTap(bubble: "digest:brief")
         XCTAssertEqual(opened, [stored.id])
         // Opening dismisses the bubble, so show it again for the Open button.
         XCTAssertNil(announcer.bubbles.bubbles.first { $0.id == "digest:brief" })
         announcer.brief(brief, automation: RetiredBuiltIns.morningBrief())
-        let digests = Set(store.list().filter { $0.type == .digest }.map(\.id))
+        let digests = Set(store.page.filter { $0.type == .digest }.map(\.id))
         try announcer.bubbles.actions.runAction(bubble: "digest:brief", action: "open")
         XCTAssertEqual(opened.count, 2)
         XCTAssertTrue(digests.contains(opened[1]))

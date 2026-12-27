@@ -112,6 +112,7 @@ final class NodeIdentityTests: XCTestCase {
         let node = try XCTUnwrap(NodeIdentity.nodeID(in: database))
         let store = NotificationStore(database: database)
         XCTAssertNotNil(store.add(NotificationDraft(title: "Build finished")))
+        database.waitForPendingWrites()
         XCTAssertEqual(try column(database, "notification_items", "node_id"), [node])
         XCTAssertEqual(try column(database, "notification_items", "agent_id"), [AgentID.default.rawValue])
     }

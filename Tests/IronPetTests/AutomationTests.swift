@@ -592,7 +592,7 @@ final class AutomationApprovalTests: AutomationTestCase {
         await createShell(rig)
         XCTAssertFalse(rig.service.needsApproval(rig.store.automations[0]), "still approved")
         XCTAssertNil(rig.notices.last("automation-auto-approved:sh"), "no bubble")
-        XCTAssertTrue(notifications.list().contains { $0.title == "Auto-approved \"Shell\"" }, "still recorded")
+        XCTAssertTrue(notifications.page.contains { $0.title == "Auto-approved \"Shell\"" }, "still recorded")
     }
 
     func testAutoApproveBubbleShowsAgainWhenTheSwitchIsTurnedBackOn() async {
