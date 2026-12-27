@@ -418,7 +418,8 @@ final class TelegramTests: XCTestCase {
     }
 
     private func waitFor(_ condition: () -> Bool) async {
-        for _ in 0..<200 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
+        let deadline = Date().addingTimeInterval(10)
+        while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
 
     func testStartingAtLaunchReadsNoTokenOnTheMainThreadAndAsksForAccess() async {
@@ -496,7 +497,8 @@ final class TelegramTests: XCTestCase {
             syncStarted = true
         }
         bridge.setEnabled(true)
-        await waitFor { bridge.keychainAccessNeeded }
+        // The model learns of the locked store through a main-actor hop of its own, so wait for it as well as for the bridge.
+        await waitFor { bridge.keychainAccessNeeded && access.needsUnlock }
         XCTAssertTrue(access.needsUnlock, "one state for every feature")
         XCTAssertEqual(backing.prompts, 0)
         access.unlock()

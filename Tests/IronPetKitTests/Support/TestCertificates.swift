@@ -9,7 +9,12 @@ enum TestCertificates {
         let fingerprint: String
         func identity() throws -> SecIdentity {
             var items: CFArray?
-            let status = SecPKCS12Import(p12 as CFData, [kSecImportExportPassphrase as String: "test"] as CFDictionary, &items)
+            var options: [String: Any] = [kSecImportExportPassphrase as String: "test"]
+            // Keep the key out of the login keychain, which can be locked or unavailable on a build machine (error -26276).
+            #if os(macOS)
+            if #available(macOS 15.0, *) { options[kSecImportToMemoryOnly as String] = true }
+            #endif
+            let status = SecPKCS12Import(p12 as CFData, options as CFDictionary, &items)
             guard status == errSecSuccess, let first = (items as? [[String: Any]])?.first, let identity = first[kSecImportItemIdentity as String] else {
                 throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
             }

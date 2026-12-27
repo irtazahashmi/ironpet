@@ -74,9 +74,14 @@ final class CaptureTreeTests: XCTestCase {
     func testReassemblyOfALargeWindowTakesMilliseconds() throws {
         let a = TreeFixtures.discord(messages: TreeFixtures.messages(62))
         guard case .stored(let id) = try ingest(a) else { return XCTFail() }
-        let start = Date()
-        XCTAssertNotNil(store.tree(ofCapture: id))
-        XCTAssertLessThan(Date().timeIntervalSince(start), 0.25)
+        // The fastest of five runs: a loaded machine slows some runs, but a real slowdown in the code slows all of them.
+        var fastest = Double.infinity
+        for _ in 0..<5 {
+            let start = Date()
+            XCTAssertNotNil(store.tree(ofCapture: id))
+            fastest = min(fastest, Date().timeIntervalSince(start))
+        }
+        XCTAssertLessThan(fastest, 0.25)
     }
 
     // MARK: S3

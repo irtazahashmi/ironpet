@@ -839,7 +839,7 @@ final class AutomationServerTests: AutomationTestCase {
         let service = rig.service
         server = EventServer(token: "test-token") { _ in }
         server.onAgentAPI = { request, respond in MCPEndpoint.route(request, automations: { AutomationsAPI(service: service) }, tasks: { nil }, respond: respond) }
-        try server.start(preferredPort: 47400)
+        try server.start(preferredPort: freeLoopbackPort())
         let port = String(server.port)
         AutomationCLI.endpoint = { (port, "test-token") }
     }

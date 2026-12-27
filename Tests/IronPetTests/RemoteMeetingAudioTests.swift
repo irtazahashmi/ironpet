@@ -95,6 +95,14 @@ final class RemoteMeetingAudioTests: XCTestCase {
                                 recorder: recorder, ref: ref, syncedTranscript: "# Meeting"))
     }
 
+    /// The Mac compresses a call when its audio is first asked for, which takes about 6 s here and over 15 s on a loaded machine, longer
+    /// than the client's request timeout. This asks once with a longer timeout so the sync under test meets a Mac that has the file ready.
+    private func askTheMacToCompress() async throws {
+        var request = client.request("GET", APIPath.syncMeetingAudio(ref), query: [URLQueryItem(name: "offset", value: "0"), URLQueryItem(name: "length", value: "1")])
+        request.timeoutInterval = 180
+        _ = try await client.perform(request)
+    }
+
     /// S1: a meeting recorded on the Mac reaches the phone compressed, well under the WAV size, and decodes there.
     func testAMacMeetingReachesThePhoneCompressedAndPlayable() async throws {
         let mac = try folder()
@@ -103,6 +111,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
         let (_, store, audio) = phone()
         syncedMeeting(store, recorder: "node_mac")
         XCTAssertEqual(audio.wanted().map(\.ref), [ref], "the phone knows the meeting and lacks its audio")
+        try await askTheMacToCompress()
 
         let report = try await MeetingAudioSync(storage: audio).run(peer: client, peerNode: "node_mac")
         XCTAssertEqual(report.fetched, 1)
@@ -124,6 +133,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
         let (_, store, audio) = phone()
         syncedMeeting(store, recorder: "node_mac")
         let sync = MeetingAudioSync(storage: audio)
+        try await askTheMacToCompress()
 
         do {
             _ = try await sync.run(peer: DroppingPeer(client: client, budget: .init(2)), peerNode: nil)
