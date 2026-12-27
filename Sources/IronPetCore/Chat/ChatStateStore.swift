@@ -33,6 +33,13 @@ package final class ChatStateStore: @unchecked Sendable {
                 updated_at REAL NOT NULL
             );
             """),
+        .init(660, "chat: the open thread of each agent", sql: """
+            CREATE TABLE IF NOT EXISTS chat_open_thread (
+                agent_id TEXT PRIMARY KEY,
+                thread_id TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            """),
     ]
 
     private let database: Database
@@ -73,6 +80,29 @@ package final class ChatStateStore: @unchecked Sendable {
     package func saveDraftAttachments(_ attachments: [String], now: Date = Date()) throws {
         let current = draft()
         try saveDraft(text: current.text, attachments: attachments, now: now)
+    }
+
+    // MARK: Open thread
+
+    package func openThread(agent: String) -> String? {
+        (try? database.read { db -> String? in
+            try db.rows("SELECT thread_id FROM chat_open_thread WHERE agent_id = ?", [agent]).first?.first as? String
+        }) ?? nil
+    }
+
+    /// Remembers which thread is open for `agent`. Nil forgets it.
+    package func saveOpenThread(_ id: String?, agent: String, now: Date = Date()) throws {
+        try database.write { db in
+            guard let id else {
+                try db.execute("DELETE FROM chat_open_thread WHERE agent_id = ?", [agent])
+                return
+            }
+            try db.execute(
+                "INSERT INTO chat_open_thread (agent_id, thread_id, updated_at) VALUES (?, ?, ?) " +
+                "ON CONFLICT(agent_id) DO UPDATE SET thread_id = excluded.thread_id, updated_at = excluded.updated_at",
+                [agent, id, now.timeIntervalSince1970]
+            )
+        }
     }
 
     // MARK: Cached models

@@ -5,7 +5,7 @@ section: Features
 order: 30
 ---
 
-`IronPetHost` is a program that runs ironpet's core on Windows. It has no window. It keeps your chats, Inbox, tasks and automations, starts your agent CLIs, and serves the same local API as the Mac app. The desktop app for Windows, an iPhone and the command line all pair with it the way they pair with a Mac.
+`IronPetHost` is a program that runs ironpet's core on Windows. It has no window. It keeps your chats, Inbox, tasks and automations, reopens the chat that was open when it last stopped, starts your agent CLIs, and serves the same local API as the Mac app. The desktop app for Windows, an iPhone and the command line all pair with it the way they pair with a Mac.
 
 The host runs on macOS and Linux as well, which is how it is tested. Voice, meetings, screen capture, desktop control and the terminal card of a dashboard are not part of it.
 
