@@ -287,9 +287,11 @@ final class RemoteChatTests: XCTestCase {
         let seconds = Double(streamed.components.seconds) + Double(streamed.components.attoseconds) / 1e18
         XCTAssertGreaterThan(ours.count, 3)
         XCTAssertLessThanOrEqual(Double(ours.count), seconds * 10 + 2, "streamed for \(seconds) s")
-        for (a, b) in zip(ours, ours.dropFirst()) {
-            XCTAssertGreaterThanOrEqual(b.at - a.at, .milliseconds(80), "frames are at least about 100 ms apart")
-        }
+        // The Mac spaces its frames 100 ms apart (`testTheThrottleSpacesItsEventsByTheInterval` checks that exactly). A phone-side gap between two
+        // neighbours also holds scheduling jitter, which on a loaded machine delays one frame and bunches the next. The span over all frames
+        // averages the jitter out and keeps the same bound per frame.
+        let first = try XCTUnwrap(ours.first), last = try XCTUnwrap(ours.last)
+        XCTAssertGreaterThanOrEqual(last.at - first.at, .milliseconds(80) * (ours.count - 1), "frames are at least about 100 ms apart")
         XCTAssertEqual(try XCTUnwrap(received.last { $0.kind == "chat.item" }).seq, newestItemSeq, "the last event the Mac published reached the socket")
         let full = try await get("/v1/chat/messages/\(assistantID)")
         XCTAssertEqual(full.json["text"] as? String, text)
@@ -332,6 +334,22 @@ final class RemoteChatTests: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         while sent.count < 4, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(sent.map(\.seq), [1, 21, 22, 20])
+    }
+
+    func testTheThrottleSpacesItsEventsByTheInterval() async throws {
+        var sent: [ContinuousClock.Instant] = []
+        let throttle = RemoteEventThrottle(interval: .milliseconds(100)) { _ in sent.append(.now) }
+        let at = Date()
+        for seq in 1...12 {
+            throttle.push(APIEvent(seq: seq, at: at, kind: .chatItem, id: "a"))
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while sent.count < 3, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThanOrEqual(sent.count, 3)
+        for (a, b) in zip(sent, sent.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(b - a, .milliseconds(95), "the Mac sends one chat.item per message per interval")
+        }
     }
 
     // S3

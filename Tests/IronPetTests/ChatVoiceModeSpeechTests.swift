@@ -15,6 +15,11 @@ final class ChatVoiceModeSpeechTests: XCTestCase {
         fake = FakeSpeechOutput()
         fake.isEnabled = { true }
         session = ChatSession(restore: false, speech: fake)
+        // A new session reads its chat and voice model from UserDefaults.standard, which every test process on the machine shares through
+        // com.apple.dt.xctest.tool.plist. A voice model left there by another test or run makes a typed message wait for the turn's end
+        // instead of steering it. Both models are set here so the test does not depend on that state.
+        session.model = nil
+        session.voiceModel = nil
         session.workspace = FileManager.default.temporaryDirectory
         deliver = []
         voiceMode = false

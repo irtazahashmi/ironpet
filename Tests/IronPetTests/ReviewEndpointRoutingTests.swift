@@ -12,8 +12,7 @@ final class ReviewEndpointRoutingTests: XCTestCase {
         try await super.setUp()
         server = EventServer(token: "test-token") { _ in }
         server.onAgentAPI = { request, respond in MCPEndpoint.route(request, automations: { nil }, tasks: { nil }, respond: respond) }
-        // A port range of its own, not the app's, and not AutomationServerTests'.
-        try server.start(preferredPort: UInt16.random(in: 48_000...58_000))
+        try server.start(preferredPort: freeLoopbackPort())
     }
 
     private func post(_ path: String, _ method: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
