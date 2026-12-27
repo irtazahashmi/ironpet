@@ -227,17 +227,14 @@ final class TestControl {
             let paragraphWords = max(0, min((body["paragraphWords"] as? Int) ?? 0, 10_000))
             let tokens = max(0, min((body["tokens"] as? Int) ?? 2000, 100_000))
             let pause = UInt64(max(1, min((body["intervalMs"] as? Int) ?? 5, 1000))) * 1_000_000
-            chat.items.append(.init(kind: .assistant("")))
-            let id = chat.items[chat.items.count - 1].id
             Task { @MainActor in
-                var text = ""
                 for i in 0..<tokens {
-                    text += "tok\(i) "
-                    if paragraphWords > 0, (i + 1) % paragraphWords == 0 { text += "\n\n" }
-                    guard let index = chat.items.firstIndex(where: { $0.id == id }) else { return }
-                    // `chat` is the store. Its change reaches the window through the event bus and `ChatViewModel.refresh(message:)`,
-                    // the path a real streamed message takes, so the window's own batching applies.
-                    chat.items[index].kind = .assistant(text)
+                    var delta = "tok\(i) "
+                    if paragraphWords > 0, (i + 1) % paragraphWords == 0 { delta += "\n\n" }
+                    // The path of a streamed reply outside a running turn: the first chunk opens the reply, each later chunk
+                    // extends the last item through `ChatSession`'s last-item edit (`onlyLastItemEdited`), with no copy of the
+                    // item array. The change reaches the window through the event bus and `ChatViewModel.refresh(message:)`.
+                    chat.handleBackground(.assistant(delta))
                     try? await Task.sleep(nanoseconds: pause)
                 }
             }
