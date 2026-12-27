@@ -94,7 +94,9 @@ package final class HostApp {
         let migration = StorageMigration.run(defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }
         config.events = events
-        let chat = ChatSession(restore: false, speech: UnsupportedSpeechOutput())
+        // `restore` stays false because the host keeps nothing in `UserDefaults`, which every host on the computer shares whatever its
+        // `IRONPET_ROOT`. The open chat is kept in `ironpet.db`.
+        let chat = ChatSession(restore: false, speech: UnsupportedSpeechOutput(), openThreads: chatState)
         chat.spawner = spawner
         let registry = AgentRegistry(database: database)
         registry.adoptLegacySettings(pet: config.config.pet)
@@ -115,6 +117,11 @@ package final class HostApp {
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
             usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
             spawner: spawner, writingStyle: writingStyle), events: events, clients: clients)
+        api.chats.makeSession = { [spawner, chatState] id in
+            let session = ChatSession(restore: false, agentID: id, openThreads: chatState)
+            session.spawner = spawner
+            return session
+        }
         api.session.serverVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         api.attach(sync: database)
         // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.
@@ -338,6 +345,7 @@ package final class HostApp {
     }
 
     package func stop() async {
+        for id in api.chats.runningAgents { api.chats.session(for: id)?.persistForRelaunch() }
         await agentListener?.stop()
         agentListener = nil
         if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }

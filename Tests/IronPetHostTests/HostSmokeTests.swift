@@ -149,6 +149,52 @@ final class HostSmokeTests: XCTestCase {
                       "state \(snapshot.state), items \(snapshot.items.map { "\($0.kind): \($0.text ?? "")" })")
     }
 
+    /// The host reopens the chat that was open when it stopped: a client that reconnects and one that pairs afterwards see the same
+    /// messages, and the next message goes into the same thread.
+    func testARestartedHostReopensTheChatThatWasOpen() async throws {
+        let first = try await startHost(bind: "none")
+        let paired = try await pair(first)
+        let client = IronPetClient(endpoint: paired.endpoint, token: paired.token)
+        let message = "before the restart"
+        _ = try await client.sendMessage(text: message, clientID: UUID().uuidString)
+        var before = try await client.chat()
+        for _ in 0..<150 where !before.items.contains(where: { Self.isStubReply($0.text, to: message) }) {
+            try await Task.sleep(for: .milliseconds(200))
+            before = try await client.chat()
+        }
+        XCTAssertTrue(before.items.contains { Self.isStubReply($0.text, to: message) }, "items \(before.items.map { $0.text ?? "" })")
+        let threadBefore = try XCTUnwrap(before.threadID)
+
+        await first.stop()
+        host = nil
+        let second = try await startHost(bind: "none")
+
+        // A client that pairs after the restart sees the chat. The host listens on a new port, so the earlier client reconnects there.
+        let fresh = try await pair(second)
+        let freshClient = IronPetClient(endpoint: fresh.endpoint, token: fresh.token)
+        let freshChat = try await freshClient.chat()
+        XCTAssertEqual(freshChat.items.map(\.id), before.items.map(\.id))
+        XCTAssertEqual(freshChat.threadID, threadBefore)
+
+        // The client that was paired before reads the same items.
+        let reconnected = IronPetClient(endpoint: fresh.endpoint, token: paired.token)
+        let after = try await reconnected.chat()
+        XCTAssertEqual(after.items.map(\.id), before.items.map(\.id))
+        XCTAssertEqual(after.items.map(\.text), before.items.map(\.text))
+
+        // The next message goes into the same thread, below the earlier ones.
+        let next = "after the restart"
+        _ = try await freshClient.sendMessage(text: next, clientID: UUID().uuidString)
+        var last = try await freshClient.chat()
+        for _ in 0..<150 where !last.items.contains(where: { Self.isStubReply($0.text, to: next) }) {
+            try await Task.sleep(for: .milliseconds(200))
+            last = try await freshClient.chat()
+        }
+        XCTAssertTrue(last.items.contains { Self.isStubReply($0.text, to: next) }, "items \(last.items.map { $0.text ?? "" })")
+        XCTAssertEqual(last.threadID, threadBefore)
+        XCTAssertEqual(Array(last.items.map(\.id).prefix(before.items.count)), before.items.map(\.id))
+    }
+
     /// A fresh data folder has a pet: the Ghost sheet the Mac ships, in the gallery, on `GET /v1/pet` and as a downloadable asset.
     func testAFreshDataFolderServesTheDefaultPetSheet() async throws {
         let app = try await startHost(bind: "none")

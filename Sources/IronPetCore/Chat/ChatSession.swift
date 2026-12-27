@@ -564,8 +564,12 @@ package final class ChatSession {
     /// The IronPet thread. It is the first agent session's id and never changes, so memory search hits stay valid.
     package private(set) var threadID: String? {
         didSet {
-            guard persists else { return }
-            UserDefaults.standard.set(threadID, forKey: threadKey)
+            if let openThreads {
+                try? openThreads.saveOpenThread(threadID, agent: ownerAgentID)
+            } else {
+                guard persists else { return }
+                UserDefaults.standard.set(threadID, forKey: threadKey)
+            }
             // Other devices label the chat each agent has open (sync step 4).
             SyncFiles.shared?.current(agent: ownerAgentID, thread: threadID)
         }
@@ -613,6 +617,9 @@ package final class ChatSession {
     package var handoffTimeout: Duration = .seconds(90)
     /// False for preview sessions, so rendering screenshots neither reads nor overwrites the real chat.
     private let persists: Bool
+    /// Where the open thread's id is kept between launches instead of `UserDefaults`. The host passes its `ironpet.db` store, so each
+    /// `IRONPET_ROOT` keeps its own chat. A session with it reopens that thread even when `restore` is false.
+    private let openThreads: ChatStateStore?
     /// Where the open thread's id is kept between launches. Agent 1 keeps the key it always had.
     private var threadKey: String { ownerAgentID == AgentOwner.defaultID ? "chatThread" : "chatThread.\(ownerAgentID)" }
     private var acp: ACPBackend?
@@ -686,8 +693,10 @@ package final class ChatSession {
 
     /// `loadsThreads: false` leaves the thread list and the last chat unread until `loadThreadsAfterLaunch()`. The Mac app builds its
     /// first chat before `ThreadStore.database` is set, and reading threads then finds none.
-    package init(restore: Bool = true, loadsThreads: Bool = true, speech: SpeechOutput? = nil, agentID: String = AgentOwner.defaultID) {
+    package init(restore: Bool = true, loadsThreads: Bool = true, speech: SpeechOutput? = nil, agentID: String = AgentOwner.defaultID,
+                  openThreads: ChatStateStore? = nil) {
         ownerAgentID = AgentOwner.id(agentID)
+        self.openThreads = openThreads
         history = loadsThreads ? ThreadStore.recent(agent: ownerAgentID, synced: ownerAgentID == AgentOwner.defaultID) : []
         threadsLoaded = loadsThreads
         self.speech = speech ?? UnsupportedSpeechOutput()
@@ -702,7 +711,7 @@ package final class ChatSession {
         commands = SlashCommand.cached(for: agent.id)
         agents = [agent]
         if restore { Task { await refreshAgents() } }
-        if restore && loadsThreads { restoreLastChat() }
+        if (restore || openThreads != nil) && loadsThreads { restoreLastChat() }
         speechChanges = [self.speech.changes.observe { [weak self] in self?.changes.send() }]
         // Chats of several agents share one speaker, so the first chat (agent 1's) keeps its failure messages.
         if self.speech.onFailure == nil { self.speech.onFailure = { [weak self] message in self?.items.append(Item(kind: .error(message))) } }
@@ -799,19 +808,19 @@ package final class ChatSession {
         guard !threadsLoaded else { return }
         threadsLoaded = true
         refreshHistory()
-        if persists { restoreLastChat() }
+        if persists || openThreads != nil { restoreLastChat() }
     }
 
     private func restoreLastChat() {
-        let defaults = UserDefaults.standard
-        if let id = defaults.string(forKey: threadKey), let thread = ThreadStore.tail(id, track: true) {
+        let id = if let openThreads { openThreads.openThread(agent: ownerAgentID) } else { UserDefaults.standard.string(forKey: threadKey) }
+        if let id, let thread = ThreadStore.tail(id, track: true) {
             apply(thread.restoredAfterQuit(), reason: "restore after launch")
         }
     }
 
     /// Writes the open thread to disk, e.g. when the app quits mid-run.
     package func persistForRelaunch() {
-        guard persists else { return }
+        guard persists || openThreads != nil else { return }
         saveThread(immediately: true)
         threadSaver.flush()
     }
