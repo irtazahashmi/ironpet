@@ -3174,8 +3174,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "imagesize 0.13.0",
+ "ironpet-front",
  "pulldown-cmark",
  "qrcode",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3184,6 +3186,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq",
  "url",
+ "webpki-roots 0.26.11",
  "windows-sys 0.61.2",
 ]
 

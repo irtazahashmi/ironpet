@@ -8,6 +8,7 @@ use url::Url;
 
 use crate::client::{Client, ClientError};
 use crate::models::{PairRequest, PairStatus};
+use crate::tls::{is_loopback_host, ServerTrust};
 use crate::secret::{from_hex, platform_protector, to_hex, Protector};
 use crate::CLIENT_KIND;
 
@@ -26,8 +27,21 @@ pub enum LinkError {
     MissingCode,
     BadAddress,
     BadFingerprint,
-    /// The address is not on this machine. The shell speaks plain HTTP and only to a host on the same machine.
-    NotLoopback,
+    /// A plain `http` address that is not on this computer. Another computer needs `https`.
+    PlainHttpNotLocal,
+}
+
+impl std::fmt::Display for LinkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotALink => "this is not an ironpet pairing link",
+            Self::MissingAddress => "the pairing link has no server address",
+            Self::MissingCode => "the pairing link has no code",
+            Self::BadAddress => "the server address in the pairing link is not valid",
+            Self::BadFingerprint => "the certificate fingerprint in the pairing link is not valid",
+            Self::PlainHttpNotLocal => "a link to another computer must use https. Plain http works only on this computer",
+        })
+    }
 }
 
 /// Whether `address` is an `http` URL of this machine: `127.0.0.1`, `[::1]` or `localhost`.
@@ -45,6 +59,12 @@ pub fn is_loopback_url(address: &str) -> bool {
 }
 
 impl PairingLink {
+    /// How the shell checks the server this link points to: the pinned certificate, WebPKI for an `https` link without `f`, or no
+    /// TLS for this computer.
+    pub fn trust(&self) -> ServerTrust {
+        ServerTrust::for_base(&self.base_url, self.fingerprint.as_deref())
+    }
+
     pub fn parse(text: &str) -> Result<Self, LinkError> {
         let url = Url::parse(text.trim()).map_err(|_| LinkError::NotALink)?;
         if url.scheme() != "ironpet"
@@ -69,8 +89,8 @@ impl PairingLink {
         {
             return Err(LinkError::BadAddress);
         }
-        if !is_loopback_url(&address) {
-            return Err(LinkError::NotLoopback);
+        if parsed.scheme() == "http" && !is_loopback_url(&address) {
+            return Err(LinkError::PlainHttpNotLocal);
         }
         let fingerprint = match value("f").filter(|v| !v.is_empty()) {
             Some(raw) => Some(normalize_fingerprint(&raw).ok_or(LinkError::BadFingerprint)?),
@@ -95,7 +115,7 @@ pub fn normalize_fingerprint(text: &str) -> Option<String> {
 }
 
 /// What a finished pairing leaves on disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Pairing {
     pub base_url: String,
     pub token: String,
@@ -103,6 +123,32 @@ pub struct Pairing {
     pub node_id: Option<String>,
     pub host_name: Option<String>,
     pub fingerprint: Option<String>,
+}
+
+// Written by hand so a `{:?}` of a pairing never prints the token.
+impl std::fmt::Debug for Pairing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pairing")
+            .field("base_url", &self.base_url)
+            .field("token", &"<hidden>")
+            .field("device_id", &self.device_id)
+            .field("node_id", &self.node_id)
+            .field("host_name", &self.host_name)
+            .field("fingerprint", &self.fingerprint)
+            .finish()
+    }
+}
+
+impl Pairing {
+    /// How the shell checks this server on every request and socket.
+    pub fn trust(&self) -> ServerTrust {
+        ServerTrust::for_base(&self.base_url, self.fingerprint.as_deref())
+    }
+
+    /// Whether the server is on this computer (a loopback address), so paths, pickers and the phone front refer to this machine.
+    pub fn is_same_computer(&self) -> bool {
+        Url::parse(&self.base_url).is_ok_and(|u| is_loopback_host(&u))
+    }
 }
 
 /// The file's shape. The token is in `token` as text, or in `token_protected` as hex of what the platform protector made of it.
@@ -138,9 +184,12 @@ impl PairingStore {
         }
     }
 
-    /// `%APPDATA%\IronPet\desktop-pairing.json` on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere, `~/Library/Application Support`
+    /// `IRONPET_DESKTOP_CONFIG` (a folder) when it is set, else `%APPDATA%\IronPet\desktop-pairing.json` on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere, `~/Library/Application Support`
     /// on macOS.
     pub fn default_path() -> Option<PathBuf> {
+        if let Some(dir) = crate::desktop_settings::config_dir_override() {
+            return Some(dir.join("desktop-pairing.json"));
+        }
         let dir = if cfg!(windows) {
             PathBuf::from(std::env::var_os("APPDATA")?)
         } else if cfg!(target_os = "macos") {
@@ -265,7 +314,7 @@ pub fn pair(
     poll_interval: Duration,
     on_waiting: impl FnOnce(),
 ) -> Result<Pairing, PairError> {
-    let client = Client::new(&link.base_url, None);
+    let client = Client::with_trust(&link.base_url, None, link.trust());
     let accepted = client.pair(&PairRequest {
         code: link.code.clone(),
         device_name: device_name.to_string(),
@@ -315,11 +364,12 @@ pub fn reconnect(store: &PairingStore) -> Reconnect {
     let Some(pairing) = store.load() else {
         return Reconnect::NeedsPairing;
     };
-    if !is_loopback_url(&pairing.base_url) {
+    // An earlier build never stored plain `http` to another computer, so such a file is not ours. An `https` pairing stays.
+    if !pairing.trust().is_tls() && !is_loopback_url(&pairing.base_url) {
         store.clear();
         return Reconnect::NeedsPairing;
     }
-    match Client::new(&pairing.base_url, Some(pairing.token.clone())).check_token() {
+    match Client::for_pairing(&pairing).check_token() {
         Ok(()) => Reconnect::Connected(pairing),
         Err(e) if e.is_unauthorized() => {
             store.clear();
@@ -364,11 +414,7 @@ mod tests {
         );
         assert_eq!(
             PairingLink::parse("ironpet://pair?u=http://192.168.1.5:7777&c=1"),
-            Err(LinkError::NotLoopback)
-        );
-        assert_eq!(
-            PairingLink::parse("ironpet://pair?u=https://127.0.0.1:7777&c=1"),
-            Err(LinkError::NotLoopback)
+            Err(LinkError::PlainHttpNotLocal)
         );
         assert_eq!(
             PairingLink::parse("ironpet://pair?u=http://localhost&c=1&f=xyz"),
@@ -592,5 +638,191 @@ mod tests {
         store.save(&p).unwrap();
         assert!(matches!(reconnect(&store), Reconnect::Unreachable(_)));
         assert_eq!(store.load(), Some(p));
+    }
+
+    #[test]
+    fn an_https_link_to_another_computer_parses_with_and_without_a_fingerprint() {
+        let with = PairingLink::parse(&format!("ironpet://pair?u=https://192.168.1.20:47382&c=1&f={FP}")).unwrap();
+        assert_eq!(with.base_url, "https://192.168.1.20:47382");
+        assert_eq!(with.fingerprint.as_deref(), Some(FP));
+        assert_eq!(with.trust(), ServerTrust::Pinned(FP.into()));
+        let without = PairingLink::parse("ironpet://pair?u=https://pet.example.net&c=1").unwrap();
+        assert_eq!(without.fingerprint, None);
+        assert_eq!(without.trust(), ServerTrust::WebPki);
+        let local = PairingLink::parse("ironpet://pair?u=http://127.0.0.1:7777&c=1").unwrap();
+        assert_eq!(local.trust(), ServerTrust::PlainLocal);
+    }
+
+    #[test]
+    fn plain_http_to_another_computer_is_refused() {
+        for address in ["http://192.168.1.5:7777", "http://example.com", "http://127.0.0.1.evil.com", "http://10.0.0.2"] {
+            assert_eq!(
+                PairingLink::parse(&format!("ironpet://pair?u={address}&c=1&f={FP}")),
+                Err(LinkError::PlainHttpNotLocal),
+                "{address}"
+            );
+        }
+    }
+
+    fn stored(base_url: &str, fingerprint: Option<&str>) -> Pairing {
+        Pairing {
+            base_url: base_url.into(),
+            token: "tok".into(),
+            device_id: "dev_9".into(),
+            node_id: None,
+            host_name: None,
+            fingerprint: fingerprint.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_pairing_knows_its_trust_and_whether_the_server_is_this_computer() {
+        assert_eq!(stored("http://127.0.0.1:47380", None).trust(), ServerTrust::PlainLocal);
+        assert!(stored("http://127.0.0.1:47380", None).is_same_computer());
+        assert!(stored("http://localhost:1", None).is_same_computer());
+        assert!(stored("https://[::1]:1", Some(FP)).is_same_computer());
+        assert!(!stored("https://192.168.1.20:47382", Some(FP)).is_same_computer());
+        assert_eq!(stored("https://192.168.1.20:47382", Some(FP)).trust(), ServerTrust::Pinned(FP.into()));
+        assert!(!stored("https://pet.example.net", None).is_same_computer());
+    }
+
+    #[test]
+    fn a_pairing_never_prints_its_token() {
+        assert!(!format!("{:?}", stored("http://h", None)).contains("tok\""));
+        assert!(format!("{:?}", stored("http://h", None)).contains("<hidden>"));
+    }
+
+    #[test]
+    fn an_https_pairing_survives_a_server_that_is_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let p = stored("https://127.0.0.1:1", Some(FP));
+        store.save(&p).unwrap();
+        assert!(matches!(reconnect(&store), Reconnect::Unreachable(_)));
+        assert_eq!(store.load(), Some(p));
+    }
+
+    #[test]
+    fn an_https_pairing_with_a_wrong_pin_is_unreachable_and_kept() {
+        let server = crate::tls::testing::serve_http(vec![(200, "{}")]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let p = Pairing { fingerprint: Some(FP.into()), ..stored(&server.address, None) };
+        store.save(&p).unwrap();
+        assert!(matches!(reconnect(&store), Reconnect::Unreachable(_)));
+        assert_eq!(store.load(), Some(p));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(server.received.lock().unwrap().is_empty(), "a pin mismatch must send nothing");
+    }
+
+    #[test]
+    fn an_https_pairing_reconnects_over_the_pinned_connection() {
+        let server = crate::tls::testing::serve_http(vec![(200, r#"{"id":"dev_9"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let saved = Pairing { fingerprint: Some(server.fingerprint.clone()), ..stored(&server.address, None) };
+        store.save(&saved).unwrap();
+        assert!(matches!(reconnect(&store), Reconnect::Connected(p) if p == saved));
+        assert!(server.received_text().starts_with("GET /v1/devices/me HTTP/1.1"));
+    }
+
+    #[test]
+    fn pairing_over_tls_checks_the_pin_before_it_sends_the_code() {
+        let server = crate::tls::testing::serve_http(vec![(202, r#"{"pairing_id":"p1","secret":"s1","expires_in":30}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let wrong = PairingLink { base_url: server.address.clone(), code: "482913".into(), fingerprint: Some(FP.into()) };
+        let err = pair(&wrong, "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        assert!(matches!(err, PairError::Client(ClientError::Transport(_))), "{err}");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(server.received.lock().unwrap().is_empty(), "the pairing code must not leave the app");
+        assert_eq!(store.load(), None);
+    }
+
+    #[test]
+    fn pairing_over_tls_with_the_right_pin_stores_an_https_pairing_with_the_pin() {
+        let server = crate::tls::testing::serve_http(vec![
+            (202, r#"{"pairing_id":"p1","secret":"s1","expires_in":30}"#),
+            (200, r#"{"status":"allowed","token":"tok","device_id":"dev_9","name":"Host"}"#),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let link = PairingLink { base_url: server.address.clone(), code: "111111".into(), fingerprint: Some(server.fingerprint.clone()) };
+        let pairing = pair(&link, "PC", &store, Duration::from_millis(1), || {}).unwrap();
+        assert!(pairing.base_url.starts_with("https://"));
+        let on_disk = std::fs::read_to_string(store.path()).unwrap();
+        assert!(on_disk.contains("https://") && on_disk.contains(&server.fingerprint), "{on_disk}");
+        assert_eq!(store.load(), Some(pairing));
+    }
+
+    #[test]
+    fn plain_http_to_another_computer_in_a_stored_file_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        store.save(&stored("http://192.168.1.5:47380", None)).unwrap();
+        assert!(matches!(reconnect(&store), Reconnect::NeedsPairing));
+        assert_eq!(store.load(), None);
+    }
+
+    #[test]
+    fn a_pairing_file_of_an_earlier_build_reconnects_without_pairing_again() {
+        let fake = serve(vec![(200, r#"{"id":"dev_9"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop-pairing.json");
+        // The file as the first Windows build wrote it: no fingerprint value and none of the fields this task could add.
+        std::fs::write(
+            &path,
+            format!(r#"{{"base_url":"{}","token":"tok","device_id":"dev_9","node_id":"node_1","host_name":"PC","fingerprint":null}}"#, fake.url),
+        )
+        .unwrap();
+        let store = PairingStore::new(&path);
+        assert!(matches!(reconnect(&store), Reconnect::Connected(p) if p.device_id == "dev_9" && p.trust() == ServerTrust::PlainLocal));
+        assert!(store.load().is_some());
+    }
+
+    #[test]
+    fn an_error_from_a_server_that_echoes_the_request_does_not_hold_the_token_or_the_code() {
+        let url = echo_server();
+        let link = PairingLink { base_url: url.clone(), code: "code-482913".into(), fingerprint: None };
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("p.json"));
+        let err = pair(&link, "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        let text = format!("{err} {err:?}");
+        assert!(!text.contains("code-482913"), "{text}");
+        assert!(text.contains("***"), "the echo should show the hidden code: {text}");
+        let client = Client::with_trust(&url, Some("token-xyz-777".into()), ServerTrust::PlainLocal);
+        let err = client.check_token().unwrap_err();
+        let text = format!("{err} {err:?}");
+        assert!(!text.contains("token-xyz-777"), "{text}");
+        assert!(text.contains("***"), "{text}");
+        let err = client.poll_pairing("p1", "secret-abc-123").unwrap_err();
+        let text = format!("{err} {err:?}");
+        assert!(!text.contains("secret-abc-123") && !text.contains("token-xyz-777"), "{text}");
+    }
+
+    /// Answers every request with a 400 whose body is the request itself: the request line, the headers and the body.
+    fn echo_server() -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut data = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+                    while let Ok(n) = stream.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        data.extend_from_slice(&buf[..n]);
+                    }
+                    let reply = format!("HTTP/1.1 400 Bad\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", data.len());
+                    let _ = stream.write_all(&[reply.as_bytes(), &data].concat());
+                });
+            }
+        });
+        url
     }
 }

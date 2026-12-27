@@ -244,6 +244,10 @@ pub fn phone_link(loopback_link: &str, lan_host: &str, port: u16, fingerprint: &
 /// when the host is not on this machine or the next port does not exist.
 pub fn front_upstream_of(base_url: &str) -> Option<SocketAddr> {
     let url = url::Url::parse(base_url).ok()?;
+    // Only the host's plain loopback address has a front port after it. An `https` address is a server reached over TLS.
+    if url.scheme() != "http" {
+        return None;
+    }
     let port = url.port_or_known_default()?.checked_add(1)?;
     let ip = match url.host()? {
         url::Host::Ipv4(ip) if ip.is_loopback() => IpAddr::V4(ip),
@@ -349,6 +353,7 @@ mod tests {
         assert_eq!(front_upstream_of("http://[::1]:5000"), Some("[::1]:5001".parse().unwrap()));
         assert_eq!(front_upstream_of("http://192.168.1.5:47380"), None);
         assert_eq!(front_upstream_of("not a url"), None);
+        assert_eq!(front_upstream_of("https://127.0.0.1:47380"), None);
     }
 
     #[test]

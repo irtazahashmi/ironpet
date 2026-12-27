@@ -497,7 +497,7 @@ impl ChatView {
             self.run_actions(actions, cx);
             return;
         };
-        self.voice.link = Some(VoiceLink::open(setup.client.base_url(), setup.client.token()));
+        self.voice.link = Some(VoiceLink::open(setup.client.base_url(), setup.client.trust(), setup.client.token()));
         self.voice.connected = false;
     }
 

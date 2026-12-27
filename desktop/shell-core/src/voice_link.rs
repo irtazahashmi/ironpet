@@ -3,16 +3,15 @@
 //! device token in an `Authorization` header, and tells a refused upgrade apart so the app can show the host's own words.
 
 use std::io::ErrorKind;
-use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
 use tungstenite::client::IntoClientRequest;
-use tungstenite::stream::MaybeTlsStream;
 use tungstenite::Message;
 
-use crate::events::socket_url;
+use crate::events::{open_socket, socket_url, OpenError};
+use crate::tls::{ServerTrust, Stream};
 use crate::voice::{connect_failure_message, parse_server_message, ServerMessage};
 
 /// How long the socket may take to open, connecting and upgrading.
@@ -50,12 +49,13 @@ pub struct VoiceLink {
 
 impl VoiceLink {
     /// Starts the thread, which connects at once. `Connected` or `Failed` is the first thing to come back.
-    pub fn open(base: &str, token: Option<&str>) -> Self {
+    pub fn open(base: &str, trust: &ServerTrust, token: Option<&str>) -> Self {
         let (out_tx, out_rx) = channel();
         let (in_tx, in_rx) = channel();
         let url = voice_url(base);
         let token = token.map(str::to_string);
-        thread::spawn(move || run(&url, token.as_deref(), out_rx, in_tx));
+        let trust = trust.clone();
+        thread::spawn(move || run(&url, &trust, token.as_deref(), out_rx, in_tx));
         Self { outgoing: out_tx, incoming: in_rx }
     }
 }
@@ -65,8 +65,8 @@ pub fn voice_url(base: &str) -> String {
     socket_url(base, None).replace("/v1/events", "/v1/voice")
 }
 
-fn run(url: &str, token: Option<&str>, queue: Receiver<Outgoing>, events: Sender<Incoming>) {
-    let mut socket = match connect(url, token) {
+fn run(url: &str, trust: &ServerTrust, token: Option<&str>, queue: Receiver<Outgoing>, events: Sender<Incoming>) {
+    let mut socket = match connect(url, trust, token) {
         Ok(socket) => socket,
         Err(message) => {
             let _ = events.send(Incoming::Failed(message));
@@ -130,39 +130,23 @@ fn run(url: &str, token: Option<&str>, queue: Receiver<Outgoing>, events: Sender
     }
 }
 
-type Socket = tungstenite::WebSocket<MaybeTlsStream<TcpStream>>;
+type Socket = tungstenite::WebSocket<Stream>;
 
-fn connect(url: &str, token: Option<&str>) -> Result<Socket, String> {
+fn connect(url: &str, trust: &ServerTrust, token: Option<&str>) -> Result<Socket, String> {
     let mut request = url.into_client_request().map_err(|e| e.to_string())?;
     if let Some(token) = token {
         request.headers_mut().insert("Authorization", format!("Bearer {token}").parse().map_err(|_| "The pairing token is not valid.".to_string())?);
     }
-    let uri = request.uri().clone();
-    if uri.scheme_str() != Some("ws") {
-        return Err("Voice needs a plain connection to the host.".into());
-    }
-    let host = uri.host().ok_or("The host address is not valid.")?.to_string();
-    let port = uri.port_u16().unwrap_or(80);
-    let address = (host.as_str(), port)
-        .to_socket_addrs()
-        .map_err(|e| format!("Cannot find the host: {e}"))?
-        .next()
-        .ok_or("Cannot find the host.")?;
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| format!("Cannot reach the host: {e}"))?;
-    let _ = stream.set_nodelay(true);
     // The upgrade is read with a longer timeout than the polling that follows.
-    let _ = stream.set_read_timeout(Some(CONNECT_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(CONNECT_TIMEOUT));
-    let (mut socket, _) = tungstenite::client(request, MaybeTlsStream::Plain(stream)).map_err(|e| match e {
-        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response)) => {
+    let socket = open_socket(request, trust, CONNECT_TIMEOUT).map_err(|e| match e {
+        OpenError::Connect(e) => format!("Cannot reach the host: {e}"),
+        OpenError::Upgrade(tungstenite::Error::Http(response)) => {
             connect_failure_message(response.status().as_u16(), response.body().as_deref().unwrap_or(&[]))
         }
-        other => format!("Cannot open the voice connection: {other}"),
+        OpenError::Upgrade(other) => format!("Cannot open the voice connection: {other}"),
     })?;
     // The polling timeout goes on the socket the reader uses. A cloned handle does not carry it on Windows.
-    if let MaybeTlsStream::Plain(stream) = socket.get_mut() {
-        let _ = stream.set_read_timeout(Some(POLL));
-    }
+    let _ = socket.get_ref().set_read_timeout(Some(POLL));
     Ok(socket)
 }
 
@@ -204,7 +188,7 @@ mod tests {
             let _ = ws.read();
             (auth, path, got)
         });
-        let link = VoiceLink::open(&base, Some("tok"));
+        let link = VoiceLink::open(&base, &ServerTrust::PlainLocal, Some("tok"));
         assert_eq!(recv(&link), Incoming::Connected);
         link.outgoing.send(Outgoing::Text("start".into())).unwrap();
         link.outgoing.send(Outgoing::Binary(vec![1, 0, 0, 0, 0, 7, 7])).unwrap();
@@ -229,7 +213,7 @@ mod tests {
             ws.close(None).ok();
             let _ = ws.flush();
         });
-        let link = VoiceLink::open(&base, None);
+        let link = VoiceLink::open(&base, &ServerTrust::PlainLocal, None);
         assert_eq!(recv(&link), Incoming::Connected);
         assert_eq!(recv(&link), Incoming::Closed(None));
     }
@@ -249,7 +233,7 @@ mod tests {
             let _ = stream.write_all(reply.as_bytes());
             let _ = stream.flush();
         });
-        let link = VoiceLink::open(&base, Some("t"));
+        let link = VoiceLink::open(&base, &ServerTrust::PlainLocal, Some("t"));
         assert_eq!(recv(&link), Incoming::Failed("Voice is not available on this host".into()));
     }
 
@@ -258,9 +242,10 @@ mod tests {
         let closed = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
-        let link = VoiceLink::open(&base, None);
+        let link = VoiceLink::open(&base, &ServerTrust::PlainLocal, None);
         assert!(matches!(recv(&link), Incoming::Failed(m) if m.starts_with("Cannot reach the host")));
-        let link = VoiceLink::open("https://example.com", None);
-        assert_eq!(recv(&link), Incoming::Failed("Voice needs a plain connection to the host.".into()));
+        // An https base with no TLS trust is refused before any connection opens.
+        let link = VoiceLink::open("https://127.0.0.1:1", &ServerTrust::PlainLocal, None);
+        assert!(matches!(recv(&link), Incoming::Failed(m) if m.starts_with("Cannot reach the host")));
     }
 }

@@ -6,6 +6,8 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::models::*;
+use crate::pairing::Pairing;
+use crate::tls::ServerTrust;
 
 #[derive(Debug)]
 pub enum ClientError {
@@ -55,6 +57,9 @@ impl ClientError {
 /// The longest the shell waits on one `Retry-After`. The host's lockout is 300 s, but the person should see the chat recover.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
+/// The shortest secret `hide` replaces in an error text.
+const MIN_HIDDEN: usize = 6;
+
 /// The longest wait after a 429 that a read sits out by itself.
 const SHORT_WAIT: Duration = Duration::from_secs(2);
 
@@ -89,24 +94,46 @@ impl std::error::Error for ClientError {}
 pub struct Client {
     base: String,
     token: Option<String>,
+    trust: ServerTrust,
     agent: ureq::Agent,
 }
 
 impl Client {
+    /// A client for a server on this computer, or for an `https` address with the normal certificate checks. Code that talks to a
+    /// paired server uses `for_pairing`, which pins the certificate.
     pub fn new(base_url: &str, token: Option<String>) -> Self {
-        let agent = ureq::AgentBuilder::new()
+        Self::with_trust(base_url, token, ServerTrust::for_base(base_url, None))
+    }
+
+    /// A client for the server of a stored pairing, with the pinned certificate of that pairing.
+    pub fn for_pairing(pairing: &Pairing) -> Self {
+        Self::with_trust(&pairing.base_url, Some(pairing.token.clone()), pairing.trust())
+    }
+
+    pub fn with_trust(base_url: &str, token: Option<String>, trust: ServerTrust) -> Self {
+        let mut builder = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(5))
-            .timeout(Duration::from_secs(30))
-            .build();
+            .timeout(Duration::from_secs(30));
+        // The config comes from the ring provider with its default protocol versions, so building it cannot fail. A failure must not
+        // leave the agent on its own WebPKI check, which would accept a public certificate in place of the pin.
+        if let Some(config) = crate::tls::client_config(&trust).expect("the TLS config of the ring provider builds") {
+            builder = builder.tls_config(config);
+        }
         Self {
             base: base_url.trim_end_matches('/').to_string(),
             token,
-            agent,
+            trust,
+            agent: builder.build(),
         }
     }
 
     pub fn base_url(&self) -> &str {
         &self.base
+    }
+
+    /// How this client checks the server. Sockets opened for the same server use it too.
+    pub fn trust(&self) -> &ServerTrust {
+        &self.trust
     }
 
     pub fn token(&self) -> Option<&str> {
@@ -123,7 +150,25 @@ impl Client {
         }
     }
 
-    fn finish(result: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, ClientError> {
+    /// Replaces every secret in `text` with `***`. A server that echoes a request must not put the token into an error the app prints.
+    fn hide(&self, text: String, extra: &[&str]) -> String {
+        let mut text = text;
+        for secret in self.token.iter().map(String::as_str).chain(extra.iter().copied()) {
+            // Real tokens, pairing secrets and codes have six characters or more. A shorter one is a test value, and replacing it would
+            // garble every word that holds the letter.
+            if secret.len() >= MIN_HIDDEN {
+                text = text.replace(secret, "***");
+            }
+        }
+        text
+    }
+
+    fn finish(&self, result: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, ClientError> {
+        self.finish_hiding(result, &[])
+    }
+
+    /// Like `finish`, and also hides `secrets` (a pairing code or secret that went out in the request).
+    fn finish_hiding(&self, result: Result<ureq::Response, ureq::Error>, secrets: &[&str]) -> Result<ureq::Response, ClientError> {
         match result {
             Ok(response) => Ok(response),
             Err(ureq::Error::Status(status, response)) => {
@@ -143,11 +188,11 @@ impl Client {
                 Err(ClientError::Api {
                     status,
                     code: field("code").unwrap_or_default(),
-                    message: field("message").unwrap_or(text),
+                    message: self.hide(field("message").unwrap_or(text), secrets),
                     retry_after,
                 })
             }
-            Err(ureq::Error::Transport(t)) => Err(ClientError::Transport(t.to_string())),
+            Err(ureq::Error::Transport(t)) => Err(ClientError::Transport(self.hide(t.to_string(), secrets))),
         }
     }
 
@@ -167,7 +212,7 @@ impl Client {
     fn read(&self, path: &str) -> Result<ureq::Response, ClientError> {
         let mut tries = 0;
         loop {
-            let result = Self::finish(self.request("GET", path).call());
+            let result = self.finish(self.request("GET", path).call());
             let wait = result.as_ref().err().and_then(ClientError::retry_after);
             match wait {
                 Some(wait) if wait <= SHORT_WAIT && tries < 4 => {
@@ -184,7 +229,7 @@ impl Client {
         path: &str,
         body: serde_json::Value,
     ) -> Result<T, ClientError> {
-        Self::decode(Self::finish(self.request("POST", path).send_json(body))?)
+        Self::decode(self.finish(self.request("POST", path).send_json(body))?)
     }
 
     pub(crate) fn patch<T: DeserializeOwned>(
@@ -192,7 +237,7 @@ impl Client {
         path: &str,
         body: serde_json::Value,
     ) -> Result<T, ClientError> {
-        Self::decode(Self::finish(self.request("PATCH", path).send_json(body))?)
+        Self::decode(self.finish(self.request("PATCH", path).send_json(body))?)
     }
 
     pub(crate) fn put<T: DeserializeOwned>(
@@ -200,35 +245,36 @@ impl Client {
         path: &str,
         body: serde_json::Value,
     ) -> Result<T, ClientError> {
-        Self::decode(Self::finish(self.request("PUT", path).send_json(body))?)
+        Self::decode(self.finish(self.request("PUT", path).send_json(body))?)
     }
 
     pub(crate) fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
-        Self::decode(Self::finish(self.request("DELETE", path).call())?)
+        Self::decode(self.finish(self.request("DELETE", path).call())?)
     }
 
     // Pairing
 
     pub fn pair(&self, body: &PairRequest) -> Result<PairAccepted, ClientError> {
         let value = serde_json::to_value(body).map_err(|e| ClientError::Decode(e.to_string()))?;
-        self.post("/v1/pair", value)
+        let request = self.request("POST", "/v1/pair");
+        Self::decode(self.finish_hiding(request.send_json(value), &[body.code.as_str()])?)
     }
 
     pub fn poll_pairing(&self, id: &str, secret: &str) -> Result<PairPoll, ClientError> {
         let request = self
             .request("GET", &format!("/v1/pair/{id}"))
             .set("X-Pairing-Secret", secret);
-        Self::decode(Self::finish(request.call())?)
+        Self::decode(self.finish_hiding(request.call(), &[secret])?)
     }
 
     /// `GET /v1/devices/me`: the cheapest call that needs the token. It tells the shell whether a stored pairing still works.
     pub fn check_token(&self) -> Result<(), ClientError> {
-        Self::finish(self.request("GET", "/v1/devices/me").call()).map(|_| ())
+        self.finish(self.request("GET", "/v1/devices/me").call()).map(|_| ())
     }
 
     /// `DELETE /v1/devices/me`: the host forgets this device and its token.
     pub fn unpair(&self) -> Result<(), ClientError> {
-        Self::finish(self.request("DELETE", "/v1/devices/me").call()).map(|_| ())
+        self.finish(self.request("DELETE", "/v1/devices/me").call()).map(|_| ())
     }
 
     // Pet
@@ -252,7 +298,7 @@ impl Client {
     }
 
     pub fn download_asset(&self, sha256: &str) -> Result<Vec<u8>, ClientError> {
-        let response = Self::finish(self.request("GET", &format!("/v1/assets/{sha256}")).call())?;
+        let response = self.finish(self.request("GET", &format!("/v1/assets/{sha256}")).call())?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut response.into_reader(), &mut bytes)
             .map_err(|e| ClientError::Transport(e.to_string()))?;
@@ -379,7 +425,7 @@ impl Client {
 
     /// `GET /v1/meetings/:id/audio`: the compressed audio. A meeting is at most a few tens of MiB, so the cap is 512 MiB.
     pub fn meeting_audio(&self, id: &str) -> Result<Vec<u8>, ClientError> {
-        let response = Self::finish(self.request("GET", &format!("/v1/meetings/{}/audio", path_segment(id))).timeout(Duration::from_secs(300)).call())?;
+        let response = self.finish(self.request("GET", &format!("/v1/meetings/{}/audio", path_segment(id))).timeout(Duration::from_secs(300)).call())?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 512 * 1024 * 1024), &mut bytes)
             .map_err(|e| ClientError::Transport(e.to_string()))?;
@@ -403,7 +449,7 @@ impl Client {
                 .request("PUT", &format!("/v1/meeting-uploads/{}?offset={offset}", path_segment(id)))
                 .set("Content-Type", "application/octet-stream")
                 .timeout(Duration::from_secs(120));
-            Self::finish(request.send_bytes(&bytes[offset..end]))?;
+            self.finish(request.send_bytes(&bytes[offset..end]))?;
             offset = end;
             progress(offset as f64 / bytes.len().max(1) as f64);
         }
@@ -512,7 +558,7 @@ impl Client {
             .request("POST", "/v1/settings/background")
             .set("Content-Type", "application/octet-stream")
             .timeout(Duration::from_secs(120));
-        Self::decode(Self::finish(request.send_bytes(bytes))?)
+        Self::decode(self.finish(request.send_bytes(bytes))?)
     }
 
     /// `POST /v1/devices/pairing`: a new single-use code as an `ironpet://pair` link over the host's loopback address.
@@ -555,7 +601,7 @@ impl Client {
     /// minutes, so this waits longer than other calls.
     pub fn devices_pair_mac(&self, link: &str) -> Result<String, ClientError> {
         let request = self.request("POST", "/v1/devices/pair-mac").timeout(std::time::Duration::from_secs(180));
-        let answer: serde_json::Value = Self::decode(Self::finish(request.send_json(json!({ "link": link })))?)?;
+        let answer: serde_json::Value = Self::decode(self.finish(request.send_json(json!({ "link": link })))?)?;
         Ok(answer.get("name").and_then(|n| n.as_str()).unwrap_or("the other Mac").to_string())
     }
 
@@ -821,7 +867,7 @@ impl Client {
             .set("Content-Type", "application/octet-stream")
             .set("X-File-Name", &crate::chat::upload_header_name(name))
             .timeout(Duration::from_secs(120));
-        let answer: serde_json::Value = Self::decode(Self::finish(request.send_bytes(bytes))?)?;
+        let answer: serde_json::Value = Self::decode(self.finish(request.send_bytes(bytes))?)?;
         answer
             .get("id")
             .and_then(|id| id.as_str())
@@ -1029,7 +1075,7 @@ impl Client {
     /// sign-in when Composio sends the browser back to it, and `GET /v1/composio` then says `signed_in`.
     pub fn composio_sign_in(&self) -> Result<String, ClientError> {
         let request = self.request("POST", "/v1/composio/sign-in").timeout(Duration::from_secs(60));
-        let answer: serde_json::Value = Self::decode(Self::finish(request.send_json(json!({})))?)?;
+        let answer: serde_json::Value = Self::decode(self.finish(request.send_json(json!({})))?)?;
         answer
             .get("url")
             .and_then(|v| v.as_str())
@@ -1086,7 +1132,7 @@ impl Client {
     /// the sign-in itself. The answer is the page to open and the sign-in's id, or `connected` when the app already is.
     pub fn connections_connect(&self, slug: &str) -> Result<crate::connections::ConnectAnswer, ClientError> {
         let request = self.request("POST", &format!("/v1/connections/apps/{}/connect", path_segment(slug))).timeout(Duration::from_secs(60));
-        let answer: crate::connections::ConnectAnswer = Self::decode(Self::finish(request.send_json(json!({})))?)?;
+        let answer: crate::connections::ConnectAnswer = Self::decode(self.finish(request.send_json(json!({})))?)?;
         if !answer.connected && (answer.url.is_none() || answer.sign_in.is_none()) {
             return Err(ClientError::Decode("the host sent no address".into()));
         }
@@ -1122,14 +1168,14 @@ impl Client {
             tools: Vec<crate::connections::Tool>,
         }
         let request = self.request("POST", "/v1/connections/custom/test").timeout(Duration::from_secs(60));
-        let found: Found = Self::decode(Self::finish(request.send_json(draft.clone()))?)?;
+        let found: Found = Self::decode(self.finish(request.send_json(draft.clone()))?)?;
         Ok(found.tools)
     }
 
     /// `POST /v1/connections/custom`: saves a custom server. Secret values go to the host's secret store.
     pub fn connections_add(&self, draft: &serde_json::Value) -> Result<crate::connections::AddAnswer, ClientError> {
         let request = self.request("POST", "/v1/connections/custom").timeout(Duration::from_secs(60));
-        Self::decode(Self::finish(request.send_json(draft.clone()))?)
+        Self::decode(self.finish(request.send_json(draft.clone()))?)
     }
 
     /// `PUT /v1/connections/custom/:id`: changes a custom server. A blank secret keeps the saved one.
