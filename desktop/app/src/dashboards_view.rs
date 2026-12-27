@@ -56,8 +56,14 @@ pub struct DashboardsView {
     pictures: HashMap<String, Picture>,
     /// The "..." menu of the header is open.
     menu: bool,
-    /// The icon and colour popover.
-    picker: Option<Picker>,
+    /// The "Edit dashboard" popup.
+    editor: Option<Editor>,
+    /// Counts saved edits, so a list asked for before one is not applied after it.
+    saved: u64,
+    /// Keeps Enter in the name field saving.
+    submit_watch: Option<Subscription>,
+    /// The name field takes the keyboard on the next draw.
+    focus_name: bool,
     /// The capabilities sheet.
     capabilities: bool,
     /// The sheets that asked for approval already, by what they asked for, so each opens once.
@@ -69,11 +75,18 @@ pub struct DashboardsView {
     now: Option<i64>,
 }
 
-/// The icon and colour popover: the choice shows at once, and Cancel puts the old one back.
-struct Picker {
+/// The "Edit dashboard" popup: name, icon and colour. Nothing is applied or sent until Done.
+struct Editor {
+    /// The dashboard the popup was opened on.
+    id: String,
+    name: Entity<TextInput>,
     search: Entity<TextInput>,
-    original: (String, String),
-    _watch: Subscription,
+    form: dashboards::EditForm,
+    /// Done is on its way to the host.
+    saving: bool,
+    /// What the host said when it refused the edit.
+    error: Option<String>,
+    _watch: [Subscription; 2],
 }
 
 /// A dashboard was deleted from its menu, so the main window leaves it.
@@ -149,7 +162,10 @@ impl DashboardsView {
             deciding: false,
             pictures: HashMap::new(),
             menu: false,
-            picker: None,
+            editor: None,
+            saved: 0,
+            submit_watch: None,
+            focus_name: false,
             capabilities: false,
             asked: HashSet::new(),
             delete_asked: false,
@@ -199,9 +215,11 @@ impl DashboardsView {
     }
 
     fn refresh_list(&mut self, cx: &mut Context<Self>) {
-        self.on_host(cx, |client| client.dashboards().map_err(|e| host_message(&e)), |this, list, _| {
-            // A choice in the icon popover is shown at once. The host's list from before it must not undo it.
-            if this.picker.is_none() {
+        let asked_at = self.saved;
+        self.on_host(cx, |client| client.dashboards().map_err(|e| host_message(&e)), move |this, list, _| {
+            // The popup keeps its own copy of the fields, so a list is fine while it is open. One that was asked for before
+            // a save finished would show the old name, so it is dropped.
+            if this.saved == asked_at && !this.editor.as_ref().is_some_and(|e| e.saving) {
                 this.model.apply_list(list);
             }
         });
@@ -226,12 +244,12 @@ impl DashboardsView {
         view
     }
 
-    /// The header menu (1) or the icon popover (2) open, for previews.
+    /// The header menu (1) or the edit popup (2) open, for previews.
     #[cfg(feature = "previews")]
     pub fn preview_popover(&mut self, kind: u8, cx: &mut Context<Self>) {
         match kind {
             1 => self.menu = true,
-            _ => self.open_picker(cx),
+            _ => self.open_editor(cx),
         }
     }
 
@@ -333,7 +351,7 @@ impl DashboardsView {
 
     fn open_dashboard(&mut self, id: String, cx: &mut Context<Self>) {
         self.menu = false;
-        self.picker = None;
+        self.editor = None;
         self.capabilities = false;
         self.delete_asked = false;
         self.problem = None;
@@ -1291,47 +1309,91 @@ impl DashboardsView {
         cx.notify();
     }
 
-    pub fn open_picker(&mut self, cx: &mut Context<Self>) {
+    /// Opens the edit popup on the open dashboard, with its name, icon and colour.
+    pub fn open_editor(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)) else { return };
-        let original = (d.icon.clone(), d.color.clone());
+        let form = dashboards::EditForm::new(&d.title, &d.icon, &d.color);
+        let title = d.title.clone();
+        let d_id = d.id.clone();
+        let name = cx.new(|cx| {
+            let mut input = TextInput::new("Name", cx);
+            input.set_text(&title, cx);
+            input
+        });
         let search = cx.new(|cx| TextInput::new("Search symbols", cx));
-        let watch = cx.observe(&search, |_, _, cx| cx.notify());
-        self.picker = Some(Picker { search, original, _watch: watch });
+        let watch_name = cx.observe(&name, |this, name, cx| {
+            let text = name.read(cx).text().to_string();
+            if let Some(editor) = this.editor.as_mut() {
+                editor.form.title = text;
+            }
+            cx.notify();
+        });
+        let watch_search = cx.observe(&search, |_, _, cx| cx.notify());
+        let submit = cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submit) {
+                this.save_editor(cx);
+            }
+        });
+        self.editor = Some(Editor { id: d_id, name, search, form, saving: false, error: None, _watch: [watch_name, watch_search] });
+        self.submit_watch = Some(submit);
         self.menu = false;
+        self.focus_name = true;
         cx.notify();
     }
 
-    /// A choice shows in the sidebar at once and goes to the host.
+    /// A choice only changes the form.
     fn choose(&mut self, icon: Option<&'static str>, color: Option<&'static str>, cx: &mut Context<Self>) {
-        let Some(id) = self.model.open_id().map(str::to_string) else { return };
-        self.model.set_appearance(&id, icon, color);
-        let icon = icon.map(str::to_string);
-        let color = color.map(str::to_string);
+        let Some(editor) = self.editor.as_mut().filter(|e| !e.saving) else { return };
+        if let Some(icon) = icon {
+            editor.form.icon = icon.to_string();
+        }
+        if let Some(color) = color {
+            editor.form.color = color.to_string();
+        }
+        cx.notify();
+    }
+
+    /// Cancel, Esc and a click outside: the popup goes and nothing is sent.
+    fn cancel_editor(&mut self, cx: &mut Context<Self>) {
+        if self.editor.as_ref().is_some_and(|e| e.saving) {
+            return;
+        }
+        self.editor = None;
+        self.submit_watch = None;
+        cx.notify();
+    }
+
+    /// Done: one request with the changed fields. A refusal keeps the popup open with the edits and shows the host's message.
+    fn save_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut().filter(|e| !e.saving && e.form.can_save()) else { return };
+        let id = editor.id.clone();
+        let Some(edit) = editor.form.change() else {
+            self.cancel_editor(cx);
+            return;
+        };
+        editor.saving = true;
+        editor.error = None;
+        let sent = edit.clone();
+        let target = id.clone();
         self.on_host(
             cx,
-            move |client| client.dashboard_appearance(&id, icon.as_deref(), color.as_deref()).map_err(|e| host_message(&e)),
-            |this, result, _| {
-                if let Err(e) = result {
-                    this.problem = Some(e);
+            move |client| client.dashboard_edit(&id, sent.title.as_deref(), sent.icon.as_deref(), sent.color.as_deref()).map_err(|e| host_message(&e)),
+            move |this, result, cx| match result {
+                Ok(()) => {
+                    this.saved += 1;
+                    this.model.apply_edit(&target, edit.title.as_deref(), edit.icon.as_deref(), edit.color.as_deref());
+                    this.editor = None;
+                    this.submit_watch = None;
+                    this.refresh_list(cx);
+                }
+                Err(e) => {
+                    if let Some(editor) = this.editor.as_mut() {
+                        editor.saving = false;
+                        editor.error = Some(e);
+                    }
                 }
             },
         );
-        cx.notify();
-    }
-
-    fn close_picker(&mut self, keep: bool, cx: &mut Context<Self>) {
-        let Some(picker) = self.picker.take() else { return };
-        if !keep {
-            let Some(id) = self.model.open_id().map(str::to_string) else { return };
-            let (icon, color) = picker.original;
-            self.model.set_appearance(&id, Some(&icon), Some(&color));
-            self.on_host(
-                cx,
-                move |client| client.dashboard_appearance(&id, Some(&icon), Some(&color)).map_err(|e| host_message(&e)),
-                |_, _, _| {},
-            );
-        }
-        self.refresh_list(cx);
         cx.notify();
     }
 
@@ -1369,7 +1431,7 @@ impl DashboardsView {
             .shadow_md()
             .flex()
             .flex_col()
-            .child(self.menu_item("menu-icon", "icons/dash-star.svg", "Change icon\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.open_picker(cx))))
+            .child(self.menu_item("menu-icon", "icons/dash-star.svg", "Edit dashboard\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.open_editor(cx))))
             .child(self.menu_item("menu-code", "icons/dash-doc.svg", "Edit code\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.edit_code(cx))))
             .child(self.menu_item("menu-capabilities", "icons/shield-check.svg", "Capabilities\u{2026}", false).on_click(cx.listener(|this, _, _, cx| {
                 this.menu = false;
@@ -1385,15 +1447,15 @@ impl DashboardsView {
             .into_any_element()
     }
 
-    /// The icon and colour popover.
-    fn picker_popover(&self, picker: &Picker, cx: &mut Context<Self>) -> AnyElement {
+    /// The edit popup: name, icon with search, colour, Cancel and Done.
+    fn editor_popover(&self, editor: &Editor, cx: &mut Context<Self>) -> AnyElement {
         let p = ui::palette();
-        let Some(d) = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)) else { return div().into_any_element() };
-        let query = picker.search.read(cx).text().to_string();
+        let form = &editor.form;
+        let query = editor.search.read(cx).text().to_string();
         let grid = |ids: &'static str, symbols: Vec<(&'static str, &'static str)>, cx: &mut Context<Self>| {
             let mut row = div().flex().flex_wrap().gap(px(6.0));
             for (ix, (name, icon)) in symbols.into_iter().enumerate() {
-                let on = d.icon == name;
+                let on = form.icon == name;
                 row = row.child(
                     div()
                         .id((ids, ix))
@@ -1426,7 +1488,7 @@ impl DashboardsView {
         }
         let mut colours = div().flex().gap_2();
         for (ix, name) in dashboards::COLOR_NAMES.into_iter().enumerate() {
-            let on = d.color == name;
+            let on = form.color == name;
             colours = colours.child(
                 div()
                     .id(("colour", ix))
@@ -1467,28 +1529,31 @@ impl DashboardsView {
                             .items_center()
                             .justify_center()
                             .rounded(px(9.0))
-                            .bg(rgba((color_rgb(&d.color) << 8) | 0x26))
-                            .child(gpui::svg().path(dashboards::symbol_icon(&d.icon)).size(px(18.0)).text_color(rgb(color_rgb(&d.color)))),
+                            .bg(rgba((color_rgb(&form.color) << 8) | 0x26))
+                            .child(gpui::svg().path(dashboards::symbol_icon(&form.icon)).size(px(18.0)).text_color(rgb(color_rgb(&form.color)))),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(d.title.clone())))
-                            .child(ui::muted("Icon and colour in the sidebar and on the iPhone").text_size(px(11.0))),
-                    ),
+                    .child(div().flex_1().min_w(px(0.0)).child(ui::framed(editor.name.clone()))),
             )
-            .child(ui::framed(picker.search.clone()))
+            .child(ui::framed(editor.search.clone()))
             .child(scroll)
             .child(head("Colour"))
             .child(colours)
+            .children(editor.error.as_ref().map(|e| div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))))
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(ui::button("picker-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| this.close_picker(false, cx))))
-                    .child(ui::button("picker-done", "Done", p.text).on_click(cx.listener(|this, _, _, cx| this.close_picker(true, cx)))),
+                    .child(ui::button("picker-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| this.cancel_editor(cx))))
+                    .child({
+                        let on = form.can_save() && !editor.saving;
+                        let done = ui::button("picker-done", "Done", p.text);
+                        if on {
+                            done.on_click(cx.listener(|this, _, _, cx| this.save_editor(cx)))
+                        } else {
+                            done.opacity(0.4).cursor_default()
+                        }
+                    }),
             )
             .into_any_element()
     }
@@ -1693,6 +1758,12 @@ fn paint_chart(points: &[f64], bars: bool, colour: u32, bounds: gpui::Bounds<gpu
 
 impl Render for DashboardsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_name) {
+            if let Some(name) = self.editor.as_ref().map(|e| e.name.clone()) {
+                let handle = name.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            }
+        }
         let p = ui::palette();
         let notice = self.state.read(cx).connection_notice().unwrap_or_default();
         let error = self.model.error().map(str::to_string);
@@ -1700,10 +1771,10 @@ impl Render for DashboardsView {
         let overlay = self.overlay(window, cx);
         let status = error.clone().unwrap_or(notice);
         // A click anywhere else closes the menu or the popover.
-        let popover = if self.picker.is_some() || self.menu {
-            let picker = self.picker.as_ref();
-            let content = match picker {
-                Some(picker) => self.picker_popover(picker, cx),
+        let popover = if self.editor.is_some() || self.menu {
+            let editor = self.editor.as_ref();
+            let content = match editor {
+                Some(editor) => self.editor_popover(editor, cx),
                 None => self.menu_popover(cx),
             };
             Some(
@@ -1715,14 +1786,25 @@ impl Render for DashboardsView {
                     .id("popover-catcher")
                     .occlude()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if this.picker.is_some() {
-                            this.close_picker(true, cx);
+                        if this.editor.is_some() {
+                            this.cancel_editor(cx);
                         } else {
                             this.menu = false;
                             cx.notify();
                         }
                     }))
-                    .child(div().id("popover-content").on_click(|_, _, cx| cx.stop_propagation()).child(content)),
+                    .child(
+                        div()
+                            .id("popover-content")
+                            .on_click(|_, _, cx| cx.stop_propagation())
+                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "escape" && this.editor.is_some() {
+                                    this.cancel_editor(cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(content),
+                    ),
             )
         } else {
             None
