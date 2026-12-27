@@ -575,10 +575,10 @@ impl MainView {
             SidebarMenu::Dashboard(id) => {
                 let other = id.clone();
                 panel = panel
-                    .child(Self::menu_line("dash-icon", "Change icon\u{2026}", false, true, p.text).on_click(cx.listener(move |this, _, window, cx| {
+                    .child(Self::menu_line("dash-icon", "Edit dashboard\u{2026}", false, true, p.text).on_click(cx.listener(move |this, _, window, cx| {
                         this.menu = None;
                         this.select_dashboard(&id, window, cx);
-                        this.screens.dashboards.update(cx, |v, cx| v.open_picker(cx));
+                        this.screens.dashboards.update(cx, |v, cx| v.open_editor(cx));
                     })))
                     .child(div().my_1().h(px(1.0)).bg(ui::divider()))
                     .child(Self::menu_line("dash-delete", "Delete dashboard\u{2026}", false, true, p.bad).on_click(cx.listener(move |this, _, window, cx| {

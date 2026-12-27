@@ -176,6 +176,74 @@ pub fn click_body(handler: &str, value: Option<&str>) -> Value {
     }
 }
 
+/// `PATCH /v1/dashboards/:id`: the given fields only. A title is trimmed.
+pub fn edit_body(title: Option<&str>, icon: Option<&str>, color: Option<&str>) -> Value {
+    let mut body = serde_json::Map::new();
+    if let Some(title) = title {
+        body.insert("title".into(), json!(title.trim()));
+    }
+    if let Some(icon) = icon {
+        body.insert("icon".into(), json!(icon));
+    }
+    if let Some(color) = color {
+        body.insert("color".into(), json!(color));
+    }
+    Value::Object(body)
+}
+
+/// The longest dashboard name, in characters. The host refuses a longer one.
+pub const MAX_TITLE: usize = 60;
+
+/// A dashboard name as it is stored: trimmed, and None when it is empty or over `MAX_TITLE` characters.
+pub fn clean_title(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty() && text.chars().count() <= MAX_TITLE).then(|| text.to_string())
+}
+
+/// What the "Edit dashboard" popup changes: only the fields that differ from the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub title: Option<String>,
+    pub icon: Option<String>,
+    pub color: Option<String>,
+}
+
+/// The fields of the "Edit dashboard" popup. Nothing reaches the model or the host until Done, so dropping the form is Cancel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditForm {
+    original: (String, String, String),
+    pub title: String,
+    pub icon: String,
+    pub color: String,
+}
+
+impl EditForm {
+    pub fn new(title: &str, icon: &str, color: &str) -> Self {
+        Self {
+            original: (title.to_string(), icon.to_string(), color.to_string()),
+            title: title.to_string(),
+            icon: icon.to_string(),
+            color: color.to_string(),
+        }
+    }
+
+    /// Done is on when the name is valid.
+    pub fn can_save(&self) -> bool {
+        clean_title(&self.title).is_some()
+    }
+
+    /// The changed fields, or None when Done has nothing to send: no field differs, or the name is not valid.
+    pub fn change(&self) -> Option<Edit> {
+        let title = clean_title(&self.title)?;
+        let edit = Edit {
+            title: (title != self.original.0).then_some(title),
+            icon: (self.icon != self.original.1).then(|| self.icon.clone()),
+            color: (self.color != self.original.2).then(|| self.color.clone()),
+        };
+        (edit.title.is_some() || edit.icon.is_some() || edit.color.is_some()).then_some(edit)
+    }
+}
+
 /// `POST /v1/dashboards/:id/answer`.
 pub fn answer_body(confirm: &str, yes: bool) -> Value {
     json!({ "confirm": confirm, "yes": yes })
@@ -220,16 +288,9 @@ impl Client {
             .map(|_| ())
     }
 
-    /// `PATCH /v1/dashboards/:id`: a new icon or colour, which the sidebar shows at once.
-    pub fn dashboard_appearance(&self, id: &str, icon: Option<&str>, color: Option<&str>) -> Result<(), crate::client::ClientError> {
-        let mut body = serde_json::Map::new();
-        if let Some(icon) = icon {
-            body.insert("icon".into(), json!(icon));
-        }
-        if let Some(color) = color {
-            body.insert("color".into(), json!(color));
-        }
-        self.patch::<Value>(&format!("/v1/dashboards/{}", crate::client::path_segment(id)), Value::Object(body)).map(|_| ())
+    /// `PATCH /v1/dashboards/:id`: a new name, icon or colour. Only the given fields go in the body.
+    pub fn dashboard_edit(&self, id: &str, title: Option<&str>, icon: Option<&str>, color: Option<&str>) -> Result<(), crate::client::ClientError> {
+        self.patch::<Value>(&format!("/v1/dashboards/{}", crate::client::path_segment(id)), edit_body(title, icon, color)).map(|_| ())
     }
 
     /// `DELETE /v1/dashboards/:id` (desktop only).
@@ -797,9 +858,12 @@ impl DashboardsModel {
         }
     }
 
-    /// Shows a new icon or colour at once, before the host's list comes back with it.
-    pub fn set_appearance(&mut self, id: &str, icon: Option<&str>, color: Option<&str>) {
+    /// Shows a new name, icon or colour at once, before the host's list comes back with it.
+    pub fn apply_edit(&mut self, id: &str, title: Option<&str>, icon: Option<&str>, color: Option<&str>) {
         if let Some(d) = self.list.as_mut().and_then(|l| l.as_mut().ok()).and_then(|l| l.iter_mut().find(|d| d.id == id)) {
+            if let Some(title) = title {
+                d.title = title.trim().to_string();
+            }
             if let Some(icon) = icon {
                 d.icon = icon.to_string();
             }
@@ -1560,6 +1624,64 @@ mod tests {
 #[cfg(test)]
 mod picker_tests {
     use super::*;
+
+    fn sample(id: &str, title: &str) -> Dashboard {
+        Dashboard { id: id.into(), title: title.into(), icon: "square.grid.2x2".into(), color: "blue".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_title_rule_trims_and_counts_characters() {
+        for off in ["", "   ", "\n", &"a".repeat(61), &"\u{e9}".repeat(61)] {
+            assert_eq!(clean_title(off), None, "{off:?}");
+        }
+        assert_eq!(clean_title("  Work  ").as_deref(), Some("Work"));
+        assert!(clean_title(&"a".repeat(60)).is_some());
+        assert!(clean_title(&"\u{e9}".repeat(60)).is_some());
+    }
+
+    #[test]
+    fn the_edit_body_has_only_the_given_fields_and_a_trimmed_title() {
+        assert_eq!(edit_body(Some("  Work "), None, None), json!({"title": "Work"}));
+        assert_eq!(edit_body(Some("Work"), Some("star"), Some("red")), json!({"title": "Work", "icon": "star", "color": "red"}));
+        assert_eq!(edit_body(None, None, Some("teal")), json!({"color": "teal"}));
+    }
+
+    #[test]
+    fn the_form_sends_only_what_changed_and_is_off_for_a_bad_name() {
+        let mut form = EditForm::new("Work", "square.grid.2x2", "blue");
+        assert!(form.can_save());
+        assert_eq!(form.change(), None);
+        form.title = "  Work  ".into();
+        assert_eq!(form.change(), None, "the same name once trimmed is no change");
+        form.title = " Play ".into();
+        form.color = "red".into();
+        assert_eq!(form.change(), Some(Edit { title: Some("Play".into()), icon: None, color: Some("red".into()) }));
+        form.icon = "star".into();
+        assert_eq!(form.change().unwrap().icon.as_deref(), Some("star"));
+        for bad in ["", "   ", &"a".repeat(61)] {
+            form.title = bad.into();
+            assert!(!form.can_save());
+            assert_eq!(form.change(), None);
+        }
+    }
+
+    #[test]
+    fn apply_edit_updates_title_icon_and_colour_and_a_form_that_is_dropped_changes_nothing() {
+        let mut model = DashboardsModel::with_list(vec![sample("a", "Work"), sample("b", "Home")]);
+        let mut form = EditForm::new("Work", "square.grid.2x2", "blue");
+        form.title = "Changed".into();
+        form.color = "red".into();
+        drop(form);
+        assert_eq!(model.dashboards()[0].title, "Work");
+        model.apply_edit("a", Some(" Play "), Some("star"), Some("red"));
+        let a = &model.dashboards()[0];
+        assert_eq!((a.title.as_str(), a.icon.as_str(), a.color.as_str()), ("Play", "star", "red"));
+        assert_eq!(model.dashboards()[1].title, "Home");
+        model.apply_edit("a", None, None, Some("teal"));
+        assert_eq!(model.dashboards()[0].title, "Play");
+        assert_eq!(model.dashboards()[0].color, "teal");
+    }
+
 
     #[test]
     fn the_picker_matches_names_and_words_and_every_stored_symbol_has_an_icon() {
