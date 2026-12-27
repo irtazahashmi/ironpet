@@ -11,7 +11,7 @@ struct ConnectionsSettings: View {
 
     var body: some View {
         if let composio = model.composio, let connections = model.connections, let flow = model.connectFlow {
-            ConnectionsBody(composio: composio, connections: connections, flow: flow).formStyle(.grouped)
+            ConnectionsBody(composio: composio, connections: connections, flow: flow, deviceApps: model.deviceApps).formStyle(.grouped)
         } else {
             Form { Text("Connections are not available.").foregroundStyle(.secondary) }.formStyle(.grouped)
         }
@@ -22,6 +22,8 @@ struct ConnectionsBody: View {
     @ObservedObject var composio: ComposioAPI
     @ObservedObject var connections: ConnectionsAPI
     @ObservedObject var flow: ConnectFlow
+    /// The Mac's own Calendar and Reminders. Nil where the app does not offer them.
+    var deviceApps: DeviceAppsAPI?
     @State private var disconnecting: String?
     @State private var notice: String?
     @State private var query: String
@@ -32,11 +34,12 @@ struct ConnectionsBody: View {
     @State private var problems: [String: String]
     @State private var form: CustomServerForm?
 
-    init(composio: ComposioAPI, connections: ConnectionsAPI, flow: ConnectFlow, query: String = "", category: String? = nil, showConnected: Bool = false,
+    init(composio: ComposioAPI, connections: ConnectionsAPI, flow: ConnectFlow, deviceApps: DeviceAppsAPI? = nil, query: String = "", category: String? = nil, showConnected: Bool = false,
          confirmingSignOut: Bool = false, problems: [String: String] = [:]) {
         self.composio = composio
         self.connections = connections
         self.flow = flow
+        self.deviceApps = deviceApps
         _query = State(initialValue: query)
         _category = State(initialValue: category)
         _showConnected = State(initialValue: showConnected)
@@ -50,6 +53,7 @@ struct ConnectionsBody: View {
 
     var body: some View {
         Form {
+            if let deviceApps { ThisMacSection(api: deviceApps) }
             ConnectAppsSection(screen: screen, query: $query, category: $category, expanded: $expanded, showConnected: $showConnected,
                                confirmingSignOut: $confirmingSignOut, loading: composio.loadingApps,
                                connecting: flow.isBusy ? flow.slug : nil, busy: flow.isBusy, disconnecting: disconnecting,
@@ -124,6 +128,49 @@ struct ConnectionsBody: View {
                 notice = "\(error.localizedDescription) Composio's page, where connected apps are removed, is open."
                 NSWorkspace.shared.open(Self.manageURL)
             }
+        }
+    }
+}
+
+/// Settings → Connect apps → This Mac: Calendar and Reminders on this Mac, each connected by the user. The rows come from `ThisMacModel`.
+struct ThisMacSection: View {
+    @ObservedObject var api: DeviceAppsAPI
+
+    var body: some View {
+        Section {
+            ForEach(api.model.rows) { row in
+                HStack(spacing: 10) {
+                    Image(systemName: row.symbol).frame(width: 28, height: 28)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(row.title).font(.system(size: 13.5))
+                        Text(row.status).font(.caption).foregroundStyle(row.control == .openSettings || row.status == ThisMacModel.accessOff ? Color.orange : .secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if let title = row.buttonTitle, let id = row.buttonIdentifier {
+                        Button(title) { press(row) }.controlSize(.small).accessibilityIdentifier(id)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(row.identifier)
+            }
+        } header: {
+            Text(ThisMacModel.heading)
+        } footer: {
+            Text(ThisMacModel.footer).font(.caption).foregroundStyle(.secondary)
+        }
+        .task { await api.refresh() }
+        // The user may turn the permission on in System Settings and come back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await api.refresh() } }
+    }
+
+    private func press(_ row: ThisMacModel.Row) {
+        switch row.control {
+        case .connect: Task { await api.connect(row.app) }
+        case .disconnect: api.disconnect(row.app)
+        case .openSettings: api.openSystemSettings(row.app)
+        case .none: break
         }
     }
 }

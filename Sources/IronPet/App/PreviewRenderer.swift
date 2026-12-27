@@ -1607,13 +1607,18 @@ enum PreviewRenderer {
         command.name = "Local notes"; command.kind = .command; command.command = "npx"; command.arguments = "-y @example/notes-mcp --folder \"My Notes\""
         command.environment = [.init(name: "NOTES_TOKEN", value: "preview")]
         var problems: [String: String] = [:]
-        Task { await working.test(); await refused.test(); problems = await withConnections.problems() }
+        // This Mac: Calendar connected, and Reminders refused by macOS. A fake store and a fake probe, so nothing asks macOS or reads a calendar.
+        let thisMacState = DeviceAppsStore()
+        thisMacState.setConnected(.calendar, true)
+        let thisMac = DeviceAppsAPI(state: thisMacState, device: SampleDeviceStore(),
+                                    permissions: PermissionsAPI(probe: SamplePermissionProbe(calendars: .granted), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo()))
+        Task { await working.test(); await refused.test(); problems = await withConnections.problems(); await thisMac.refresh() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let searchQuery = "basecamp"
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             func page(_ composio: ComposioAPI, _ connections: ConnectionsAPI, _ flow: ConnectFlow, query: String = "", category: String? = nil,
                       showConnected: Bool = false, confirmingSignOut: Bool = false, problems: [String: String] = [:]) -> some View {
-                ConnectionsBody(composio: composio, connections: connections, flow: flow, query: query, category: category, showConnected: showConnected,
+                ConnectionsBody(composio: composio, connections: connections, flow: flow, deviceApps: thisMac, query: query, category: category, showConnected: showConnected,
                                 confirmingSignOut: confirmingSignOut, problems: problems)
                     .formStyle(.grouped).frame(width: 540, height: 900)
             }
@@ -2984,9 +2989,27 @@ private struct PreviewSessionClient: RemoteSessionClient {
     func image(_ image: SyncedImage) async throws -> Data { throw ClientError.timedOut }
 }
 
+/// A Calendar and Reminders store with made-up data, for the previews. It never reaches EventKit.
+private struct SampleDeviceStore: DeviceCalendarStore {
+    func access(for app: DeviceApp) -> PermissionStatus { app == .calendar ? .granted : .denied }
+    func requestAccess(for app: DeviceApp) async -> Bool { false }
+    func events(from: Date, to: Date) async throws -> [DeviceEvent] {
+        [DeviceEvent(id: "e1", title: "Design review with Mira Okafor", start: from, end: from.addingTimeInterval(1800), calendar: "Work")]
+    }
+    func addEvent(_ draft: DeviceEventDraft) async throws -> DeviceEvent {
+        DeviceEvent(id: "e2", title: draft.title, start: draft.start, end: draft.end, calendar: draft.calendar ?? "Work")
+    }
+    func reminders(includeCompleted: Bool, list: String?) async throws -> [DeviceReminder] { [] }
+    func addReminder(_ draft: DeviceReminderDraft) async throws -> DeviceReminder { DeviceReminder(id: "r1", title: draft.title, list: draft.list ?? "Reminders") }
+    func completeReminder(id: String) async throws -> DeviceReminder { DeviceReminder(id: id, title: "", isCompleted: true, list: "Reminders") }
+    func calendars() async throws -> [String] { ["Work", "Home"] }
+    func reminderLists() async throws -> [String] { ["Reminders"] }
+}
+
 /// Sample statuses for the Permissions preview: one in each state, and Automation with iTerm2 closed.
 private struct SamplePermissionProbe: PermissionProbe {
     var microphone = PermissionStatus.notDetermined
+    var calendars = PermissionStatus.denied
     func isApplicable(_ permission: SystemPermission) -> Bool { true }
     func status(_ permission: SystemPermission) async -> PermissionStatus {
         switch permission {
@@ -2995,7 +3018,8 @@ private struct SamplePermissionProbe: PermissionProbe {
         case .microphone: microphone
         case .inputMonitoring: .restricted
         case .notifications: .granted
-        case .calendars: .denied
+        case .calendars: calendars
+        case .reminders: .denied
         case .automationITerm: .unavailable
         }
     }

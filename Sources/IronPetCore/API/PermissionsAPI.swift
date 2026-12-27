@@ -32,6 +32,11 @@ package final class PermissionsAPI {
         return rows
     }
 
+    /// Opens the permission's pane in System Settings, for a permission macOS refused.
+    package func openPane(_ permission: SystemPermission) {
+        try? opener.open(permission.paneURL(bundleID: bundleID))
+    }
+
     /// Runs the Allow button: asks macOS or opens the pane, then reads every status again.
     package func allow(_ permission: SystemPermission) async -> [PermissionRow] {
         let action = permission.allowAction(status: await probe.status(permission), askedThisRun: askedThisRun.contains(permission))

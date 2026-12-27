@@ -32,6 +32,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Pressing Connect on an app, from Settings, the first-run Apps step and a `ironpet://connect/<slug>` link.
     lazy var connectFlow = ConnectFlow(composio: composio, connections: connections, browser: { BrowserSignIn.browser() }, open: { NSWorkspace.shared.open($0) })
     private lazy var appsService = AppsService(connections: connections, composio: composio, approver: api.appsApprover())
+    /// Which Mac apps the user connected for agents. Memory in `--test-mode`, like the connections.
+    private lazy var deviceAppsState = TelegramAPI.testMode ? DeviceAppsStore() : .standard()
+    /// The Mac's Calendar and Reminders for agents. The tools exist only while the user has connected the app.
+    private lazy var deviceCalendarStore = EventKitCalendar()
+    private lazy var deviceCalendarTools = DeviceCalendarTools(store: deviceCalendarStore, state: deviceAppsState, approver: api.appsApprover())
     /// The bot token's store. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
     private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets, keys: apiKeys)
     let store = SessionStore()
@@ -779,6 +784,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.platform = platform
         api.attach(permissionsFrom: platform)
         settingsModel.permissions = api.permissions
+        if let permissions = api.permissions {
+            api.attach(deviceApps: DeviceAppsAPI(state: deviceAppsState, device: deviceCalendarStore, permissions: permissions))
+        }
+        settingsModel.deviceApps = api.deviceApps
         settingsModel.composio = composio
         settingsModel.connections = connections
         settingsModel.connectFlow = connectFlow
@@ -2338,6 +2347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                               chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, journal: { self?.api?.journal },
                               devices: { self?.deviceTools }, composio: { self?.composio },
                               apps: { self?.appsService },
+                              deviceApps: { self?.deviceCalendarTools },
                               settings: {
                                   guard let self, let api = self.api else { return nil }
                                   return SettingsMCP.Services(api: api, composio: self.composio) { [weak self] approval in

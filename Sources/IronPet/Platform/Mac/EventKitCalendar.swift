@@ -16,6 +16,12 @@ struct EventKitCalendar: CalendarEventSource {
         return (try? await EKEventStore().requestFullAccessToEvents()) ?? false
     }
 
+    /// Asks macOS for Reminders access. Called only from `requestAccess(for:)` and the Permissions page's Allow button.
+    static func requestRemindersAccess() async -> Bool {
+        if EventKitMapping.status(EKEventStore.authorizationStatus(for: .reminder)) == .granted { return true }
+        return (try? await EKEventStore().requestFullAccessToReminders()) ?? false
+    }
+
     func events(from: Date, to: Date) -> [CalendarEvent] {
         guard Self.hasAccess else { return [] }
         let predicate = store.predicateForEvents(withStart: from, end: to, calendars: nil)

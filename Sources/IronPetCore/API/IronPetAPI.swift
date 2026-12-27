@@ -140,6 +140,8 @@ package final class IronPetAPI {
     package private(set) var desktop: DesktopAPI?
     /// Settings → Permissions. Set once the platform has a permission probe.
     package private(set) var permissions: PermissionsAPI?
+    /// Settings → Connect apps → This Mac. Set once the platform has a Calendar and Reminders store.
+    package private(set) var deviceApps: DeviceAppsAPI?
     /// The desktop actions agents took, newest first, for Settings, Screen, Recent actions. The Mac app sets it from its activity log.
     package var desktopLog: (@MainActor () -> [ActivityEvent])?
     /// The daily journal. Set once the app has opened its database.
@@ -351,6 +353,8 @@ package final class IronPetAPI {
     package func attach(permissionsFrom platform: Platform) {
         permissions = PermissionsAPI(probe: platform.permissions, opener: platform.opener, appInfo: platform.appInfo)
     }
+
+    package func attach(deviceApps api: DeviceAppsAPI) { deviceApps = api }
 
     package func attach(journal api: JournalAPI) { journal = api }
 

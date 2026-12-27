@@ -2031,8 +2031,8 @@ package final class ChatSession {
     /// itself and never drops one: the agent's mode decides what it asks, and every request that arrives waits for the user.
     package func handlePermission(_ call: ACPToolCall, respond: @escaping (ApprovalDecision) -> Void) {
         if rollover != nil { return respond(.deny("IronPet is writing a session summary and needs no tools")) }
-        // `apps_call` asks about the app tool inside it, on a card that names that tool. A card for `apps_call` itself would be a second one.
-        if ApprovalRules.isAppsCall(call) {
+        // `apps_call` and the Mac Calendar and Reminders tools ask inside the tool, on a card that names it. A card for the agent's request would be a second one.
+        if ApprovalRules.asksInsideTool(call) {
             let once = call.permissionOptions.first { $0.kind == "allow_once" }
             return respond(once.map(ApprovalDecision.choose) ?? .allow)
         }

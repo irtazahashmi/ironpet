@@ -162,4 +162,14 @@ final class ApprovalRulesTests: XCTestCase {
         }
         if case .allow = ApprovalRules.policy(for: ACPToolCall(id: "1", title: "mcp__other__apps_call", kind: "other")) { XCTFail("another server must ask") }
     }
+
+    // S8
+    func testTheMacCalendarAndReminderToolsAreAllowedOnlyFromIronPet() {
+        for tool in ["calendar_events", "calendar_add", "reminders_list", "reminder_add", "reminder_done"] {
+            for name in ["mcp__ironpet__\(tool)", tool] {
+                XCTAssertEqual(ApprovalRules.policy(for: ACPToolCall(id: "1", title: name, kind: "other")), .allow, name)
+            }
+            if case .allow = ApprovalRules.policy(for: ACPToolCall(id: "1", title: "mcp__other__\(tool)", kind: "other")) { XCTFail("another server must ask: \(tool)") }
+        }
+    }
 }

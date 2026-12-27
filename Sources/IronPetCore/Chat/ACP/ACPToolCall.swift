@@ -168,6 +168,12 @@ package enum ApprovalRules {
 
     package static func isAppsCall(_ call: ACPToolCall) -> Bool { isAppsTool(call, among: [AppsMCP.callName]) }
 
+    /// Whether a call is to a tool that asks the user itself, so the agent's own permission request for it needs no card: `apps_call`, and
+    /// the Mac Calendar and Reminders tools. The reads never need a card either.
+    package static func asksInsideTool(_ call: ACPToolCall) -> Bool {
+        isAppsTool(call, among: Set([AppsMCP.callName]).union(DeviceToolNames.names))
+    }
+
     /// What a request's card says. A chat shows one for every request the agent sends, whatever its kind.
     package static func card(for call: ACPToolCall) -> (title: String, detail: String) {
         switch call.kind {
@@ -200,7 +206,7 @@ package enum ApprovalRules {
     /// pattern of its own: no command is judged by its text. A chat does not use this, it shows a card for every request.
     package static func policy(for call: ACPToolCall) -> ApprovalPolicy {
         // The three app tools: `apps_call` asks about the tool inside it, and the other two only read.
-        if isAppsTool(call) { return .allow }
+        if isAppsTool(call) || isAppsTool(call, among: DeviceToolNames.names) { return .allow }
         // Composio's rule comes before the kind, because an agent may label a Composio send as a "fetch" and the kind must not allow it.
         if let composio = ComposioApproval.policy(server: call.mcp?.server, tool: call.mcp?.tool ?? call.toolName ?? call.title, input: call.input) { return composio }
         switch call.kind {

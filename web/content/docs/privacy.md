@@ -38,6 +38,8 @@ The agent decides when to ask for permission. Approvals are ACP `session/request
 | Reading replies aloud | Voice mode. Only replies to a message you said are read, so it needs voice notes too. The speaker button reads one reply on request |
 | Meeting transcripts | Settings → Meetings |
 | Suggest recording room meetings | Settings → Meetings (asks for Calendar access) |
+| Agents read and add Calendar events | Settings → Connect apps → This Mac → Calendar (asks for Calendar access) |
+| Agents read, add and finish Reminders | Settings → Connect apps → This Mac → Reminders (asks for Reminders access) |
 | Inbox scan | Settings → Inbox |
 | Learn from the screen | Settings → Memory |
 | Screen capture | Settings → Screen |
@@ -76,7 +78,7 @@ When the desktop agent captures a picture of an element, a window or a region (`
 
 ## Permissions
 
-Settings → Permissions lists every macOS permission ironpet can use, says what it is for, and shows whether it is allowed, not allowed, not asked yet, or blocked by an administrator. The permissions are Accessibility, Screen Recording, Microphone, Input Monitoring, Notifications, Calendars and, when iTerm2 is installed, Automation for iTerm2. ironpet does not ask for any of them until you press **Allow** or turn on a feature that needs one.
+Settings → Permissions lists every macOS permission ironpet can use, says what it is for, and shows whether it is allowed, not allowed, not asked yet, or blocked by an administrator. The permissions are Accessibility, Screen Recording, Microphone, Input Monitoring, Notifications, Calendars, Reminders and, when iTerm2 is installed, Automation for iTerm2. ironpet does not ask for any of them until you press **Allow** or turn on a feature that needs one.
 
 Allow shows the macOS prompt when macOS will still show it. Once you have refused, or when macOS never says "refused" (Accessibility, Screen Recording and Input Monitoring), Allow opens the matching pane in System Settings. After you change a setting there and switch back to ironpet, the row updates without a restart. Automation shows "Checked when iTerm2 is open" while iTerm2 is not running, because macOS cannot answer for an app that is closed.
 

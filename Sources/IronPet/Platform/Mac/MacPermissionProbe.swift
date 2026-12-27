@@ -43,6 +43,13 @@ struct MacPermissionProbe: PermissionProbe {
             case .notDetermined: return .notDetermined
             default: return .denied // `.writeOnly` cannot read events, so it counts as not granted.
             }
+        case .reminders:
+            switch EKEventStore.authorizationStatus(for: .reminder) {
+            case .fullAccess: return .granted
+            case .restricted: return .restricted
+            case .notDetermined: return .notDetermined
+            default: return .denied // `.writeOnly` cannot read reminders, so it counts as not granted.
+            }
         case .notifications:
             // `UNUserNotificationCenter.current()` traps outside an app bundle, as under `swift run` and in tests (see `Notifier`).
             guard Bundle.main.isApp else { return .unavailable }
@@ -68,6 +75,8 @@ struct MacPermissionProbe: PermissionProbe {
             _ = await AVCaptureDevice.requestAccess(for: .audio)
         case .calendars:
             _ = await EventKitCalendar.requestAccess()
+        case .reminders:
+            _ = await EventKitCalendar.requestRemindersAccess()
         case .notifications:
             guard Bundle.main.isApp else { return }
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])

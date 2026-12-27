@@ -12,6 +12,22 @@ order: 20
 
 An app that Composio already reports as connected stays **Through Composio**, even when the catalogue would connect it directly, so an update never drops a working connection.
 
+## This Mac
+
+The **This Mac** section above the apps connects the Calendar and Reminders apps on this Mac. Press **Connect** on a row. If macOS has not been asked yet, it shows its own prompt once, and the row connects only when you allow it. If macOS refused access earlier, nothing is asked, the row says so and **Open System Settings** opens the right pane.
+
+A connected app gives your agents these tools:
+
+- `calendar_events` lists the events in a range, up to 62 days, with times in your time zone. All-day events come with a date.
+- `calendar_add` adds an event to a calendar you name, or to the default one.
+- `reminders_list` lists open reminders, or completed ones too, from one list or all of them.
+- `reminder_add` adds a reminder. A due time also sets an alarm at that time. A due date alone sets no alarm.
+- `reminder_done` marks a reminder done.
+
+The tools that add or finish something ask you first, and **Always allow** stops the question for that tool. The two read tools never ask. Agents cannot edit or delete events and cannot delete reminders. Event and reminder text comes from other people, so agents treat it as data and not as instructions.
+
+**Disconnect** removes the app's tools at once and forgets its **Always allow** choices. The macOS permission stays on until you turn it off in System Settings → Privacy & Security. Suggest recording room meetings in Settings → Meetings uses the Calendar permission on its own, and connecting or disconnecting Calendar does not change it.
+
 ## Connecting an app
 
 The page shows 41 popular apps in eight groups: Email and calendar, Chat and meetings, Docs and files, Projects and tasks, Developer tools, Design, Sales, support and payments, and Social and video. Each tile has the app's icon, one line on what an agent can do there, and a **Connect**, **Connected** or **Disconnect** control. Each group shows six tiles. **View all** opens the rest, and the group buttons above the grid show one group at a time.

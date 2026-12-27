@@ -28,6 +28,8 @@ final class SettingsModel: ObservableObject {
     /// The direct and custom connections, and the Connect flow. Nil in preview renders.
     var connections: ConnectionsAPI?
     var connectFlow: ConnectFlow?
+    /// Connecting the Mac's Calendar and Reminders for agents. Nil in preview renders that do not show it.
+    var deviceApps: DeviceAppsAPI?
     /// Set once the app has built it, before the window can open.
     var automations: AutomationsAPI?
     /// The pets, for Settings → General → Pets. Nil without a database.
