@@ -63,7 +63,9 @@ struct RemoteGate: RouterMiddleware {
         switch service.authenticate(authorization: request.headers[.authorization], origin: request.headers[.xForwardedFor]) {
         case .device(let device):
             context.device = device
-            return try await next(request, context)
+            // `desktopOnly()` names the device and this computer in its message.
+            let caller = RemoteDesktopHost.Caller(device: device.name, server: service.hostName())
+            return try await RemoteDesktopHost.$caller.withValue(caller) { try await next(request, context) }
         case .unauthorized:
             return RemoteServer.error(401, "unauthorized", "unauthorized")
         case .limited(let seconds):
@@ -365,7 +367,7 @@ package final class RemoteServer {
                 let me = context.device?.id
                 return ["devices": self.service.store.devices().map { device -> [String: Any] in
                     var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
-                                              "this_device": device.id == me]
+                                              "full_control": device.has(RemoteScope.desktop), "this_device": device.id == me]
                     if let seen = device.lastSeen { row["last_seen"] = ISO8601DateFormatter().string(from: seen) }
                     row["created"] = ISO8601DateFormatter().string(from: device.created)
                     if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
@@ -376,7 +378,7 @@ package final class RemoteServer {
         // A new single-use pairing code as a loopback link; the desktop app turns it into the link a phone scans.
         router.post("/v1/devices/pairing") { [self] _, context in
             await self.desktopHost(context) { host in
-                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                try host.requireSameMachine("a pairing code lets a new device in, so the person at this computer must create it.")
                 guard let port = self.port else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "the host is not listening") }
                 self.service.closePairing()
                 let code = self.service.newPairingCode()
@@ -390,7 +392,7 @@ package final class RemoteServer {
         router.delete("/v1/devices/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { host in
-                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                try host.requireSameMachine("revoking a device is device management, which stays on this computer.")
                 guard id != context.device?.id else { throw RemoteFailure.invalid("that is this app's own device; use Unpair on the Devices page") }
                 guard self.service.revoke(id) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
                 return ["revoked": id]
@@ -399,7 +401,7 @@ package final class RemoteServer {
         router.post("/v1/devices/revoke-others") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                try host.requireSameMachine("rotating the identity and signing out every device is device management, which stays on this computer.")
                 guard (body["confirm"] as? Bool) == true else { throw RemoteFailure.invalid("send \"confirm\": true to do this") }
                 let count = self.service.devices.filter { $0.id != context.device?.id }.count
                 self.service.revokeAllAndRotate(keeping: context.device?.id)
@@ -452,7 +454,7 @@ package final class RemoteServer {
         router.post("/v1/devices/short-code") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                try host.requireSameMachine("a short code lets a phone in, so the person at this computer must enter it.")
                 guard let code = body["code"] as? String else { throw RemoteFailure.invalid("code must be text") }
                 switch self.service.submitShortCode(code) {
                 case .matched(let name): return ["matched": true, "message": "\(name) asked to pair. Check the six digits on its screen, then press Allow."]
@@ -465,15 +467,35 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                try host.requireSameMachine("a device scope decides what a device may read, so only the person at this computer sets it.")
                 guard let enabled = body["enabled"] as? Bool else { throw RemoteFailure.invalid("enabled must be true or false") }
                 guard self.service.setScreenAccess(id, granted: enabled) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
                 return ["id": id, "screen": enabled]
             }
         }
+        // Full control for a desktop app on another computer. Only the desktop app on this computer may set it, and a device that holds it
+        // cannot, not even for itself. A phone, a watch or a Mac cannot hold it (400).
+        router.put("/v1/devices/:id/full-control") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                try host.requireSameMachine("Full control opens this computer to another one, so only the person at this computer gives or takes it back.")
+                guard let granted = body["granted"] as? Bool else { throw RemoteFailure.invalid("granted must be true or false") }
+                guard let device = self.service.store.devices().first(where: { $0.id == id }) else {
+                    throw RemoteFailure(status: 404, code: "not_found", message: "no such device")
+                }
+                guard device.kind == .windows else { throw RemoteFailure.invalid("only a desktop app can hold Full control") }
+                guard self.service.setFullControlAccess(id, granted: granted) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
+                return ["id": id, "full_control": granted]
+            }
+        }
         router.get("/v1/devices/me") { _, context -> Response in
             guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            return Self.json(200, Self.describe(device))
+            var object = Self.describe(device)
+            // What the caller may do here, so a desktop app can explain a refusal. Both are read from the store for this request.
+            object["full_control"] = device.has(RemoteScope.desktop)
+            object["same_machine"] = RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)
+            return Self.json(200, object)
         }
         router.delete("/v1/devices/me") { _, context -> Response in
             guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
@@ -653,8 +675,9 @@ package final class RemoteServer {
 
     /// The device's `screen` scope (403) and its hourly limit (429). Nil when the call may go on.
     private func screenGate(_ device: RemoteDevice, _ context: RemoteContext) -> Response? {
-        // The owner at this PC needs no grant: the local desktop app reads the screen text of its own machine. A phone still needs the scope.
-        switch service.authorizeScreen(device, implicit: RemoteDesktopHost.isLocalDesktop(device, local: context.local)) {
+        // The owner at this PC needs no grant: the desktop app on the server's own computer reads the screen text of its own machine. A phone and a
+        // desktop app with Full control still need the scope: Full control does not include Screen text.
+        switch service.authorizeScreen(device, implicit: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)) {
         case .forbidden: return Self.error(403, "forbidden", "This device may not read the screen. Turn on Screen text for it in Settings → Devices on the Mac.")
         case .limited(let seconds): return Self.limited(seconds)
         case .allowed: return nil
@@ -672,7 +695,7 @@ package final class RemoteServer {
     @MainActor private func meetingAudio(_ id: String, _ context: RemoteContext) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do {
-            let data = try await RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)).meetingAudio(id)
+            let data = try await host(for: device, context).meetingAudio(id)
             return Response(status: .ok, headers: [.contentType: "audio/mp4"], body: .init(byteBuffer: ByteBuffer(bytes: data)))
         } catch {
             return Self.errorResponse(RemoteFailure(error))
@@ -683,9 +706,9 @@ package final class RemoteServer {
     /// counted against the hourly limit, because one Timeline page asks for an icon for every app on it.
     @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if !RemoteDesktopHost.isLocalDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
+        if !RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
         do {
-            let png = try RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)).journalAppIcon(id)
+            let png = try host(for: device, context).journalAppIcon(id)
             return Response(status: .ok, headers: [.cacheControl: "private, max-age=3600", .contentType: "image/png"], body: .init(byteBuffer: ByteBuffer(bytes: png)))
         } catch {
             return Self.errorResponse(RemoteFailure(error))
@@ -951,7 +974,7 @@ package final class RemoteServer {
                 var object = RemotePhoneSettings(api: api).get()
                 // The desktop app also reads the sections the Mac's Settings pages edit. A secret is never in them.
                 if RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) {
-                    let host = RemoteDesktopHost(api: api, desktop: true)
+                    let host = RemoteDesktopHost(api: api, desktop: true, sameMachine: false)
                     object = RemoteDesktopHost.merged(object, host.settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
                 }
                 return object
@@ -965,7 +988,7 @@ package final class RemoteServer {
                 }
                 // The desktop app may set the phone's keys and the Mac's own pages' keys. Nothing is written when one is wrong.
                 guard !body.isEmpty else { throw RemoteFailure.invalid("the patch is empty") }
-                try RemoteDesktopHost(api: api, desktop: true).checkDesktopPatch(body)
+                try RemoteDesktopHost(api: api, desktop: true, sameMachine: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)).checkDesktopPatch(body)
                 let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
                 _ = try api.settings.patch(PatchSettingsRequest(patch: text))
                 // Turning auto-approve on approves what already waits, as the Mac's switch does.
@@ -973,7 +996,7 @@ package final class RemoteServer {
                 // The Telegram switch starts or stops the polling, as the Mac's does.
                 if let on = (body["telegram"] as? [String: Any])?["enabled"] as? Bool { api.telegram?.setEnabled(on) }
                 var result = RemotePhoneSettings(api: api).get()
-                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true).settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true, sameMachine: false).settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
                 return result
             }
         }
@@ -1266,21 +1289,30 @@ package final class RemoteServer {
 
     private func connectionsCall(_ context: RemoteContext, _ body: @MainActor (RemoteConnections) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        let remote = RemoteConnections(connections: connections, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local), signIns: signIns,
+        let remote = RemoteConnections(connections: connections, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
+                                       sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), signIns: signIns,
                                        redirect: composioRedirect)
         do { return Self.json(200, try await body(remote)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local), redirect: composioRedirect))) } catch {
+        do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
+                                                                sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), redirect: composioRedirect))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }
 
+    /// The host helper for one request: `desktop` is the rule of every desktop-only route, `sameMachine` the rule of the routes that stay on
+    /// this computer. The device is the one the gate read from the store for this request, so a scope taken back applies at once.
+    @MainActor private func host(for device: RemoteDevice, _ context: RemoteContext) -> RemoteDesktopHost {
+        RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
+                          sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local))
+    }
+
     private func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(200, try await body(RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)))) } catch {
+        do { return Self.json(200, try await body(host(for: device, context))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }
@@ -1526,10 +1558,10 @@ package final class RemoteServer {
             let name = Self.parameter(context, "name")
             return await self.resources(context) { try $0.trick(name) }
         }
-        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) } }
+        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)) } }
         router.post("/v1/bubbles/:id/actions/:action") { [self] _, context in
             let id = Self.parameter(context, "id"), action = Self.parameter(context, "action")
-            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) }
+            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)) }
         }
         router.get("/v1/agents") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first

@@ -75,6 +75,15 @@ package enum PairedDevices {
         }
     }
 
+    /// The id of the `remote_devices` row that "Full control" writes for a row, nil when the row has no switch. Only an inbound desktop app
+    /// (kind `.windows`) has it. A phone, a watch and a Mac have none, and neither has a Mac this Mac paired to.
+    package static func fullControlDeviceID(for row: PairedDeviceRow) -> String? {
+        switch row.link {
+        case .inbound(let device): return device.kind == .windows ? device.id : nil
+        case .outbound: return nil
+        }
+    }
+
     package static func state(lastContact: Date?, now: Date) -> SyncPeerState {
         if let lastContact, now.timeIntervalSince(lastContact) <= SyncPeerRecord.reachableWindow { return .reachable }
         return .unreachable(since: lastContact)

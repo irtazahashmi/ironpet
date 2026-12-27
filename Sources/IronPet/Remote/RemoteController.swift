@@ -448,6 +448,15 @@ final class RemoteController: ObservableObject {
         refreshDevices()
     }
 
+    /// Allows or stops Full control for one desktop app. `id` is the row `fullControlDeviceID(for:)` found.
+    func setFullControlAccess(_ id: String, granted: Bool) {
+        service.setFullControlAccess(id, granted: granted)
+        refreshDevices()
+    }
+
+    /// The row the Full control switch of a Devices row writes, nil for a row with no switch (a phone, a watch or a Mac).
+    func fullControlDeviceID(for row: PairedDeviceRow) -> String? { PairedDevices.fullControlDeviceID(for: row) }
+
     /// The row the control switch of a Devices row writes, nil for a row with no switch.
     func controlDeviceID(for row: PairedDeviceRow) -> String? { PairedDevices.controlDeviceID(for: row, devices: devices) }
 

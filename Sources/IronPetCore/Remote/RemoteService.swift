@@ -769,7 +769,8 @@ package final class RemoteService: @unchecked Sendable {
     // MARK: Screen scope
 
     /// Checks the scope first, then counts the request against the hourly limit. A refused request does not count.
-    /// `implicit` is true for the local desktop app (`RemoteDesktopHost.isLocalDesktop`), which needs no grant. The hourly limit still applies.
+    /// `implicit` is true for the desktop app on the server's own computer (`RemoteDesktopHost.isSameMachineDesktop`), which needs no grant. A desktop
+    /// app with Full control is not implicit: it needs the Screen text scope like a phone. The hourly limit still applies.
     package func authorizeScreen(_ device: RemoteDevice, implicit: Bool = false) -> RemoteScreenGate {
         guard implicit || device.has(RemoteScope.screen) else { return .forbidden }
         let at = now()
@@ -808,6 +809,19 @@ package final class RemoteService: @unchecked Sendable {
         activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind(granted ? "remote.control_granted" : "remote.control_revoked"), ref: id,
                                 title: "\(granted ? "Allowed" : "Stopped") commands and files for \(device.name)"))
         if !granted { onControlRevoked?(id) }
+        onDevicesChanged?()
+        return true
+    }
+
+    /// Grants or takes back Full control for a device: the desktop-only routes, for a desktop app on another computer. Only a device of kind
+    /// `.windows` can hold it. This returns false for a phone, a watch or a Mac, and for a device that is gone. Callers must be on the
+    /// server's own computer: the Mac's Settings → Devices, or `PUT /v1/devices/:id/full-control` for the same-machine desktop app.
+    @discardableResult
+    package func setFullControlAccess(_ id: String, granted: Bool) -> Bool {
+        guard let device = store.devices().first(where: { $0.id == id }), device.kind == .windows else { return false }
+        guard store.setScope(RemoteScope.desktop, granted: granted, device: id) else { return false }
+        activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind(granted ? "remote.full_control_granted" : "remote.full_control_revoked"), ref: id,
+                                title: "\(granted ? "Allowed" : "Stopped") full control for \(device.name)"))
         onDevicesChanged?()
         return true
     }
