@@ -119,6 +119,91 @@ final class DatabaseTests: XCTestCase {
         try db.write { try $0.execute("INSERT INTO note_items(body, tag) VALUES(?, ?)", ["x", "t"]) }
         XCTAssertEqual(try db.read { try $0.rows("SELECT tag FROM note_items").first?.first as? String }, "t")
     }
+
+    // MARK: Read snapshots
+
+    /// A file database with a table `snap` holding one row, `v = 1`.
+    private func snapDatabase() throws -> Database {
+        try Database(path: file, migrations: [Database.Migration(1, "snap", sql: "CREATE TABLE snap(v INTEGER); INSERT INTO snap VALUES(1);")])
+    }
+
+    /// Reads `v` from a one-row table `snap`.
+    private func value(_ db: Database) throws -> Int64? {
+        try db.read { try $0.rows("SELECT v FROM snap").first?.first as? Int64 }
+    }
+
+    func testReadSeesAWriteThatReturnedWhileAnotherReadHoldsAnOlderSnapshot() throws {
+        let db = try snapDatabase()
+        let holding = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let finished = expectation(description: "holding read ends")
+        var holdingResult: Result<Int64?, Error>?
+        Thread.detachNewThread {
+            holdingResult = Result {
+                try db.read { connection in
+                    try connection.script("BEGIN")
+                    let seen = try connection.rows("SELECT v FROM snap")
+                    holding.signal()
+                    _ = release.wait(timeout: .now() + 20)
+                    try connection.script("COMMIT")
+                    return try seen.first?.first as? Int64
+                }
+            }
+            finished.fulfill()
+        }
+        XCTAssertEqual(holding.wait(timeout: .now() + 10), .success)
+        try db.write { try $0.execute("UPDATE snap SET v = 2") }
+        var later: Int64?
+        let read = expectation(description: "later read returns")
+        Thread.detachNewThread {
+            later = try? self.value(db)
+            read.fulfill()
+        }
+        wait(for: [read], timeout: 10)
+        XCTAssertEqual(later, 2)
+        release.signal()
+        wait(for: [finished], timeout: 10)
+        XCTAssertEqual(try holdingResult?.get(), 1)
+    }
+
+    func testAReadCanRunAnotherReadInsideItsClosure() throws {
+        let db = try snapDatabase()
+        let done = expectation(description: "nested read returns")
+        var result: [Int64?] = []
+        Thread.detachNewThread {
+            result = (try? db.read { _ in [try self.value(db), try db.read { try $0.rows("SELECT v FROM snap").first?.first as? Int64 }] }) ?? []
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(result, [1, 1])
+    }
+
+    func testAReadDoesNotWaitForAWriteInProgress() throws {
+        let db = try snapDatabase()
+        let inWrite = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let written = expectation(description: "write ends")
+        Thread.detachNewThread {
+            try? db.write { connection in
+                try connection.execute("UPDATE snap SET v = 2")
+                inWrite.signal()
+                _ = release.wait(timeout: .now() + 20)
+            }
+            written.fulfill()
+        }
+        XCTAssertEqual(inWrite.wait(timeout: .now() + 10), .success)
+        var seen: Int64?
+        let read = expectation(description: "read returns during the write")
+        Thread.detachNewThread {
+            seen = try? self.value(db)
+            read.fulfill()
+        }
+        wait(for: [read], timeout: 5)
+        XCTAssertEqual(seen, 1)
+        release.signal()
+        wait(for: [written], timeout: 10)
+        XCTAssertEqual(try value(db), 2)
+    }
 }
 
 final class MemoryMigrationTests: XCTestCase {
