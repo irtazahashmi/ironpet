@@ -29,6 +29,10 @@ swift test                # unit tests: config parsing, shortcuts, hook install/
 
 Tests get their `UserDefaults` suites from `makeTestDefaults` (in `TestDefaults.swift`), never from `UserDefaults(suiteName:)`, so a test run leaves no plist in `~/Library/Preferences`. `TestDefaultsIsolationTests` fails on a direct call.
 
+`MainThreadIOGuardTests` fails when main-thread code calls the database, a file or JSON directly, for example `database.read {`, `Data(contentsOf:`, `.write(to:`, `JSONDecoder()` or `JSONSerialization.`. A file is main-thread code when it has `@MainActor`, a `View` or `App`, `ObservableObject`, `@Observable`, or an AppKit or UIKit delegate or controller. The failure names each call as `<path>:<line>`.
+
+`Tests/IronPetCoreTests/MainThreadIOAllowList.txt` counts the calls that exist today, one `<count> <path>` line per file, sorted by path. The list only gets shorter. A higher count fails, and so does a count that is too low, until you lower the line or remove it at 0. Put new IO in a file without a main-thread marker, such as a plain struct whose methods run inside `Database.readInBackground`, `writeInBackground` or `enqueueWrite`. The scan sees only calls written in the file itself. A main-thread call into a synchronous wrapper in another file shows up at runtime, through `MainThreadIOProbe.record { ... }` in a test and the DEBUG probe log.
+
 Check your change in the installed app, not just with `swift build`. Things like global hotkeys, Screen Recording and notifications only behave properly from `/Applications/IronPet.app`, signed with the `ironpet-dev` identity that `install.sh` creates.
 
 ### Website
