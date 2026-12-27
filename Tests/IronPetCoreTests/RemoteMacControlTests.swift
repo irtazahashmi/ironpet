@@ -48,6 +48,20 @@ final class RemoteMacControlTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(service.store.devices().first).has(RemoteScope.control))
     }
 
+    /// S6: a removed device, one by one or through Revoke all, is announced so its commands can stop.
+    func testRevokingADeviceAndRevokeAllAnnounceEachRemovedDevice() throws {
+        let service = try service()
+        for id in ["a", "b", "c"] { try add(service, id, kind: .mac) }
+        let removed = Box<[String]>([])
+        service.onDeviceRemoved = { id in removed.value.append(id) }
+        XCTAssertTrue(service.revoke("a"))
+        XCTAssertFalse(service.revoke("a"))
+        XCTAssertEqual(removed.value, ["a"])
+        service.revokeAllAndRotate()
+        XCTAssertEqual(Set(removed.value), ["a", "b", "c"])
+        XCTAssertEqual(removed.value.count, 3)
+    }
+
     // MARK: S7
 
     func testAnOutboundRowWritesTheHiddenTokenRowOfThatMac() throws {

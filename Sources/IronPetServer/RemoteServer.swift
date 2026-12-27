@@ -147,6 +147,9 @@ package final class RemoteServer {
         self.service = service
         self.uploads = uploads ?? RemoteUploads()
         self.phoneTools = PhoneToolChannels(macNode: { [service] in service.store.nodeID })
+        // A revoked device, and a device whose switch went off, lose the commands they started here.
+        service.onDeviceRemoved = { [shell] id in shell.stopAll(device: id) }
+        service.onControlRevoked = { [shell] id in shell.stopAll(device: id) }
     }
 
     package var isRunning: Bool { !listeners.isEmpty }
@@ -223,6 +226,7 @@ package final class RemoteServer {
         secureAddress = nil
         servedFingerprint = nil
         service.closeAllSockets()
+        shell.stopAll()
         for listener in running { await listener.stop() }
         closeTLS?()
         closeTLS = nil
@@ -1298,9 +1302,13 @@ package final class RemoteServer {
         }
     }
 
+    /// The commands paired Macs run here. A revoked device, a switch turned off, and a stopped server end them.
+    package let shell = RemoteShell()
+
     @MainActor private lazy var remoteTools = RemoteTools(
         api: api, macName: { [service] in service.hostName() }, macNode: { [service] in service.store.nodeID },
-        toolLog: { [service] row in service.store.logTool(row) })
+        toolLog: { [service] row in service.store.logTool(row) },
+        toolLogExit: { [service] device, run, code in service.store.logToolExit(deviceID: device, runID: run, exitCode: code) }, shell: shell)
 
     private func tools(_ context: RemoteContext, _ body: @MainActor (RemoteTools, RemoteDevice) async throws -> RemoteTools.Reply) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }

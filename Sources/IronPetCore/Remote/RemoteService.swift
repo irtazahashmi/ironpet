@@ -616,11 +616,15 @@ package final class RemoteService: @unchecked Sendable {
         return .issued(RemoteWatchDeviceIssued(deviceID: device.id, token: token, name: device.name))
     }
 
+    /// Called with the device id when a device is removed, one call for each device Revoke all removes, so what it started here can stop.
+    package var onDeviceRemoved: (@Sendable (String) -> Void)?
+
     @discardableResult
     package func revoke(_ id: String) -> Bool {
         let device = store.devices().first { $0.id == id }
         let name = device?.name
         guard store.remove(id) else { return false }
+        onDeviceRemoved?(id)
         store.peers.remove(deviceID: id)
         if let device { dropPeerToken(of: device) }
         closeSockets(device: id)
@@ -643,6 +647,7 @@ package final class RemoteService: @unchecked Sendable {
         for device in devices {
             store.peers.remove(deviceID: device.id)
             dropPeerToken(of: device)
+            onDeviceRemoved?(device.id)
         }
         store.closeCodes()
         identity.rotate()
