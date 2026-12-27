@@ -188,7 +188,7 @@ package enum SettingsMCP {
         case "settings_speakers_list":
             return .success(speakersPayload(services: services))
         case "settings_speakers_rename":
-            return renameSpeaker(arguments, services: services)
+            return await renameSpeaker(arguments, services: services)
         case "settings_speakers_forget":
             return await forgetSpeaker(arguments, services: services)
         default:
@@ -391,7 +391,7 @@ package enum SettingsMCP {
         return .failure(Failure(message: "id or name is required."))
     }
 
-    private static func renameSpeaker(_ arguments: [String: Any], services: Services) -> Result<Any, Failure> {
+    private static func renameSpeaker(_ arguments: [String: Any], services: Services) async -> Result<Any, Failure> {
         guard let meetings = services.meetings else {
             return .failure(Failure(message: "Known speakers are not available right now."))
         }
@@ -407,7 +407,7 @@ package enum SettingsMCP {
         case .failure(let error): return .failure(error)
         }
         do {
-            try meetings.renameVoice(target.id, to: newName)
+            try await meetings.renameVoice(target.id, to: newName)
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
             return .success([
                 "id": target.id,

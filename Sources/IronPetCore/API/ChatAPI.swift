@@ -375,7 +375,7 @@ package struct ChatThreadInfo: Codable, Equatable, Identifiable {
 }
 
 /// A device as a chat label shows it: its name and an SF Symbol for its kind.
-package struct ChatDeviceLabel: Codable, Equatable, Hashable {
+package struct ChatDeviceLabel: Codable, Equatable, Hashable, Sendable {
     package var name: String
     package var symbol: String
 

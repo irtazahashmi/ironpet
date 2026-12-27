@@ -7,7 +7,8 @@ import IronPetKit
 /// A past (or running) meeting: one folder under `~/.ironpet/meetings`.
 package struct MeetingRecord: Identifiable, Equatable {
     package init(folder: URL, date: Date, preview: String, hasSummary: Bool, hasTranscript: Bool, hasAudio: Bool = false, isRoom: Bool = false, title: String? = nil,
-                     hasCompressedAudio: Bool = false, recordedElsewhere: Bool = false, audioRemoved: Bool = false) {
+                     hasCompressedAudio: Bool = false, recordedElsewhere: Bool = false, audioRemoved: Bool = false, hasChatFiles: Bool = false) {
+        self.hasChatFiles = hasChatFiles
         self.audioRemoved = audioRemoved
         self.hasCompressedAudio = hasCompressedAudio
         self.recordedElsewhere = recordedElsewhere
@@ -41,6 +42,11 @@ package struct MeetingRecord: Identifiable, Equatable {
     package var recordedElsewhere = false
     /// The Keep recordings limit deleted this device's audio of the meeting. The transcript and summary stay.
     package var audioRemoved = false
+    /// The folder has `transcript.md` or `summary.md`, so "Ask Ghost" has something to attach. Read with the folder's listing, so a
+    /// row does not look at the disk again.
+    package var hasChatFiles = false
+    /// The meeting's public `meeting_` id, assigned by the load. Nil in a library with no `records`.
+    package var ref: String? = nil
 
     package var audioURL: URL { folder.appendingPathComponent(MacMeetingAudio.fileName) }
     package var id: String { folder.lastPathComponent }
@@ -50,16 +56,22 @@ package struct MeetingRecord: Identifiable, Equatable {
     package var chatFiles: [URL] { [transcriptURL, summaryURL].filter { FileManager.default.fileExists(atPath: $0.path) } }
 }
 
-/// The Transcripts section's list. Reads only the folder names and the start of each summary; the full texts are read
-/// when a meeting is opened, off the main thread.
+/// The Transcripts section's list. `meetings` is a snapshot that a background load fills (`MeetingDisk`), so no caller reads the
+/// database or the folders on the main thread. Writes change the snapshot at once and run their file and database work, in call
+/// order, on one serial queue (`jobs`). A load waits for the jobs queued before it.
 @MainActor
 package final class MeetingLibrary {
-    /// Fires before `meetings` changes.
+    /// Fires when `meetings` changes.
     package let changes = ChangeSignal()
-    package private(set) var meetings: [MeetingRecord] = [] {
-        willSet { changes.send() }
-        didSet { if meetings != oldValue { events?.publish(.meetingsChanged) } }
-    }
+    private let snapshot = LoadedSnapshot(initial: MeetingList())
+    /// What `events` was last told about.
+    private var published: [MeetingRecord] = []
+    /// Callers waiting for a number of applied loads (`loaded`, `reloaded`).
+    private var waiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var started = false
+    /// The file and database work of the writes, one after the other. Its jobs run in call order and finish before a quit.
+    private let jobs = BackgroundFiles()
+    package var meetings: [MeetingRecord] { snapshot.value.records }
     /// Counts changes to any meeting's notes, here or from another device, so an open editor reads them again.
     package private(set) var notesRevision = 0 { willSet { changes.send() } }
     /// The logging of typed notes waits this long after the last keystroke. The file is written at once.
@@ -75,16 +87,20 @@ package final class MeetingLibrary {
     /// A summary another device made was written into a meeting's folder. The app hands it to the inbox scan, which only the job host runs.
     package var onSyncedSummary: ((URL, String) -> Void)?
     package let root: URL
-    /// Names the device that recorded each meeting, by meeting id (the folder's name). The default reads the recorders from the change log
-    /// and the names from the devices; a preview or a test sets its own.
-    package var deviceLabels: @MainActor ([MeetingRecord]) -> [String: ChatDeviceLabel] = MeetingLibrary.loggedDevices
-    /// The meetings (by id) that another device recorded. The default reads the recorders from the change log; a preview or a test sets its own.
-    package var elsewhereIDs: @MainActor ([MeetingRecord]) -> Set<String> = MeetingLibrary.recordedElsewhere
+    /// Gives each meeting its public id during the load, so a reply never reads or writes the database for it. The API owner sets it.
+    package var records: RecordRefs?
+    /// Names the device that recorded each meeting, by meeting id (the folder's name). Nil reads the recorders from the change log and the
+    /// names from the devices. A preview or a test sets its own. It runs off the main thread.
+    package var deviceLabels: (@Sendable ([MeetingRecord]) -> [String: ChatDeviceLabel])?
+    /// The meetings (by id) that another device recorded. Nil reads the recorders from the change log. A preview or a test sets its own.
+    /// It runs off the main thread.
+    package var elsewhereIDs: (@Sendable ([MeetingRecord]) -> Set<String>)?
     /// Turns an audio file into a meeting in this library.
     package lazy var importer = MeetingImporter(library: self, root: root)
 
     package init(root: URL = Paths.meetings) {
         self.root = root
+        snapshot.onChange = { [weak self] in self?.snapshotChanged() }
     }
 
     /// The folder for a meeting that began at `date`: `yyyy-MM-dd-HHmm`, with `-2`, `-3` … when that minute is taken.
@@ -99,51 +115,105 @@ package final class MeetingLibrary {
         return url
     }
 
-    /// True once `reload()` has read the folder. Until then `meetings` is empty because nobody asked, not because there are none.
-    package private(set) var isLoaded = false
+    /// True once a load has finished. Until then `meetings` is empty because nobody has read the folder yet, not because there are none.
+    package var isLoaded: Bool { snapshot.isLoaded }
 
-    /// Reads the folder the first time a caller needs the list, such as the phone's `GET /v1/meetings` right after the app starts.
-    package func loadIfNeeded() {
-        if !isLoaded { reload() }
+    private func snapshotChanged() {
+        changes.send()
+        let ready = waiters.filter { $0.target <= snapshot.reloadsApplied }
+        waiters.removeAll { $0.target <= snapshot.reloadsApplied }
+        for waiter in ready { waiter.continuation.resume() }
+        if snapshot.value.records != published {
+            published = snapshot.value.records
+            events?.publish(.meetingsChanged)
+        }
     }
 
+    private func wait(untilApplied target: Int) async {
+        guard snapshot.reloadsApplied < target else { return }
+        await withCheckedContinuation { waiters.append((target, $0)) }
+    }
+
+    /// Returns when the writes made before this call (a title, a speaker name, a delete) are in the database and the folders. A caller
+    /// that reads them back from disk, such as a rebuild of the meeting, waits for this first.
+    package func writesFinished() async {
+        await jobs.pendingWritesFinished()
+    }
+
+    /// Starts the first load the first time a caller needs the list, such as the Transcripts page opening. It returns at once.
+    package func loadIfNeeded() {
+        if !started { reload() }
+    }
+
+    /// Returns when the list has been loaded at least once. A caller that must not answer "no meetings" before the first load, such as
+    /// the phone's `GET /v1/meetings` right after the app starts, awaits this.
+    package func loaded() async {
+        loadIfNeeded()
+        await wait(untilApplied: 1)
+    }
+
+    /// Starts a load and returns when its result is in `meetings`.
+    package func reloaded() async {
+        let target = snapshot.reloadsApplied + 1
+        reload()
+        await wait(untilApplied: target)
+    }
+
+    /// Reads the folder and the database in the background and replaces `meetings` when that is done. It returns at once. The latest
+    /// call wins, and a load never overwrites a change made after it began.
     package func reload() {
-        isLoaded = true
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        var byID: [String: MeetingRecord] = [:]
-        if MeetingStore.database != nil {
-            for row in MeetingStore.allRows() {
-                let folder = root.appendingPathComponent(row.id)
-                byID[row.id] = Self.record(from: row, folder: folder)
-            }
-        }
-        for folder in folders {
-            let id = folder.lastPathComponent
-            if byID[id] == nil, let record = Self.record(folder) {
-                byID[id] = record
-            }
-        }
-        let records = byID.values.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
-        let labels = deviceLabels(records)
-        let elsewhere = elsewhereIDs(records)
-        meetings = records.map { record in
-            var record = record
-            record.device = labels[record.id]
-            record.recordedElsewhere = elsewhere.contains(record.id)
-            return record
-        }
+        started = true
+        let (disk, load) = loader()
+        snapshot.reload { await load(disk) }
         // A reload follows a summary, a rename or a regenerate, so the change log catches up here, off the main thread. The end of a
         // recording schedules its own catch-up.
         SyncFiles.shared?.scheduleMeetings(root)
     }
 
-    /// The ids (folder names) of the meetings another device recorded, from the recorders the change log names.
-    package static func recordedElsewhere(_ records: [MeetingRecord]) -> Set<String> {
-        guard let log = SyncFiles.shared else { return [] }
-        let recorders = log.meetingRecorders(), node = log.nodeID
-        return Set(records.compactMap { record in
-            MeetingIdentity.storedRef(folder: record.folder).flatMap { recorders[$0] }.flatMap { $0 != node ? record.id : nil }
+    /// Reads the list on the calling thread. For a preview, which renders at once and has no run loop to wait for.
+    package func loadNow() {
+        started = true
+        let (disk, _) = loader()
+        let labels = deviceLabels, elsewhere = elsewhereIDs
+        snapshot.applyLoaded(disk.load(recorders: nil, records: records, labels: labels, elsewhere: elsewhere))
+    }
+
+    private func loader() -> (MeetingDisk, @Sendable (MeetingDisk) async -> MeetingList) {
+        let disk = MeetingDisk(root: root, database: MeetingStore.database)
+        let labels = deviceLabels, elsewhere = elsewhereIDs
+        let log = SyncFiles.shared, devices = ChatDevices.shared, jobs = jobs, records = records
+        return (disk, { disk in
+            await jobs.pendingWritesFinished()
+            if let database = disk.database { await database.pendingWritesFinished() }
+            var recorders: MeetingDisk.Recorders?
+            if let log, labels == nil || elsewhere == nil {
+                recorders = MeetingDisk.Recorders(byRef: log.meetingRecorders(), node: log.nodeID,
+                                                  devices: labels == nil ? await devices?.currentInBackground() : nil)
+            }
+            return disk.load(recorders: recorders, records: records, labels: labels, elsewhere: elsewhere)
         })
+    }
+
+    private func disk() -> MeetingDisk { MeetingDisk(root: root, database: MeetingStore.database) }
+
+    /// Runs `work` after the writes queued before it, then lets the change log catch up with what it wrote.
+    private func enqueue(_ work: @escaping @Sendable () -> Void) {
+        let root = root
+        jobs.run {
+            work()
+            SyncFiles.shared?.scheduleMeetings(root)
+        }
+    }
+
+    private func perform<T>(_ work: @escaping @Sendable () -> T) async -> T {
+        let root = root
+        return await withCheckedContinuation { continuation in
+            jobs.run {
+                let result = work()
+                SyncFiles.shared?.scheduleMeetings(root)
+                continuation.resume(returning: result)
+            }
+        }
     }
 
     /// Meetings of other devices were written or removed on disk (`SyncedMeetings`). A removed folder leaves the memory index, as a
@@ -169,24 +239,15 @@ package final class MeetingLibrary {
         }
     }
 
-    /// The device that recorded each meeting: the node the change log names, or this Mac for a meeting the log does not name yet.
-    package static func loggedDevices(_ records: [MeetingRecord]) -> [String: ChatDeviceLabel] {
-        guard let log = SyncFiles.shared, let devices = ChatDevices.shared?.current() else { return [:] }
-        let recorders = log.meetingRecorders()
-        var labels: [String: ChatDeviceLabel] = [:]
-        for record in records {
-            let ref = MeetingIdentity.storedRef(folder: record.folder)
-            let device = devices.device(ref.flatMap { recorders[$0] })
-            labels[record.id] = ChatDeviceLabel(name: device.name, symbol: device.symbol)
-        }
-        return labels
-    }
-
     /// Writes `new` over `old` in the saved meetings that have a line from that speaker. The caller names the folder
-    /// being recorded, which the recorder still writes itself.
-    package func renameSpeaker(from old: String, to new: String, skipping: Set<URL> = []) -> SpeakerRename.Outcome {
-        var updated: [URL] = []
-        let outcome = SpeakerRename.apply(root: root, from: old, to: new, skipping: skipping) { updated.append($0) }
+    /// being recorded, which the recorder still writes itself. Returns when the files are written.
+    package func renameSpeaker(from old: String, to new: String, skipping: Set<URL> = []) async -> SpeakerRename.Outcome {
+        let root = root
+        let (outcome, updated) = await perform { () -> (SpeakerRename.Outcome, [URL]) in
+            var updated: [URL] = []
+            let outcome = SpeakerRename.apply(root: root, from: old, to: new, skipping: skipping) { updated.append($0) }
+            return (outcome, updated)
+        }
         reload()
         for folder in updated { onSpeakerNamed?(new, folder) }
         return outcome
@@ -208,103 +269,85 @@ package final class MeetingLibrary {
 
     /// The title and speaker names proposed for a meeting and not yet accepted.
     package func suggestions(for id: String) -> MeetingSuggestions {
-        guard let meeting = meetings.first(where: { $0.id == id }) else { return MeetingSuggestions() }
-        return MeetingSuggestions.load(meeting.folder)
+        snapshot.value.suggestions[id] ?? MeetingSuggestions()
     }
 
-    /// Stores the title the user accepted or edited. An empty title clears it. The suggested title is used up.
+    /// Stores the title the user accepted or edited. An empty title clears it. The suggested title is used up. The list shows the title
+    /// at once, and the database and the change log follow in order.
     package func acceptTitle(_ id: String, title: String) throws {
         guard let meeting = meetings.first(where: { $0.id == id }) else { throw SuggestionError.noMeeting }
-        do { try MeetingSuggestions.setTitle(title, in: meeting.folder) } catch { throw SuggestionError.failed }
-        var left = MeetingSuggestions.load(meeting.folder)
-        left.title = nil
-        left.save(to: meeting.folder)
-        reload()
+        let cleaned = MeetingSuggestions.cleanedTitle(title)
+        snapshot.change { list in
+            if let index = list.records.firstIndex(where: { $0.id == id }) { list.records[index].title = cleaned }
+            list.suggestions[id]?.title = nil
+            if list.suggestions[id]?.isEmpty == true { list.suggestions[id] = nil }
+        }
+        let folder = meeting.folder, disk = disk()
+        enqueue { [weak self] in
+            guard !disk.acceptTitle(title, in: folder) else { return }
+            NSLog("ironpet: could not store the title of \(folder.lastPathComponent)")
+            // The list showed the title at once, so a failed write loads the stored state again.
+            Task { @MainActor in self?.reload() }
+        }
     }
 
     /// Names a voice of a saved meeting the way naming it right after the meeting does: every line and the summary show
     /// the name, and the voice goes into the voice store when it has enough speech and speaker recognition is on.
-    package func acceptSpeaker(_ id: String, label: String, name: String) throws {
+    /// Returns when the files are written, since a name the transcript does not have is refused.
+    package func acceptSpeaker(_ id: String, label: String, name: String) async throws {
         guard let meeting = meetings.first(where: { $0.id == id }) else { throw SuggestionError.noMeeting }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw SuggestionError.emptyName }
-        let transcript = MeetingStore.readTranscript(meeting.folder) ?? ""
-        guard SpeakerRename.hasSpeaker(label, in: transcript) else { throw SuggestionError.notSuggested }
-        guard SpeakerRename.renameInFolder(meeting.folder, from: label, to: name) else { throw SuggestionError.failed }
+        let folder = meeting.folder, disk = disk()
+        switch await perform({ disk.acceptSpeaker(label: label, name: name, in: folder) }) {
+        case .notSuggested: throw SuggestionError.notSuggested
+        case .failed: throw SuggestionError.failed
+        case .renamed: break
+        }
         if let voice = regenerator.speakerVoices[id]?[label] {
             if regenerator.recogniseSpeakers(), !voice.mixed {
                 _ = regenerator.voiceStore.enroll(name: name, embedding: voice.centroid, seconds: voice.seconds, meetingConfirmed: true)
             }
             regenerator.speakerVoices[id]?[label] = nil
         }
-        var left = MeetingSuggestions.load(meeting.folder)
-        left.speakers[label] = nil
-        left.save(to: meeting.folder)
+        snapshot.change { list in
+            list.suggestions[id]?.speakers[label] = nil
+            if list.suggestions[id]?.isEmpty == true { list.suggestions[id] = nil }
+        }
         reload()
-        onSpeakerNamed?(name, meeting.folder)
+        onSpeakerNamed?(name, folder)
     }
 
     /// Drops what was proposed for a meeting, for "No thanks".
     package func dismissSuggestions(_ id: String) {
         guard let meeting = meetings.first(where: { $0.id == id }) else { return }
-        MeetingSuggestions().save(to: meeting.folder)
+        snapshot.change { $0.suggestions[id] = nil }
         regenerator.speakerVoices[id] = nil
-        reload()
+        let folder = meeting.folder, disk = disk()
+        enqueue { disk.dismiss(in: folder) }
     }
 
-    /// Moves the folder to the Trash rather than deleting it, so a wrong click can be undone in Finder.
-    package func delete(_ id: String) throws {
+    /// Moves the folder to the Trash rather than deleting it, so a wrong click can be undone in Finder. The list drops the meeting at
+    /// once. When the move fails, the list loads again and has it back.
+    package func delete(_ id: String) async throws {
         guard let meeting = meetings.first(where: { $0.id == id }) else { return }
-        let remove = {
-            if MeetingStore.database != nil { MeetingStore.delete(id: id) }
-            if FileManager.default.fileExists(atPath: meeting.folder.path) {
-                #if canImport(Darwin)
-                try FileManager.default.trashItem(at: meeting.folder, resultingItemURL: nil)
-                #else
-                try FileManager.default.removeItem(at: meeting.folder)
-                #endif
-            }
+        snapshot.change { list in
+            list.records.removeAll { $0.id == id }
+            list.suggestions[id] = nil
         }
-        if let log = SyncFiles.shared { try log.removing(remove) } else { try remove() }
-        onDeleted?(meeting.folder)
-        SyncFiles.shared?.removed(meeting.folder)
-        reload()
+        let folder = meeting.folder, disk = disk()
+        let result = await perform { () -> Result<Void, Error> in Result { try disk.delete(id: id, folder: folder) } }
+        if case .failure(let error) = result {
+            reload()
+            throw error
+        }
+        onDeleted?(folder)
     }
 
-    package static func record(from row: MeetingStore.Row, folder: URL) -> MeetingRecord {
-        let hasSummary = row.summary != nil
-        let hasTranscript = row.transcript != nil
-        let preview = (row.summary.map { String($0.prefix(4096)) } ?? row.transcript.map { String($0.prefix(4096)) }).flatMap(firstLine) ?? ""
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let room = row.isRoom || files.contains { MeetingFolderScan.chunkName($0)?.track == .room }
-        return MeetingRecord(
-            folder: folder, date: row.date, preview: preview, hasSummary: hasSummary, hasTranscript: hasTranscript,
-            hasAudio: files.contains { MeetingFolderScan.chunkName($0) != nil }, isRoom: room, title: row.title,
-            hasCompressedAudio: files.contains(MacMeetingAudio.fileName),
-            audioRemoved: files.contains(MacMeetingAudio.removedName) && !files.contains(MacMeetingAudio.fileName)
-                && !files.contains { MeetingFolderScan.chunkName($0) != nil }
-        )
-    }
-
-    package static func record(_ folder: URL) -> MeetingRecord? {
-        if MeetingStore.database != nil, let row = MeetingStore.row(id: folder.lastPathComponent) {
-            return record(from: row, folder: folder)
-        }
-        guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
-              let date = date(folderName: folder.lastPathComponent) else { return nil }
-        let summary = folder.appendingPathComponent("summary.md"), transcript = folder.appendingPathComponent("transcript.md")
-        let hasSummary = FileManager.default.fileExists(atPath: summary.path)
-        let hasTranscript = FileManager.default.fileExists(atPath: transcript.path)
-        let preview = (hasSummary ? head(of: summary) : hasTranscript ? head(of: transcript) : nil).flatMap(firstLine) ?? ""
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        // A room meeting has `room-NNN.wav` chunks, and its transcript header names the app "Room".
-        let room = files.contains { MeetingFolderScan.chunkName($0)?.track == .room }
-            || (hasTranscript && MeetingFolderScan.appName(fromTranscript: head(of: transcript)) == AudioApps.roomMeetingName)
-        return MeetingRecord(folder: folder, date: date, preview: preview, hasSummary: hasSummary, hasTranscript: hasTranscript,
-                             hasAudio: files.contains { MeetingFolderScan.chunkName($0) != nil }, isRoom: room,
-                             title: MeetingSuggestions.title(in: folder), hasCompressedAudio: files.contains(MacMeetingAudio.fileName),
-                             audioRemoved: files.contains(MacMeetingAudio.removedName) && !files.contains(MacMeetingAudio.fileName)
-                                && !files.contains { MeetingFolderScan.chunkName($0) != nil })
+    /// One meeting read from the database or its folder on the calling thread, for a caller that is already off the main thread or
+    /// needs a single meeting. The list itself loads in the background.
+    package nonisolated static func record(_ folder: URL) -> MeetingRecord? {
+        MeetingDisk.record(folder)
     }
 
     /// `yyyy-MM-dd-HHmm`, with the `-2`, `-3` … suffix a second meeting in the same minute gets.
@@ -317,7 +360,7 @@ package final class MeetingLibrary {
         return formatter.date(from: parts.prefix(4).joined(separator: "-"))
     }
 
-    package static func firstLine(_ text: String) -> String? {
+    package nonisolated static func firstLine(_ text: String) -> String? {
         text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty && !$0.hasPrefix("#") && $0 != "---" }
@@ -326,13 +369,6 @@ package final class MeetingLibrary {
                 for marker in ["- ", "* ", "> "] where line.hasPrefix(marker) { line.removeFirst(marker.count) }
                 return line.replacingOccurrences(of: "**", with: "")
             }
-    }
-
-    /// The first few KB, enough for a preview line, so a long transcript is not read for the list.
-    private static func head(of url: URL) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        return (try? handle.read(upToCount: 4096)).flatMap { String(decoding: $0, as: UTF8.self) }
     }
 }
 

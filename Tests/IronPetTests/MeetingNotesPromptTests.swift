@@ -150,7 +150,7 @@ final class MeetingNotesPromptTests: XCTestCase {
         controller = nil
 
         let relaunched = MeetingsAPI(recorder: UnsupportedMeetingRecorder(), library: MeetingLibrary(root: root))
-        relaunched.reload()
+        await relaunched.reloaded()
         let meeting = try XCTUnwrap(relaunched.meetings.first)
         XCTAssertEqual(relaunched.notes(meeting.id), "keep me")
     }

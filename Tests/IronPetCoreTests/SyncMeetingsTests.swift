@@ -146,7 +146,7 @@ final class SyncMeetingsTests: XCTestCase {
         XCTAssertEqual(a.log.meetingRecorders()[try ref(folder)], try phone.nodeID.map { $0 })
 
         let library = MeetingLibrary(root: a.root)
-        library.reload()
+        await library.reloaded()
         let record = try XCTUnwrap(library.meetings.first)
         XCTAssertTrue(record.hasTranscript && record.hasSummary)
         XCTAssertFalse(record.hasAudio)
@@ -216,7 +216,7 @@ final class SyncMeetingsTests: XCTestCase {
         let folder = try XCTUnwrap(folders(b).first)
         XCTAssertEqual(files(folder).sorted(), ["meeting.id", "summary.md", "transcript.md"], "only the text arrived: no audio to process")
         let library = MeetingLibrary(root: b.root)
-        library.reload()
+        await library.reloaded()
         let record = try XCTUnwrap(library.meetings.first)
         XCTAssertFalse(record.hasAudio)
         XCTAssertNil(library.regenerator.activeID, "no regeneration started")
@@ -236,7 +236,7 @@ final class SyncMeetingsTests: XCTestCase {
         SyncFiles.shared = b.log
 
         let library = MeetingLibrary(root: b.root)
-        library.reload()
+        await library.reloaded()
         let meeting = try XCTUnwrap(library.meetings.first)
         XCTAssertEqual(meeting.title, "Friday release")
         XCTAssertEqual(meeting.device?.name, "Studio Mac")
@@ -246,7 +246,7 @@ final class SyncMeetingsTests: XCTestCase {
 
         // The meeting B recorded itself shows B's own name.
         let own = try record(on: b, folder: "2026-12-02-0900")
-        library.reload()
+        await library.reloaded()
         XCTAssertEqual(library.meetings.first { $0.folder.lastPathComponent == own.lastPathComponent }?.device?.name, "MacBook Pro")
     }
 

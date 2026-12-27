@@ -108,13 +108,13 @@ package final class MeetingImporter {
             try? FileManager.default.removeItem(at: folder)
             throw fail((error as? MeetingImportError)?.message ?? "Could not read \(label): \(error.localizedDescription)")
         }
-        library.reload()
+        await library.reloaded()
         guard let record = library.meetings.first(where: { $0.id == folder.lastPathComponent }) else {
             throw fail("The meeting folder was written but is not in the list.")
         }
         stage = nil
         let ok = await library.regenerator.regenerate(record, mode: .full, appName: Self.appName)
-        library.reload()
+        await library.reloaded()
         if !ok {
             let reason = library.regenerator.errors[record.id] ?? "The meeting could not be built."
             throw fail("The audio was saved as a meeting, but it could not be built. \(reason) Use Regenerate to try again.")

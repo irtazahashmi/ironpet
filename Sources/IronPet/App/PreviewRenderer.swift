@@ -313,7 +313,7 @@ enum PreviewRenderer {
             ["2026-11-16-0930": ChatDeviceLabel(name: "iPhone", symbol: SharedSymbols.sourceIPhone),
              "2026-11-13-1400": ChatDeviceLabel(name: "MacBook Pro", symbol: SharedSymbols.sourceMac)]
         }
-        meetingLibrary.reload()
+        meetingLibrary.loadNow()
         let meetings = MeetingsAPI(recorder: MeetingController(), library: meetingLibrary)
         func list(_ sessions: SessionStore, tasks: TasksAPI, on section: IronPetSection? = nil, height: CGFloat = 560, needsYou: NeedsYouAPI? = nil) -> some View {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
@@ -766,11 +766,11 @@ enum PreviewRenderer {
                 .frame(width: 780, height: 560).panel(), to: dir, "transcript-detail" + suffix, scheme: scheme)
             // The second meeting was recorded on another device and its audio has not synced yet (sync step 7c).
             meetingLibrary.elsewhereIDs = { _ in ["2026-11-13-1400"] }
-            meetingLibrary.reload()
+            meetingLibrary.loadNow()
             render(TranscriptsView(meetings: meetings, focus: .constant("2026-11-13-1400"))
                 .frame(width: 780, height: 560).panel(), to: dir, "transcript-detail-audio-waiting" + suffix, scheme: scheme)
             meetingLibrary.elsewhereIDs = { _ in [] }
-            meetingLibrary.reload()
+            meetingLibrary.loadNow()
             render(AutomationsSettings(model: settingsModel).frame(width: 780, height: 1100).panel(), to: dir, "automations" + suffix, scheme: scheme)
             render(AutomationsSettings(model: settingsModel, open: settingsModel.automations?.automations.first?.id).frame(width: 780, height: 640).panel(),
                    to: dir, "automation-detail" + suffix, scheme: scheme)
@@ -2633,7 +2633,7 @@ enum PreviewRenderer {
         let controller = MeetingController()
         controller.loadPreviewRecording(folder: folder, appName: "Zoom", lines: lines, waiting: true)
         let library = MeetingLibrary(root: root)
-        library.reload()
+        library.loadNow()
         let api = MeetingsAPI(recorder: controller, library: library)
         let started = MeetingTimeline.secondsOfDay(controller.startedAt ?? Date())
         let stamp = { (elapsed: Int) -> String in
@@ -2658,7 +2658,7 @@ enum PreviewRenderer {
         let controller = MeetingController()
         controller.loadPreviewRecording(folder: folder, appName: "Zoom")
         let library = MeetingLibrary(root: root)
-        library.reload()
+        library.loadNow()
         let api = MeetingsAPI(recorder: controller, library: library)
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(MeetingNotes.fileName))

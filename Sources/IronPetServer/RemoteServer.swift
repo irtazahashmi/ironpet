@@ -451,7 +451,7 @@ package final class RemoteServer {
         router.patch("/v1/settings/meetings/voices/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
-            return await self.desktopHost(context) { try $0.meetingVoiceRename(id, body) }
+            return await self.desktopHost(context) { try await $0.meetingVoiceRename(id, body) }
         }
         router.delete("/v1/settings/meetings/voices/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
@@ -898,10 +898,10 @@ package final class RemoteServer {
 
     /// Meetings (phase 4). There is no route that starts a recording or serves audio. The upload routes take audio from the phone.
     private func addMeetingRoutes(to router: Router) {
-        router.get("/v1/meetings") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).list() } }
+        router.get("/v1/meetings") { [self] _, context in await self.phoneFour(context) { api, _ in await RemoteMeetings(api: api).list() } }
         router.get("/v1/meetings/state") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).state() } }
         router.post("/v1/meetings/stop") { [self] _, context in await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).stop() } }
-        router.get("/v1/meetings/details") { [self] _, context in await self.desktopHost(context) { try $0.meetingDetails() } }
+        router.get("/v1/meetings/details") { [self] _, context in await self.desktopHost(context) { try await $0.meetingDetails() } }
         router.get("/v1/meetings/:id/audio") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.meetingAudio(id, context)
@@ -909,16 +909,16 @@ package final class RemoteServer {
         router.post("/v1/meetings/:id/title") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
-            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "title", body) }
+            return await self.desktopHost(context) { try await $0.meetingSuggestion(id, action: "title", body) }
         }
         router.post("/v1/meetings/:id/speaker") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
-            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "speaker", body) }
+            return await self.desktopHost(context) { try await $0.meetingSuggestion(id, action: "speaker", body) }
         }
         router.post("/v1/meetings/:id/suggestions/dismiss") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "dismiss", [:]) }
+            return await self.desktopHost(context) { try await $0.meetingSuggestion(id, action: "dismiss", [:]) }
         }
         router.get("/v1/meetings/:id/summary") { [self] _, context in
             let id = Self.parameter(context, "id")
@@ -930,11 +930,11 @@ package final class RemoteServer {
         }
         router.post("/v1/meetings/:id/regenerate") { [self] request, context in
             let id = Self.parameter(context, "id"), mode = Self.query(request)["mode"]?.first
-            return await self.phoneFour(context, status: 202) { api, _ in try RemoteMeetings(api: api).regenerate(id, mode: mode) }
+            return await self.phoneFour(context, status: 202) { api, _ in try await RemoteMeetings(api: api).regenerate(id, mode: mode) }
         }
         router.post("/v1/meetings/:id/ask") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).ask(id) }
+            return await self.phoneFour(context) { api, _ in try await RemoteMeetings(api: api).ask(id) }
         }
         // An audio file in parts of up to 4 MiB, each sent with the offset it starts at. The phone may ask how much the Mac holds and go
         // on from there. `complete` checks the file and starts the import.
@@ -982,7 +982,7 @@ package final class RemoteServer {
         }
         router.delete("/v1/meetings/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).delete(id) }
+            return await self.phoneFour(context) { api, _ in try await RemoteMeetings(api: api).delete(id) }
         }
     }
 

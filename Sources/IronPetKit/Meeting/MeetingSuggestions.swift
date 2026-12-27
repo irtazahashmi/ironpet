@@ -3,7 +3,7 @@ import Foundation
 /// A title and speaker names that the summary agent proposed for a room or imported meeting. The user accepts or
 /// corrects them on the Mac. They live in `suggestions.json` in the meeting folder until then, and an accepted title is
 /// `title.txt`. A meeting folder keeps no voice data, so nothing here can identify anyone by sound.
-package struct MeetingSuggestions: Codable, Equatable {
+package struct MeetingSuggestions: Codable, Equatable, Sendable {
     package init(title: String? = nil, speakers: [String: String] = [:]) {
         self.title = title
         self.speakers = speakers
@@ -78,6 +78,12 @@ package struct MeetingSuggestions: Codable, Equatable {
         guard let text = try? String(contentsOf: folder.appendingPathComponent(titleFileName), encoding: .utf8) else { return nil }
         let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return title.isEmpty ? nil : title
+    }
+
+    /// The title `setTitle` stores for `title`: cleaned and cut, or nil when nothing is left.
+    package static func cleanedTitle(_ title: String) -> String? {
+        let clean = String(clean(title).prefix(maxTitleLength))
+        return clean.isEmpty ? nil : clean
     }
 
     /// Stores a title for the meeting. An empty title removes it.

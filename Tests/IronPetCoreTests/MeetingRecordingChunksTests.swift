@@ -90,7 +90,7 @@ final class MeetingRecordingChunksTests: XCTestCase {
         let again = try api.completeRecording(id: id, count: 3, startedAt: started)
         await task.value
         await again.value
-        library.reload()
+        await library.reloaded()
         XCTAssertEqual(library.meetings.map(\.id), ["2026-11-28-0930"], "asking again after a lost answer makes no second meeting")
         let record = try XCTUnwrap(library.meetings.first)
         let audio = try FileManager.default.contentsOfDirectory(atPath: record.folder.path).filter { $0.hasPrefix("room-") && $0.hasSuffix(".wav") }.sorted()

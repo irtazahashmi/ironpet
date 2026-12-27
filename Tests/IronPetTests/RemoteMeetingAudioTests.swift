@@ -181,7 +181,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
         let again = try await sync.run(peer: client, peerNode: "node_mac")
         XCTAssertEqual(again.bytesSent, 0)
 
-        h.api.meetings.reload()
+        await h.api.meetings.reloaded()
         let record = try XCTUnwrap(h.api.meetings.meetings.first)
         XCTAssertTrue(record.hasCompressedAudio)
         XCTAssertEqual(h.api.meetings.audioState(record), .ready, "the Mac's player has a file to play")
@@ -189,10 +189,10 @@ final class RemoteMeetingAudioTests: XCTestCase {
     }
 
     /// S3: a meeting recorded elsewhere whose audio has not come shows that, with the device's name.
-    func testAMeetingWhoseAudioHasNotComeSaysWhichDeviceHasIt() throws {
+    func testAMeetingWhoseAudioHasNotComeSaysWhichDeviceHasIt() async throws {
         let mac = try folder()
         try "# Meeting 2026-12-01 10:30 (Room)\n".write(to: mac.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
-        h.api.meetings.reload()
+        await h.api.meetings.reloaded()
         var record = try XCTUnwrap(h.api.meetings.meetings.first)
         XCTAssertEqual(h.api.meetings.audioState(record), .none, "a meeting with no audio that was recorded here has nothing to wait for")
         record.recordedElsewhere = true

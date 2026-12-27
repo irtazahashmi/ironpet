@@ -46,14 +46,14 @@ final class SpeakerLabelMemoryTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    private func makeMeeting(id: String = "2026-12-01-1000", transcript: String, summary: String? = nil) throws -> URL {
+    private func makeMeeting(id: String = "2026-12-01-1000", transcript: String, summary: String? = nil) async throws -> URL {
         let folder = meetingsRoot.appendingPathComponent(id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try transcript.write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
         if let summary {
             try summary.write(to: folder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
         }
-        library.reload()
+        await library.reloaded()
         return folder
     }
 
@@ -65,7 +65,7 @@ final class SpeakerLabelMemoryTests: XCTestCase {
     }
 
     func testAcceptSpeakerCreatesPersonPageWithMeetingSourceAndQueuesReflection() async throws {
-        let folder = try makeMeeting(
+        let folder = try await makeMeeting(
             id: "2026-12-01-1000",
             transcript: "# Meeting\n[10:00:00] Speaker 1: I am leading the Q4 payments migration.\n",
             summary: "## Summary\nSpeaker 1 is leading the Q4 payments migration.\n"
@@ -77,7 +77,7 @@ final class SpeakerLabelMemoryTests: XCTestCase {
             reflector.speakerNamed(name, in: url, agent: "claude")
         }
 
-        try library.acceptSpeaker("2026-12-01-1000", label: "Speaker 1", name: "Elena Vance")
+        try await library.acceptSpeaker("2026-12-01-1000", label: "Speaker 1", name: "Elena Vance")
 
         XCTAssertEqual(named.count, 1)
         XCTAssertEqual(named[0].0, "Elena Vance")
@@ -98,21 +98,21 @@ final class SpeakerLabelMemoryTests: XCTestCase {
         XCTAssertEqual(store.claims(of: elenaID).map(\.text), ["Leads the Q4 payments migration."])
     }
 
-    func testAcceptSpeakerMatchesExistingPersonOrAliasWithoutDuplicating() throws {
+    func testAcceptSpeakerMatchesExistingPersonOrAliasWithoutDuplicating() async throws {
         // Seed an existing person page with an alias.
         _ = store.noteMention(EntityMemoryStore.SeenEntity(name: "Jonas Ruskanen", type: .person, aliases: ["Jonas"]),
                               source: "chat:initial")
         let existingID = EntityMatcher.personID("Jonas Ruskanen")
         XCTAssertEqual(store.entities().filter { $0.type == .person }.count, 1)
 
-        _ = try makeMeeting(
+        _ = try await makeMeeting(
             id: "2026-12-02-1100",
             transcript: "# Meeting\n[11:00:00] Speaker 1: Let's ship the SDK.\n",
             summary: "## Summary\nSpeaker 1 wants to ship the SDK.\n"
         )
 
         // Naming with the alias reuses the existing page rather than creating a second person page.
-        try library.acceptSpeaker("2026-12-02-1100", label: "Speaker 1", name: "Jonas")
+        try await library.acceptSpeaker("2026-12-02-1100", label: "Speaker 1", name: "Jonas")
 
         let people = store.entities().filter { $0.type == .person }
         XCTAssertEqual(people.count, 1)
@@ -122,24 +122,24 @@ final class SpeakerLabelMemoryTests: XCTestCase {
         XCTAssertEqual(people[0].mentions, 2)
     }
 
-    func testAcceptSpeakerMatchingUserDoesNotCreateDuplicatePersonPage() throws {
+    func testAcceptSpeakerMatchingUserDoesNotCreateDuplicatePersonPage() async throws {
         _ = store.recordUser(UserIdentity(name: "Irtaza Hashmi", aliases: ["Taz"]), source: "chat:setup")
 
-        _ = try makeMeeting(
+        _ = try await makeMeeting(
             id: "2026-12-03-0900",
             transcript: "# Meeting\n[09:00:00] Speaker 1: Hello everyone.\n[09:00:05] Speaker 2: Welcome!\n",
             summary: "## Summary\nSpeaker 1 and Speaker 2 opened the call.\n"
         )
 
-        try library.acceptSpeaker("2026-12-03-0900", label: "Speaker 1", name: "Irtaza Hashmi")
-        try library.acceptSpeaker("2026-12-03-0900", label: "Speaker 2", name: "Taz")
+        try await library.acceptSpeaker("2026-12-03-0900", label: "Speaker 1", name: "Irtaza Hashmi")
+        try await library.acceptSpeaker("2026-12-03-0900", label: "Speaker 2", name: "Taz")
 
         let people = store.entities().filter { $0.type == .person }
         XCTAssertTrue(people.isEmpty, "user name and alias must resolve to me, never create a duplicate person page")
     }
 
     func testReReflectsPreviouslyReflectedMeetingAfterSpeakerLabelChangesSummaryDigest() async throws {
-        let folder = try makeMeeting(
+        let folder = try await makeMeeting(
             id: "2026-12-04-1400",
             transcript: "# Meeting\n[14:00:00] Speaker 1: I own the billing service.\n",
             summary: "## Summary\nSpeaker 1 owns the billing service.\n"
@@ -153,7 +153,7 @@ final class SpeakerLabelMemoryTests: XCTestCase {
         XCTAssertTrue(prompts[0].contains("Speaker 1 owns the billing service."))
 
         // Labeling the speaker rewrites summary.md, changing its digest and re-queueing reflection.
-        try library.acceptSpeaker("2026-12-04-1400", label: "Speaker 1", name: "Maya Patel")
+        try await library.acceptSpeaker("2026-12-04-1400", label: "Speaker 1", name: "Maya Patel")
 
         answers = [.success(#"{"notes":[{"scope":"people","person":"Maya Patel","text":"Owns the billing service.","replaces":[]}],"links":[]}"#)]
         await runDigest()
@@ -165,13 +165,13 @@ final class SpeakerLabelMemoryTests: XCTestCase {
 
     func testLearnFromMeetingsOffDoesNotQueueReflection() async throws {
         config.learnFromMeetings = false
-        _ = try makeMeeting(
+        _ = try await makeMeeting(
             id: "2026-12-05-1500",
             transcript: "# Meeting\n[15:00:00] Speaker 1: Working on search.\n",
             summary: "## Summary\nSpeaker 1 is working on search.\n"
         )
 
-        try library.acceptSpeaker("2026-12-05-1500", label: "Speaker 1", name: "Samir")
+        try await library.acceptSpeaker("2026-12-05-1500", label: "Speaker 1", name: "Samir")
         await runDigest()
 
         XCTAssertTrue(prompts.isEmpty, "reflection must not run when learnFromMeetings is off")
@@ -181,18 +181,18 @@ final class SpeakerLabelMemoryTests: XCTestCase {
     }
 
     func testRenameSpeakerNotifiesEachUpdatedMeeting() async throws {
-        let m1 = try makeMeeting(
+        let m1 = try await makeMeeting(
             id: "2026-12-06-1000",
             transcript: "# Meeting\n[10:00:00] Alex: Shipping v2.\n",
             summary: "## Summary\nAlex is shipping v2.\n"
         )
-        let m2 = try makeMeeting(
+        let m2 = try await makeMeeting(
             id: "2026-12-06-1100",
             transcript: "# Meeting\n[11:00:00] Other: Unrelated.\n",
             summary: "## Summary\nOther talked.\n"
         )
 
-        let outcome = library.renameSpeaker(from: "Alex", to: "Alex Rivera")
+        let outcome = await library.renameSpeaker(from: "Alex", to: "Alex Rivera")
         XCTAssertEqual(outcome.meetings, 1)
         XCTAssertEqual(outcome.failed, 0)
 

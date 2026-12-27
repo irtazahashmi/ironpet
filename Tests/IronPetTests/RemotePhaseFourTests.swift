@@ -52,7 +52,7 @@ final class RemotePhaseFourTests: XCTestCase {
                                     service.notice = { notices.append($0) }
                                     service.autoApproveEnabled = { autoApprove }
                                 })
-        h.api.meetings.reload()
+        await h.api.meetings.reloaded()
         try await h.start()
         // The controller closes a listener the settings do not ask for, and every settings change makes it look. Ask for this one.
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
@@ -294,7 +294,7 @@ final class RemotePhaseFourTests: XCTestCase {
         // The import runs after the answer. It makes the meeting's folder before it transcribes.
         for _ in 0..<100 where library.meetings.count == before {
             try await Task.sleep(nanoseconds: 50_000_000)
-            library.reload()
+            await library.reloaded()
         }
         XCTAssertEqual(library.meetings.count, before + 1, "the upload became a meeting")
     }
@@ -324,7 +324,7 @@ final class RemotePhaseFourTests: XCTestCase {
         XCTAssertEqual(done.json["accepted"] as? String, id)
         for _ in 0..<100 where library.meetings.count == before {
             try await Task.sleep(nanoseconds: 50_000_000)
-            library.reload()
+            await library.reloaded()
         }
         XCTAssertEqual(library.meetings.count, before + 1, "the recording became a meeting")
     }

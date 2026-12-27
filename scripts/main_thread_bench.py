@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,13 @@ import power_bench as pb  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_APP = os.path.join(REPO, "build", "IronPet.app")
 THRESHOLD_MS = 16.0
-REMOTE_PORT = 47392
+
+
+def free_port():
+    """A port nobody listens on, so a host another run keeps on the old fixed port does not make the remote API fail to start."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 SCENARIOS = ["idle", "send", "stream", "open", "sync", "sync-dashboards", "poll"]
 DESCRIPTIONS = {
     "idle": "the app idles with the seeded data",
@@ -197,6 +204,9 @@ class Run:
         self.proc = None
         self.log = None
         self.threads = []
+        self.port = free_port()
+        self.statuses = {}
+        self.detail_meetings = 0
 
     def call(self, method, path, body=None, timeout=120):
         port = open(os.path.join(self.root, "port")).read().strip()
@@ -212,7 +222,7 @@ class Run:
         h = {"Content-Type": "application/json", **(headers or {})}
         if token:
             h["Authorization"] = f"Bearer {token}"
-        req = urllib.request.Request(f"http://127.0.0.1:{REMOTE_PORT}{path}", data=json.dumps(body).encode() if body is not None else None,
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode() if body is not None else None,
                                      method=method, headers=h)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -221,7 +231,7 @@ class Run:
             return e.code, json.loads(e.read() or b"{}")
 
     def start(self):
-        config = {"remote": {"enabled": True, "port": REMOTE_PORT, "address": "https://mac.example.ts.net"}}
+        config = {"remote": {"enabled": True, "port": self.port, "address": "https://mac.example.ts.net"}}
         with open(os.path.join(self.root, "config.json"), "w") as f:
             json.dump(config, f)
         env = {**os.environ, "IRONPET_ROOT": self.root, "IRONPET_MAIN_THREAD_PROBE": self.probe}
@@ -249,9 +259,11 @@ class Run:
         self.seeded = answer
 
     def pair(self):
-        """Pairs a fake client as the Rust desktop app's would, and returns its token."""
+        """Pairs a fake client as the Rust desktop app does on the same Mac, and returns its token. The desktop app sends
+        `device_kind: "windows"` and pairs over the loopback listener, which is what `RemoteDesktopHost.isLocalDesktop` checks. Without
+        the kind, `/v1/meetings/details` answers 403 and the poll scenario measures nothing."""
         code = self.call("POST", "/test/remote/code")
-        status, pair = self.remote("POST", "/v1/pair", {"code": code["code"], "device_name": "Bench client"})
+        status, pair = self.remote("POST", "/v1/pair", {"code": code["code"], "device_name": "Bench client", "device_kind": "windows"})
         if status != 202:
             raise RuntimeError(f"pairing answered {status}")
         self.call("POST", "/test/automations/bubble", {"id": f"remote-pairing:{pair['pairing_id']}", "button": "Allow"})
@@ -287,9 +299,12 @@ def drive(run, name):
                 while not stop.wait(0.4):
                     for path in ("/v1/automations", "/v1/meetings/details"):
                         try:
-                            run.remote("GET", path, token=token, timeout=10)
+                            code, body = run.remote("GET", path, token=token, timeout=10)
                         except OSError:
-                            pass
+                            continue
+                        run.statuses[f"{path} {code}"] = run.statuses.get(f"{path} {code}", 0) + 1
+                        if path.endswith("details") and code == 200:
+                            run.detail_meetings = len(body.get("meetings", []))
             t = threading.Thread(target=poll, daemon=True)
             t.start()
         run.sample()
@@ -348,6 +363,11 @@ def run_scenario(name, args):
                 if os.path.exists(src):
                     shutil.copy(src, os.path.join(args.keep_samples, dst))
         note = f"{seconds:.0f} s window"
+        if name == "poll":
+            note += "; " + ", ".join(f"{k} x{v}" for k, v in sorted(run.statuses.items())) + f"; {run.detail_meetings} meetings in the details reply"
+            details = {k: v for k, v in run.statuses.items() if k.startswith("/v1/meetings/details")}
+            if not details or any(not k.endswith(" 200") for k in details):
+                raise RuntimeError(f"the poll client did not get 200 from /v1/meetings/details: {run.statuses}")
         if load.peak > args.max_load:
             note += f"; noisy: load rose to {load.peak:.1f}"
         return table_row(name, summary, sampled, note), {"scenario": name, "seconds": seconds, **summary, "sample": sampled}

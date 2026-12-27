@@ -318,7 +318,7 @@ package final class IronPetAPI {
         case "journal": return (journal?.days() ?? []).prefix(limit).map(DashboardSnapshots.journal)
         case "time": return DashboardSnapshots.time(today: review.timeToday(), week: review.timeThisWeek())
         case "automations": return automations.list().prefix(limit).map(DashboardSnapshots.automation)
-        case "meetings": return meetings.list().prefix(limit).map(DashboardSnapshots.meeting)
+        case "meetings": return meetings.infos().prefix(limit).map(DashboardSnapshots.meeting)
         default: return []
         }
     }

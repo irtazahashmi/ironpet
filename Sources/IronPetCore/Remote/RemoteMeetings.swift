@@ -14,8 +14,8 @@ package struct RemoteMeetings {
 
     private var meetings: MeetingsAPI { api.meetings }
 
-    package func list() -> [String: Any] {
-        ["meetings": RemoteWire.array(meetings.list().map {
+    package func list() async -> [String: Any] {
+        ["meetings": RemoteWire.array(await meetings.list().map {
             RemoteMeeting(id: $0.id, date: $0.date, preview: $0.preview, hasSummary: $0.hasSummary, hasTranscript: $0.hasTranscript,
                           hasAudio: $0.hasAudio, active: $0.active, ref: $0.ref, title: $0.title)
         })]
@@ -38,14 +38,14 @@ package struct RemoteMeetings {
     }
 
     /// Starts the rebuild and answers at once, since a full rebuild transcribes every chunk again. `state()` shows it running and why it failed.
-    package func regenerate(_ id: String, mode: String?) throws -> [String: Any] {
+    package func regenerate(_ id: String, mode: String?) async throws -> [String: Any] {
         let regeneration: MeetingRegeneration
         switch mode ?? "summary" {
         case "summary": regeneration = .summaryOnly
         case "full": regeneration = .full
         default: throw RemoteFailure.invalid("mode must be summary or full")
         }
-        _ = try meetings.get(id)
+        _ = try await meetings.get(id)
         if let reason = meetings.regenerationBlocked(id, mode: regeneration) {
             throw RemoteFailure(status: 409, code: "conflict", message: reason)
         }
@@ -54,13 +54,14 @@ package struct RemoteMeetings {
         return ["started": id]
     }
 
-    package func ask(_ id: String) throws -> [String: Any] {
+    package func ask(_ id: String) async throws -> [String: Any] {
+        await meetings.loaded()
         try meetings.ask(id)
         return ["asked": id]
     }
 
-    package func delete(_ id: String) throws -> [String: Any] {
-        try meetings.delete(id)
+    package func delete(_ id: String) async throws -> [String: Any] {
+        try await meetings.delete(id)
         return ["deleted": id]
     }
 

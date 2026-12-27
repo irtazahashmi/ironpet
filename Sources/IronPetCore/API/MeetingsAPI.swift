@@ -183,7 +183,20 @@ package final class MeetingsAPI {
     /// The meetings for the transcripts page, newest first.
     package var meetings: [MeetingRecord] { library.meetings }
 
+    /// False until the first background load has finished. The Transcripts page shows a loading state, not "no meetings", until then.
+    package var isLoaded: Bool { library.isLoaded }
+
+    /// True while the first load has not finished, so a screen shows that it is loading and not "no meetings".
+    package var isLoading: Bool { !library.isLoaded }
+
+    /// Starts a load in the background and returns at once.
     package func reload() { library.reload() }
+
+    /// Returns when the list has been loaded at least once. A caller that answers with the list awaits it.
+    package func loaded() async { await library.loaded() }
+
+    /// Starts a load and returns when its result is in `meetings`.
+    package func reloaded() async { await library.reloaded() }
 
     /// The processing of synced audio on this Mac (step 7e), with the transcriber and summary agent Regenerate uses.
     package func processing(decode: @escaping @Sendable (URL) throws -> [Float]) -> MeetingProcessingMac {
@@ -197,19 +210,25 @@ package final class MeetingsAPI {
         SyncedMeetings.schedule(root: library.root) { [weak library] result in library?.syncedChanges(result) }
     }
 
-    package func list() -> [MeetingInfo] {
+    package func list() async -> [MeetingInfo] {
+        await library.loaded()
+        return infos()
+    }
+
+    /// The list as of the last load, without waiting for one.
+    package func infos() -> [MeetingInfo] {
         library.loadIfNeeded()
         let active = activeFolder
         return library.meetings.map { meeting in
             MeetingInfo(id: meeting.id, date: meeting.date, preview: meeting.preview, hasSummary: meeting.hasSummary,
                         hasTranscript: meeting.hasTranscript, hasAudio: meeting.hasAudio, active: meeting.folder == active,
-                        ref: records.flatMap { MeetingIdentity.ref(folder: meeting.folder, records: $0) },
+                        ref: ref(meeting),
                         room: meeting.isRoom ? true : nil, title: meeting.title, device: meeting.device)
         }
     }
 
     /// The ids of meetings are kept in the app's database. Set by the API owner once the database is open.
-    package var records: RecordRefs?
+    package var records: RecordRefs? { didSet { library.records = records } }
 
     /// Where a meeting's audio stands for its screen. `waiting` names the device that recorded the meeting, whose audio has not synced yet.
     package enum AudioState: Equatable {
@@ -246,6 +265,13 @@ package final class MeetingsAPI {
 
     package func forgetKeepRecordings() { keepCache = nil }
 
+    /// Reads the Keep recordings setting in the background when it is not in memory, so `audioState` on the main thread finds it there.
+    package func loadKeepRecordings() async {
+        guard keepCache == nil, let database = settingsDatabase else { return }
+        let value = (try? await database.readInBackground { KeepRecordings.current($0) }) ?? .default
+        if keepCache == nil, settingsDatabase === database { keepCache = value }
+    }
+
     /// Deletes the audio of processed meetings older than the Keep recordings limit. Runs at launch, daily, after a sync and when the
     /// setting changes. Returns how many meetings lost their audio.
     @discardableResult
@@ -266,6 +292,7 @@ package final class MeetingsAPI {
 
     /// The compressed audio of a meeting, made from its recording first when this Mac recorded it. Runs off the main thread.
     package func audioFile(_ id: String) async throws -> URL {
+        await library.loaded()
         let record = try record(id)
         guard let ref = ref(record), let file = try await audio.file(ref: ref) else { throw APIError.notFound("this meeting has no audio here") }
         library.reload()
@@ -273,15 +300,24 @@ package final class MeetingsAPI {
     }
 
     /// The meeting's public `meeting_` id, for its detail page.
-    package func ref(_ meeting: MeetingRecord) -> String? { records.flatMap { MeetingIdentity.ref(folder: meeting.folder, records: $0) } }
+    package func ref(_ meeting: MeetingRecord) -> String? {
+        meeting.ref ?? records.flatMap { MeetingIdentity.ref(folder: meeting.folder, records: $0) }
+    }
 
-    package func get(_ id: String) throws -> MeetingInfo {
-        guard let info = list().first(where: { $0.id == id }) else { throw APIError.notFound("no meeting with id \"\(id)\"") }
+    package func get(_ id: String) async throws -> MeetingInfo {
+        await library.loaded()
+        return try current(id)
+    }
+
+    /// One meeting of the list as last loaded, without waiting for a load.
+    package func current(_ id: String) throws -> MeetingInfo {
+        guard let info = infos().first(where: { $0.id == id }) else { throw APIError.notFound("no meeting with id \"\(id)\"") }
         return info
     }
 
     /// The summary or transcript text. Nil when the meeting has no such file yet. The read runs off the main thread.
     package func text(_ request: MeetingTextRequest) async throws -> String? {
+        await library.loaded()
         let record = try record(request.id)
         let folder = record.folder
         let isSummary = request.kind == .summary
@@ -329,10 +365,11 @@ package final class MeetingsAPI {
     }
 
     /// Moves the meeting's folder to the Trash. The meeting being recorded or rebuilt cannot be deleted.
-    package func delete(_ id: String) throws {
+    package func delete(_ id: String) async throws {
+        await library.loaded()
         let record = try record(id)
         guard record.folder != activeFolder, regenerationID != id else { throw APIError.conflict("this meeting is still being recorded or rebuilt") }
-        do { try library.delete(id) } catch { throw APIError.failed("Could not move it to the Trash: \(error.localizedDescription)") }
+        do { try await library.delete(id) } catch { throw APIError.failed("Could not move it to the Trash: \(error.localizedDescription)") }
     }
 
     /// Opens the chat with the meeting's transcript and summary attached.
@@ -358,9 +395,9 @@ package final class MeetingsAPI {
     }
 
     /// Names a voice in a saved meeting, and stores the voice the way naming a speaker after the meeting does.
-    package func acceptSpeakerSuggestion(_ id: String, label: String, name: String) throws {
+    package func acceptSpeakerSuggestion(_ id: String, label: String, name: String) async throws {
         try checkEditable(id)
-        do { try library.acceptSpeaker(id, label: label, name: name) } catch { throw Self.apiError(error) }
+        do { try await library.acceptSpeaker(id, label: label, name: name) } catch { throw Self.apiError(error) }
     }
 
     package func dismissSuggestions(_ id: String) throws {
@@ -397,6 +434,7 @@ package final class MeetingsAPI {
 
     /// Makes a new transcript and summary. The old files stay as `.prev.md`.
     package func regenerate(_ request: RegenerateMeetingRequest) async throws {
+        await library.writesFinished()
         let record = try record(request.id)
         let ok = await library.regenerator.regenerate(record, mode: request.mode == .full ? .full : .summaryOnly, activeFolder: activeFolder)
         if !ok { throw APIError.failed(library.regenerator.errors[record.id] ?? "The meeting could not be rebuilt.") }
@@ -439,7 +477,7 @@ package final class MeetingsAPI {
         } catch let error as MeetingImportError {
             throw APIError.invalid(error.message)
         }
-        return try get(record.id)
+        return try await get(record.id)
     }
 
     // MARK: Upload from the phone
@@ -612,7 +650,7 @@ package final class MeetingsAPI {
 
     /// Renames a stored voice and the speaker in its past meetings. The voiceprint itself does not change.
     /// Throws `invalid` for an empty name or a name another stored voice has, and changes nothing then.
-    package func renameVoice(_ id: String, to name: String) throws {
+    package func renameVoice(_ id: String, to name: String) async throws {
         let old: String
         do {
             old = try recorder.voiceStore.rename(id: id, to: name)
@@ -626,7 +664,7 @@ package final class MeetingsAPI {
         }
         let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard old != new else { return }
-        let outcome = library.renameSpeaker(from: old, to: new, skipping: activeFolder.map { [$0] } ?? [])
+        let outcome = await library.renameSpeaker(from: old, to: new, skipping: activeFolder.map { [$0] } ?? [])
         if outcome.failed > 0 {
             throw APIError.failed("The voice was renamed, but \(outcome.failed) past meeting(s) could not be updated.")
         }

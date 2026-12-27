@@ -82,6 +82,57 @@ package enum MeetingStore {
         return rows.compactMap(decodeRow)
     }
 
+    /// What the meeting list needs of one row, without the texts: the start of the summary or, with no summary, of the transcript.
+    package struct ListRow: Equatable, Sendable {
+        package var id: String
+        package var date: Date
+        package var title: String?
+        package var isRoom: Bool
+        package var hasSummary: Bool
+        package var hasTranscript: Bool
+        /// The first `previewLength` characters of the summary, or of the transcript when there is no summary.
+        package var head: String?
+        package var meetingRef: String?
+        package var suggestionsJSON: String?
+
+        package init(id: String, date: Date, title: String?, isRoom: Bool, hasSummary: Bool, hasTranscript: Bool, head: String?,
+                     meetingRef: String?, suggestionsJSON: String?) {
+            self.id = id
+            self.date = date
+            self.title = title
+            self.isRoom = isRoom
+            self.hasSummary = hasSummary
+            self.hasTranscript = hasTranscript
+            self.head = head
+            self.meetingRef = meetingRef
+            self.suggestionsJSON = suggestionsJSON
+        }
+    }
+
+    /// How many characters of a text the list reads to find the preview line.
+    package static let previewLength = 4096
+
+    /// Every meeting for the list, newest first. SQLite cuts the texts, so a long transcript is not copied out of the database.
+    /// `allRows` stays for callers that need the whole text.
+    package static func listRows(in db: Database? = database) -> [ListRow] {
+        guard let db else { return [] }
+        let rows = (try? db.read { conn in
+            try conn.rows("""
+                SELECT id, date, title, is_room, summary IS NOT NULL, transcript IS NOT NULL,
+                       CASE WHEN summary IS NOT NULL THEN substr(summary, 1, \(previewLength))
+                            ELSE substr(transcript, 1, \(previewLength)) END,
+                       meeting_ref, suggestions_json
+                FROM meetings ORDER BY date DESC, id DESC
+            """)
+        }) ?? []
+        return rows.compactMap { raw in
+            guard raw.count >= 9, let id = raw[0] as? String, let date = raw[1] as? Double else { return nil }
+            return ListRow(id: id, date: Date(timeIntervalSince1970: date), title: raw[2] as? String, isRoom: ((raw[3] as? Int64) ?? 0) != 0,
+                           hasSummary: ((raw[4] as? Int64) ?? 0) != 0, hasTranscript: ((raw[5] as? Int64) ?? 0) != 0, head: raw[6] as? String,
+                           meetingRef: raw[7] as? String, suggestionsJSON: raw[8] as? String)
+        }
+    }
+
     package static func delete(id: String, in db: Database? = database) {
         guard let db else { return }
         _ = try? db.write { conn in

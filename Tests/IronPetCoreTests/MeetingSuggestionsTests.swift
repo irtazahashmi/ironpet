@@ -98,14 +98,14 @@ final class MeetingSuggestionsTests: XCTestCase {
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
 
-    private func meeting(prefixes: [String]) throws -> MeetingRecord {
+    private func meeting(prefixes: [String]) async throws -> MeetingRecord {
         let folder = root.appendingPathComponent("2026-11-28-0930")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for name in prefixes {
             let samples = (0..<(3 * WAV.sampleRate)).map { Int16($0 / 20 % 2 == 0 ? 8000 : -8000) }
             try WAV.encode(samples).write(to: folder.appendingPathComponent("\(name).wav"))
         }
-        library.reload()
+        await library.reloaded()
         return try XCTUnwrap(library.meetings.first)
     }
 
@@ -116,8 +116,9 @@ final class MeetingSuggestionsTests: XCTestCase {
     // S1
     func testARoomSummaryReturnsATitleAndTheNameOfAnAddressedSpeaker() async throws {
         answer = "## Summary\nA talk.\n\n## Decisions\nNone.\n\n## Action items\nNone.\n\n## Suggestions\nTitle: Launch planning\nSpeaker 1: Jonas\n"
-        let record = try meeting(prefixes: ["room-001", "room-002"])
+        let record = try await meeting(prefixes: ["room-001", "room-002"])
         let ok = await library.regenerator.regenerate(record, mode: .full)
+        await library.reloaded()
         XCTAssertTrue(ok, library.regenerator.errors.values.joined())
         XCTAssertEqual(asked, [true])
         let found = library.suggestions(for: record.id)
@@ -129,14 +130,16 @@ final class MeetingSuggestionsTests: XCTestCase {
     // S2
     func testNoSpeakerNameIsSuggestedWhenNobodyIsNamed() async throws {
         answer = "## Summary\nA talk.\n\n## Suggestions\nTitle: Standup\nSpeaker 4: Nobody In The Transcript\n"
-        let record = try meeting(prefixes: ["room-001"])
+        let record = try await meeting(prefixes: ["room-001"])
         await library.regenerator.regenerate(record, mode: .full)
+        await library.reloaded()
         let found = library.suggestions(for: record.id)
         XCTAssertEqual(found.title, "Standup")
         XCTAssertTrue(found.speakers.isEmpty)
 
         answer = "## Summary\nA talk.\n\n## Suggestions\nNone.\n"
         await library.regenerator.regenerate(try XCTUnwrap(library.meetings.first), mode: .full)
+        await library.reloaded()
         XCTAssertTrue(library.suggestions(for: record.id).isEmpty)
         XCTAssertNil(text(record, MeetingSuggestions.fileName), "nothing left to suggest means no file")
     }
@@ -147,14 +150,15 @@ final class MeetingSuggestionsTests: XCTestCase {
         let key = SymmetricKey(size: .bits256)
         let store = VoiceStore(url: dir.appendingPathComponent("voices.enc"), key: { key }, modelId: "test")
         library.regenerator.voiceStore = store
-        let record = try meeting(prefixes: ["room-001"])
+        let record = try await meeting(prefixes: ["room-001"])
         await library.regenerator.regenerate(record, mode: .full)
+        await library.reloaded()
         // The two seconds of a test chunk are too short to store, so give the voice a real length.
         var voice = try XCTUnwrap(library.regenerator.speakerVoices[record.id]?["Speaker 1"])
         voice.seconds = 60
         library.regenerator.speakerVoices[record.id]?["Speaker 1"] = voice
 
-        try library.acceptSpeaker(record.id, label: "Speaker 1", name: "Jonas")
+        try await library.acceptSpeaker(record.id, label: "Speaker 1", name: "Jonas")
 
         XCTAssertTrue(try XCTUnwrap(text(record, "transcript.md")).contains("Jonas: Thanks Jonas"))
         XCTAssertTrue(try XCTUnwrap(text(record, "summary.md")).contains("Jonas thanked the team."))
@@ -164,29 +168,44 @@ final class MeetingSuggestionsTests: XCTestCase {
 
     func testAcceptingAnEditedNameAndRefusingBadInput() async throws {
         answer = "## Summary\nx\n\n## Suggestions\nSpeaker 1: Jon\n"
-        let record = try meeting(prefixes: ["room-001"])
+        let record = try await meeting(prefixes: ["room-001"])
         await library.regenerator.regenerate(record, mode: .full)
-        XCTAssertThrowsError(try library.acceptSpeaker(record.id, label: "Speaker 1", name: "  ")) { XCTAssertEqual($0 as? MeetingLibrary.SuggestionError, .emptyName) }
-        XCTAssertThrowsError(try library.acceptSpeaker(record.id, label: "Speaker 9", name: "Ana")) { XCTAssertEqual($0 as? MeetingLibrary.SuggestionError, .notSuggested) }
-        try library.acceptSpeaker(record.id, label: "Speaker 1", name: "Jonas")
+        await library.reloaded()
+        do {
+            try await library.acceptSpeaker(record.id, label: "Speaker 1", name: "  ")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? MeetingLibrary.SuggestionError, .emptyName)
+        }
+        do {
+            try await library.acceptSpeaker(record.id, label: "Speaker 9", name: "Ana")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? MeetingLibrary.SuggestionError, .notSuggested)
+        }
+        try await library.acceptSpeaker(record.id, label: "Speaker 1", name: "Jonas")
         XCTAssertTrue(try XCTUnwrap(text(record, "transcript.md")).contains("Jonas:"))
     }
 
     // S4
     func testAcceptingATitleStoresItAndShowsItInTheListsForMacAndPhone() async throws {
         answer = "## Summary\nx\n\n## Suggestions\nTitle: Launch planning\n"
-        let record = try meeting(prefixes: ["room-001"])
+        let record = try await meeting(prefixes: ["room-001"])
         await library.regenerator.regenerate(record, mode: .full)
+        await library.reloaded()
         XCTAssertNil(try XCTUnwrap(library.meetings.first).title, "a suggestion is not a title yet")
 
         try library.acceptTitle(record.id, title: "  Launch planning, week 3 ")
+        XCTAssertEqual(library.meetings.first?.title, "Launch planning, week 3", "the list shows it at once")
+        await library.writesFinished()
 
         XCTAssertEqual(text(record, MeetingSuggestions.titleFileName), "Launch planning, week 3\n")
         XCTAssertEqual(library.meetings.first?.title, "Launch planning, week 3")
         XCTAssertNil(library.suggestions(for: record.id).title)
 
         let api = MeetingsAPI(recorder: UnsupportedMeetingRecorder(), library: library)
-        let info = try XCTUnwrap(api.list().first)
+        let infos = await api.list()
+        let info = try XCTUnwrap(infos.first)
         XCTAssertEqual(info.title, "Launch planning, week 3")
 
         try library.acceptTitle(record.id, title: "")
@@ -195,18 +214,21 @@ final class MeetingSuggestionsTests: XCTestCase {
 
     func testARegenerationKeepsTheTitleTheUserChose() async throws {
         answer = "## Summary\nx\n\n## Suggestions\nTitle: Other\n"
-        let record = try meeting(prefixes: ["room-001"])
+        let record = try await meeting(prefixes: ["room-001"])
         try library.acceptTitle(record.id, title: "Mine")
+        await library.writesFinished()
         await library.regenerator.regenerate(record, mode: .full)
+        await library.reloaded()
         XCTAssertEqual(library.meetings.first?.title, "Mine")
     }
 
     // S5
     func testACallMeetingIsNotAskedForSuggestionsAndKeepsItsSummary() async throws {
         answer = "## Summary\nx\n\n## Suggestions\nTitle: Should be ignored\nSpeaker 1: Jonas\n"
-        let record = try meeting(prefixes: ["mic-001", "them-001"])
+        let record = try await meeting(prefixes: ["mic-001", "them-001"])
         XCTAssertFalse(record.isRoom)
         await library.regenerator.regenerate(record, mode: .full)
+        await library.reloaded()
         XCTAssertEqual(asked, [false])
         XCTAssertTrue(library.suggestions(for: record.id).isEmpty)
         XCTAssertEqual(text(record, "summary.md"), answer + "", "a call's answer is saved as the agent wrote it")
