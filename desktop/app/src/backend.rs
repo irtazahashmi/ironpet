@@ -269,7 +269,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
     let mut last: Option<(i64, String)> = None;
     loop {
         let resume = last.as_ref().map(|(seq, epoch)| (*seq, epoch.as_str()));
-        match EventStream::connect(&pairing.base_url, &pairing.token, resume) {
+        match EventStream::connect(&pairing.base_url, &pairing.trust(), &pairing.token, resume) {
             Err(EventError::Unauthorized) => {
                 let _ = updates.send(Update::Unpaired);
                 return;
@@ -336,7 +336,7 @@ fn run_worker(
     updates: Sender<Update>,
     notifier: Notifier,
 ) {
-    let client = Client::new(&pairing.base_url, Some(pairing.token.clone()));
+    let client = Client::for_pairing(&pairing);
     let mut chats = ChatReader::default();
     let mut sheet_sha: Option<String> = None;
     let mut online: Option<bool> = None;

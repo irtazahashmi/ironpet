@@ -82,7 +82,7 @@ fn main() {
     // A click on a notification arrives on another thread. The loop below opens the window it names.
     let (clicks_tx, clicks_rx) = channel();
     let setup = Setup {
-        client: Arc::new(Client::new(&pairing.base_url, Some(pairing.token.clone()))),
+        client: Arc::new(Client::for_pairing(&pairing)),
         settings: Arc::new(SettingsStore::new(
             SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into()),
         )),
@@ -294,7 +294,7 @@ fn connect_or_pair() -> Option<Pairing> {
     let link = match PairingLink::parse(&link) {
         Ok(link) => link,
         Err(e) => {
-            eprintln!("ironpet: bad pairing link: {e:?}");
+            eprintln!("ironpet: bad pairing link: {e}");
             return None;
         }
     };

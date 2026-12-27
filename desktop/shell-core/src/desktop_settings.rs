@@ -61,6 +61,12 @@ pub struct DesktopSettings {
     pub meeting_hotkey: Option<String>,
 }
 
+/// `IRONPET_DESKTOP_CONFIG`, a folder that holds the pairing and settings files instead of the user's app-data folder. Tests and
+/// throwaway runs set it so they never touch the real pairing.
+pub fn config_dir_override() -> Option<PathBuf> {
+    std::env::var_os("IRONPET_DESKTOP_CONFIG").filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
 /// One JSON file next to the pairing file.
 pub struct SettingsStore {
     path: PathBuf,

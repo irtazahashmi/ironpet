@@ -50,6 +50,7 @@ pub mod tasks;
 pub mod telegram;
 pub mod text_selection;
 pub mod theme;
+pub mod tls;
 pub mod timeline;
 pub mod tricks;
 pub mod transcript;

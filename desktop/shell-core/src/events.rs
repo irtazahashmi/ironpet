@@ -1,12 +1,40 @@
 //! `GET /v1/events`: the WebSocket that tells the shell the chat or the pet changed.
 
-use std::net::TcpStream;
 use std::time::Duration;
 
 use serde::Deserialize;
 use tungstenite::client::IntoClientRequest;
-use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
+
+use crate::tls::{connect_stream, ServerTrust, Stream};
+
+/// Why a socket did not open.
+#[derive(Debug)]
+pub enum OpenError {
+    /// No connection: the address, the TCP connect or the TLS handshake and pin check failed. Nothing was written to the server.
+    Connect(std::io::Error),
+    /// The connection came up and the WebSocket upgrade failed.
+    Upgrade(tungstenite::Error),
+}
+
+/// Opens a WebSocket through the one transport of the shell: the TLS stream of `trust` (checked before the upgrade request is
+/// written) or a plain stream to this computer. `request` carries the `ws` or `wss` address and the token.
+pub fn open_socket(
+    request: tungstenite::handshake::client::Request,
+    trust: &ServerTrust,
+    timeout: Duration,
+) -> Result<WebSocket<Stream>, OpenError> {
+    let stream = connect_stream(&request.uri().to_string(), trust, timeout).map_err(OpenError::Connect)?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    match tungstenite::client(request, stream) {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::HandshakeError::Failure(e)) => Err(OpenError::Upgrade(e)),
+        Err(tungstenite::HandshakeError::Interrupted(_)) => {
+            Err(OpenError::Connect(std::io::Error::new(std::io::ErrorKind::TimedOut, "the server did not answer the upgrade")))
+        }
+    }
+}
 
 /// One text frame, read into the part the shell acts on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +113,7 @@ pub fn socket_url(base: &str, resume: Option<(i64, &str)>) -> String {
 }
 
 pub struct EventStream {
-    socket: WebSocket<MaybeTlsStream<TcpStream>>,
+    socket: WebSocket<Stream>,
 }
 
 #[derive(Debug)]
@@ -102,6 +130,7 @@ pub enum EventError {
 impl EventStream {
     pub fn connect(
         base: &str,
+        trust: &ServerTrust,
         token: &str,
         resume: Option<(i64, &str)>,
     ) -> Result<Self, EventError> {
@@ -114,24 +143,23 @@ impl EventStream {
                 .parse()
                 .map_err(|_| EventError::Connect("bad token".into()))?,
         );
-        let (socket, _) = tungstenite::connect(request).map_err(|e| match e {
-            tungstenite::Error::Http(r) if r.status().as_u16() == 401 => EventError::Unauthorized,
-            tungstenite::Error::Http(r) if r.status().as_u16() == 429 => EventError::RateLimited(
+        let socket = open_socket(request, trust, Duration::from_secs(10)).map_err(|e| match e {
+            OpenError::Upgrade(tungstenite::Error::Http(r)) if r.status().as_u16() == 401 => EventError::Unauthorized,
+            OpenError::Upgrade(tungstenite::Error::Http(r)) if r.status().as_u16() == 429 => EventError::RateLimited(
                 r.headers()
                     .get("retry-after")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.trim().parse().ok()),
             ),
-            other => EventError::Connect(other.to_string()),
+            OpenError::Upgrade(other) => EventError::Connect(other.to_string()),
+            OpenError::Connect(other) => EventError::Connect(other.to_string()),
         })?;
         Ok(Self { socket })
     }
 
     /// Waits for the next frame the shell cares about. `Ok(None)` is a read timeout, so the caller can check whether to stop.
     pub fn next(&mut self, timeout: Duration) -> Result<Option<Event>, EventError> {
-        if let MaybeTlsStream::Plain(stream) = self.socket.get_mut() {
-            let _ = stream.set_read_timeout(Some(timeout));
-        }
+        let _ = self.socket.get_mut().set_read_timeout(Some(timeout));
         loop {
             match self.socket.read() {
                 Ok(Message::Text(text)) => match parse_frame(&text) {
@@ -258,7 +286,7 @@ mod tests {
             ws.close(None).ok();
             seen_auth
         });
-        let mut stream = EventStream::connect(&base, "tok", None).unwrap();
+        let mut stream = EventStream::connect(&base, &ServerTrust::PlainLocal, "tok", None).unwrap();
         let t = Duration::from_secs(5);
         assert_eq!(
             stream.next(t).unwrap(),
@@ -279,5 +307,46 @@ mod tests {
         );
         assert!(matches!(stream.next(t), Err(EventError::Closed)));
         assert_eq!(server.join().unwrap().as_deref(), Some("Bearer tok"));
+    }
+
+    #[test]
+    fn the_events_socket_connects_through_the_pinned_tls_stream() {
+        use crate::tls::testing::serve;
+        let server = serve(|stream, log| {
+            let seen = std::sync::Mutex::new(None);
+            let Ok(mut ws) = tungstenite::accept_hdr(stream, |req: &tungstenite::handshake::server::Request, res| {
+                *seen.lock().unwrap() = Some((req.uri().path().to_string(), req.headers().get("authorization").map(|v| v.to_str().unwrap().to_string())));
+                Ok(res)
+            }) else {
+                return;
+            };
+            log.lock().unwrap().extend_from_slice(format!("{:?}", seen.lock().unwrap()).as_bytes());
+            let _ = ws.send(Message::text(r#"{"kind":"hello","seq":1,"capabilities":[]}"#));
+            let _ = ws.send(Message::text(r#"{"seq":2,"at":"x","kind":"chat.item","id":"m1"}"#));
+            let _ = ws.flush();
+            let _ = ws.read();
+        });
+        let mut stream = EventStream::connect(&server.address, &ServerTrust::Pinned(server.fingerprint.clone()), "tok", None).unwrap();
+        let t = Duration::from_secs(5);
+        assert!(matches!(stream.next(t).unwrap(), Some(Event::Hello { seq: 1, .. })));
+        assert!(matches!(stream.next(t).unwrap(), Some(Event::Changed { seq: 2, .. })));
+        let seen = server.received_text();
+        assert!(seen.contains("/v1/events") && seen.contains("Bearer tok"), "{seen}");
+    }
+
+    #[test]
+    fn the_events_socket_with_a_wrong_pin_never_sends_the_upgrade() {
+        use crate::tls::testing::serve;
+        let server = serve(|mut stream, log| {
+            let mut buf = [0u8; 1024];
+            if let Ok(n) = std::io::Read::read(&mut stream, &mut buf) {
+                log.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+        let wrong = ServerTrust::Pinned("00".repeat(32));
+        let err = EventStream::connect(&server.address, &wrong, "tok-secret", None).err().unwrap();
+        assert!(matches!(&err, EventError::Connect(m) if !m.contains("tok-secret")), "{err:?}");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(server.received.lock().unwrap().is_empty());
     }
 }
