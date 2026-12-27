@@ -791,6 +791,22 @@ package final class RemoteService: @unchecked Sendable {
         return true
     }
 
+    /// Called with the device id when the control scope is taken back, so a long call that device started can stop.
+    package var onControlRevoked: (@Sendable (String) -> Void)?
+
+    /// Grants or takes back "Run commands and change files on this Mac" for a device. Only a Mac can hold it: this returns false for
+    /// a phone or a watch, and for a device that is gone.
+    @discardableResult
+    package func setControlAccess(_ id: String, granted: Bool) -> Bool {
+        guard let device = store.devices().first(where: { $0.id == id }), device.kind == .mac else { return false }
+        guard store.setScope(RemoteScope.control, granted: granted, device: id) else { return false }
+        activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind(granted ? "remote.control_granted" : "remote.control_revoked"), ref: id,
+                                title: "\(granted ? "Allowed" : "Stopped") commands and files for \(device.name)"))
+        if !granted { onControlRevoked?(id) }
+        onDevicesChanged?()
+        return true
+    }
+
     /// Successful screen reads by the device since the start of the local day.
     package func screenReadsToday(_ id: String) -> Int {
         store.reads(device: id, routePrefix: "/v1/screen/", since: Calendar.current.startOfDay(for: now()))
@@ -856,6 +872,7 @@ package final class RemoteService: @unchecked Sendable {
         lock.unlock()
         if due {
             store.pruneLog(now: at)
+            store.pruneToolLog(now: at)
             store.pruneCodes(now: at)
         }
     }

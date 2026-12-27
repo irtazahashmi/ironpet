@@ -65,6 +65,16 @@ package enum PairedDevices {
         return inbound + outbound
     }
 
+    /// The id of the `remote_devices` row that "Run commands and change files on this Mac" writes for a row, nil when the row has no switch.
+    /// An inbound Mac row is that row. For a Mac this Mac paired to, the calls come in with the token this Mac gave it, which is a hidden
+    /// row of kind `.mac` with the peer's node id. A phone, a watch and a Mac that holds no token of this Mac have no switch.
+    package static func controlDeviceID(for row: PairedDeviceRow, devices: [RemoteDevice]) -> String? {
+        switch row.link {
+        case .inbound(let device): return device.kind == .mac ? device.id : nil
+        case .outbound(let peer): return devices.first { $0.kind == .mac && $0.nodeID == peer.nodeID }?.id
+        }
+    }
+
     package static func state(lastContact: Date?, now: Date) -> SyncPeerState {
         if let lastContact, now.timeIntervalSince(lastContact) <= SyncPeerRecord.reachableWindow { return .reachable }
         return .unreachable(since: lastContact)
