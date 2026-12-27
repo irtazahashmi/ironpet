@@ -189,7 +189,7 @@ package enum MCPEndpoint {
             }
             if NotificationMCP.names.contains(name) {
                 guard let notifications else { return toolResult("ironpet's notifications are not available right now", isError: true) }
-                switch NotificationMCP.call(name, arguments, api: notifications) {
+                switch await NotificationMCP.call(name, arguments, api: notifications) {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }
@@ -319,7 +319,7 @@ package enum MCPEndpoint {
                                       composio: composio(), apps: apps(), settings: settings())
             case "/notifications":
                 guard let api = notifications() else { return respond("503 Service Unavailable", Data()) }
-                result = NotificationMCP.handleCLI(body, api: api)
+                result = await NotificationMCP.handleCLI(body, api: api)
             case "/inbox":
                 guard let api = tasks() else { return respond("503 Service Unavailable", Data()) }
                 result = TaskMCP.handleCLI(body, api: api)

@@ -238,6 +238,7 @@ final class SyncApplyTests: XCTestCase {
         let nodeA = try node(a)
         let notifications = NotificationStore(database: a)
         let note = try XCTUnwrap(notifications.add(NotificationDraft(title: "Build failed", links: [NotificationLink(.thread, "chat_1")])))
+        a.waitForPendingWrites()
         let agents = AgentRegistry(database: a)
         let helper = try agents.create(name: "Helper", agentCli: "claude")
         let memory = EntityMemoryStore(database: a)
@@ -245,7 +246,8 @@ final class SyncApplyTests: XCTestCase {
         let claim = try XCTUnwrap(memory.claims(of: "person:maya").first)
         try sync(a, b)
 
-        XCTAssertEqual(NotificationStore(database: b).get(note.id)?.links.map(\.ref), ["chat_1"])
+        let synced = await NotificationStore(database: b).get(note.id)
+        XCTAssertEqual(synced?.links.map(\.ref), ["chat_1"])
         let registry = AgentRegistry(database: b)
         XCTAssertEqual(registry.get(helper.id)?.name, "Helper")
         // Agent 1 of the other Mac is an agent of its own here, under a number this Mac had free.
@@ -258,10 +260,12 @@ final class SyncApplyTests: XCTestCase {
 
         // Marking read and forgetting on one Mac reach the other.
         notifications.markRead(note.id)
+        a.waitForPendingWrites()
         _ = memory.forget("payments", scope: .people, person: "Maya", project: nil, entity: nil, source: "chat:a")
         try agents.delete(helper.id)
         try sync(a, b)
-        XCTAssertNotNil(NotificationStore(database: b).get(note.id)?.read)
+        let syncedRead = await NotificationStore(database: b).get(note.id)
+        XCTAssertNotNil(syncedRead?.read)
         XCTAssertTrue(EntityMemoryStore(database: b).claims(of: "person:maya").isEmpty)
         XCTAssertTrue(MemoryIndex(database: b).search("payments", kinds: [.note]).isEmpty, "a forgotten fact leaves the search index")
         XCTAssertNil(AgentRegistry(database: b).get(helper.id))
@@ -594,12 +598,15 @@ final class SyncApplyTests: XCTestCase {
         let notifications = NotificationStore(database: database)
         notifications.owner = { $0 == "gmail-watch" ? other : nil }
         let raised = try XCTUnwrap(notifications.add(NotificationDraft(source: "gmail-watch", title: "New mail")))
+        database.waitForPendingWrites()
         XCTAssertEqual(try last(SyncLog.notification)?.agentID, other.rawValue)
         let row = try database.read { try $0.rows("SELECT agent_id FROM notification_items WHERE id = ?", [raised.id]) }.first
         XCTAssertEqual(row?[0] as? String, other.rawValue)
         _ = notifications.add(NotificationDraft(title: "Named", agent: AgentID("agent_named")))
+        database.waitForPendingWrites()
         XCTAssertEqual(try last(SyncLog.notification)?.agentID, "agent_named")
         notifications.markRead(raised.id)
+        database.waitForPendingWrites()
         XCTAssertEqual(try last(SyncLog.notification)?.op, .set)
         XCTAssertNil(try last(SyncLog.notification)?.agentID, "the user marks read")
 

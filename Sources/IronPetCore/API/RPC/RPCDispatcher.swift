@@ -449,9 +449,9 @@ package final class RPCDispatcher {
 
     private func registerNotifications() {
         let notifications = api.notifications
-        add("notifications.list", "none", params: "ListNotificationsRequest", result: "NotificationList") { (p: ListNotificationsRequest) in notifications.list(p) }
-        add("notifications.get", "none", params: "ID", result: "NotificationItem") { (p: ID) in try notifications.get(p.id) }
-        addVoid("notifications.markRead", "none", params: "ID") { (p: ID) in try notifications.markRead(p.id) }
+        add("notifications.list", "none", params: "ListNotificationsRequest", result: "NotificationList") { (p: ListNotificationsRequest) in await notifications.list(p) }
+        add("notifications.get", "none", params: "ID", result: "NotificationItem") { (p: ID) in try await notifications.get(p.id) }
+        addVoid("notifications.markRead", "none", params: "ID") { (p: ID) in try await notifications.markRead(p.id) }
         addVoid("notifications.markAllRead", "none") { notifications.markAllRead() }
     }
 }

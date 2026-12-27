@@ -57,7 +57,7 @@ package enum RecordReaders {
             },
             .notif: { key in
                 guard let notifications = notifications() else { return .failure(RecordError(message: "notifications are not available")) }
-                do { return .success(try notifications.get(key).json(full: true)) } catch {
+                do { return .success(try await notifications.get(key).json(full: true)) } catch {
                     return .failure(RecordError(message: (error as? APIError)?.message ?? "no notification with id \(key)"))
                 }
             },

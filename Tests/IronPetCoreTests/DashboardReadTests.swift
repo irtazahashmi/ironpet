@@ -199,6 +199,9 @@ final class DashboardReadTests: XCTestCase {
         var signalled: [String?] = []
         let subscription = rig.api.events.subscribe { if $0.kind == .dashboardsChanged { signalled.append($0.id) } }
         _ = rig.notificationStore.add(NotificationDraft(source: "mail", type: .reminder, title: "Deploy done", summary: "ok"))
+        XCTAssertTrue(signalled.isEmpty, "the signal for a burst comes in a later run loop turn")
+        let deadline = Date().addingTimeInterval(5)
+        while signalled.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 2_000_000) }
         XCTAssertEqual(signalled.compactMap { $0 }, ["feed"])
         subscription.cancel()
         let view = try await remote.view("feed")

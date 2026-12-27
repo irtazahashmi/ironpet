@@ -983,32 +983,32 @@ package struct RemoteDesktopHost {
 
     /// `GET /v1/notifications?type=&source=`: the Mac's Notifications section. `{notifications: [{id, created, source, type, title, summary, read,
     /// read_at?, link_count}], unread, sources, types: [{id, title}]}`, newest first, filtered as the Type and Source menus are.
-    package func notificationList(type: String?, source: String?) throws -> [String: Any] {
+    package func notificationList(type: String?, source: String?) async throws -> [String: Any] {
         try requireDesktop()
         var kind: NotificationType?
         if let type, !type.isEmpty {
             guard let parsed = NotificationType(rawValue: type) else { throw RemoteFailure.invalid("unknown type \(type)") }
             kind = parsed
         }
-        let list = api.notifications.list(ListNotificationsRequest(source: source?.isEmpty == false ? source : nil, type: kind))
-        return ["notifications": list.notifications.map { $0.json(full: false) }, "unread": list.unread, "sources": api.notifications.sources(),
+        let list = await api.notifications.list(ListNotificationsRequest(source: source?.isEmpty == false ? source : nil, type: kind))
+        return ["notifications": list.notifications.map { $0.json(full: false) }, "unread": list.unread, "sources": await api.notifications.sources(),
                 "types": NotificationType.allCases.map { ["id": $0.rawValue, "title": $0.title] }]
     }
 
     /// `GET /v1/notifications/:id`: one notification in full, with its public `notif_` id as `ref`.
-    package func notificationDetail(_ id: String) throws -> [String: Any] {
+    package func notificationDetail(_ id: String) async throws -> [String: Any] {
         try requireDesktop()
         let item: NotificationItem
-        do { item = try api.notifications.get(id) } catch { throw RemoteFailure(error) }
+        do { item = try await api.notifications.get(id) } catch { throw RemoteFailure(error) }
         var out: [String: Any] = ["notification": item.json(full: true)]
         if let ref = api.notifications.refs([id])[id] { out["ref"] = ref }
         return out
     }
 
     /// `POST /v1/notifications/:id/read`.
-    package func markNotificationRead(_ id: String) throws -> [String: Any] {
+    package func markNotificationRead(_ id: String) async throws -> [String: Any] {
         try requireDesktop()
-        do { try api.notifications.markRead(id) } catch { throw RemoteFailure(error) }
+        do { try await api.notifications.markRead(id) } catch { throw RemoteFailure(error) }
         return ["read": true]
     }
 

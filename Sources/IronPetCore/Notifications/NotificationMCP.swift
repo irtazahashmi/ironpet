@@ -32,7 +32,7 @@ package enum NotificationMCP {
     }
 
     /// Runs a tool. `name` is the tool name, such as `notifications_list`; the CLI passes the same.
-    package static func call(_ name: String, _ arguments: [String: Any], api: NotificationsAPI, now: Date = Date()) -> Result<Any, AutomationError> {
+    package static func call(_ name: String, _ arguments: [String: Any], api: NotificationsAPI, now: Date = Date()) async -> Result<Any, AutomationError> {
         switch name {
         case "notifications_list":
             var filter = ListNotificationsRequest(limit: 50)
@@ -52,7 +52,7 @@ package enum NotificationMCP {
             }
             filter.unreadOnly = arguments["unread_only"] as? Bool ?? false
             if let limit = (arguments["limit"] as? NSNumber)?.intValue { filter.limit = min(max(limit, 1), 200) }
-            let list = api.list(filter)
+            let list = await api.list(filter)
             let refs = api.refs(list.notifications.map(\.id))
             return .success(["notifications": list.notifications.map { item -> [String: Any] in
                 var row = item.json(full: false)
@@ -62,7 +62,7 @@ package enum NotificationMCP {
         case "notifications_get":
             guard let id = arguments["id"] as? String, !id.isEmpty else { return .failure(.init(message: "id is required")) }
             do {
-                let item = try api.get(id)
+                let item = try await api.get(id)
                 var object = item.json(full: true)
                 object["ref"] = api.refs([item.id])[item.id]
                 return .success(object)
@@ -75,11 +75,11 @@ package enum NotificationMCP {
     }
 
     /// `POST /notifications` with `{"op": "list", "args": {...}}`, for the CLI.
-    package static func handleCLI(_ body: Data, api: NotificationsAPI) -> (status: String, body: Data) {
+    package static func handleCLI(_ body: Data, api: NotificationsAPI) async -> (status: String, body: Data) {
         guard let message = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let op = message["op"] as? String else {
             return ("400 Bad Request", MCPEndpoint.encode(["ok": false, "error": "send {\"op\": ..., \"args\": {...}}"]))
         }
-        switch call("notifications_" + op, message["args"] as? [String: Any] ?? [:], api: api) {
+        switch await call("notifications_" + op, message["args"] as? [String: Any] ?? [:], api: api) {
         case .success(let value): return ("200 OK", MCPEndpoint.encode(["ok": true, "result": value]))
         case .failure(let error): return ("200 OK", MCPEndpoint.encode(["ok": false, "error": error.message]))
         }

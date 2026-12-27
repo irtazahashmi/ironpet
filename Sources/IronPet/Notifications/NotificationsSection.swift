@@ -41,6 +41,8 @@ final class NotificationsModel: ObservableObject {
     @Published private(set) var sources: [String] = []
     /// The unread count, read from the API so the sidebar badge redraws.
     @Published private(set) var unread = 0
+    /// False until the first list has arrived. The section shows a loading state until then, never "No notifications".
+    @Published private(set) var isLoaded = false
     var opener = NotificationLinkOpener()
     private var subscription: APIEventBus.Subscription?
 
@@ -57,11 +59,34 @@ final class NotificationsModel: ObservableObject {
         reload()
     }
 
+    /// Reads the list in the background. A reload that starts while one runs makes it run once more when it ends, so a burst of
+    /// events costs two reads at most.
     func reload() {
-        items = api.list(.init(source: source, type: type)).notifications
-        sources = api.sources()
-        unread = api.unreadCount
+        guard !reloading else { reloadAgain = true; return }
+        reloading = true
+        let source = source, type = type
+        Task {
+            let list = await api.list(.init(source: source, type: type))
+            let sources = await api.sources()
+            reloading = false
+            // The filters changed while the read ran: this list is not the one they ask for.
+            if reloadAgain || source != self.source || type != self.type {
+                reloadAgain = false
+                reload()
+                return
+            }
+            items = list.notifications
+            self.sources = sources
+            unread = list.unread
+            isLoaded = true
+        }
     }
+
+    private var reloading = false
+    private var reloadAgain = false
+
+    /// True when the section should say there is nothing to show: the list has loaded and it is empty.
+    var showsEmptyState: Bool { isLoaded && items.isEmpty }
 
     /// Opens or closes a row. Opening it marks it read.
     func toggle(_ id: String) {
@@ -75,7 +100,7 @@ final class NotificationsModel: ObservableObject {
     /// Opens a row and marks it read. A bubble's click and a row's click both end here.
     func select(_ id: String) {
         expanded = id
-        try? api.markRead(id)
+        api.markShownRead(id)
         reload()
     }
 
@@ -145,7 +170,12 @@ struct NotificationsSection: View {
 
     @ViewBuilder private var content: some View {
         let shown = NotificationsModel.filter(model.items, query: search)
-        if model.items.isEmpty {
+        if !model.isLoaded {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Loading notifications")
+        } else if model.showsEmptyState {
             EmptyState(symbol: "tray", title: model.type == nil && model.source == nil ? "No notifications" : "Nothing matches",
                        detail: PetCopy.notificationsEmpty(pet.config.pet.name))
         } else if shown.isEmpty {

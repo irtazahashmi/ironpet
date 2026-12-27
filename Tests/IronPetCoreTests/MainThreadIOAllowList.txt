@@ -63,7 +63,6 @@
 2 Sources/IronPetCore/Memory/MemoryMigration.swift
 3 Sources/IronPetCore/Memory/ReflectionReading.swift
 1 Sources/IronPetCore/Notifications/NotificationMCP.swift
-10 Sources/IronPetCore/Notifications/NotificationStore.swift
 1 Sources/IronPetCore/Onboarding/JobPetCreator.swift
 2 Sources/IronPetCore/Records/RecordReaders.swift
 1 Sources/IronPetCore/Remote/DeviceTools.swift

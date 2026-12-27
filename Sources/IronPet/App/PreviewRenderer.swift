@@ -335,7 +335,7 @@ enum PreviewRenderer {
         render(list(sessions, tasks: tasks, on: .actions), to: dir, "actions")
         // Notifications, from made-up entries: one unread and open with its description and links, one read, one without links.
         let notificationStore = NotificationStore(database: Database.open(path: nil, migrations: NotificationStore.migrations).database)
-        _ = notificationStore.add(NotificationDraft(source: "release-notes", type: .backgroundResult, title: "Release notes",
+        let releaseEntry = notificationStore.add(NotificationDraft(source: "release-notes", type: .backgroundResult, title: "Release notes",
                                                     description: "Drafted the notes for **v2.4**.\n\n- 3 fixes\n- 1 new setting\n\nOne item needs a decision before it ships.",
                                                     links: [NotificationLink(.url, "https://example.com/releases/2.4", label: "Draft on the wiki"),
                                                             NotificationLink(.thread, "preview-thread", label: "Run in chat history")]))
@@ -344,7 +344,12 @@ enum PreviewRenderer {
                                                     description: "swift test --filter DemoTests"))
         if let readEntry { notificationStore.markRead(readEntry.id) }
         let notificationsModel = NotificationsModel(api: NotificationsAPI(store: notificationStore))
-        notificationsModel.select(notificationStore.list().last { $0.type == .backgroundResult }?.id ?? "")
+        notificationsModel.select(releaseEntry?.id ?? "")
+        // The list loads in the background: let the main run loop take it in before the views are drawn.
+        let loadDeadline = Date().addingTimeInterval(5)
+        while (!notificationsModel.isLoaded || notificationsModel.items.isEmpty) && Date() < loadDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
         func notificationsWindow(scheme: ColorScheme) -> some View {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
             model.section = .notifications

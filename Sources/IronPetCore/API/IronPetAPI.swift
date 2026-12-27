@@ -94,6 +94,7 @@ package final class IronPetAPI {
     package let events: APIEventBus
     private var petMirror: APIEventBus.Subscription?
     private var dashboardMirror: APIEventBus.Subscription?
+    private var notificationsSourcePending = false
     /// Which install this is, and the agent its changes are attributed to.
     package let node: NodeAPI
     package let tasks: TasksAPI
@@ -263,7 +264,7 @@ package final class IronPetAPI {
                         due: (fields["due"] as? String) ?? item.due, labels: fields["labels"] as? [String] ?? item.labels), agent: nil)
                     return DashboardSnapshots.inbox(edited)
                 case "alertDismiss": try alertsAPI.dismiss(id)
-                case "notificationRead": try notificationsAPI.markRead(id)
+                case "notificationRead": notificationsAPI.markShownRead(id)
                 case "agentFocus": try agentsAPI.focus(id)
                 case "agentAcknowledge": try agentsAPI.acknowledge(id)
                 default: throw APIError.invalid("unknown change \(op)")
@@ -286,7 +287,7 @@ package final class IronPetAPI {
             case .suggestionsChanged: dashboardsAPI?.sourceChanged("inbox")
             case .alertsChanged: dashboardsAPI?.sourceChanged("alerts")
             case .agentsChanged: dashboardsAPI?.sourceChanged("agents")
-            case .notificationsChanged: dashboardsAPI?.sourceChanged("notifications")
+            case .notificationsChanged: self?.notificationsChangedForDashboards()
             case .automationsChanged: dashboardsAPI?.sourceChanged("automations")
             case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings"); self?.todayLog?.touch()
             default: break
@@ -295,11 +296,23 @@ package final class IronPetAPI {
         served = { [unowned self] in self.servedFacades }
     }
 
+    /// Tells the dashboards that read notifications, once for a burst. A hundred notifications added in one run loop turn make one
+    /// change, which runs in a later turn and sees all of them.
+    private func notificationsChangedForDashboards() {
+        guard !notificationsSourcePending else { return }
+        notificationsSourcePending = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            notificationsSourcePending = false
+            dashboards.sourceChanged("notifications")
+        }
+    }
+
     /// What `ironpet.notifications()`, `journal()`, `time()`, `automations()` and `meetings()` give a dashboard script, newest first.
     private func dashboardRead(_ name: String) -> Any {
         let limit = DashboardSnapshots.maxItems
         switch name {
-        case "notifications": return notifications.list(ListNotificationsRequest()).notifications.prefix(limit).map(DashboardSnapshots.notification)
+        case "notifications": return notifications.newest.prefix(limit).map(DashboardSnapshots.notification)
         case "journal": return (journal?.days() ?? []).prefix(limit).map(DashboardSnapshots.journal)
         case "time": return DashboardSnapshots.time(today: review.timeToday(), week: review.timeThisWeek())
         case "automations": return automations.list().prefix(limit).map(DashboardSnapshots.automation)
