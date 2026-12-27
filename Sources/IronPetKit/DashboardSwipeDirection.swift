@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// Whether a movement belongs to a dashboard row's swipe. Horizontal wins only when it is longer than the vertical part, so a
 /// vertical drag is left to the scroll view, and so is a movement that is exactly diagonal.
