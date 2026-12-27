@@ -83,4 +83,47 @@ final class MeetingUploadsModelTests: XCTestCase {
         let model = MeetingUploadsModel(queue: MeetingUploadQueue(folder: folder), transport: ReachableMac())
         XCTAssertEqual(model.waiting.map(\.fileName), ["memo.m4a"])
     }
+
+    // A long copy runs off the main thread, the row shows at once, and the upload starts after the copy.
+    func testTheCopyRunsOffTheMainThreadAndTheRowShowsAtOnce() async throws {
+        let mac = ReachableMac()
+        mac.setReachable(true)
+        let queue = MeetingUploadQueue(folder: dir.appendingPathComponent("queue"))
+        let onMain = Locked(false)
+        let model = MeetingUploadsModel(queue: queue, transport: mac, retryDelay: .milliseconds(20), copy: { entry, source in
+            if Thread.isMainThread { onMain.set(true) }
+            Thread.sleep(forTimeInterval: 0.3)
+            try queue.copy(entry, from: source)
+        })
+        model.add([try file("standup.m4a")])
+        XCTAssertEqual(model.waiting.map(\.fileName), ["standup.m4a"], "the row shows before the copy ends")
+        XCTAssertTrue(queue.pending.isEmpty, "the entry is listed only once its file is whole")
+        XCTAssertFalse(mac.completed)
+        try await wait { mac.completed }
+        XCTAssertTrue(mac.completed, "the upload starts after the copy")
+        XCTAssertFalse(onMain.value, "the copy ran off the main thread")
+        XCTAssertEqual(mac.held.count, 500)
+    }
+
+    func testACopyThatFailsRemovesTheRowAndShowsTheRefusal() async throws {
+        let queue = MeetingUploadQueue(folder: dir.appendingPathComponent("queue"))
+        let model = MeetingUploadsModel(queue: queue, transport: ReachableMac(), copy: { entry, _ in
+            try queue.copy(entry, from: URL(fileURLWithPath: "/nonexistent/\(UUID().uuidString).m4a"))
+        })
+        model.add([try file("standup.m4a")])
+        XCTAssertEqual(model.waiting.count, 1)
+        try await wait { model.waiting.isEmpty }
+        XCTAssertEqual(model.pending, [])
+        XCTAssertEqual(model.message, MeetingUploadLimits.unreadable("standup.m4a"))
+        XCTAssertTrue(queue.pending.isEmpty)
+    }
+}
+
+/// A value shared between the copy thread and the test. `lock` guards every access to `stored`.
+private final class Locked<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T { lock.withLock { stored } }
+    func set(_ value: T) { lock.withLock { stored = value } }
 }

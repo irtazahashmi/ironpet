@@ -39,6 +39,37 @@ final class ChatCacheTests: XCTestCase {
         XCTAssertEqual(values.isExcludedFromBackup, true, "the saved chat never reaches a backup")
     }
 
+    func testFilesOfEarlierPairingsAreDeletedInTheBackgroundAndTheCurrentOneStays() async throws {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let stale = (0..<20).map { support.appendingPathComponent("chat-ffff\(String(format: "%08x", $0)).json") }
+        for url in stale { try Data("{}".utf8).write(to: url) }
+        let current = FileChatCache.forToken("current-token")
+        current.save(SavedChat(etag: nil, snapshot: server.chat, hasOlderHistory: false))
+        defer { FileChatCache.clearAll() }
+        await poll { stale.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } }
+        XCTAssertTrue(stale.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) }, "the files of other pairings are gone")
+        XCTAssertNotNil(FileChatCache.forToken("current-token", pruning: false).load(), "this pairing's file stays")
+    }
+
+    // A delete queued by an earlier call must not remove the file a later call, save or load needs.
+    func testAQueuedDeleteSkipsAPairingThatWasAskedForAfterIt() throws {
+        defer { FileChatCache.clearAll(); FileChatCache.resetClaims() }
+        FileChatCache.resetClaims()
+        let page = SavedChat(etag: "\"b\"", snapshot: server.chat, hasOlderHistory: false)
+        FileChatCache.forToken("token-b", pruning: false).save(page)
+        FileChatCache.resetClaims()
+        let gate = DispatchSemaphore(value: 0)
+        FileChatCache.pruneQueue.async { gate.wait() }
+        _ = FileChatCache.forToken("token-a")
+        let b = FileChatCache.forToken("token-b")
+        b.save(page)
+        gate.signal()
+        FileChatCache.pruneQueue.sync {}
+        XCTAssertEqual(FileChatCache.forToken("token-b", pruning: false).load(), page, "the delete queued for token-a's call kept token-b's file")
+        XCTAssertEqual(b.load(), page)
+    }
+
     func testASavedChatShowsAtLaunchEvenWhenTheMacIsOffline() {
         let cache = MemoryChatCache(SavedChat(etag: "\"abc\"", snapshot: server.chat, hasOlderHistory: false))
         server.stop()

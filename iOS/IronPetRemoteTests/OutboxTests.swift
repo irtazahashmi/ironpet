@@ -269,4 +269,15 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(FileOutboxStore.forToken(token, scope: "session:s1", pruning: false).load().map(\.text), ["one"])
         XCTAssertEqual(FileOutboxStore.forToken(token, scope: "session:s2", pruning: false).load().map(\.text), ["two"])
     }
+
+    // A typed message is on disk when the app goes to the background, and a new store on the same file has it.
+    func testATypedMessageIsOnDiskAfterTheBackgroundWait() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-s5-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let model = model(socket: FakeChatSocket(open: false), store: MemoryOutboxStore())
+        model.useOutbox(FileOutboxStore(url: url))
+        await type(["kept for the Mac"], into: model)
+        await BackgroundIO.waitForAll()
+        XCTAssertEqual(FileOutboxStore(url: url).load().map(\.text), ["kept for the Mac"])
+    }
 }

@@ -35,26 +35,35 @@ public final class MeetingUploadQueue: @unchecked Sendable {
 
     public var pending: [PendingUpload] { lock.withLock { read() } }
 
-    /// Copies `source` into the queue. Throws the refusal text for a file that is not m4a, mp3 or wav or is over 1 GB, and queues nothing.
-    @discardableResult
-    public func enqueue(copying source: URL, named name: String? = nil) throws -> PendingUpload {
+    /// Checks `source` and names the entry it will become, without copying anything. Throws the refusal text for a file that is not m4a, mp3
+    /// or wav or is over 1 GB. Cheap: it reads the file's size and nothing else.
+    public func stage(_ source: URL, named name: String? = nil) throws -> PendingUpload {
         let fileName = ((name ?? source.lastPathComponent) as NSString).lastPathComponent
         let size = (try? source.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
         if let refusal = MeetingUploadLimits.refusal(fileName: fileName, size: size) { throw MeetingUploadRefused(message: refusal) }
-        return try lock.withLock {
-            let id = UUID().uuidString
-            let entry = PendingUpload(id: id, fileName: fileName, size: size ?? 0, queuedAt: now())
-            let destination = fileURL(for: entry)
-            do {
-                try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try FileManager.default.copyItem(at: source, to: destination)
-            } catch {
-                try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
-                throw MeetingUploadRefused(message: MeetingUploadLimits.unreadable(fileName))
-            }
-            write(read() + [entry])
-            return entry
+        return PendingUpload(id: UUID().uuidString, fileName: fileName, size: size ?? 0, queuedAt: now())
+    }
+
+    /// Copies `source` to the place of a staged entry, then lists the entry. The copy runs outside the lock, so a long copy does not hold up
+    /// `pending`, and the entry is listed only once its file is whole. A copy that fails leaves nothing behind and throws the refusal text.
+    public func copy(_ entry: PendingUpload, from source: URL) throws {
+        let destination = fileURL(for: entry)
+        do {
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: source, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination.deletingLastPathComponent())
+            throw MeetingUploadRefused(message: MeetingUploadLimits.unreadable(entry.fileName))
         }
+        lock.withLock { write(read() + [entry]) }
+    }
+
+    /// Copies `source` into the queue. Throws the refusal text for a file that is not m4a, mp3 or wav or is over 1 GB, and queues nothing.
+    @discardableResult
+    public func enqueue(copying source: URL, named name: String? = nil) throws -> PendingUpload {
+        let entry = try stage(source, named: name)
+        try copy(entry, from: source)
+        return entry
     }
 
     /// Removes the file and the entry. Called once the Mac has the whole file.

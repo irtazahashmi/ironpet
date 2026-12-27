@@ -29,8 +29,16 @@ final class FileChatCache: ChatCaching {
     static func forToken(_ token: String?, agentId: String? = nil, pruning: Bool = true) -> FileChatCache {
         let tokenPart = hash(token)
         let name = prefix + tokenPart + (agentId.map { "-" + hash($0) } ?? "") + ".json"
-        for old in files() where pruning && old.hasPrefix(prefix) && !old.hasPrefix(prefix + tokenPart) {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(old))
+        // Every pairing asked for since launch is claimed. A delete that runs later skips a claimed pairing, so a delete queued for an
+        // earlier call never removes a file that a later call, save or load needs.
+        claim(tokenPart)
+        // The listing is fast. Deleting 200 old files took 16 ms on the main thread, so the deletes run on a serial background queue.
+        let stale = pruning ? files().filter { $0.hasPrefix(prefix) && !$0.hasPrefix(prefix + tokenPart) } : []
+        if !stale.isEmpty {
+            let folder = folder
+            pruneQueue.async {
+                for old in stale where !isClaimed(old) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(old)) }
+            }
         }
         return FileChatCache(url: folder.appendingPathComponent(name))
     }
@@ -41,6 +49,21 @@ final class FileChatCache: ChatCaching {
     }
 
     private static let prefix = "chat-"
+
+    /// Runs the deletes of files left by earlier pairings, one job at a time. Tests wait on it.
+    static let pruneQueue = DispatchQueue(label: "ironpet.chatcache.prune", qos: .utility)
+    private static let claimLock = NSLock()
+    private static var claimed: Set<String> = []
+
+    private static func claim(_ tokenPart: String) { claimLock.lock(); claimed.insert(tokenPart); claimLock.unlock() }
+
+    private static func isClaimed(_ fileName: String) -> Bool {
+        claimLock.lock(); defer { claimLock.unlock() }
+        return claimed.contains { fileName.hasPrefix(prefix + $0) }
+    }
+
+    /// For tests: forget which pairings were asked for.
+    static func resetClaims() { claimLock.lock(); claimed = []; claimLock.unlock() }
 
     private static func hash(_ text: String?) -> String {
         SHA256.hash(data: Data((text ?? "").utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
