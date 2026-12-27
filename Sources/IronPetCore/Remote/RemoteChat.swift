@@ -289,8 +289,9 @@ package struct RemoteChat {
         return ["agent": agent, "name": DownloadedRuntime.name, "size": DownloadedRuntime.sizeDescription, "installing": options.installingRuntime, "reason": reason]
     }
 
-    /// Only a desktop app on this machine's own host may approve the download (`RemoteDesktopHost.isLocalDesktop`): it is the same person at the same machine as the Mac
-    /// app's prompt. A phone is told to approve on the machine.
+    /// Only a desktop app may approve the download (`RemoteDesktopHost.isLocalDesktop`): the one on this machine's own host, or one the user gave
+    /// Full control on that machine. Both are the person the Mac app's prompt asks. A phone is told to approve on the machine.
+    /// This checks the kind only. The caller's `desktop` flag carries the rest of the rule.
     package nonisolated static func mayApproveRuntime(kind: String?) -> Bool { kind == SyncPeerKind.windows.rawValue }
 
     /// `{action: "install" | "decline"}`. Install starts the one-time Bun download, and the chat sends the waiting message again when
