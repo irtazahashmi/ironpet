@@ -331,6 +331,23 @@ final class DemoModeUITests: XCTestCase {
         let allow = app.buttons["allow-demo-approval-1"]
         XCTAssertTrue(allow.appears(timeout: 10), "the chat has an approval to answer")
         attach("chat")
+
+        // The demo chat's widget reply: VoiceOver reads its title and the toggle by its label, and the Mac's answer flips it.
+        let transcript = app.descendants(matching: .any)["transcript"]
+        let widgetTitle = app.staticTexts["widget-title-demo-c-4w"]
+        var swipes = 0
+        while !widgetTitle.isHittable, swipes < 8 { transcript.swipeDown(); swipes += 1 }
+        XCTAssertTrue(widgetTitle.isHittable, "the widget card is in the chat after \(swipes) swipes")
+        XCTAssertEqual(widgetTitle.label, "Test runners compared")
+        let sortToggle = app.switches["Fastest first"]
+        XCTAssertTrue(sortToggle.appears(timeout: 5), "the toggle is read by its label")
+        XCTAssertEqual(sortToggle.value as? String, "0")
+        flip(sortToggle)
+        XCTAssertEqual(sortToggle.value as? String, "1", "the toggle is on after the tap")
+        XCTAssertTrue(app.staticTexts["Vitest"].appears(timeout: 5), "the sorted table is still drawn")
+        swipes = 0
+        while !allow.isHittable, swipes < 8 { transcript.swipeUp(); swipes += 1 }
+
         allow.tap()
         XCTAssertTrue(allow.vanishes(timeout: 10))
         XCTAssertTrue(containing("checkout tests pass").appears(timeout: 15), "allowing runs the tests and the agent replies")

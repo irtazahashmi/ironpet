@@ -343,6 +343,14 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
             guard let item = chat.items.first(where: { $0.id == id }) else { return fail(404, "not_found", "That message is gone.") }
             return ok(item)
         case ("GET", 4, "messages"): return fail(404, "not_found", "The demo has no file for this message.")
+        case ("POST", 7, "threads") where r.part(3) == "items" && r.part(5) == "widget" && r.part(6) == "click":
+            guard let index = chat.items.firstIndex(where: { $0.id == r.part(4) }), let widget = chat.items[index].widget else {
+                return fail(404, "not_found", "That message is gone.")
+            }
+            let sorted = (r.json["value"] as? String) == "true"
+            let next = DemoData.comparisonWidget(sortedBySpeed: sorted, revision: widget.revision + 1)
+            chat.items[index].widget = next
+            return ok(RemoteChatWidgetClick(widget: next))
         case ("GET", 2, "threads"): return ok(ChatThreadListResponse(threads: threads))
         case ("GET", 3, "threads"):
             guard let thread = threads.first(where: { $0.id == id }) else { return fail(404, "not_found", "That chat is gone.") }

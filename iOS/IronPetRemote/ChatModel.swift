@@ -709,6 +709,53 @@ final class ChatModel: SocketModel {
         PhoneHopLog.mark("phone.item")
     }
 
+    // MARK: Widgets
+
+    /// The Mac gets the texts of the widgets' fields one at a time, in the order they were typed.
+    /// One queue per widget, so a field typed into one card is never sent under another card's message id.
+    @ObservationIgnored private var widgetQueues: [String: DashboardValueQueue] = [:]
+    func widgetValues(for id: String) -> DashboardValueQueue {
+        if let queue = widgetQueues[id] { return queue }
+        let queue = DashboardValueQueue()
+        widgetQueues[id] = queue
+        return queue
+    }
+    /// What the last click on a widget said went wrong, by message id, in the Mac's words. Shown as a caption under the card.
+    private(set) var widgetNotices: [String: String] = [:]
+    /// Opens a link a widget click asked for. The chat screen sets it to Safari.
+    @ObservationIgnored var openWidgetLink: (URL) -> Void = { _ in }
+
+    /// A click on the widget of message `item`: the Mac runs the handler and answers with the widget as it is now, which replaces the
+    /// card. A prompt the widget sends is sent by the Mac, so the phone sends no message of its own. It shows when the chat updates.
+    func widgetTap(item id: String, handler: String, value: String? = nil) async {
+        widgetNotices[id] = nil
+        guard let index = items.firstIndex(where: { $0.id == id }), let drawn = items[index].widget else { return }
+        guard let thread = sessionID ?? snapshot?.threadID else { widgetNotices[id] = NeedsMac.message; return }
+        guard let answer = await run({ try await self.client.chatWidgetClick(thread: thread, item: id, handler: handler, value: value, revision: drawn.revision) }) else {
+            widgetNotices[id] = errorMessage ?? NeedsMac.message
+            return
+        }
+        // A newer widget may have arrived while the click ran. The answer replaces the widget only when it is not older.
+        if var current = items.first(where: { $0.id == id }), answer.widget.revision >= (current.widget?.revision ?? 0) {
+            current.widget = answer.widget
+            // Counts as an event, so a read of this message that started before the click cannot put the older widget back.
+            apply(current, from: .event)
+        }
+        widgetNotices[id] = answer.problem
+        for effect in answer.effects where effect.kind == "open" {
+            if let text = effect.value, let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()) { openWidgetLink(url) }
+        }
+    }
+
+    /// The send of a queued field event. A password is not sent: the Mac's widget click has no field for a secret.
+    func widgetTap(item id: String, event: DashboardValueEvent) async {
+        guard !event.isSecret else {
+            widgetNotices[id] = "A password cannot be sent from a chat widget."
+            return
+        }
+        await widgetTap(item: id, handler: event.action, value: event.value)
+    }
+
     // MARK: Composer
 
     func attach(data: Data, fileName: String, contentType: String) {

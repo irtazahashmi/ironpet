@@ -243,11 +243,12 @@ private struct TranscriptContext: Hashable {
     var ranOn: Bool
     var accent: Color
     var imagesID: ObjectIdentifier
+    var widgetNotices: [String: String]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.expanded == rhs.expanded && lhs.highlights == rhs.highlights && lhs.outbox == rhs.outbox && lhs.photos == rhs.photos
             && lhs.hasAvatar == rhs.hasAvatar && lhs.streamingItemID == rhs.streamingItemID && lhs.showsAgentNames == rhs.showsAgentNames
-            && lhs.ranOn == rhs.ranOn && lhs.accent == rhs.accent && lhs.imagesID == rhs.imagesID
+            && lhs.ranOn == rhs.ranOn && lhs.accent == rhs.accent && lhs.imagesID == rhs.imagesID && lhs.widgetNotices == rhs.widgetNotices
     }
 
     func hash(into hasher: inout Hasher) {
@@ -261,6 +262,7 @@ private struct TranscriptContext: Hashable {
         hasher.combine(ranOn)
         hasher.combine(accent)
         hasher.combine(imagesID)
+        hasher.combine(widgetNotices)
     }
 }
 
@@ -298,7 +300,7 @@ private struct Transcript: View {
     private func rows(_ items: [RemoteChatItem]) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
         if model.hasOlderHistory { rows.append(.older) }
-        rows += groups.grouper.update(items).map(TranscriptRow.group)
+        rows += groups.grouper.update(items.filter { !ChatWidgetRows.hides($0) }).map(TranscriptRow.group)
         if showsTyping { rows.append(.typing) }
         rows += model.approvals.map(TranscriptRow.approval)
         rows += model.forms.map(TranscriptRow.form)
@@ -316,7 +318,9 @@ private struct Transcript: View {
                                 outbox: outbox, onRetry: { id in Task { await model.retry(id) } }, onDelete: { id in model.deleteQueued(id) },
                                 onReply: { model.reply(to: $0, selection: $1) },
                                 readAloud: { item in voice.flatMap { ReadAloud(item: item, voice: $0) } },
-                                highlights: highlights)
+                                highlights: highlights, widgetNotices: model.widgetNotices,
+                                onWidgetAction: { item, handler in Task { await model.widgetTap(item: item, handler: handler) } },
+                                onWidgetValue: { item, event in model.widgetValues(for: item).enqueue(event) { await model.widgetTap(item: item, event: $0) } })
         case .typing: TypingRow(avatar: avatar)
         case .approval(let approval): ApprovalCard(approval: approval, model: model, agentName: showsAgentNames ? approval.agentName : nil)
         case .form(let form): FormCard(form: form, model: model, agentName: showsAgentNames ? form.agentName : nil)
@@ -341,7 +345,7 @@ private struct Transcript: View {
         let streaming = model.streamingItemID
         let context = TranscriptContext(expanded: expandedMessages, highlights: highlights, outbox: outbox, photos: model.sentPhotos.count,
                                         hasAvatar: avatar != nil, streamingItemID: streaming, showsAgentNames: showsAgentNames,
-                                        ranOn: model.ranOnLabels != nil, accent: macAccent, imagesID: ObjectIdentifier(model.images))
+                                        ranOn: model.ranOnLabels != nil, accent: macAccent, imagesID: ObjectIdentifier(model.images), widgetNotices: model.widgetNotices)
         ChatList(rows: rows(items), context: context, handle: handle, accessibilityID: "transcript", followsEnd: !find.isOpen, obscuredFromY: obscuredFromY, movingRows: [TranscriptRow.olderID],
                     onWillShow: { id in if id == TranscriptRow.olderID { Task { await model.loadOlder() } } },
                     onFollowChange: { state in
@@ -358,6 +362,7 @@ private struct Transcript: View {
                 .dynamicTypeSize(dynamicTypeSize)
         }
         .ignoresSafeArea()
+        .onAppear { model.openWidgetLink = { UIApplication.shared.open($0) } }
         .softBottomEdge()
         .hidesKeyboardOnHold()
         .overlay(alignment: .bottom) {
@@ -419,6 +424,11 @@ private struct TranscriptGroupView: View {
     /// Nil in a saved thread, whose messages the Mac cannot read from the open chat.
     var readAloud: (RemoteChatItem) -> ReadAloud? = { _ in nil }
     var highlights: [String: RemoteChatFind.RowHighlight] = [:]
+    /// What the last click on a widget said went wrong, by message id.
+    var widgetNotices: [String: String] = [:]
+    /// A click and a field's value on the widget of a message. Nil in a saved thread, whose widgets the Mac cannot run.
+    var onWidgetAction: ((String, String) -> Void)?
+    var onWidgetValue: ((String, DashboardValueEvent) -> Void)?
 
     var body: some View {
         switch group {
@@ -426,10 +436,17 @@ private struct TranscriptGroupView: View {
             ToolStepsRow(steps: steps, expanded: expanded.contains(id), onToggle: { toggleExpand(id) })
         case .item(let item):
             let message = outbox.first(where: { $0.itemID == item.id })
-            MessageRow(item: item, photo: item.fileName.flatMap { photos[$0] }, images: images, avatar: avatar, expanded: expanded.contains(item.id),
-                           onToggleExpand: { toggleExpand(item.id) }, onReply: item.canReply && !OutgoingMessage.isPending(item.id) ? { selection in onReply(item, selection) } : nil,
-                           readAloud: item.kind == "assistant" ? readAloud(item) : nil, find: highlights[item.id],
-                           outgoing: message.map(OutgoingLook.init), onRetry: message.map { message in { onRetry(message.id) } }, onDelete: message.map { message in { onDelete(message.id) } })
+            if let widget = ChatWidgetRows.widget(of: item) {
+                ChatWidgetCard(itemID: item.id, widget: widget, notice: widgetNotices[item.id],
+                               onAction: { handler in onWidgetAction?(item.id, handler) },
+                               onValue: { event in onWidgetValue?(item.id, event) })
+                    .equatable()
+            } else {
+                MessageRow(item: item, photo: item.fileName.flatMap { photos[$0] }, images: images, avatar: avatar, expanded: expanded.contains(item.id),
+                               onToggleExpand: { toggleExpand(item.id) }, onReply: item.canReply && !OutgoingMessage.isPending(item.id) ? { selection in onReply(item, selection) } : nil,
+                               readAloud: item.kind == "assistant" ? readAloud(item) : nil, find: highlights[item.id],
+                               outgoing: message.map(OutgoingLook.init), onRetry: message.map { message in { onRetry(message.id) } }, onDelete: message.map { message in { onDelete(message.id) } })
+            }
         }
     }
 }
@@ -1372,7 +1389,7 @@ private struct ThreadReader: View {
     }
 
     private func rows() -> [TranscriptRow] {
-        (hasOlder ? [TranscriptRow.older] : []) + groups.grouper.update(items).map(TranscriptRow.group)
+        (hasOlder ? [TranscriptRow.older] : []) + groups.grouper.update(items.filter { !ChatWidgetRows.hides($0) }).map(TranscriptRow.group)
     }
 
     var body: some View {
