@@ -8,6 +8,7 @@ pub mod automations;
 pub mod background;
 pub mod background_work;
 pub mod chat;
+pub mod chat_files;
 pub mod chat_widget;
 pub mod chat_options;
 pub mod client;

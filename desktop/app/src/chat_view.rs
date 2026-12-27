@@ -9,6 +9,7 @@ use gpui::{
     FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
     ScrollHandle, SharedString, StyledText, Window, Bounds, point, size,
 };
+use ironpet_shell_core::chat_files;
 use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState, ReplyTo};
 use ironpet_shell_core::models::ItemReply;
 use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
@@ -259,14 +260,6 @@ fn picture_retry(error: &ironpet_shell_core::client::ClientError, tries: u32) ->
     error.retry_after().filter(|_| tries < PICTURE_RETRIES)
 }
 
-/// The name a file of a message is saved under. The host sends the name, so only its last part counts and it cannot leave the folder.
-fn download_name(name: &str) -> std::ffi::OsString {
-    std::path::Path::new(name.trim_end_matches(['/', '\\']))
-        .file_name()
-        .filter(|n| *n != "..")
-        .map_or_else(|| "picture".into(), |n| n.to_os_string())
-}
-
 /// The key of a picture in the cache. The pet is part of it, so a picture asked for under one pet never shows under another.
 fn picture_key(pet: Option<&str>, message: &str) -> String {
     format!("{}\u{0}{message}", pet.unwrap_or(""))
@@ -394,6 +387,12 @@ impl ChatView {
                 self.pictures.insert(picture_key(None, id), Picture::Ready(picture));
             }
         }
+    }
+
+    /// A view with the line the chat shows after a file was shown in its folder, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_file_shown(&mut self) {
+        self.attach_error = Some(chat_files::SHOWN_IN_FOLDER_NOTE.to_string());
     }
 
     /// A view with two files attached and a third uploading, for previews.
@@ -862,23 +861,22 @@ impl ChatView {
             cx,
             move |client| {
                 let bytes = client.chat_file(&id).map_err(|e| host_message(&e))?;
-                let name = download_name(&name);
-                let mut path = std::env::temp_dir().join("ironpet-files").join(ironpet_shell_core::chat::new_client_id());
-                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-                path.push(name);
-                if path.extension().is_none() {
-                    if let Ok(format) = image::guess_format(&bytes) {
-                        path.set_extension(format.extensions_str().first().copied().unwrap_or("png"));
-                    }
-                }
-                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-                Ok::<_, String>(path)
+                let guessed = image::guess_format(&bytes).ok().map(|f| f.extensions_str().first().copied().unwrap_or("png"));
+                let base = std::env::temp_dir().join("ironpet-files");
+                chat_files::save(&base, &name, &bytes, guessed).map_err(|e| e.to_string())
             },
-            |this, path, cx| match path {
-                Ok(path) => cx.open_with_system(&path),
+            |this, path, _| match path {
+                Ok(path) => this.open_or_show(&path),
                 Err(e) => this.attach_error = Some(e),
             },
         );
+    }
+
+    /// Opens a file the system's program may open, and shows any other file in its folder with a note.
+    fn open_or_show(&mut self, path: &std::path::Path) {
+        if chat_files::open_or_show(path) == chat_files::FileAction::ShowInFolder {
+            self.attach_error = Some(chat_files::SHOWN_IN_FOLDER_NOTE.to_string());
+        }
     }
 
     /// The button in the field's bottom right corner: send, or stop while the pet answers and nothing is typed.
@@ -1431,10 +1429,11 @@ impl ChatView {
             .rounded(px(8.0))
             .bg(ui::field_fill())
             .cursor_pointer()
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 if let Some(path) = &path {
-                    cx.open_with_system(path);
+                    this.open_or_show(path);
+                    cx.notify();
                 }
             }))
             .child(div().when(chip.state == FileState::Uploading, |d| d.opacity(0.5)).child(body))
@@ -2117,17 +2116,6 @@ mod tests {
         let gone = ClientError::Api { status: 404, code: "not_found".into(), message: String::new(), retry_after: None };
         assert_eq!(picture_retry(&gone, 0), None, "a picture the host no longer has is not asked for again");
         assert_eq!(picture_retry(&ClientError::Transport("down".into()), 0), None);
-    }
-
-    #[test]
-    fn a_file_is_saved_under_the_last_part_of_the_name_the_host_sent() {
-        assert_eq!(download_name("report.pdf"), "report.pdf");
-        assert_eq!(download_name("../x"), "x");
-        assert_eq!(download_name("../../etc/passwd"), "passwd");
-        assert_eq!(download_name("/abs/path/a.log"), "a.log");
-        assert_eq!(download_name(".."), "picture");
-        assert_eq!(download_name("a/.."), "picture");
-        assert_eq!(download_name(""), "picture");
     }
 
     #[test]

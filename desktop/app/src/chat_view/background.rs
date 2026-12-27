@@ -392,10 +392,11 @@ impl super::ChatView {
                     })),
             );
         }
+        let same_computer = self.state.read(cx).setup.as_ref().is_none_or(|setup| setup.same_computer());
         let output = item
             .output_file
             .clone()
-            .filter(|path| work::shows_output_file(Some(path), std::path::Path::new(path).exists()));
+            .filter(|path| work::shows_output_file(Some(path), same_computer, || std::path::Path::new(path).exists()));
         let mut actions = div().flex().items_center().gap_2();
         if let Some(path) = output {
             actions = actions.child(
@@ -404,7 +405,10 @@ impl super::ChatView {
                     .text_size(px(11.0))
                     .text_color(rgb(p.accent))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(std::path::Path::new(&path))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_or_show(std::path::Path::new(&path));
+                        cx.notify();
+                    }))
                     .child("Open output file"),
             );
         }
