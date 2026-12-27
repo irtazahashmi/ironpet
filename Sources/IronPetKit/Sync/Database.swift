@@ -9,9 +9,10 @@ import CSQLite
 /// This layer knows nothing about the features that use it: each feature contributes ordered `Migration`s that create its own
 /// prefixed tables, and runs its own queries through `read` and `write`.
 ///
-/// All writes go through one serial queue, each in its own transaction. Reads use a second, read-only connection on a
-/// concurrent queue, so they do not wait for a write (WAL lets readers and the writer work at once). An in-memory
-/// database has one connection, and reads share the write queue.
+/// All writes go through one serial queue, each in its own transaction. Each read in flight uses its own read-only connection,
+/// taken from a small pool, so a read does not wait for a write (WAL lets readers and the writer work at once) and sees every
+/// write that returned before it started, even while another read holds an older snapshot. An in-memory database has one
+/// connection, and reads share the write queue.
 package final class Database {
     /// A column value: `Int64`, `Double`, `String` or nil.
     package typealias Value = Any?
@@ -118,9 +119,13 @@ package final class Database {
     /// The file that could not be opened, when `unavailableReason` is set.
     package private(set) var unavailablePath: URL?
     private let writer: Connection
-    private let reader: Connection?
     private let writeQueue = DispatchQueue(label: "ironpet.database.write")
-    private let readQueue = DispatchQueue(label: "ironpet.database.read", attributes: .concurrent)
+    /// Guards `idleReaders`, and the `voices` copied to them.
+    private let readLock = NSLock()
+    /// Read-only connections not in use. Empty for an in-memory database.
+    private var idleReaders: [Connection] = []
+    /// How many idle read connections are kept. A read that finds none open a new one, and one returned beyond this is closed.
+    private static let idleReaderLimit = 4
     /// Called after each committed write, on the write queue. Read and changed only on that queue.
     private var commitObservers: [@Sendable () -> Void] = []
 
@@ -139,7 +144,7 @@ package final class Database {
             try writer.script("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;")
         }
         try Self.migrate(writer, migrations)
-        reader = try path.map { try Connection(path: $0.path, readOnly: true) }
+        if let path { idleReaders = [try Connection(path: path.path, readOnly: true)] }
     }
 
     /// Opens the database. When it cannot be opened or migrated, logs why and uses an in-memory one, so the app still runs.
@@ -179,7 +184,9 @@ package final class Database {
     package private(set) var voices: SyncVoices? {
         didSet {
             writer.voices = voices
-            reader?.voices = voices
+            readLock.lock()
+            for reader in idleReaders { reader.voices = voices }
+            readLock.unlock()
         }
     }
 
@@ -227,10 +234,28 @@ package final class Database {
         writeQueue.sync { commitObservers.append(observer) }
     }
 
-    /// Runs `body` on the read connection. Several reads can run at once.
+    /// Runs `body` on the calling thread with a read-only connection of its own, so it sees every write that returned before it
+    /// started. Several reads can run at once, and in a file database a read can run another read.
     package func read<T>(_ body: (Connection) throws -> T) throws -> T {
-        guard let reader else { return try writeQueue.sync { try body(writer) } }
-        return try readQueue.sync { try body(reader) }
+        guard let path else { return try writeQueue.sync { try body(writer) } }
+        readLock.lock()
+        let idle = idleReaders.popLast()
+        let current = voices
+        readLock.unlock()
+        let reader = try idle ?? Connection(path: path.path, readOnly: true)
+        reader.voices = current
+        defer {
+            // A body that began a transaction and returned or threw would otherwise pin its snapshot for the next read.
+            // When the rollback fails, the connection is closed instead of pooled.
+            var reusable = true
+            if sqlite3_get_autocommit(reader.handle) == 0 {
+                do { try reader.script("ROLLBACK") } catch { reusable = false }
+            }
+            readLock.lock()
+            if reusable, idleReaders.count < Self.idleReaderLimit { idleReaders.append(reader) }
+            readLock.unlock()
+        }
+        return try body(reader)
     }
 
     // MARK: Migrations
