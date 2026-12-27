@@ -6,6 +6,11 @@ __pycache__/
 .tools/
 iOS/*.xcodeproj/
 iOS/IronPetRemote/Info.plist
+# xcodegen generates these too
+iOS/IronPetShare/Info.plist
+iOS/IronPetWatch/Info.plist
+iOS/IronPetWatchComplication/Info.plist
+iOS/IronPetWidget/Info.plist
 dist/
 
 # Local Netlify folder
