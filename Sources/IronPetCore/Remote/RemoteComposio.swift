@@ -23,14 +23,18 @@ extension ComposioRedirectListener {
 package struct RemoteComposio {
     /// `desktop` is the answer of `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection. `redirect`
     /// makes the listener of one browser sign-in, and is nil on a host that has none.
-    package init(composio: ComposioAPI?, desktop: Bool, redirect: (@Sendable () -> any ComposioRedirectListener)? = nil) {
+    package init(composio: ComposioAPI?, desktop: Bool, sameMachine: Bool, redirect: (@Sendable () -> any ComposioRedirectListener)? = nil) {
         self.composio = composio
         self.desktop = desktop
+        self.sameMachine = sameMachine
         self.redirect = redirect
     }
 
     private let composio: ComposioAPI?
     private let desktop: Bool
+    /// `RemoteDesktopHost.isSameMachineDesktop(_:local:)`. The browser sign-in returns to this computer's loopback address, so only the
+    /// desktop app on this computer can finish it.
+    private let sameMachine: Bool
     private let redirect: (@Sendable () -> any ComposioRedirectListener)?
 
     private func account() throws -> ComposioAPI {
@@ -105,6 +109,9 @@ package struct RemoteComposio {
     /// `GET /v1/composio` then says `signed_in` (or `signed_out` with the error). Until then the state is `signing_in`.
     package func signIn() async throws -> [String: Any] {
         let composio = try account()
+        guard sameMachine else {
+            throw RemoteDesktopHost.serverComputerOnly(reason: "the browser sign-in returns to this computer's loopback address, which a browser on another computer cannot reach.")
+        }
         guard let makeListener = redirect else { throw RemoteDesktopHost.unavailable("Signing in with the browser") }
         // The saved credential is read first, so that reading it later cannot overwrite the state of this sign-in.
         await composio.loadCredential()

@@ -48,7 +48,8 @@ package struct RemoteResources {
     // MARK: Bubbles
 
     /// A bubble with a Mac-only decision keeps its text but loses its buttons, and says so, so the phone shows "Answer on the Mac".
-    /// The desktop app on this computer also answers a Telegram pairing request, since it is where the Mac's own window would be.
+    /// The desktop app on the server's own computer (`RemoteDesktopHost.isSameMachineDesktop`) also answers a Telegram pairing request, since it is
+    /// where the Mac's own window would be. A desktop app with Full control does not: that decision gives a person access to the server.
     private static func answerable(_ bubble: BubbleInfo, desktop: Bool) -> Bool {
         !bubble.macOnly || (desktop && bubble.id.hasPrefix("telegram:"))
     }

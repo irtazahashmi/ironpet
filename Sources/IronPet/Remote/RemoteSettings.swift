@@ -159,7 +159,8 @@ private struct RemoteSettingsBody: View {
             if remote.rows.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
             ForEach(remote.rows) { row in
                 switch row.link {
-                case .inbound(let device): inboundRow(device, state: row.state, summary: row.summary, name: row.name, control: remote.controlDeviceID(for: row))
+                case .inbound(let device): inboundRow(device, state: row.state, summary: row.summary, name: row.name, control: remote.controlDeviceID(for: row),
+                                                      fullControl: remote.fullControlDeviceID(for: row))
                 case .outbound(let peer): outboundRow(peer, state: row.state, summary: row.summary, control: remote.controlDeviceID(for: row))
                 }
             }
@@ -216,7 +217,7 @@ private struct RemoteSettingsBody: View {
         }
     }
 
-    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState, summary: SyncSummary?, name: String, control: String?) -> some View {
+    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState, summary: SyncSummary?, name: String, control: String?, fullControl: String?) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(device.name)
@@ -229,6 +230,7 @@ private struct RemoteSettingsBody: View {
                         .accessibilityIdentifier("screen-reads-\(device.id)")
                 }
                 controlSwitch(control, row: device.id)
+                fullControlSwitch(fullControl)
             }
             Spacer()
             Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
@@ -246,6 +248,19 @@ private struct RemoteSettingsBody: View {
                 .toggleStyle(.switch).controlSize(.small)
                 .help("Lets this device's agent run any command and read, change or delete any file your user account can, without asking. Off until you turn it on here.")
                 .accessibilityIdentifier("control-switch-\(row)")
+        }
+    }
+
+    /// "Full control" for one desktop app on another computer. `id` is the device row it writes; nil for a phone, a watch and a Mac.
+    @ViewBuilder private func fullControlSwitch(_ id: String?) -> some View {
+        if let id {
+            Toggle("Full control",
+                   isOn: Binding(get: { remote.devices.first { $0.id == id }?.has(RemoteScope.desktop) ?? false }, set: { remote.setFullControlAccess(id, granted: $0) }))
+                .toggleStyle(.switch).controlSize(.small)
+                .help("Lets this desktop app change settings, prompts and automations on this Mac from another computer. Off until you turn it on here.")
+                .accessibilityIdentifier("full-control-switch-\(id)")
+            Text("Lets this desktop app change settings, prompts and automations on this Mac from another computer. Off until you turn it on here.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

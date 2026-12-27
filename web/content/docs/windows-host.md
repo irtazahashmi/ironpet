@@ -59,6 +59,10 @@ Without a display, run `ironpet-front` instead of the app. It is the same front:
 
 The host asks before it pairs a device. A request prints a line with its id, and you type `allow <id>` or `deny <id>` on the host's standard input. `--auto-allow` skips the question, and the host refuses to start with it when `--bind` names a network address. Use it only for a test on one machine.
 
+### Full control for a desktop app on another computer
+
+The desktop app on the same computer as the host can change its settings, prompts, writing rules and automations. A desktop app on another computer cannot until you turn on **Full control** for that device. Turn it on from the desktop app on the host's computer, or in **Settings → Devices** of the Mac app when the host is a Mac. Without it, the desktop app's call is refused with `desktop_only`, and the message names the device. Full control does not include Screen text or **Run commands and change files**, and a device that has it cannot pair devices, change who may reach the host or turn Full control on for anyone.
+
 ## Agents
 
 The host starts agent CLIs the way the Mac app does, through ACP. It finds them on `PATH`, including `.exe` and `.cmd` files, and it does not read a login shell. Claude Code and Codex need Node 22 or newer, because ironpet drives them through its bundled adapters. The host tries every `node` on `PATH` in order and uses the first that is new enough. When there is none, the chat of a paired Windows app offers to download Node.js (`node-v24.22.1-win-x64.zip` from nodejs.org, 38 MB, 94 MB once unpacked). The host checks the download against the published SHA-256 and keeps only `node.exe` in its `runtime` folder.

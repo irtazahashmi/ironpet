@@ -1,33 +1,78 @@
 import Foundation
 import IronPetKit
 
-/// The host routes only the desktop app on the same machine uses: the journal, the prompts, the writing rules, the path of
-/// `automations.json` and the settings the Mac's own Settings pages edit. A phone cannot call the writes (`403 desktop_only`).
+/// The host routes only the desktop app uses: the journal, the prompts, the writing rules, the path of `automations.json` and the
+/// settings the Mac's own Settings pages edit. A phone cannot call the writes (`403 desktop_only`). The desktop app may call them when it
+/// runs on the same computer as the host, or on another computer that holds Full control (`RemoteScope.desktop`). Routes that give
+/// access to the server stay on the server's computer (`403 server_computer_only`). `docs/protocol.md` lists every route with its decision.
 /// Reads of the journal, prompts and writing rules follow the device token like every other route.
 @MainActor
 package struct RemoteDesktopHost {
-    /// `desktop` is the answer of `isLocalDesktop(_:local:)` for the calling device and connection.
-    package init(api: IronPetAPI, desktop: Bool) {
+    /// `desktop` is the answer of `isLocalDesktop(_:local:)` for the calling device and connection. `sameMachine` is the answer of
+    /// `isSameMachineDesktop(_:local:)`, which the routes that stay on the server's computer check.
+    package init(api: IronPetAPI, desktop: Bool, sameMachine: Bool) {
         self.api = api
         self.desktop = desktop
+        self.sameMachine = sameMachine
     }
 
     package let api: IronPetAPI
-    /// Whether the caller is the desktop app on this machine. Only that caller may write.
+    /// Whether the caller is a desktop app that may write: the one on this computer, or one that holds Full control. Only that caller may write.
     package let desktop: Bool
+    /// Whether the caller is the desktop app on the server's own computer. The routes that give access to the server need this.
+    package let sameMachine: Bool
 
-    /// The one rule for every desktop-only route, including the runtime download of `POST /v1/chat/runtime`. A device kind is what the
-    /// client says of itself at pairing, so the kind alone proves nothing. All three must hold:
+    /// Today's rule for the desktop app on the server's own computer. A device kind is what the client says of itself at pairing, so the
+    /// kind alone proves nothing. All three must hold:
     /// 1. the device is of kind `windows`;
     /// 2. it paired through the loopback listener with no forwarded origin (`RemoteDevice.localPairing`), so it was on this machine;
     /// 3. this request also came in on the loopback listener with no forwarded origin (`local`), so it is on this machine now.
-    package nonisolated static func isLocalDesktop(_ device: RemoteDevice?, local: Bool) -> Bool {
+    /// A local tunnel to the loopback listener (`ssh -L`) passes all three. The routes that give access to the server and the routes
+    /// that start a sign-in on the server's browser need this rule (`serverComputerOnly`).
+    package nonisolated static func isSameMachineDesktop(_ device: RemoteDevice?, local: Bool) -> Bool {
         guard let device else { return false }
         return RemoteChat.mayApproveRuntime(kind: device.kind.rawValue) && device.localPairing && local
     }
 
+    /// The one rule for every desktop-only route, including the runtime download of `POST /v1/chat/runtime`: the desktop app on the same
+    /// computer (`isSameMachineDesktop`), or a device of kind `windows` that holds Full control. Nothing the client sends sets the
+    /// scope: only the user, on the server's computer. The caller reads the device from the store on every request, so taking the grant
+    /// back refuses the next call. A phone, a watch or a Mac never passes, even with the scope written into the store by hand.
+    package nonisolated static func isLocalDesktop(_ device: RemoteDevice?, local: Bool) -> Bool {
+        guard let device else { return false }
+        return isSameMachineDesktop(device, local: local) || (device.kind == .windows && device.has(RemoteScope.desktop))
+    }
+
+    /// What the caller of the current request is called in `desktopOnly()`'s message. The gate sets it for the request.
+    package struct Caller: Sendable {
+        package init(device: String, server: String) {
+            self.device = device
+            self.server = server
+        }
+
+        package let device: String
+        package let server: String
+    }
+
+    @TaskLocal package static var caller: Caller?
+
     package static func desktopOnly() -> RemoteFailure {
-        RemoteFailure(status: 403, code: "desktop_only", message: "only the desktop app on the machine that runs ironpet may do this")
+        let name = caller?.device ?? "this device", server = caller?.server ?? "the computer that runs ironpet"
+        return RemoteFailure(status: 403, code: "desktop_only",
+                             message: "Turn on Full control for \(name) in ironpet Settings → Devices on \(server) to do this from another computer.")
+    }
+
+    /// A route that stays on the server's own computer, even for a device that holds Full control. `reason` says why.
+    package static func serverComputerOnly(reason: String) -> RemoteFailure {
+        RemoteFailure(status: 403, code: "server_computer_only", message: "This can only be done on the computer that runs ironpet: \(reason)")
+    }
+
+    /// Throws `serverComputerOnly` unless the caller is the desktop app on the server's own computer.
+    package func requireSameMachine(_ reason: String) throws {
+        guard sameMachine else {
+            if desktop { throw Self.serverComputerOnly(reason: reason) }
+            throw Self.desktopOnly()
+        }
     }
 
     private func requireDesktop() throws {
@@ -386,6 +431,19 @@ package struct RemoteDesktopHost {
         "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
     ]
 
+    /// The settings a desktop app with Full control may not change, because they weaken a decision the user makes at the server's computer:
+    /// what the agent may do without asking, and where the Mac's audio goes. The reason goes into `server_computer_only`.
+    package static let serverComputerKeys: [String: String] = [
+        "automations.autoApprove": "it lets automations run without the approval the user gives on this computer.",
+        "automations.autoApproveBubbles": "it lets automations run without the approval the user gives on this computer.",
+        "automations.autoFix": "it lets the agent change automations without the approval the user gives on this computer.",
+        "desktopControl.enabled": "it lets the agent operate other apps on this computer.",
+        "integrations.shareMCPSignIns": "it shares this computer's app sign-ins with other tools.",
+        "voice.baseUrl": "it decides where this computer's recorded audio is sent.",
+        "screenCapture.excludedApps": "it decides which apps screen capture may read, and Full control does not include Screen text.",
+        "memory.learnFromScreen": "it feeds screen text into memory, and Full control does not include Screen text.",
+    ]
+
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {
         func bad(_ what: String) -> RemoteFailure { RemoteFailure.invalid("\"\(key)\" must be \(what)") }
         switch rule {
@@ -432,6 +490,7 @@ package struct RemoteDesktopHost {
                 continue
             }
             guard let rule = Self.desktopKeys[path] else { throw RemoteFailure.forbidden("\"\(path)\" cannot be changed from the desktop app") }
+            if !sameMachine, let reason = Self.serverComputerKeys[path] { throw Self.serverComputerOnly(reason: reason) }
             try Self.check(value, rule, key: path)
         }
     }
@@ -722,7 +781,7 @@ package struct RemoteDesktopHost {
 
     /// `POST /v1/devices/pair-mac` with `{link}`: pairs to another Mac and starts syncing. Answers once the other Mac has allowed it.
     package func pairWithMac(_ body: [String: Any]) async throws -> [String: Any] {
-        try requireDesktop()
+        try requireSameMachine("it joins this computer to another Mac's sync, which gives that Mac access.")
         guard let clients = api.syncClients else { throw Self.unavailable("Syncing with another Mac") }
         guard let text = body["link"] as? String, let link = try? PairingLink(parsing: text) else {
             throw RemoteFailure.invalid("That is not a pairing link. On the other Mac, open Settings, Devices and press Copy pairing link.")
@@ -833,7 +892,7 @@ package struct RemoteDesktopHost {
 
     /// `PUT /v1/settings/telegram/token` with `{token}`: stores the bot token in the host's secret store. An empty token removes it.
     package func telegramSaveToken(_ body: [String: Any]) throws -> [String: Any] {
-        try requireDesktop()
+        try requireSameMachine("the bot token decides which Telegram bot may talk to this computer's agent.")
         let bridge = try telegramBridge()
         guard let token = body["token"] as? String, token.count <= 512 else { throw RemoteFailure.invalid("token must be text of up to 512 characters") }
         guard bridge.saveToken(token) else { throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: "the host could not store the token") }
@@ -851,7 +910,7 @@ package struct RemoteDesktopHost {
 
     /// `POST /v1/settings/telegram/pending/:id/allow` and `/deny`.
     package func telegramDecide(_ id: String, allow: Bool) throws -> [String: Any] {
-        try requireDesktop()
+        try requireSameMachine("allowing or refusing a Telegram user decides who may talk to this computer's agent.")
         let bridge = try telegramBridge()
         guard let user = Int64(id), bridge.pending.contains(where: { $0.id == user }) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "no pairing request from \"\(id)\"")
@@ -862,7 +921,7 @@ package struct RemoteDesktopHost {
 
     /// `POST /v1/settings/telegram/users` with `{id}`: allows a user by their Telegram id.
     package func telegramAddUser(_ body: [String: Any]) throws -> [String: Any] {
-        try requireDesktop()
+        try requireSameMachine("allowing a Telegram user decides who may talk to this computer's agent.")
         let bridge = try telegramBridge()
         guard let number = body["id"] as? NSNumber, !number.isJSONBoolean, number.int64Value > 0, number.doubleValue == Double(number.int64Value) else {
             throw RemoteFailure.invalid("id must be a Telegram user id, a whole number above 0")
@@ -873,7 +932,7 @@ package struct RemoteDesktopHost {
 
     /// `DELETE /v1/settings/telegram/users/:id`.
     package func telegramRemoveUser(_ id: String) throws -> [String: Any] {
-        try requireDesktop()
+        try requireSameMachine("the list of Telegram users decides who may talk to this computer's agent.")
         let bridge = try telegramBridge()
         guard let user = Int64(id) else { throw RemoteFailure.invalid("id must be a Telegram user id") }
         bridge.removeUser(id: user)
