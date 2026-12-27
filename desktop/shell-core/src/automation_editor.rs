@@ -437,39 +437,6 @@ pub fn pretty_json(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
 
-/// Whether the host runs on this machine: the paired address is a loopback address or `localhost`, or the host's name is this machine's.
-pub fn host_is_local(base_url: &str, host_name: &str, machine: &str) -> bool {
-    let machine = normal_name(machine);
-    if let Ok(url) = url::Url::parse(base_url) {
-        match url.host() {
-            Some(url::Host::Ipv4(ip)) if ip.is_loopback() => return true,
-            Some(url::Host::Ipv6(ip)) if ip.is_loopback() => return true,
-            Some(url::Host::Domain(domain)) => {
-                let domain = normal_name(domain);
-                if domain == "localhost" || domain.ends_with(".localhost") {
-                    return true;
-                }
-                if !machine.is_empty() && domain == machine {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    !machine.is_empty() && normal_name(host_name) == machine
-}
-
-/// A computer name for comparing: lower case, without a trailing dot or the `.local` of mDNS, and spelled as a network name is, so the
-/// Mac's "Ann's MacBook Pro" and its host name "Anns-MacBook-Pro" match.
-fn normal_name(name: &str) -> String {
-    let name = name.trim().trim_end_matches('.').to_lowercase();
-    let name = name.strip_suffix(".local").unwrap_or(&name);
-    name.chars()
-        .filter(|c| !matches!(c, '\'' | '\u{2019}'))
-        .map(|c| if c == ' ' || c == '_' { '-' } else { c })
-        .collect()
-}
-
 /// A program and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenCommand {
@@ -516,7 +483,8 @@ pub enum FileAction {
 }
 
 pub fn file_action(local: bool, file: &AutomationFile, os: &str) -> FileAction {
-    if !local {
+    // The one decision of `where_is`: a path on another computer is never handed to a local program.
+    if !matches!(crate::where_is::decide(crate::where_is::FileTarget::ServerPath(&file.path), local, ""), crate::where_is::Open::Local(_)) {
         return FileAction::ShowJson;
     }
     if !file.exists {
@@ -750,21 +718,6 @@ mod tests {
         let text = definition_text(r#"{"id":"a","createdBy":"user","name":"A"}"#);
         assert!(text.contains("\"name\": \"A\"") && !text.contains("createdBy") && text.contains('\n'));
         assert_eq!(definition_text("not json"), "not json");
-    }
-
-    #[test]
-    fn the_host_is_local_for_loopback_localhost_or_this_machines_name() {
-        assert!(host_is_local("http://127.0.0.1:7777", "", "PC"));
-        assert!(host_is_local("http://127.0.0.2:7777", "", "PC"));
-        assert!(host_is_local("http://[::1]:7777", "", "PC"));
-        assert!(host_is_local("http://localhost:7777", "", ""));
-        assert!(host_is_local("https://Studio.local:7777", "", "studio"));
-        assert!(host_is_local("http://192.168.1.5:7777", "MacBook Pro", "macbook pro"));
-        assert!(host_is_local("http://192.168.1.5:7777", "Ann's MacBook Pro", "Anns-MacBook-Pro.local"));
-        assert!(!host_is_local("http://192.168.1.5:7777", "Mac mini", "MacBook Pro"));
-        assert!(!host_is_local("http://192.168.1.5:7777", "", ""), "an unknown machine name matches nothing");
-        assert!(!host_is_local("http://mac.example.com:7777", "", "PC"));
-        assert!(!host_is_local("not a url", "", ""));
     }
 
     #[test]

@@ -1548,6 +1548,14 @@ impl ChatView {
                             .border_color(crate::ui::field_edge())
                             .flex()
                             .flex_col();
+                        // The folders are the server's. On another computer they are not folders here.
+                        let remote_hint = (section.label == "Project")
+                            .then(|| self.state.read(cx).setup.as_ref())
+                            .flatten()
+                            .and_then(|setup| ironpet_shell_core::where_is::path_field_hint(setup.same_computer(), &setup.host_name));
+                        if let Some(hint) = remote_hint {
+                            choices = choices.child(div().px_2().py_1().child(ui::muted(hint).whitespace_normal()));
+                        }
                         for pick in &section.choices {
                             ix += 1;
                             let change = pick.change.clone();

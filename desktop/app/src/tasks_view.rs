@@ -511,6 +511,38 @@ pub(crate) fn open_in_browser(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
+/// Opens `path` with the system's default program, or shows it in the file manager. Only for a path on this computer.
+pub(crate) fn open_local_path(path: &str, reveal: bool) {
+    let path = if let Some(rest) = path.strip_prefix("~/") {
+        std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(rest)).unwrap_or_else(|| path.into())
+    } else {
+        path.into()
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = std::process::Command::new("open");
+        if reveal {
+            command.arg("-R");
+        }
+        let _ = command.arg(&path).spawn();
+    }
+    #[cfg(windows)]
+    {
+        let mut command = std::process::Command::new("explorer");
+        if reveal {
+            command.arg(format!("/select,{}", path.display()));
+        } else {
+            command.arg(&path);
+        }
+        let _ = command.spawn();
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let target = if reveal { path.parent().unwrap_or(&path).to_path_buf() } else { path };
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+}
+
 impl Render for TasksView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();

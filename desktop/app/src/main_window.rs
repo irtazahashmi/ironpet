@@ -1004,6 +1004,52 @@ impl Render for MainView {
             .child(div().flex_1().h_full().min_w(px(0.0)).child(content))
             .child(self.resize_handle(cx))
             .children(self.sidebar_menu(cx))
+            .children(self.on_server_notice(cx))
+    }
+}
+
+impl MainView {
+    /// "This file is on <server name>: <path>", with a Copy path button, for a file that the server owns and another computer holds.
+    fn on_server_notice(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let notice = self.state.read(cx).on_server_file.clone()?;
+        let p = ui::palette();
+        let path = notice.path.clone();
+        Some(
+            div()
+                .absolute()
+                .bottom_4()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .max_w(px(640.0))
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(ui::popover_bg())
+                        .border_1()
+                        .border_color(ui::divider())
+                        .shadow_md()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .text_size(px(12.0))
+                        .text_color(rgb(p.text))
+                        .child(div().flex_1().min_w(px(0.0)).child(SharedString::from(notice.text)))
+                        .child(ui::button("on-server-copy", "Copy path", p.text).on_click(cx.listener(move |_, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+                        })))
+                        .child(ui::button("on-server-dismiss", "Dismiss", p.muted).on_click(cx.listener(|this, _, _, cx| {
+                            this.state.update(cx, |state, cx| {
+                                state.on_server_file = None;
+                                cx.notify();
+                            });
+                        }))),
+                )
+                .into_any_element(),
+        )
     }
 }
 

@@ -26,7 +26,16 @@ pub struct Setup {
     pub host_name: String,
 }
 
+impl Setup {
+    /// Whether the server is on this computer, so the paths it sends are paths here.
+    pub fn same_computer(&self) -> bool {
+        ironpet_shell_core::pairing::base_is_same_computer(self.client.base_url())
+    }
+}
+
 pub struct AppState {
+    /// A file the person asked to open that is on the server's computer. The main window shows it with a Copy path button.
+    pub on_server_file: Option<ironpet_shell_core::where_is::OnServer>,
     /// The chat, draft and attachments of each pet, and which pet the chat view draws.
     pub pets: PetChats,
     /// The face of each pet that has a row, by the pet's id.
@@ -73,6 +82,7 @@ impl AppState {
             runtime_error: None,
             unpaired: false,
             setup: None,
+            on_server_file: None,
             shortcuts_changed: false,
             voice_presses: Vec::new(),
             pending_notification: None,
@@ -81,6 +91,23 @@ impl AppState {
             counts: Badges::default(),
             commands,
         }
+    }
+
+    /// Opens or reveals a path the server sent. A server on this computer gets the system opener. A server elsewhere never does: the
+    /// main window says the file is on the server.
+    pub fn open_server_path(&mut self, path: &str, reveal: bool, cx: &mut Context<Self>) {
+        use ironpet_shell_core::where_is::{decide, FileTarget, Open};
+        let (same, name) = match &self.setup {
+            Some(setup) => (setup.same_computer(), setup.host_name.clone()),
+            None => (true, String::new()),
+        };
+        match decide(FileTarget::ServerPath(path), same, &name) {
+            Open::Local(path) => crate::tasks_view::open_local_path(&path, reveal),
+            Open::OnServer(notice) => self.on_server_file = Some(notice),
+            // Nothing passes a `ServerRecord`, so there is no route to fetch, and no link here.
+            Open::Fetch(_) | Open::Browser(_) => {}
+        }
+        cx.notify();
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {

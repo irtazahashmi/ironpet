@@ -184,25 +184,10 @@ impl NotificationsView {
                 }
             }
             // A script or an agent wrote the path, so it is shown in the file manager and never opened.
-            "file" => reveal(&link.reference),
+            "file" => self.state.update(cx, |state, cx| state.open_server_path(&link.reference, true, cx)),
             _ => {}
         }
     }
-}
-
-/// Shows a file in the file manager.
-fn reveal(path: &str) {
-    let path = if let Some(rest) = path.strip_prefix("~/") {
-        std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(rest)).unwrap_or_else(|| path.into())
-    } else {
-        path.into()
-    };
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg("-R").arg(&path).spawn();
-    #[cfg(windows)]
-    let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
-    #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(&path)).spawn();
 }
 
 fn chip(text: String, colour: u32) -> gpui::Div {
