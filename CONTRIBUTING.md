@@ -35,6 +35,49 @@ Tests get their `UserDefaults` suites from `makeTestDefaults` (in `TestDefaults.
 
 Check your change in the installed app, not just with `swift build`. Things like global hotkeys, Screen Recording and notifications only behave properly from `/Applications/IronPet.app`, signed with the `ironpet-dev` identity that `install.sh` creates.
 
+### Run CI locally
+
+```bash
+scripts/local_ci.sh              # the commit you are on (HEAD)
+scripts/local_ci.sh <commit>     # any commit, also one from before the runner existed
+scripts/local_ci.sh --parts linux-core <commit>   # only the named parts
+scripts/local_ci.sh --all        # every part, whatever the change touches
+scripts/local_ci.sh --status <commit>   # exit 0 only when a green, complete report exists for exactly that commit
+```
+
+The runner tests commits, not your working tree. It stops with exit code 3 and a list of files when a tracked file is changed, a change is staged, or an untracked file is not ignored. It checks the commit out into its own folders under `~/Library/Caches/ironpet-local-ci/work/<part>/`, one per part, and keeps them between runs so builds are incremental. Only one run happens on a Mac at a time. A second run waits and prints the pid and commit of the first.
+
+Which parts run follows CI. A commit on `origin/main` runs every part. Any other commit runs what `scripts/ci_changes.sh` of that commit says for the files changed since the merge base with `origin/main`, plus the `paths` filters of `windows.yml` and `linux-desktop.yml`. The Linux core part runs when the Mac part does. A part CI would skip is reported as "skipped (not needed by this change)" and counts as green. The `scripts` part is skipped when `mac` runs, because the Mac part's "Check scripts" step covers it.
+
+| Part | What it runs | From |
+|---|---|---|
+| `mac` | `swift build`, `swift test`, the bundle with its three checks, "Check scripts" | `ci.yml`, job `test` |
+| `scripts` | script syntax checks | `ci.yml`, job `scripts` |
+| `ios` | `xcodegen generate`, `build-for-testing`, the watch build, the unit tests and the whole `IronPetRemoteUITests` target on one simulator | `ci.yml`, job `ios` |
+| `linux-core` | `swift build --target IronPetCore` and the nine `swift test --filter` runs in `swift:6.1-noble` | `ci.yml`, job `linux` |
+| `linux-desktop` | `cargo build -p ironpet-desktop --locked` and `cargo test --workspace --locked` in `ubuntu:24.04` | `linux-desktop.yml` |
+| `windows` | a Windows machine reached over SSH, set in local configuration. Until it is set up the part reports "not run" | `windows.yml` |
+
+Every part runs to its end even when another fails. Every `xcodebuild`, `swift build` and `swift test` goes through `buildslot --`, and the simulator steps through `simslot --`, which add the destination themselves. The runner does not pass a simulator id.
+
+The exit code is 0 when every needed part passed or was skipped, 1 when a part failed (a part with no `result.json`, because it crashed or was killed, counts as failed), and 2 when nothing failed but a needed part did not run. "Not run" is never green.
+
+The report is `report.md` and `report.json` in `~/.local/state/ironpet-local-ci/runs/<UTC time>-<first 8 characters of the commit>/`, next to one log folder per part. The first line is "green" or "not green" and the commit. The report lists each part's status, reason and wall time, the time of each step, the failing tests (from the xcresult bundles for the iPhone part, from the XCTest and cargo output for the others), the local Xcode, Swift, macOS, Docker image and Rust versions, and the blob of each workflow file at the commit next to the blob the runner mirrors. A "DIFFERENT" there means a workflow changed after the runner was written, so compare the steps. Local settings are shell variables in `~/.config/ironpet-local-ci/config`: `MAC_DEVELOPER_DIR` and `IOS_DEVELOPER_DIR` pick an Xcode for the Mac and iPhone parts. `scripts/test_local_ci.sh` checks the runner with fake parts. The "Check scripts" steps of `ci.yml` run every `scripts/test_local_ci*.sh`, so a part that adds its own test file needs no workflow change.
+
+The Linux parts run in containers that copy how GitHub runs a `container:` job: `tail -f /dev/null` is PID 1, the checkout is at `/__w/ironpet/ironpet`, the user is root, `CI=true` and `GITHUB_ACTIONS=true` are set, and each step is a `docker exec`. The build folders are docker volumes, so no Mac build folder gets in. Container names start with `ironpet-local-ci-` and are removed when the run ends, also on Ctrl-C. The runner builds two images once, `ironpet-local-ci/swift:6.1-noble` (the apt line of CI) and `ironpet-local-ci/desktop:ubuntu-24.04` (the apt packages of `linux-desktop.yml` and rustup).
+
+#### Why `RemoteShellTests` passed locally and failed on Linux in CI
+
+`testALongRunKeepsRunningReadsOnlyNewOutputAndStopsWithItsChild` and `testStoppingADeviceEndsItsCommandsAndForgetsThem` (commit 4e9ce176) check that a stopped command's child is gone with `kill(pid, 0)`. GitHub starts a container job with `tail -f /dev/null` as PID 1. `tail` never calls `wait`, so a killed child whose parent died is reparented to it and stays a zombie, and `kill(pid, 0)` keeps succeeding. On macOS, launchd reaps it, so the tests passed there. The same tests fail in a plain `docker run <image> swift test --filter RemoteShellTests` on colima too, because the `swift` process that is PID 1 does not reap either. They pass with `docker run --init`, whose PID 1 reaps. The runner does not add `--init`: it copies GitHub's layout, so a test that depends on reaping fails here as it does in CI. `scripts/local_ci.sh --parts linux-core 4e9ce176` reproduces the failure of both tests.
+
+#### What a local run does not show
+
+- Mac part. CI runs macOS 15.8 with Xcode 16.4 (Swift 6.1.2, the macOS 15.5 SDK) on 3 cores. This Mac runs macOS 27.3 with Xcode 27.3 (Swift 6.4.4, the macOS 27.3 SDK). Swift 6.2 to 6.4 language features and compiler fixes compile here and fail in CI. Linux and Windows on Swift 6.1 catch that only for `IronPetCore`, `IronPetKit` and `IronPetHost`, not for the AppKit target. APIs of the macOS 26 and 27 SDKs compile here and fail in CI. Warnings and concurrency diagnostics differ. AppKit, SwiftUI, Foundation formatting, Keychain and TCC behave differently between macOS 15 and 27, so a test that asserts exact output can pass on one only. Timing differs under this Mac's load.
+- iPhone part. CI uses Xcode 26.5 with the iOS 26.5 SDK. Locally it is Xcode 27.3 with the iOS 27.3 and watchOS 27.3 SDKs, on the same iOS 26.5 simulator runtime. UIKit and SwiftUI switch behaviour on the SDK an app is linked with (layout, bar and glass styling, keyboard and menu presentation), so element positions and hittability in a UI test can differ. iOS 27 SDK APIs compile here and fail in CI. The OS behaviour matches, because the runtime is 26.5 in both. Set `IOS_DEVELOPER_DIR` to a side-by-side Xcode 26.5 to close the gap.
+- Tools. Node 24 here and 22 in CI, XcodeGen 2.43.0 and Bun 1.4.4 as in CI (the runner downloads both, checking the checksum), and the local Python 3 against the runner's.
+- Linux. The local Docker VM is aarch64 and CI is x86_64, so the runner uses the native arm64 image: Swift under emulation is too slow and crashes. Architecture-specific behaviour is not covered. The desktop part builds in a container, where CI uses the runner VM, so its Rust version is whatever rustup installed when the image was built; the report prints it.
+- Windows. See "Windows app" below.
+
 ### Website
 
 `web/` is the ironpet.ai site: Next.js with a static export, docs and blog posts as Markdown in `web/content/`, and the FAQ in `web/content/faq.json`. It needs Node 22 or newer.
