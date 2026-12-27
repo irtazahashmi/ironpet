@@ -457,7 +457,7 @@ package final class IronPetAPI {
     /// that shows one of those threads takes its new messages.
     private func applySyncedFiles() {
         automations.applySynced()
-        dashboards.store.applySynced()
+        dashboards.store.scheduleSynced()
         meetings.applySynced()
         ThreadStore.scheduleSynced { [weak self] changed in
             guard let self else { return }

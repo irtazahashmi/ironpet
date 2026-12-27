@@ -60,7 +60,10 @@ final class SyncMacToMacTests: XCTestCase {
 
     private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
     private func vector(_ database: Database) throws -> SyncVector { try database.read { try SyncExchange.vector($0) } }
-    private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
+    private func changes(_ database: Database) throws -> [Change] {
+        BackgroundIO.waitForAll()
+        return try database.read { try SyncLog.changes($0) }
+    }
     private func own(_ database: Database) throws -> [Change] {
         let node = try node(database)
         return try changes(database).filter { $0.nodeID == node }
@@ -445,7 +448,7 @@ final class SyncMacToMacTests: XCTestCase {
         _ = try EntityMemoryStore(database: b).remember("Runs the Berlin office", scope: .people, person: "Jonas", source: "chat:b").get()
         reloadB = { [weak self] in
             self?.tasksB.reload()
-            dashboardsB.applySynced()
+            dashboardsB.scheduleSynced()
         }
 
         try clients.add(try pairing())

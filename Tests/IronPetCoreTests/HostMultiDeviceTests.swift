@@ -103,7 +103,7 @@ final class HostMultiDeviceTests: XCTestCase {
     /// `local` and `remote` exchange changes, then each Mac writes what came in into its files.
     private func exchange(_ local: any SyncLocal, with remote: Mac) async throws {
         _ = try await PeerSync.run(local: local, peer: Serving(remote.api))
-        applySynced()
+        await applySynced()
     }
 
     /// Mac B syncs with Mac A, as B's loop to A does.
@@ -112,10 +112,10 @@ final class HostMultiDeviceTests: XCTestCase {
     /// The phone syncs with `mac`.
     private func syncPhone(with mac: Mac) async throws { try await exchange(phone, with: mac) }
 
-    private func applySynced() {
+    private func applySynced() async {
         for mac in [a!, b!] {
             on(mac)
-            mac.store.applySynced()
+            await mac.store.applySynced()
             ThreadStore.applySynced()
         }
         on(a)

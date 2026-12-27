@@ -32,16 +32,19 @@ final class DashboardHostTests: XCTestCase {
 
     private func fresh() throws -> Database { try Database(path: nil, migrations: AppMigrations.all) }
     private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
-    private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
+    private func changes(_ database: Database) throws -> [Change] {
+        BackgroundIO.waitForAll()
+        return try database.read { try SyncLog.changes($0) }
+    }
     private func use(_ database: Database) { SyncFiles.shared = SyncFiles(database: database) }
     private func paths(_ name: String) -> DashboardPaths { DashboardPaths(root: dir.appendingPathComponent("\(name)/dashboards")) }
 
     /// Applies every change `from` holds to `to`, as a push does: the merge in one write, then the files.
-    private func apply(_ from: Database, to: Database, dashboards: DashboardStore) throws {
+    private func apply(_ from: Database, to: Database, dashboards: DashboardStore) async throws {
         use(to)
         let batch = try changes(from)
         try to.write { try SyncLog.apply($0, batch) }
-        dashboards.applySynced()
+        await dashboards.applySynced()
     }
 
     /// What a viewer's calls reach, recorded.
@@ -91,7 +94,7 @@ final class DashboardHostTests: XCTestCase {
 
     // MARK: S1 and S7
 
-    func testANewDashboardIsHostedOnTheMacThatSavesItAndAnotherMacReceivesTheHost() throws {
+    func testANewDashboardIsHostedOnTheMacThatSavesItAndAnotherMacReceivesTheHost() async throws {
         let mac = try fresh(), other = try fresh()
         use(other)
         let theirs = DashboardStore(paths: paths("other"), watch: false)
@@ -104,14 +107,14 @@ final class DashboardHostTests: XCTestCase {
 
         use(mac)
         let store = DashboardStore(paths: paths("mac"), watch: false)
-        try apply(other, to: mac, dashboards: store)
+        try await apply(other, to: mac, dashboards: store)
         XCTAssertEqual(store.dashboard("work")?.manifest.host, try node(other), "the Mac that received it knows who runs it")
         XCTAssertFalse(store.dashboard("work")?.manifest.runs(on: try node(mac)) ?? true)
         XCTAssertTrue(store.runningHere.isEmpty)
         XCTAssertEqual(theirs.runningHere.map(\.id), ["work"])
     }
 
-    func testADashboardWithoutAHostGoesToTheMacThatLoggedItsLastView() throws {
+    func testADashboardWithoutAHostGoesToTheMacThatLoggedItsLastView() async throws {
         let mac = try fresh(), other = try fresh()
         use(other)
         // A folder written before hosts: no host in the manifest.
@@ -128,12 +131,12 @@ final class DashboardHostTests: XCTestCase {
         let seen = DashboardStore(paths: paths("third"), watch: false)
         let batch = try changes(other).filter { $0.field != "host" }
         try third.write { try SyncLog.apply($0, batch) }
-        seen.applySynced()
+        await seen.applySynced()
         XCTAssertEqual(seen.dashboard("work")?.manifest.host, try node(other))
         _ = mac
     }
 
-    func testMigrationPrefersTheMacThatRenderedLastThenTheFirstWriterThenThisMac() throws {
+    func testMigrationPrefersTheMacThatRenderedLastThenTheFirstWriterThenThisMac() async throws {
         let writer = try fresh(), renderer = try fresh(), mine = try fresh()
         use(writer)
         let theirs = DashboardStore(paths: paths("writer"), watch: false)
@@ -141,14 +144,15 @@ final class DashboardHostTests: XCTestCase {
         use(renderer)
         XCTAssertTrue(SyncFiles.shared?.dashboardView("work", root: nil) ?? true)
         // The renderer logs a view after it received the record.
-        try renderer.write { try SyncLog.apply($0, try changes(writer).filter { $0.field != "host" }) }
+        let fromWriter = try changes(writer).filter { $0.field != "host" }
+        try renderer.write { try SyncLog.apply($0, fromWriter) }
         XCTAssertTrue(SyncFiles.shared?.dashboardView("work", root: DashboardNode(type: "text", text: "x")) ?? false)
 
         use(mine)
         let store = DashboardStore(paths: paths("mine"), watch: false)
         let batch = try changes(writer).filter { $0.field != "host" } + changes(renderer).filter { $0.field == "view" || $0.field == "viewed_at" }
         try mine.write { try SyncLog.apply($0, batch) }
-        store.applySynced()
+        await store.applySynced()
         XCTAssertEqual(store.dashboard("work")?.manifest.host, try node(renderer), "the Mac that logged the last view")
         XCTAssertTrue(try changes(mine).contains { $0.field == "host" && $0.nodeID == (try? node(mine)) }, "the choice is logged")
 
@@ -210,6 +214,8 @@ final class DashboardHostTests: XCTestCase {
         store.node = hostNode
         try store.create(id: "obj", manifest: DashboardManifest(title: "Obj"), script: script)
         try store.create(id: "cls", manifest: DashboardManifest(title: "Cls"), script: classScript)
+        // A view is logged only for a dashboard the log already holds, so the creates are written first.
+        store.flush()
         let api = DashboardsAPI(store: store)
         api.hosting = DashboardHosting(node: { self.hostNode })
         XCTAssertEqual(store.dashboard("obj")?.manifest.host, hostNode)
@@ -234,6 +240,7 @@ final class DashboardHostTests: XCTestCase {
         let fake = FakeHost()
         fake.fails = true
         let (api, _) = try viewer(fake)
+        api.store.flush()
         XCTAssertTrue(SyncFiles.shared?.dashboardView("work", root: DashboardNode(type: "text", text: "last view")) ?? false)
 
         let view = try await api.view("work")
@@ -270,7 +277,7 @@ final class DashboardHostTests: XCTestCase {
     }
 
     // S9
-    func testARenameOnAViewerReachesTheHostWithIdDataAndApprovalsUnchanged() throws {
+    func testARenameOnAViewerReachesTheHostWithIdDataAndApprovalsUnchanged() async throws {
         let hostDB = try fresh(), viewerDB = try fresh()
         use(hostDB)
         let hostStore = DashboardStore(paths: paths("rename-host"), watch: false)
@@ -283,13 +290,13 @@ final class DashboardHostTests: XCTestCase {
         use(viewerDB)
         let viewerStore = DashboardStore(paths: paths("rename-viewer"), watch: false)
         viewerStore.node = try node(viewerDB)
-        try apply(hostDB, to: viewerDB, dashboards: viewerStore)
+        try await apply(hostDB, to: viewerDB, dashboards: viewerStore)
         XCTAssertEqual(viewerStore.dashboard("work")?.manifest.title, "Work")
         let viewerAPI = DashboardsAPI(store: viewerStore, sources: .init())
         try viewerAPI.setAppearance(id: "work", title: "Projects", agent: .default)
         XCTAssertTrue(try changes(viewerDB).contains { $0.recordType == SyncLog.dashboard && $0.field == "title" && $0.value == "\"Projects\"" })
 
-        try apply(viewerDB, to: hostDB, dashboards: hostStore)
+        try await apply(viewerDB, to: hostDB, dashboards: hostStore)
         XCTAssertEqual(hostAPI.list().map(\.title), ["Projects"])
         XCTAssertEqual(hostStore.dashboard("work")?.manifest.host, try node(hostDB))
         XCTAssertEqual(hostStore.undecided("work"), [])
@@ -298,7 +305,7 @@ final class DashboardHostTests: XCTestCase {
 
     // MARK: S6
 
-    func testChangingTheHostMovesTheScriptWithoutCopyingData() throws {
+    func testChangingTheHostMovesTheScriptWithoutCopyingData() async throws {
         let fake = FakeHost()
         let (api, store) = try viewer(fake)
         let devices = hostDevices()

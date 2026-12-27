@@ -23,7 +23,10 @@ final class SyncDashboardViewTests: XCTestCase {
 
     private func macDatabase() throws -> Database { try Database(path: nil, migrations: AppMigrations.all) }
 
-    private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
+    private func changes(_ database: Database) throws -> [Change] {
+        BackgroundIO.waitForAll()
+        return try database.read { try SyncLog.changes($0) }
+    }
 
     private func phone() -> StandaloneDatabase { StandaloneDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true)) }
 
@@ -34,6 +37,7 @@ final class SyncDashboardViewTests: XCTestCase {
         SyncFiles.shared = log
         let store = DashboardStore(paths: DashboardPaths(root: dir.appendingPathComponent("mac/dashboards")), watch: false)
         try store.create(id: "work", manifest: DashboardManifest(title: "Work", icon: "chart.bar", color: "green"), script: "function render() { return 'one' }")
+        store.flush()
         return (database, log)
     }
 

@@ -271,10 +271,10 @@ final class SyncTwoNodeTests: XCTestCase {
         let store = DashboardStore(paths: DashboardPaths(root: directory.appendingPathComponent("mac/dashboards")), watch: false)
         api.applied = { [weak self] in
             self?.tasks.reload()
-            store.applySynced()
         }
         try store.create(id: "work", manifest: DashboardManifest(title: "Work", icon: "chart.bar", color: "blue"),
                          script: "function render() { return 'one' }")
+        store.flush()
         _ = try await sync()
         let macOwn = try macChanges().filter { $0.nodeID == (try? self.macNode()) }.map(\.id)
 
@@ -283,6 +283,7 @@ final class SyncTwoNodeTests: XCTestCase {
             try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.dashboard, id: "work", fields: [("title", "Work today")]), agent: .default, now: t0 + 60)
         }
         let report = try await sync()
+        await store.applySynced()
         XCTAssertEqual(report.pushed, 1)
         XCTAssertEqual(store.dashboard("work")?.manifest.title, "Work today", "the Mac's dashboard shows the edit")
         store.reload(force: true)

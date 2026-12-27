@@ -32,6 +32,10 @@ public final class BackgroundFiles: @unchecked Sendable {
         }
     }
 
+    /// Runs `job` on the writer queue, after every write and job queued before it, so a store can order several file changes with the
+    /// log entries they cause. `job` must not capture main-actor objects and must not call `waitForPendingWrites` on this writer.
+    public func run(_ job: @escaping @Sendable () -> Void) { queue.async(execute: job) }
+
     /// The file's contents after every write queued before this call, or nil when it does not exist or cannot be read.
     public func read(_ url: URL) async -> Data? {
         await withCheckedContinuation { continuation in

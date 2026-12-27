@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 #if canImport(Combine)
 import Combine
 #endif
@@ -42,6 +43,37 @@ package final class DashboardStore {
     package static let maxStorageBytes = 256 * 1024
 
     private var approvals: [String: DashboardApproval] = [:]
+    private let disk: DashboardDisk
+    /// Counts every change of the state a background scan starts from. A scan that finishes after the count moved is read again.
+    private var revision = 0
+    /// A file poll scan is running, so the next tick does not queue a second one.
+    private var scanning = false
+    private var syncing = false
+    /// Log writes queued whose result has not been applied here yet.
+    private var logsInFlight = 0
+    private var syncAgain = false
+    /// File jobs and the log writes they queue, in call order. Every change the store makes here goes through it: memory changes at
+    /// once, then the job writes the files and queues their log entry.
+    private let ops = BackgroundFiles.shared
+    /// Jobs queued whose result has not been applied here yet. A scan that finishes meanwhile is dropped.
+    private var pendingOps = 0
+    /// Counts the changes made here to each dashboard. A synced write skips a dashboard changed since it read the merged fields.
+    private var edits: [String: Int] = [:]
+    /// What the jobs and log writes report back, taken up on the main actor in the order it arrived.
+    private let outbox = Outbox()
+
+    private final class Outbox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [@MainActor (DashboardStore) -> Void] = []
+        func push(_ item: @escaping @MainActor (DashboardStore) -> Void) { lock.lock(); items.append(item); lock.unlock() }
+        func take() -> [@MainActor (DashboardStore) -> Void] { lock.lock(); defer { lock.unlock() }; let all = items; items = []; return all }
+    }
+
+    private func drain() {
+        for item in outbox.take() { item(self) }
+    }
+    /// Storage saves queued per dashboard whose file is not written yet. The cached storage is the truth meanwhile.
+    private var storageSaves: [String: Int] = [:]
     private var stamps: [String: [Date?]] = [:]
     /// Dashboards the change log missed, with the author of the missed change (nil inside: the user). The next reload logs them,
     /// even when their files did not change, as that author's while the files are still the ones logged.
@@ -58,11 +90,15 @@ package final class DashboardStore {
 
     package init(paths: DashboardPaths = .standard, watch: Bool = true, power: PowerState? = nil, clock: JobClock? = nil) {
         self.paths = paths
-        approvals = Self.readApprovals(paths.approvals)
+        disk = DashboardDisk(paths: paths)
+        approvals = DashboardDisk.readApprovals(paths.approvals)
         reload(force: true)
         assignHosts()
         if watch {
-            poll = RepeatingJob(BackgroundJobs.dashboardPoll, power: power, clock: clock) { [weak self] in self?.reload() }
+            poll = RepeatingJob(BackgroundJobs.dashboardPoll, power: power, clock: clock) { [weak self] in
+                guard let self else { return }
+                Task { await self.reloadInBackground() }
+            }
             poll?.start()
         }
     }
@@ -111,135 +147,116 @@ package final class DashboardStore {
     package func dashboard(_ id: String) -> Dashboard? { dashboards.first { $0.id == id } }
 
     /// Reads every dashboard folder whose files changed since the last look, and logs what changed in the change log as the user's.
-    package func reload(force: Bool = false) { reload(force: force, write: nil) }
+    /// The reading happens on the calling thread. The change log is written on its own queue, never here.
+    package func reload(force: Bool = false) {
+        // The files are read as the jobs left them.
+        ops.waitForPendingWrites()
+        drain()
+        apply(disk.scan(known(), force: force), force: force)
+    }
 
-    /// `write` is the dashboard the store just wrote and the agent that wrote it, which the change log records instead of the user.
-    private func reload(force: Bool, write: (id: String, agent: AgentID?, storageOnly: Bool)?) {
-        let names = ((try? FileManager.default.contentsOfDirectory(atPath: paths.root.path)) ?? [])
-            .filter { DashboardValidator.isID($0) && Self.isDirectory(paths.folder($0)) }.sorted()
-        var list = dashboards
-        var changed: [String] = []
-        // Valid dashboards whose files changed, for the change log. A folder that does not validate is logged once it does.
-        var toLog: [Dashboard] = []
-        // Authors of dashboards whose log write failed and whose files did not change since: the retry logs the change as theirs.
-        var retry: [String: AgentID?] = [:]
-        for gone in dashboards.map(\.id) where !names.contains(gone) {
-            list.removeAll { $0.id == gone }
-            stamps[gone] = nil
+    /// `reload` with the reading done on a background task, which is what the file poll runs. A reload still running skips this one.
+    package func reloadInBackground() async {
+        guard !scanning, pendingOps == 0 else { return }
+        scanning = true
+        defer { scanning = false }
+        await scanInBackground(force: false)
+    }
+
+    private func known() -> DashboardDisk.Known {
+        DashboardDisk.Known(dashboards: dashboards, stamps: stamps, problems: problems, pendingAuthors: pendingAuthors)
+    }
+
+    /// Scans on a background task and applies the result here. A result computed before a change to the store's state is dropped and
+    /// computed again, so a stale scan never overwrites a newer change.
+    @discardableResult
+    private func scanInBackground(force: Bool) async -> Bool {
+        let disk = disk
+        for _ in 0..<3 {
+            let started = revision
+            let state = known()
+            let scan = await Task.detached(priority: .utility) { disk.scan(state, force: force) }.value
+            // A change made here while the scan ran, or a job still writing, makes what the scan read old.
+            if started == revision, pendingOps == 0 {
+                apply(scan, force: force)
+                return true
+            }
+        }
+        return false
+    }
+
+    private func apply(_ scan: DashboardDisk.Scan, force: Bool) {
+        revision += 1
+        stamps = scan.stamps
+        problems = scan.problems
+        for id in scan.touched { storageCache[id] = nil }
+        for gone in scan.gone {
             storageCache[gone] = nil
-            problems[gone] = nil
             // A folder removed by hand must not leave approvals for a later dashboard that reuses the id.
             if approvals[gone] != nil {
                 approvals[gone] = nil
-                try? writeApprovals()
+                writeApprovals()
             }
-            changed.append(gone)
         }
-        for id in names {
-            let stamp = [paths.manifest(id), paths.script(id), paths.storage(id)].map(Self.modificationDate)
-            let pending = pendingAuthors.keys.contains(id)
-            // Windows NTFS timestamps tick every ~15.6 ms, so a write right after an earlier one can keep the same stamp.
-            let wroteThis = write?.id == id
-            guard force || wroteThis || stamps[id] != stamp || pending else { continue }
-            if pending, !wroteThis, stamps[id] == stamp, let author = pendingAuthors[id] {
-                retry[id] = author
-                // Only the log missed it: the dashboard itself did not change, so nothing is published.
-                if !force {
-                    if problems[id] == nil, let current = list.first(where: { $0.id == id }) { toLog.append(current) }
-                    continue
-                }
-            }
-            let storageOnly = wroteThis ? (write?.storageOnly ?? false) : (stamps[id].map { $0[0] == stamp[0] && $0[1] == stamp[1] } ?? false)
-            stamps[id] = stamp
-            storageCache[id] = nil
-            if storageOnly, let current = list.first(where: { $0.id == id }) {
-                if problems[id] == nil { toLog.append(current) }
-                changed.append(id)
-                continue
-            }
-            switch Self.read(paths, id) {
-            case .success(let dashboard):
-                problems[id] = nil
-                toLog.append(dashboard)
-                if let index = list.firstIndex(where: { $0.id == id }) {
-                    if list[index] != dashboard { list[index] = dashboard }
-                } else {
-                    list.append(dashboard)
-                }
-            case .failure(let message):
-                problems[id] = message
-            }
-            changed.append(id)
-        }
-        list.sort { $0.id < $1.id }
-        let listChanged = Set(list.map(\.id)) != Set(dashboards.map(\.id))
-        if list != dashboards { dashboards = list } else if !changed.isEmpty { changes.send() }
-        if listChanged { viewSignals.sendAll() } else { for id in changed { viewSignals.send(id) } }
-        for id in changed { events?.publish(.dashboardsChanged, id: id) }
-        if force || !changed.isEmpty || !toLog.isEmpty || deletesPending {
-            logChanges(toLog, present: Set(names), author: { id in
-                if let write, write.id == id { return write.agent }
+        let listChanged = Set(scan.list.map(\.id)) != Set(dashboards.map(\.id))
+        if scan.list != dashboards { dashboards = scan.list } else if !scan.changed.isEmpty { changes.send() }
+        if listChanged { viewSignals.sendAll() } else { for id in scan.changed { viewSignals.send(id) } }
+        for id in scan.changed { events?.publish(.dashboardsChanged, id: id) }
+        if force || !scan.changed.isEmpty || !scan.toLog.isEmpty || deletesPending {
+            let names = Set(scan.names), retry = scan.retry, missed = missedDeletes
+            logChanges(scan.toLog, present: names, author: { id in
                 if let author = retry[id] { return author }
                 // A folder edited by hand since the failed write is the user's; a missed delete keeps the author of the delete.
-                return names.contains(id) ? nil : self.missedDeletes[id] ?? nil
-            }, write: write.map { ($0.id, $0.agent) })
+                return names.contains(id) ? nil : missed[id] ?? nil
+            })
         }
     }
 
-    /// Logs `list` and the delete of every logged dashboard whose folder is gone. `author` gives who changed each dashboard, a deleted
-    /// one included; nil is the user. Without a change log (`SyncFiles.shared` unset) nothing is logged.
-    private func logChanges(_ list: [Dashboard], present: Set<String>, author: (String) -> AgentID?, write: (id: String, agent: AgentID?)?) {
+    /// Queues the log of `list` and of the delete of every logged dashboard whose folder is gone. `author` gives who changed each
+    /// dashboard, a deleted one included; nil is the user. Without a change log (`SyncFiles.shared` unset) nothing is logged. The log
+    /// is written on the database's write queue, in call order. When it fails, the next reload logs again.
+    private func logChanges(_ list: [SyncFiles.DashboardRecord], present: Set<String>, author: @escaping @Sendable (String) -> AgentID?) {
         guard let log = SyncFiles.shared else { return }
         let ids = Set(list.map(\.id))
-        if log.dashboards(list, root: paths.root, present: present, agent: author) {
+        logsInFlight += 1
+        log.enqueueDashboards(list, root: paths.root, present: present, agent: author) { [weak self] logged in
+            Task { @MainActor in self?.logged(logged, ids: ids, present: present, author: author) }
+        }
+    }
+
+    private func logged(_ success: Bool, ids: Set<String>, present: Set<String>, author: (String) -> AgentID?, deleted: String? = nil) {
+        revision += 1
+        logsInFlight -= 1
+        if success {
             pendingAuthors = pendingAuthors.filter { present.contains($0.key) && !ids.contains($0.key) }
             deletesPending = false
             missedDeletes = [:]
         } else {
             for id in ids { pendingAuthors[id] = .some(author(id)) }
-            if let write, !present.contains(write.id) { missedDeletes[write.id] = .some(write.agent) }
+            if let deleted, !present.contains(deleted) { missedDeletes[deleted] = .some(author(deleted)) }
             deletesPending = true
         }
-    }
-
-    private enum ReadResult {
-        case success(Dashboard)
-        case failure(String)
-    }
-
-    private static func read(_ paths: DashboardPaths, _ id: String) -> ReadResult {
-        guard let manifestData = try? Data(contentsOf: paths.manifest(id)) else { return .failure("manifest.json is missing") }
-        let manifest: DashboardManifest
-        do { manifest = try JSONDecoder().decode(DashboardManifest.self, from: manifestData) } catch {
-            return .failure("manifest.json: \(describe(error))")
-        }
-        let script = (try? String(contentsOf: paths.script(id), encoding: .utf8)) ?? ""
-        if let problem = DashboardValidator.problem(manifest: manifest, script: script) { return .failure(problem) }
-        return .success(Dashboard(id: id, manifest: manifest, script: script))
-    }
-
-    private static func describe(_ error: Error) -> String {
-        if case DecodingError.keyNotFound(let key, _) = error { return "\"\(key.stringValue)\" is missing" }
-        if case DecodingError.dataCorrupted = error { return "it is not valid JSON" }
-        return "it does not match the format"
     }
 
     // MARK: Writing
 
     /// Writes a new dashboard. `id` must be free. Nothing is approved: a dashboard that declares capabilities waits for the user.
-    /// `agent` made the change and is logged with it; nil is the user. The same holds for the other writes.
+    /// `agent` made the change and is logged with it; nil is the user. The same holds for the other writes. The dashboard is in memory
+    /// when this returns. Its files and log entry follow on the store's writer, in call order.
     @discardableResult
     package func create(id: String, manifest: DashboardManifest, script: String, agent: AgentID? = .default) throws -> Dashboard {
         guard DashboardValidator.isID(id) else { throw APIError.invalid("id must be lowercase letters, digits and dashes, up to 40 characters") }
-        guard dashboard(id) == nil, !FileManager.default.fileExists(atPath: paths.folder(id).path) else { throw APIError.conflict("a dashboard with id \(id) exists") }
+        guard dashboard(id) == nil, problems[id] == nil else { throw APIError.conflict("a dashboard with id \(id) exists") }
         if let problem = DashboardValidator.problem(manifest: manifest, script: script) { throw APIError.invalid(problem) }
         // A missed delete of the same id is logged first, so the new dashboard does not continue the old record.
         if deletesPending { reload() }
         var manifest = manifest
         if manifest.host == nil { manifest.host = node }
-        try write(id: id, manifest: manifest, script: script)
-        reload(force: false, write: (id, agent, false))
-        guard let created = dashboard(id) else { throw APIError.failed("the dashboard could not be read back") }
+        let created = Dashboard(id: id, manifest: manifest, script: script)
+        dashboards = (dashboards + [created]).sorted { $0.id < $1.id }
+        storageCache[id] = nil
+        publish([id], listChanged: true)
+        enqueue(id, agent: agent, dashboard: created) { try $0.write(id: id, manifest: manifest, script: script) }
         return created
     }
 
@@ -252,19 +269,26 @@ package final class DashboardStore {
         if newManifest.host == nil { newManifest.host = current.manifest.host }
         if let problem = DashboardValidator.problem(manifest: newManifest, script: newScript) { throw APIError.invalid(problem) }
         logMissed(id)
-        try write(id: id, manifest: newManifest, script: newScript)
-        reload(force: false, write: (id, agent, false))
+        let updated = Dashboard(id: id, manifest: newManifest, script: newScript)
+        let manifestToWrite = newManifest
+        if let index = dashboards.firstIndex(where: { $0.id == id }), dashboards[index] != updated { dashboards[index] = updated }
+        publish([id], listChanged: false)
+        enqueue(id, agent: agent, dashboard: updated) { try $0.write(id: id, manifest: manifestToWrite, script: newScript) }
     }
 
     /// Removes the folder, with its storage, and the user's decisions about it.
     package func delete(_ id: String, agent: AgentID? = .default) throws {
-        guard dashboard(id) != nil || FileManager.default.fileExists(atPath: paths.folder(id).path) else { throw APIError.notFound("no dashboard \(id)") }
         guard DashboardValidator.isID(id) else { throw APIError.invalid("bad id") }
+        guard dashboard(id) != nil || problems[id] != nil else { throw APIError.notFound("no dashboard \(id)") }
         logMissed(id)
-        try FileManager.default.removeItem(at: paths.folder(id))
+        dashboards.removeAll { $0.id == id }
+        stamps[id] = nil
+        storageCache[id] = nil
+        problems[id] = nil
         approvals[id] = nil
-        try? writeApprovals()
-        reload(force: false, write: (id, agent, false))
+        writeApprovals()
+        publish([id], listChanged: true)
+        enqueue(id, agent: agent, dashboard: nil, deleted: true) { try $0.removeFolder(id) }
     }
 
     /// Logs a change to `id` that the change log missed before the store writes over it, so the new write does not take it over.
@@ -272,12 +296,74 @@ package final class DashboardStore {
         if pendingAuthors.keys.contains(id) { reload() }
     }
 
-    private func write(id: String, manifest: DashboardManifest, script: String) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try FileManager.default.createDirectory(at: paths.folder(id), withIntermediateDirectories: true)
-        try encoder.encode(manifest).write(to: paths.manifest(id), options: .atomic)
-        try Data(script.utf8).write(to: paths.script(id), options: .atomic)
+    private func publish(_ ids: [String], listChanged: Bool) {
+        revision += 1
+        if listChanged { viewSignals.sendAll() } else { for id in ids { viewSignals.send(id) } }
+        for id in ids { events?.publish(.dashboardsChanged, id: id) }
+    }
+
+    /// Queues the files of one change to `id` and the log entry that follows them. `dashboard` is what the folder holds afterwards,
+    /// nil when the folder is gone. The log entry reads the folder when the job runs, so it holds what the job wrote. Jobs run in call
+    /// order, and the log writes they queue commit in the same order.
+    private func enqueue(_ id: String, agent: AgentID?, dashboard: Dashboard?, deleted: Bool = false, storage: Bool = false,
+                         work: @escaping @Sendable (DashboardDisk) throws -> Void) {
+        revision += 1
+        edits[id, default: 0] += 1
+        pendingOps += 1
+        if storage { storageSaves[id, default: 0] += 1 }
+        let disk = disk, log = SyncFiles.shared, missed = missedDeletes, outbox = outbox
+        if log != nil { logsInFlight += 1 }
+        ops.run { [weak self] in
+            do { try work(disk) } catch { NSLog("ironpet: could not write dashboard \(id): \(error.localizedDescription)") }
+            if let log {
+                let present = Set(disk.names())
+                let records = dashboard.map { [SyncFiles.dashboardRecord($0, root: disk.paths.root)] } ?? []
+                let author: @Sendable (String) -> AgentID? = { other in
+                    if other == id { return agent }
+                    return present.contains(other) ? nil : missed[other] ?? nil
+                }
+                log.enqueueDashboards(records, root: disk.paths.root, present: present, agent: author) { logged in
+                    outbox.push { $0.logged(logged, ids: Set(records.map(\.id)), present: present, author: author, deleted: deleted ? id : nil) }
+                    Task { @MainActor in self?.drain() }
+                }
+            }
+            let stamp = deleted ? nil : disk.stamp(id)
+            let storageStamp = storage ? disk.storageStamp(id) : nil
+            outbox.push { $0.finished(id, stamp: stamp, storage: storageStamp) }
+            Task { @MainActor in self?.drain() }
+        }
+    }
+
+    /// A job finished: the files of `id` are as the store holds them, so the next scan finds nothing new to read.
+    private func finished(_ id: String, stamp: [Date?]?, storage: StorageStamp?) {
+        pendingOps -= 1
+        revision += 1
+        if let stamp, dashboards.contains(where: { $0.id == id }) { stamps[id] = stamp }
+        if storage != nil, let saves = storageSaves[id] {
+            if saves <= 1 {
+                storageSaves[id] = nil
+                storageCache[id]?.stamp = storage
+            } else {
+                storageSaves[id] = saves - 1
+            }
+        }
+    }
+
+    /// Blocks until every file job queued here has run and the log writes they queued have committed. For tests that read files and
+    /// the log right after a change, and not for code that runs on the main thread of the app. The jobs' results reach the store at
+    /// its next suspension.
+    package func flush() {
+        ops.waitForPendingWrites()
+        SyncFiles.shared?.database.waitForPendingWrites()
+        drain()
+    }
+
+    /// Returns when every change queued here is on disk, its log entry is written and its result is applied. For tests and for a quit.
+    package func waitForWrites() async {
+        await ops.pendingWritesFinished()
+        await waitForLog()
+        drain()
+        while pendingOps > 0 { await Task.yield(); drain() }
     }
 
     // MARK: Synced changes
@@ -286,66 +372,97 @@ package final class DashboardStore {
     /// (`SyncFiles.pending`): `manifest.json`, `main.js` and `storage.json`. The files then hold what the log holds, so the reload
     /// that reads them logs nothing. A delete removes the folder. `approvals.json` is this device's and is never written from another
     /// node: a capability the manifest gains this way is undecided until the user approves it here. A dashboard that does not
-    /// validate is left as it is.
-    package func applySynced() {
+    /// validate is left as it is. The reads, writes and log calls run on background tasks, and the writes on the store's writer, behind
+    /// the changes made here before. A dashboard changed here after its merged fields were read is left for the next round. A call made
+    /// while another runs asks that one to go through the log once more.
+    package func applySynced() async {
         guard let log = SyncFiles.shared else { return }
-        let pending = log.pending(SyncLog.dashboard)
-        guard !pending.isEmpty else { return }
-        // Hand edits the log has not seen are logged first, so they merge with what came in instead of being written over.
-        reload()
-        for record in pending where DashboardValidator.isID(record.id) {
-            do {
-                if record.deleted {
-                    guard FileManager.default.fileExists(atPath: paths.folder(record.id).path) else { continue }
-                    try FileManager.default.removeItem(at: paths.folder(record.id))
-                    if approvals.removeValue(forKey: record.id) != nil { try? writeApprovals() }
-                } else {
-                    try write(record)
-                }
-            } catch {
-                NSLog("ironpet: could not write synced dashboard \(record.id): \(error.localizedDescription)")
-            }
-        }
-        reload()
-        log.applied(SyncLog.dashboard, pending.map(\.id))
-        assignHosts()
-    }
-
-    /// Writes the merged fields of one dashboard over what its folder holds. A field no node logged keeps what the file has.
-    private func write(_ record: SyncFiles.Merged) throws {
-        let id = record.id
-        let manifestData = try? Data(contentsOf: paths.manifest(id))
-        var manifest = manifestData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
-        for field in SyncFiles.manifestFields {
-            guard let value = record.value(field) else { continue }
-            manifest[field] = value is NSNull ? nil : value
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: manifest),
-              let decoded = try? JSONDecoder().decode(DashboardManifest.self, from: data) else { return }
-        let script = record.value("script").map { $0 as? String ?? "" } ?? (try? String(contentsOf: paths.script(id), encoding: .utf8)) ?? ""
-        if let problem = DashboardValidator.problem(manifest: decoded, script: script) {
-            // A new one whose fields have not all arrived yet is written when the rest of them do.
-            if manifestData != nil { NSLog("ironpet: synced dashboard \(id) does not validate: \(problem)") }
+        guard !syncing else {
+            syncAgain = true
             return
         }
-        if dashboard(id) != Dashboard(id: id, manifest: decoded, script: script) || manifestData == nil {
-            try write(id: id, manifest: decoded, script: script)
-            stamps[id] = nil
+        syncing = true
+        defer { syncing = false }
+        repeat {
+            syncAgain = false
+            await applySyncedOnce(log)
+        } while syncAgain
+    }
+
+    /// `applySynced` from code that cannot wait for it, such as a push that finished.
+    package func scheduleSynced() {
+        Task { await applySynced() }
+    }
+
+    /// Returns when every log write queued so far has finished and its result is applied.
+    package func waitForLog() async {
+        await SyncFiles.shared?.database.pendingWritesFinished()
+        drain()
+        while logsInFlight > 0 { await Task.yield(); drain() }
+    }
+
+    /// Runs once on the main actor after `applySynced` read the merged fields and before it queues the files. Tests make a change here
+    /// to see that the merged fields do not overwrite it.
+    package var beforeSyncedWrite: (() -> Void)?
+
+    private func applySyncedOnce(_ log: SyncFiles) async {
+        await waitForWrites()
+        // Hand edits the log has not seen are logged first, so the merged fields below include them and the files are not written over
+        // them. A scan that kept going stale did not log them: go through the log again.
+        guard await scanInBackground(force: false) else {
+            syncAgain = true
+            return
         }
-        switch record.value("storage") {
-        case nil: break
-        case let object as [String: Any]:
-            let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-            if data != (try? Data(contentsOf: paths.storage(id))) {
-                try data.write(to: paths.storage(id), options: .atomic)
-                stamps[id] = nil
-            }
-            storageCache[id] = nil
-        default:
-            storageCache[id] = nil
-            if FileManager.default.fileExists(atPath: paths.storage(id).path) {
-                try FileManager.default.removeItem(at: paths.storage(id))
-                stamps[id] = nil
+        await waitForLog()
+        let seenEdits = edits
+        let (pending, seen) = await Task.detached(priority: .utility) { () -> ([SyncFiles.Merged], [String: [String: String]]) in
+            // The versions are read before the merged fields. A push landing between the two reads is then in the fields but not in
+            // `seen`, so its mark is kept. In the other order it would be in `seen` only, and its mark would be dropped unapplied.
+            let seen = log.foreignVersions(SyncLog.dashboard, log.pendingIDs(SyncLog.dashboard))
+            return (log.pending(SyncLog.dashboard), seen)
+        }.value
+        guard !pending.isEmpty else { return }
+        beforeSyncedWrite?()
+        beforeSyncedWrite = nil
+        let disk = disk, current = dashboards
+        // The check and the queueing happen together on the main actor, so no change made here can fall between them.
+        let skip = Set(pending.map(\.id).filter { edits[$0, default: 0] != seenEdits[$0, default: 0] })
+        revision += 1
+        pendingOps += 1
+        let result = await withCheckedContinuation { (continuation: CheckedContinuation<DashboardDisk.SyncedResult, Never>) in
+            ops.run { continuation.resume(returning: disk.applySynced(pending, current: current, skip: skip)) }
+        }
+        pendingOps -= 1
+        revision += 1
+        for id in result.rewritten { stamps[id] = nil }
+        for id in result.storageChanged { storageCache[id] = nil }
+        var dropped = false
+        for id in result.removed where approvals.removeValue(forKey: id) != nil { dropped = true }
+        if dropped { writeApprovals() }
+        // A scan that went stale again (a local change or a log result landed meanwhile) did not show the written files in memory:
+        // go through the log once more, which scans first, rather than wait for the next poll.
+        if !(await scanInBackground(force: false)) { syncAgain = true }
+        log.enqueueApplied(SyncLog.dashboard, seen: seen.filter { result.ids.contains($0.key) })
+        if !skip.isEmpty { syncAgain = true }
+        await assignHostsInBackground(log)
+    }
+
+    /// `assignHosts` with the change log read on a background task. The edits that set the hosts run here.
+    private func assignHostsInBackground(_ log: SyncFiles) async {
+        let missing = dashboards.filter { $0.manifest.host == nil }.map(\.id)
+        guard !missing.isEmpty else { return }
+        let override = nodeOverride
+        let hosts: [String: String] = await Task.detached(priority: .utility) {
+            guard let node = override ?? log.nodeID else { return [:] }
+            return Dictionary(uniqueKeysWithValues: missing.map { id in
+                (id, log.viewNode(id) ?? log.merged(SyncLog.dashboard, id)?.firstNode ?? node)
+            })
+        }.value
+        for id in missing.sorted() {
+            guard let host = hosts[id], var manifest = dashboard(id)?.manifest, manifest.host == nil else { continue }
+            manifest.host = host
+            do { try update(id, manifest: manifest, agent: .default) } catch {
+                NSLog("ironpet: could not give dashboard \(id) a host: \(error.localizedDescription)")
             }
         }
     }
@@ -359,6 +476,8 @@ package final class DashboardStore {
     /// while the file's modification date and size are the ones it was read at, so a hand edit, a synced write and the store's own
     /// writes all show up without a second read of an unchanged file.
     package func snapshot(_ id: String) -> (data: [String: Any], version: Int) {
+        // A save whose file is not written yet is the truth, and the file says nothing about it.
+        if let cached = storageCache[id], storageSaves[id] != nil { return (cached.data, cached.version) }
         let url = paths.storage(id)
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let stamp = StorageStamp(modified: attributes?[.modificationDate] as? Date, size: attributes?[.size] as? Int)
@@ -376,13 +495,13 @@ package final class DashboardStore {
     private var nextStorageVersion = 0
     private var storageCache: [String: CachedStorage] = [:]
 
-    private struct StorageStamp: Equatable {
+    struct StorageStamp: Equatable {
         var modified: Date?
         var size: Int?
     }
 
     private struct CachedStorage {
-        var stamp: StorageStamp
+        var stamp: StorageStamp?
         var data: [String: Any]
         var version: Int
     }
@@ -393,11 +512,16 @@ package final class DashboardStore {
         guard JSONSerialization.isValidJSONObject(value) else { throw APIError.invalid("the data is not JSON") }
         let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
         guard data.count <= Self.maxStorageBytes else { throw APIError.invalid("the data is larger than \(Self.maxStorageBytes / 1024) KiB") }
-        guard data != (try? Data(contentsOf: paths.storage(id))) else { return }
+        let current = snapshot(id).data
+        guard JSONSerialization.isValidJSONObject(current), data != (try? JSONSerialization.data(withJSONObject: current, options: [.sortedKeys])) else { return }
         logMissed(id)
-        try data.write(to: paths.storage(id), options: .atomic)
-        storageCache[id] = nil
-        reload(force: false, write: (id, agent, true))
+        // Memory holds the new state at once, as the file will have it after a round trip.
+        nextStorageVersion += 1
+        let stored = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? value
+        storageCache[id] = CachedStorage(stamp: nil, data: stored, version: nextStorageVersion)
+        changes.send()
+        publish([id], listChanged: false)
+        enqueue(id, agent: agent, dashboard: dashboard(id), storage: true) { try $0.writeStorage(id, data) }
     }
 
     /// Sets the keys in `patch` on the saved state. A key whose value is null is removed. Returns the new state.
@@ -444,7 +568,7 @@ package final class DashboardStore {
         decision.approved.formUnion(tokens ?? dashboard.manifest.capabilities.tokens)
         decision.denied.subtract(decision.approved)
         approvals[id] = decision
-        try writeApprovals()
+        writeApprovals()
         changes.send()
         viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
@@ -464,7 +588,7 @@ package final class DashboardStore {
         decision.approved.insert(need.token)
         decision.denied.remove(need.token)
         approvals[id] = decision
-        try writeApprovals()
+        writeApprovals()
         changes.send()
         viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
@@ -477,31 +601,15 @@ package final class DashboardStore {
         var decision = approvals[id] ?? DashboardApproval()
         decision.denied.formUnion(undecided(id))
         approvals[id] = decision
-        try writeApprovals()
+        writeApprovals()
         changes.send()
         viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
     }
 
-    private func writeApprovals() throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
-        try encoder.encode(approvals).write(to: paths.approvals, options: .atomic)
-    }
-
-    private static func readApprovals(_ url: URL) -> [String: DashboardApproval] {
-        guard let data = try? Data(contentsOf: url), let list = try? JSONDecoder().decode([String: DashboardApproval].self, from: data) else { return [:] }
-        return list
-    }
-
-    private static func isDirectory(_ url: URL) -> Bool {
-        var directory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
-    }
-
-    private static func modificationDate(_ url: URL) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    /// The approvals go to the file on the background writer, in call order. Memory holds them at once.
+    private func writeApprovals() {
+        BackgroundFiles.shared.write(DashboardDisk.approvalsData(approvals), to: paths.approvals)
     }
 }
 

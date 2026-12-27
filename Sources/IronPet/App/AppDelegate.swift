@@ -2294,6 +2294,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let api = self?.api else { return ["ok": false] }
                 return BenchSeed.sync(count, api: api)
             }
+            control.benchSyncDashboards = { [weak self] count in
+                guard let api = self?.api else { return ["ok": false] }
+                return BenchSeed.syncDashboards(count, api: api)
+            }
             testControl = control
             server.onTest = { request, respond in
                 DispatchQueue.main.async { respond(control.handle(request)) }
