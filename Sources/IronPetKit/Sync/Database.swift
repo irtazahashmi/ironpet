@@ -261,10 +261,12 @@ package final class Database {
 
     /// Queues `body` as one transaction on the write queue and returns at once. It commits in call order with every other write of this
     /// database. A throw rolls the transaction back and calls `onError` on the write queue, and later writes still run. `onError` must
-    /// return quickly. Without it the error is logged.
-    package func enqueueWrite(_ body: @escaping @Sendable (Connection) throws -> Void, onError: (@Sendable (Error) -> Void)? = nil) {
+    /// return quickly. Without it the error is logged. `onCommit` runs on the write queue after the commit succeeded, and never after
+    /// `onError`.
+    package func enqueueWrite(_ body: @escaping @Sendable (Connection) throws -> Void, onError: (@Sendable (Error) -> Void)? = nil,
+                              onCommit: (@Sendable () -> Void)? = nil) {
         writeQueue.async { [self] in
-            do { try transaction(body) } catch {
+            do { try transaction(body); onCommit?() } catch {
                 if let onError { onError(error) } else { NSLog("ironpet: a queued database write failed: \(error.localizedDescription)") }
             }
         }

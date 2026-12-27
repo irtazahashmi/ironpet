@@ -69,6 +69,7 @@ final class DashboardStableViewTests: XCTestCase {
         let made = try api.create(CreateDashboardRequest(title: "Counter", script: counter))
         let first = try await api.view(made.id)
         SyncFiles.shared?.waitForDashboardViews()
+        await BackgroundIO.waitForAll()
         let rows = try database.read { try SyncLog.changes($0) }.count
 
         var events = 0, signals = 0, changes = 0
@@ -88,6 +89,7 @@ final class DashboardStableViewTests: XCTestCase {
         XCTAssertEqual(changes, 0)
         let again = try await api.view(made.id)
         SyncFiles.shared?.waitForDashboardViews()
+        await BackgroundIO.waitForAll()
         XCTAssertEqual(again.root, first.root, "the tree is the one the client has")
         XCTAssertEqual(try database.read { try SyncLog.changes($0) }.count, rows, "the change log got no new row")
 
@@ -253,6 +255,7 @@ final class DashboardStableViewTests: XCTestCase {
 
         // A storage.json edited by hand.
         b = 0
+        api.store.flush()
         let storageB = api.store.paths.storage("b")
         try Data(#"{"n":3}"#.utf8).write(to: storageB)
         // Windows NTFS mtime ticks every ~15.6 ms, so a same-size write right after setData can keep the same timestamp.

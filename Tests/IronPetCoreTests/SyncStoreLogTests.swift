@@ -29,11 +29,13 @@ final class SyncStoreLogTests: XCTestCase {
 
     /// The automation and dashboard changes. A fresh database also holds the baseline of agent 1, which these tests leave out.
     private func changes(_ database: Database, after: Int64 = 0) throws -> [Change] {
-        try database.read { try SyncLog.changes($0, after: after) }.filter { $0.recordType != SyncLog.agent }
+        BackgroundIO.waitForAll()
+        return try database.read { try SyncLog.changes($0, after: after) }.filter { $0.recordType != SyncLog.agent }
     }
 
     private func sequence(_ database: Database) throws -> Int64 {
-        try database.read { try $0.rows("SELECT sequence FROM sync_clock WHERE id = 1").first?.first as? Int64 ?? 0 }
+        BackgroundIO.waitForAll()
+        return try database.read { try $0.rows("SELECT sequence FROM sync_clock WHERE id = 1").first?.first as? Int64 ?? 0 }
     }
 
     private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
@@ -336,6 +338,7 @@ final class SyncStoreLogTests: XCTestCase {
         try automations.replace(automations.automations + [automation("tea")], agent: AgentID("agent_x"))
         try dashboards.update("work", script: script + "\n", agent: AgentID("agent_x"))
         try dashboards.create(id: "notes", manifest: DashboardManifest(title: "Notes"), script: script)
+        dashboards.flush()
         try FileManager.default.removeItem(at: DashboardPaths(root: dashboardRoot).folder("notes"))
         let before = try sequence(database)
 
@@ -406,11 +409,14 @@ final class SyncStoreLogTests: XCTestCase {
 
         try database.write { try $0.execute("CREATE TRIGGER fail_log BEFORE INSERT ON sync_changes BEGIN SELECT RAISE(ABORT, 'full'); END") }
         try store.update("work", script: script + "\n", agent: AgentID("agent_y"))
+        await store.waitForLog()
         try store.delete("notes", agent: AgentID("agent_y"))
+        await store.waitForLog()
         XCTAssertEqual(try sequence(database), before)
         try database.write { try $0.execute("DROP TRIGGER fail_log") }
 
         store.reload()
+        await store.waitForLog()
         let log = try changes(database, after: before)
         XCTAssertEqual(log.filter { $0.recordID == "work" }.map(\.field), ["script"])
         XCTAssertTrue(log.allSatisfy { $0.agentID == "agent_y" }, "\(log.map(\.agentID))")
@@ -418,6 +424,7 @@ final class SyncStoreLogTests: XCTestCase {
         let after = try sequence(database)
         store.reload()
         store.reload(force: true)
+        await store.waitForLog()
         XCTAssertEqual(try sequence(database), after, "no duplicate entries")
     }
 
@@ -429,8 +436,10 @@ final class SyncStoreLogTests: XCTestCase {
 
         try database.write { try $0.execute("CREATE TRIGGER fail_log BEFORE INSERT ON sync_changes BEGIN SELECT RAISE(ABORT, 'full'); END") }
         try store.update("work", script: script + "\n", agent: AgentID("agent_x"))
+        await store.waitForLog()
         try database.write { try $0.execute("DROP TRIGGER fail_log") }
         try store.merge("work", ["count": 1], agent: AgentID("agent_y"))
+        await store.waitForLog()
 
         let log = try changes(database, after: before)
         XCTAssertEqual(log.map(\.field), ["script", "storage"])

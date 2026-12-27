@@ -25,7 +25,10 @@ final class SyncFilesApplyTests: XCTestCase {
 
     private func node(_ database: Database) throws -> String { try XCTUnwrap(NodeIdentity.nodeID(in: database)) }
 
-    private func changes(_ database: Database) throws -> [Change] { try database.read { try SyncLog.changes($0) } }
+    private func changes(_ database: Database) throws -> [Change] {
+        BackgroundIO.waitForAll()
+        return try database.read { try SyncLog.changes($0) }
+    }
 
     /// Makes `database` the change log the stores write to, as the app does at launch.
     private func use(_ database: Database) { SyncFiles.shared = SyncFiles(database: database) }
@@ -48,12 +51,12 @@ final class SyncFilesApplyTests: XCTestCase {
     }
 
     /// Applies every change `from` holds to `to`, the way a push does: the merge in one write, then the files.
-    private func apply(_ from: Database, to: Database, automations: AutomationStore? = nil, dashboards: DashboardStore? = nil) throws {
+    private func apply(_ from: Database, to: Database, automations: AutomationStore? = nil, dashboards: DashboardStore? = nil) async throws {
         use(to)
         let batch = try changes(from)
         try to.write { try SyncLog.apply($0, batch) }
         automations?.applySynced()
-        dashboards?.applySynced()
+        await dashboards?.applySynced()
     }
 
     /// The changes `database` logged as its own.
@@ -100,7 +103,7 @@ final class SyncFilesApplyTests: XCTestCase {
         let store = AutomationStore(paths: automationPaths("mac"), watch: false)
         let service = service(store, mac)
         let before = try own(mac)
-        try apply(other, to: mac, automations: store)
+        try await apply(other, to: mac, automations: store)
 
         let tea = try XCTUnwrap(try onDisk(store.paths).first { $0.id == "tea" })
         XCTAssertEqual(tea.host, try node(other))
@@ -119,7 +122,7 @@ final class SyncFilesApplyTests: XCTestCase {
         // The other node deletes it: the delete is final here too.
         use(other)
         try theirs.replace([], agent: .default)
-        try apply(other, to: mac, automations: store)
+        try await apply(other, to: mac, automations: store)
         XCTAssertEqual(try onDisk(store.paths).map(\.id), [])
         XCTAssertEqual(try own(mac).map(\.id), before.map(\.id))
     }
@@ -169,7 +172,8 @@ final class SyncFilesApplyTests: XCTestCase {
 
         // The other node has the automation, and sends approval state the Mac must not take: `createdBy` "user" skips approval.
         use(other)
-        try other.write { try SyncLog.apply($0, try self.changes(mac)) }
+        let macChanges = try changes(mac)
+        try other.write { try SyncLog.apply($0, macChanges) }
         let otherNode = try node(other)
         let sequence = try other.read { try $0.rows("SELECT sequence FROM sync_clock").first?.first as? Int64 } ?? 0
         let version = FieldVersion(wallMs: Int64(Date().timeIntervalSince1970 * 1000) + 60_000, counter: 0, node: otherNode)
@@ -213,7 +217,7 @@ final class SyncFilesApplyTests: XCTestCase {
         use(mac)
         let store = DashboardStore(paths: dashboardPaths("mac"), watch: false)
         let before = try own(mac)
-        try apply(other, to: mac, dashboards: store)
+        try await apply(other, to: mac, dashboards: store)
         XCTAssertEqual(store.dashboard("work")?.manifest.title, "Work")
         XCTAssertEqual(store.dashboard("work")?.script, "function render() { return 'one' }")
 
@@ -222,7 +226,7 @@ final class SyncFilesApplyTests: XCTestCase {
         edited.title = "Work today"
         try theirs.update("work", manifest: edited, script: "function render() { return 'two' }")
         try theirs.setData("work", ["count": 3, "note": "a/b"])
-        try apply(other, to: mac, dashboards: store)
+        try await apply(other, to: mac, dashboards: store)
 
         XCTAssertEqual(store.dashboard("work")?.manifest.title, "Work today")
         XCTAssertEqual(store.dashboard("work")?.script, "function render() { return 'two' }")
@@ -234,7 +238,7 @@ final class SyncFilesApplyTests: XCTestCase {
 
         use(other)
         try theirs.delete("work")
-        try apply(other, to: mac, dashboards: store)
+        try await apply(other, to: mac, dashboards: store)
         XCTAssertNil(store.dashboard("work"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.paths.folder("work").path))
         XCTAssertEqual(try own(mac).map(\.id), before.map(\.id))
@@ -246,17 +250,18 @@ final class SyncFilesApplyTests: XCTestCase {
         let store = DashboardStore(paths: dashboardPaths("mac"), watch: false)
         try store.create(id: "work", manifest: manifest, script: "")
         try store.approve("work")
+        await BackgroundIO.waitForAll()
         let approvals = try Data(contentsOf: store.paths.approvals)
 
         use(other)
         let theirs = DashboardStore(paths: dashboardPaths("other"), watch: false)
-        try apply(mac, to: other, dashboards: theirs)
+        try await apply(mac, to: other, dashboards: theirs)
         XCTAssertTrue(theirs.allowed("work").isEmpty, "the Mac's approval does not reach the other node")
         var wider = manifest
         wider.capabilities.network = ["api.github.com"]
         use(other)
         try theirs.update("work", manifest: wider)
-        try apply(other, to: mac, dashboards: store)
+        try await apply(other, to: mac, dashboards: store)
 
         XCTAssertEqual(store.dashboard("work")?.manifest.capabilities.network, ["api.github.com"])
         XCTAssertEqual(try Data(contentsOf: store.paths.approvals), approvals)
@@ -275,12 +280,12 @@ final class SyncFilesApplyTests: XCTestCase {
         use(mac)
         let automations = AutomationStore(paths: automationPaths("mac"), watch: false)
         let dashboards = DashboardStore(paths: dashboardPaths("mac"), watch: false)
-        try apply(other, to: mac, automations: automations, dashboards: dashboards)
+        try await apply(other, to: mac, automations: automations, dashboards: dashboards)
         XCTAssertEqual(automations.automations.map(\.id), ["tea", "water"])
         XCTAssertNotNil(dashboards.dashboard("work"))
         let once = try state([automationPaths("mac").file, dashboardPaths("mac").root], mac)
 
-        try apply(other, to: mac, automations: automations, dashboards: dashboards)
+        try await apply(other, to: mac, automations: automations, dashboards: dashboards)
         XCTAssertEqual(try state([automationPaths("mac").file, dashboardPaths("mac").root], mac), once)
     }
 
@@ -291,14 +296,14 @@ final class SyncFilesApplyTests: XCTestCase {
         try DashboardStore(paths: dashboardPaths("other"), watch: false).create(id: "work", manifest: manifest, script: "render()")
 
         // The merge commits, and the app quits before the files are written.
-        try apply(other, to: mac)
+        try await apply(other, to: mac)
         let pending = try mac.read { try $0.rows("SELECT record_type, record_id FROM sync_files_pending ORDER BY 1, 2") }
         XCTAssertEqual(pending.map { "\($0[0] ?? "")/\($0[1] ?? "")" }, ["automation/tea", "dashboard/work"])
 
         let automations = AutomationStore(paths: automationPaths("mac"), watch: false)
         let dashboards = DashboardStore(paths: dashboardPaths("mac"), watch: false)
         automations.applySynced()
-        dashboards.applySynced()
+        await dashboards.applySynced()
         XCTAssertEqual(try onDisk(automations.paths).map(\.id), ["tea"])
         XCTAssertEqual(dashboards.dashboard("work")?.script, "render()")
         XCTAssertTrue(try mac.read { try $0.rows("SELECT 1 FROM sync_files_pending") }.isEmpty)

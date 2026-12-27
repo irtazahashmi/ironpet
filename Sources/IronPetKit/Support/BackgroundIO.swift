@@ -30,14 +30,15 @@ public enum BackgroundIO {
     /// `applicationWillTerminate`. Never call it on a database's write queue.
     public static func waitForAll() {
         let (databases, files) = live()
-        for database in databases { database.waitForPendingWrites() }
+        // A file job can queue a database write (a store's file change and its log entry), so the files go first.
         for writer in files { writer.waitForPendingWrites() }
+        for database in databases { database.waitForPendingWrites() }
     }
 
     /// The same wait without blocking the caller. The iPhone awaits it inside a background task.
     public static func waitForAll() async {
         let (databases, files) = live()
-        for database in databases { await database.pendingWritesFinished() }
         for writer in files { await writer.pendingWritesFinished() }
+        for database in databases { await database.pendingWritesFinished() }
     }
 }

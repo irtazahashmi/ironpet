@@ -14,7 +14,11 @@ final class DashboardTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func makeStore() -> DashboardStore { DashboardStore(paths: DashboardPaths(root: root), watch: false) }
+    /// A store over the same folder. A store opened after another one wrote sees what the first one queued, as a relaunch does after quit.
+    private func makeStore() -> DashboardStore {
+        BackgroundIO.waitForAll()
+        return DashboardStore(paths: DashboardPaths(root: root), watch: false)
+    }
 
     private func makeAPI(_ store: DashboardStore? = nil, sources: DashboardsAPI.Sources = .init(), host: DashboardRuntime.Host? = nil) -> DashboardsAPI {
         let api = DashboardsAPI(store: store ?? makeStore(), sources: sources)
@@ -288,6 +292,7 @@ final class DashboardTests: XCTestCase {
     func testStoreWritesFilesAndReloadsAnEdit() throws {
         let store = makeStore()
         try store.create(id: "work", manifest: DashboardManifest(title: "Work"), script: countScript)
+        store.flush()
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("work/manifest.json").path))
         XCTAssertEqual(store.dashboards.map(\.id), ["work"])
         // An edit on disk, as an agent or an editor would make it, is picked up.
@@ -328,6 +333,7 @@ final class DashboardTests: XCTestCase {
         let store = makeStore()
         try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(prompt: true)), script: countScript)
         try store.approve("work")
+        BackgroundIO.waitForAll()
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("work/approvals.json").path))
         let again = makeStore()
         XCTAssertEqual(again.allowed("work"), ["prompt"])
@@ -337,6 +343,7 @@ final class DashboardTests: XCTestCase {
         let store = makeStore()
         try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(prompt: true)), script: countScript)
         try store.approve("work")
+        store.flush()
         try FileManager.default.removeItem(at: root.appendingPathComponent("work"))
         store.reload()
         try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(prompt: true)), script: countScript)
@@ -450,14 +457,17 @@ final class DashboardTests: XCTestCase {
         try api.approve("board")
         try api.post(id: "board", patch: ["count": 2])
         let folder = api.store.paths.folder("board")
+        api.store.flush()
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("storage.json").path))
         try api.delete("board")
+        api.store.flush()
         XCTAssertTrue(api.list().isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
         XCTAssertThrowsError(try api.post(id: "board", patch: ["count": 3])) { error in
             XCTAssertEqual((error as? APIError)?.code, .notFound)
         }
         XCTAssertThrowsError(try api.post(DashboardPostRequest(id: "board", data: "{\"count\":3}")))
+        api.store.flush()
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "a refused post must not recreate the folder")
         // A new dashboard with the same id does not inherit the old approval.
         try api.create(CreateDashboardRequest(id: "board", title: "Board", capabilities: .init(prompt: true), script: countScript))
@@ -493,6 +503,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(api.store.data("work")["count"] as? Int, 3)
         XCTAssertNoThrow(try api.post(id: "work", patch: ["count": 4]))
         XCTAssertEqual(api.store.data("work")["count"] as? Int, 4)
+        api.store.flush()
 
         let again = makeAPI()
         XCTAssertEqual(again.list().map(\.title), ["Projects"])

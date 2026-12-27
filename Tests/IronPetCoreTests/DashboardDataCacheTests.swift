@@ -112,6 +112,7 @@ final class DashboardDataCacheTests: XCTestCase {
         let instance = try await started(store)
         defer { instance.close() }
         _ = try await renderedN(store, instance)
+        await store.waitForWrites()
         // A different size, as a hand edit usually is, and the watcher has not run.
         try Data(#"{"n": 42}"#.utf8).write(to: store.paths.storage("work"), options: .atomic)
         let shown = try await renderedN(store, instance)
@@ -125,6 +126,7 @@ final class DashboardDataCacheTests: XCTestCase {
         let store = try makeStore()
         try store.setData("work", ["n": 1])
         XCTAssertEqual(store.data("work")["n"] as? Int, 1)
+        store.flush()
         let storage = store.paths.storage("work")
         try Data(#"{"n":2}"#.utf8).write(to: storage, options: .atomic)
         // Windows NTFS mtime ticks every ~15.6 ms, so a same-size write right after setData can keep the same timestamp.
@@ -139,20 +141,22 @@ final class DashboardDataCacheTests: XCTestCase {
         SyncFiles.shared = SyncFiles(database: other)
         let theirs = try makeStore("theirs")
         try theirs.setData("work", ["n": 5])
+        theirs.flush()
         let batch = try other.read { try SyncLog.changes($0) }
 
         SyncFiles.shared = SyncFiles(database: mac)
         let ours = DashboardStore(paths: DashboardPaths(root: root.appendingPathComponent("ours")), watch: false)
         try mac.write { try SyncLog.apply($0, batch.filter { $0.field != "host" }) }
-        ours.applySynced()
+        await ours.applySynced()
         XCTAssertEqual(ours.data("work")["n"] as? Int, 5)
 
         SyncFiles.shared = SyncFiles(database: other)
         try theirs.setData("work", ["n": 6])
+        theirs.flush()
         let next = try other.read { try SyncLog.changes($0) }
         SyncFiles.shared = SyncFiles(database: mac)
         try mac.write { try SyncLog.apply($0, next.filter { $0.field != "host" }) }
-        ours.applySynced()
+        await ours.applySynced()
         XCTAssertEqual(ours.data("work")["n"] as? Int, 6)
     }
 

@@ -48,13 +48,14 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_APP = os.path.join(REPO, "build", "IronPet.app")
 THRESHOLD_MS = 16.0
 REMOTE_PORT = 47392
-SCENARIOS = ["idle", "send", "stream", "open", "sync", "poll"]
+SCENARIOS = ["idle", "send", "stream", "open", "sync", "sync-dashboards", "poll"]
 DESCRIPTIONS = {
     "idle": "the app idles with the seeded data",
     "send": "10 messages through the stub agent",
     "stream": "a 2,000 token reply streams into the chat",
     "open": "a thread of 3,000 items opens in the chat",
     "sync": "200 changes arrive and the stores reload",
+    "sync-dashboards": "a push edits 30 dashboards and their files are written",
     "poll": "idle while a client polls the Mac every 400 ms",
 }
 SEED = {"notifications": 300, "dashboards": 30, "memory": 300, "meetings": 30}
@@ -311,6 +312,10 @@ def drive(run, name):
     elif name == "sync":
         run.sample()
         run.call("POST", "/test/bench/sync", {"changes": 200}, timeout=300)
+        time.sleep(12)
+    elif name == "sync-dashboards":
+        run.sample()
+        run.call("POST", "/test/bench/sync-dashboards", {"dashboards": 30}, timeout=300)
         time.sleep(12)
 
 

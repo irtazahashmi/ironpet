@@ -301,26 +301,88 @@ package final class SyncFiles: @unchecked Sendable {
     /// Returns false when the log could not be written; the store tries again on its next reload.
     @discardableResult
     package func dashboards(_ list: [Dashboard], root: URL, present: Set<String>, agent: (String) -> AgentID?) -> Bool {
+        let records = list.map { Self.dashboardRecord($0, root: root) }
+        return write("dashboards") { db in try Self.logDashboards(db, records, root: root, present: present, agent: agent) }
+    }
+
+    /// A dashboard as the log takes it: its files read now, so a log write that runs later logs what the folder held at this moment.
+    package struct DashboardRecord {
+        var snapshot: SyncLog.Snapshot
+        var id: String
+        var stamp: String
+    }
+
+    /// Reads the dashboard's `storage.json` and the stamps of its files. Run it off the main thread.
+    package static func dashboardRecord(_ dashboard: Dashboard, root: URL) -> DashboardRecord {
+        let folder = root.appendingPathComponent(dashboard.id, isDirectory: true)
+        return DashboardRecord(snapshot: snapshot(dashboard, storage: try? Data(contentsOf: folder.appendingPathComponent("storage.json"))),
+                               id: dashboard.id, stamp: dashboardStamp(folder))
+    }
+
+    /// `dashboards` for records already read, queued on the database's write queue so the caller never waits for the log. It commits in
+    /// call order with every other write of the database. `completion` gets the result on that queue: false when the log could not be
+    /// written, so the store tries again on its next reload.
+    package func enqueueDashboards(_ records: [DashboardRecord], root: URL, present: Set<String>, agent: @escaping @Sendable (String) -> AgentID?,
+                                   completion: @escaping @Sendable (Bool) -> Void) {
+        database.enqueueWrite({ db in
+            guard (try? db.rows("SELECT 1 FROM sync_clock WHERE id = 1"))?.isEmpty == false else { return }
+            try Self.logDashboards(db, records, root: root, present: present, agent: agent)
+        }, onError: { error in
+            NSLog("ironpet: could not log dashboards in the change log: \(error.localizedDescription)")
+            completion(false)
+        }, onCommit: { completion(true) })
+    }
+
+    /// What another node has logged for each of `ids`: every field with its version, leaving out the versions of this node. A record
+    /// whose fingerprint is the same later has had no change from another node since. Run it off the main thread.
+    package func foreignVersions(_ type: String, _ ids: [String]) -> [String: [String: String]] {
+        let own = nodeID
+        return (try? database.read { db in try Self.foreignVersions(db, type, ids, own: own) }) ?? [:]
+    }
+
+    private static func foreignVersions(_ db: Database.Connection, _ type: String, _ ids: [String], own: String?) throws -> [String: [String: String]] {
+        var result: [String: [String: String]] = [:]
+        for id in ids {
+            var fields: [String: String] = [:]
+            for row in try db.rows("SELECT field, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
+                guard let field = row[0] as? String, let version = row[1] as? String else { continue }
+                if let node = FieldVersion(version)?.node, node == own { continue }
+                fields[field] = version
+            }
+            result[id] = fields
+        }
+        return result
+    }
+
+    /// Drops the marks of merged records once their files took the values, on the database's write queue. A record gets its mark
+    /// dropped only when no other node logged a change to it since `seen` (`foreignVersions`), because a push that landed while the
+    /// file was written marked it again and its file still has to take that change.
+    package func enqueueApplied(_ type: String, seen: [String: [String: String]]) {
+        guard !seen.isEmpty else { return }
+        let own = nodeID
+        database.enqueueWrite({ db in
+            let now = try Self.foreignVersions(db, type, Array(seen.keys), own: own)
+            for (id, versions) in seen where now[id] == versions {
+                try db.execute("DELETE FROM sync_files_pending WHERE record_type = ? AND record_id = ?", [type, id])
+            }
+        }, onError: { NSLog("ironpet: could not clear the merged \(type) marks: \($0.localizedDescription)") })
+    }
+
+    private static func logDashboards(_ db: Database.Connection, _ records: [DashboardRecord], root: URL, present: Set<String>,
+                                      agent: (String) -> AgentID?) throws {
         // Keyed like a file, by its parent folder, so the key is the same before and after the folder is created.
-        let rootKey = Self.key(root) + "/"
-        let records = list.map { dashboard -> (SyncLog.Snapshot, path: String, stamp: String) in
-            let folder = root.appendingPathComponent(dashboard.id, isDirectory: true)
-            return (Self.snapshot(dashboard, storage: try? Data(contentsOf: folder.appendingPathComponent("storage.json"))),
-                    rootKey + dashboard.id, Self.dashboardStamp(folder))
+        let rootKey = key(root) + "/"
+        let baseline = try db.rows("SELECT 1 FROM sync_files WHERE path = ?", [rootKey]).isEmpty
+        for record in records {
+            try SyncLog.log(db, record.snapshot, agent: baseline ? .default : agent(record.id))
+            try remember(db, path: rootKey + record.id, type: SyncLog.dashboard, id: record.id, stamp: record.stamp)
+            try SyncLog.pruneReplacedDashboards(db, id: record.id)
         }
-        return write("dashboards") { db in
-            let baseline = try db.rows("SELECT 1 FROM sync_files WHERE path = ?", [rootKey]).isEmpty
-            for (record, path, stamp) in records {
-                try SyncLog.log(db, record, agent: baseline ? .default : agent(record.id))
-                try Self.remember(db, path: path, type: SyncLog.dashboard, id: record.id, stamp: stamp)
-                try SyncLog.pruneReplacedDashboards(db, id: record.id)
-            }
-            for id in try Self.ids(db, SyncLog.dashboard, under: rootKey) where !present.contains(id) {
-                try SyncLog.logDelete(db, SyncLog.dashboard, id, agent: agent(id))
-                try db.execute("DELETE FROM sync_files WHERE path = ?", [rootKey + id])
-            }
-            try Self.remember(db, path: rootKey, type: Self.dashboardsRoot, id: "", stamp: "-")
+        for id in try ids(db, SyncLog.dashboard, under: rootKey) where !present.contains(id) {
+            try SyncLog.logDelete(db, SyncLog.dashboard, id, agent: agent(id))
+            try db.execute("DELETE FROM sync_files WHERE path = ?", [rootKey + id])
         }
+        try remember(db, path: rootKey, type: dashboardsRoot, id: "", stamp: "-")
     }
 
     /// Logs the last view a dashboard rendered, as the `view` field (the tree as JSON text) and `viewed_at` (ISO 8601), so a phone that

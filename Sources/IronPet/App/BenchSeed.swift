@@ -66,6 +66,24 @@ enum BenchSeed {
         return ["ok": true, "changes": count]
     }
 
+    /// Applies a push that edits the title of the first `count` seeded dashboards, from another node: the merge runs on the database's
+    /// write queue, and then the reload a pushed sync batch runs (`IronPetAPI.syncedChanges`) writes the files.
+    static func syncDashboards(_ count: Int, api: IronPetAPI) -> [String: Any] {
+        guard let database = SyncFiles.shared?.database else { return ["ok": false, "error": "no change log"] }
+        let peer = "bench-peer"
+        let wall = Int64(Date().timeIntervalSince1970 * 1000) + 60_000
+        let batch = (0..<count).map { i in
+            Change(id: Change.id(node: peer, sequence: Int64(i + 1)), recordType: SyncLog.dashboard, recordID: String(format: "bench-%03d", i),
+                   field: "title", op: .set, value: "\"Synced \(i)\"", version: FieldVersion(wallMs: wall, counter: i, node: peer),
+                   nodeID: peer, agentID: nil)
+        }
+        Task { @MainActor in
+            _ = try? await database.writeInBackground { try SyncLog.apply($0, batch) }
+            api.syncedChanges()
+        }
+        return ["ok": true, "dashboards": count]
+    }
+
     private static func addNotification(_ api: IronPetAPI, _ i: Int) {
         api.notifications.add(NotificationDraft(source: "bench-\(i % 12)", type: .other, title: "Bench notification \(i)",
                                                 description: "Notification \(i). " + String(repeating: "Something happened that is worth reading. ", count: 6)))

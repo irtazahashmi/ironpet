@@ -88,6 +88,7 @@ final class TestControl {
     /// `/test/bench/seed` and `/test/bench/sync`, for scripts/main_thread_bench.py. Set by the app delegate.
     var benchSeed: (([String: Any]) -> [String: Any])?
     var benchSync: ((Int) -> [String: Any])?
+    var benchSyncDashboards: ((Int) -> [String: Any])?
 
     init(chat: ChatSession, actions: Actions) {
         self.chat = chat
@@ -207,6 +208,9 @@ final class TestControl {
         case ("POST", "/test/bench/sync"):
             // Writes `changes` notification rows and runs the reload a pushed sync batch runs (`IronPetAPI.syncedChanges`).
             return Self.encode(benchSync?(max(1, min((body["changes"] as? Int) ?? 200, 5000))) ?? ["ok": false])
+        case ("POST", "/test/bench/sync-dashboards"):
+            // A push from another node that edits `dashboards` of the seeded dashboards, then the reload that applies it.
+            return Self.encode(benchSyncDashboards?(max(1, min((body["dashboards"] as? Int) ?? 30, 500))) ?? ["ok": false])
         case ("POST", "/test/seed-transcript"):
             // Replaces the open chat's items with the `items` of a saved thread JSON, as a resumed long session would.
             guard let path = body["file"] as? String, let data = FileManager.default.contents(atPath: path) else {
