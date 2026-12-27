@@ -61,8 +61,9 @@ package final class RemoteTools {
     package static let approvalTimeout: TimeInterval = 120
 
     package init(api: IronPetAPI, macName: @escaping () -> String, macNode: @escaping () -> String?,
-                 approvalTimeout: TimeInterval = RemoteTools.approvalTimeout) {
+                 approvalTimeout: TimeInterval = RemoteTools.approvalTimeout, toolLog: @escaping @Sendable (RemoteToolLogRow) -> Void = { _ in }) {
         self.api = api
+        self.toolLog = toolLog
         self.macName = macName
         self.macNode = macNode
         self.timeout = approvalTimeout
@@ -72,6 +73,9 @@ package final class RemoteTools {
     private let macName: () -> String
     private let macNode: () -> String?
     private let timeout: TimeInterval
+    private let toolLog: @Sendable (RemoteToolLogRow) -> Void
+    /// What each Mac's agent has read, for `files_edit` (see `RemoteMacControl`).
+    private let ledger = RemoteReadLedger()
 
     /// One call that is running or waits for its device. A nested type does not inherit `@MainActor`, and `emit` and `next()` must run on one actor or an answer that comes back at once is lost.
     @MainActor private final class Call {
@@ -119,13 +123,15 @@ package final class RemoteTools {
 
     // MARK: List
 
-    package func list(scope: String?) -> [String: Any] {
+    package func list(scope: String?, device: RemoteDevice) -> [String: Any] {
         ["mac": ["name": macName(), "node_id": macNode() as Any],
-         "tools": Self.tools(scope: scope)]
+         "tools": Self.tools(scope: scope, control: RemoteMacControl.allowed(device))]
     }
 
-    package static func tools(scope: String?) -> [[String: Any]] {
-        let all = (MCPEndpoint.tools + [RemoteFileTool.definition]).filter {
+    /// With `control` the folder-limited `files_read` is the open one and the file tools follow it. A job never gets them.
+    package static func tools(scope: String?, control: Bool = false) -> [[String: Any]] {
+        let open = control && scope != "job"
+        let all = (MCPEndpoint.tools + [open ? RemoteMacControl.readDefinition : RemoteFileTool.definition] + (open ? RemoteMacControl.definitions : [])).filter {
             !SettingsMCP.mutatingNames.contains($0["name"] as? String ?? "")
         }
         return scope == "job" ? all.filter { !MCPEndpoint.jobOnlyHidden.contains($0["name"] as? String ?? "") } : all
@@ -150,7 +156,7 @@ package final class RemoteTools {
         }
         Task { @MainActor [self] in
             let result = await DesktopService.$approver.withValue(approver) {
-                await execute(name, arguments, jobScope: scope == "job", agent: agent, author: "remote:\(device.id)")
+                await execute(name, arguments, device: device, jobScope: scope == "job", agent: agent, author: "remote:\(device.id)")
             }
             call.emit(.finished(result))
         }
@@ -202,7 +208,9 @@ package final class RemoteTools {
 
     /// The MCP result of the call. `author` is `remote:<device id>`, so an automation the call creates waits for the user's approval even with auto-approve on.
     /// The MCP result of the call: `content` and `isError`, as the Mac's agent gets it.
-    private func execute(_ name: String, _ arguments: [String: Any], jobScope: Bool, agent: String?, author: String) async -> [String: Any] {
+    private func execute(_ name: String, _ arguments: [String: Any], device: RemoteDevice, jobScope: Bool, agent: String?, author: String) async -> [String: Any] {
+        if let controlled = await RemoteMacControl.run(name, arguments, device: device, agent: agent ?? ToolRun.defaultAgent, jobScope: jobScope,
+                                                       ledger: ledger, log: toolLog) { return controlled }
         if name == RemoteFileTool.name {
             let options = await api.chat.options()
             let roots = ChatPreviewRoots.compute(folder: options.folder, agentId: options.agent.id)

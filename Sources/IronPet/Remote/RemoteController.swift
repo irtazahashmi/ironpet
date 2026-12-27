@@ -442,6 +442,15 @@ final class RemoteController: ObservableObject {
         refreshDevices()
     }
 
+    /// Allows or stops running commands and changing files for one Mac. `id` is the row `controlDeviceID(for:)` found.
+    func setControlAccess(_ id: String, granted: Bool) {
+        service.setControlAccess(id, granted: granted)
+        refreshDevices()
+    }
+
+    /// The row the control switch of a Devices row writes, nil for a row with no switch.
+    func controlDeviceID(for row: PairedDeviceRow) -> String? { PairedDevices.controlDeviceID(for: row, devices: devices) }
+
     func screenReadsToday(_ id: String) -> Int { service.screenReadsToday(id) }
 
     func revokeAllAndRotate() {

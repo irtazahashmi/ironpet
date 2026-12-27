@@ -322,4 +322,119 @@ final class RemoteToolsTests: XCTestCase {
         }
         XCTAssertFalse(h.api.settings.config.screenCapture.enabled)
     }
+
+    // MARK: Run commands and change files on this Mac (#1250)
+
+    private func pairMac() async throws -> (token: String, id: String) {
+        let paired = try await h.pairDevice(name: "Test Mac", extra: ["node_id": NodeIdentity.prefix + UUID().uuidString.replacingOccurrences(of: "-", with: ""), "device_kind": "mac"])
+        return (paired.token, paired.deviceID)
+    }
+
+    private func toolNames(_ token: String, scope: String? = nil) async throws -> [String] {
+        let reply = try await h.request("GET", "/v1/tools" + (scope.map { "?scope=\($0)" } ?? ""), token: token)
+        return (reply.json["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+    }
+
+    private func fileDefinitionHasNoOffset(_ token: String) async throws -> Bool {
+        let reply = try await h.request("GET", "/v1/tools", token: token)
+        let read = (reply.json["tools"] as? [[String: Any]] ?? []).first { $0["name"] as? String == RemoteFileTool.name }
+        let properties = (read?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+        return properties?["offset"] == nil
+    }
+
+    /// S1: a Mac with the switch off, the default, lists today's tools.
+    func testAMacWithTheSwitchOffListsTodaysToolsAndReadsOnlyInItsFolders() async throws {
+        let mac = try await pairMac()
+        let names = try await toolNames(mac.token)
+        XCTAssertEqual(names, MCPEndpoint.tools.compactMap { $0["name"] as? String }.filter { !SettingsMCP.mutatingNames.contains($0) } + [RemoteFileTool.name])
+        for name in RemoteMacControl.toolNames { XCTAssertFalse(names.contains(name)) }
+        let limited = try await fileDefinitionHasNoOffset(mac.token)
+        XCTAssertTrue(limited)
+        let secret = outside.appendingPathComponent("s.txt")
+        try "x".write(to: secret, atomically: true, encoding: .utf8)
+        let reply = try await call(RemoteFileTool.name, ["path": secret.path], token: mac.token)
+        XCTAssertTrue(isError(reply))
+        XCTAssertTrue(h.service.store.toolLog().isEmpty)
+    }
+
+    /// S2: a call by name with the switch off is refused, writes nothing and is logged.
+    func testACallOfANewToolWithTheSwitchOffIsRefusedAndLogged() async throws {
+        let mac = try await pairMac()
+        let target = outside.appendingPathComponent("never.txt")
+        let reply = try await call(RemoteMacControl.writeName, ["path": target.path, "content": "x"], token: mac.token)
+        XCTAssertTrue(isError(reply))
+        XCTAssertTrue(text(reply).contains("Settings → Devices"))
+        XCTAssertTrue(text(reply).contains("is off"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+        let row = try XCTUnwrap(h.service.store.toolLog().first)
+        XCTAssertEqual([row.tool, row.path, row.deviceID, row.agent], [RemoteMacControl.writeName, target.path, mac.id, "claude"])
+        XCTAssertFalse(row.ok)
+    }
+
+    /// S3: with the switch on, a file outside the chat's folders and a .env file read, and a new file in a new folder is written.
+    func testWithTheSwitchOnTheMacReadsAnywhereAndWritesWithoutAnyLimit() async throws {
+        let mac = try await pairMac()
+        XCTAssertTrue(h.service.setControlAccess(mac.id, granted: true))
+        let names = try await toolNames(mac.token)
+        XCTAssertEqual(Array(names.suffix(4)), RemoteMacControl.toolNames)
+        let jobNames = try await toolNames(mac.token, scope: "job")
+        XCTAssertFalse(jobNames.contains(RemoteMacControl.writeName))
+        let plain = outside.appendingPathComponent("plain.txt"), env = outside.appendingPathComponent(".env")
+        try "plain text\n".write(to: plain, atomically: true, encoding: .utf8)
+        try "TOKEN=abc\n".write(to: env, atomically: true, encoding: .utf8)
+        let readPlain = try await call(RemoteFileTool.name, ["path": plain.path], token: mac.token)
+        XCTAssertFalse(isError(readPlain))
+        XCTAssertEqual(text(readPlain), "lines 1-1 of 1\nplain text")
+        let readEnv = try await call(RemoteFileTool.name, ["path": env.path], token: mac.token)
+        XCTAssertTrue(text(readEnv).contains("TOKEN=abc"))
+        let fresh = outside.appendingPathComponent("new/deeper/out.txt")
+        let write = try await call(RemoteMacControl.writeName, ["path": fresh.path, "content": "written"], token: mac.token)
+        XCTAssertFalse(isError(write), text(write))
+        XCTAssertEqual(try String(contentsOf: fresh, encoding: .utf8), "written")
+        let log = h.service.store.toolLog()
+        XCTAssertEqual(log.map(\.tool), [RemoteMacControl.writeName, RemoteFileTool.name, RemoteFileTool.name])
+        XCTAssertTrue(log.allSatisfy(\.ok))
+        // Turning the switch off puts today's list back.
+        XCTAssertTrue(h.service.setControlAccess(mac.id, granted: false))
+        let off = try await toolNames(mac.token)
+        XCTAssertFalse(off.contains(RemoteMacControl.writeName))
+    }
+
+    /// S4: the edit goes through the server: read, change on disk, edit refused, read again, edit works.
+    func testAnEditThroughTheServerNeedsAFreshRead() async throws {
+        let mac = try await pairMac()
+        XCTAssertTrue(h.service.setControlAccess(mac.id, granted: true))
+        let file = outside.appendingPathComponent("edit.txt")
+        try "one\n".write(to: file, atomically: true, encoding: .utf8)
+        let edit: [String: Any] = ["path": file.path, "old_text": "one", "new_text": "two"]
+        let unread = try await call(RemoteMacControl.editName, edit, token: mac.token)
+        XCTAssertTrue(isError(unread))
+        _ = try await call(RemoteFileTool.name, ["path": file.path], token: mac.token)
+        try "one!\n".write(to: file, atomically: true, encoding: .utf8)
+        let stale = try await call(RemoteMacControl.editName, edit, token: mac.token)
+        XCTAssertTrue(text(stale).contains("changed since you read it"))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "one!\n")
+        _ = try await call(RemoteFileTool.name, ["path": file.path], token: mac.token)
+        let good = try await call(RemoteMacControl.editName, edit, token: mac.token)
+        XCTAssertFalse(isError(good), text(good))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "two!\n")
+    }
+
+    /// S6: a phone or a watch with the scope written straight to the store gets today's list and a refusal.
+    func testAPhoneOrWatchWithTheScopeInTheStoreStillGetsNothing() async throws {
+        // A watch pairs through its phone, so the row is written straight to the store with a token of its own.
+        let watch = RemoteDevice(id: "watch-1", name: "Watch", created: Date(), nodeID: NodeIdentity.prefix + UUID().uuidString.replacingOccurrences(of: "-", with: ""), kind: .watch)
+        try h.service.store.add(watch, tokenHash: RemoteHash.hex("watch-token"))
+        let phoneID = try await h.pairDevice(name: "Phone2").deviceID
+        for (id, bearer) in [(watch.id, "watch-token"), (phoneID, token)] {
+            XCTAssertTrue(h.service.store.setScope(RemoteScope.control, granted: true, device: id))
+            XCTAssertFalse(h.service.setControlAccess(id, granted: true))
+            let names = try await toolNames(bearer)
+            for name in RemoteMacControl.toolNames { XCTAssertFalse(names.contains(name)) }
+        }
+        let target = outside.appendingPathComponent("watch.txt")
+        let reply = try await call(RemoteMacControl.writeName, ["path": target.path, "content": "x"], token: "watch-token")
+        XCTAssertTrue(isError(reply))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+    }
 }

@@ -1285,7 +1285,7 @@ package final class RemoteServer {
     private func addToolRoutes(to router: Router) {
         router.get("/v1/tools") { [self] request, context in
             let scope = Self.query(request)["scope"]?.first
-            return await self.tools(context) { tools, _ in RemoteTools.Reply(status: 200, body: tools.list(scope: scope)) }
+            return await self.tools(context) { tools, device in RemoteTools.Reply(status: 200, body: tools.list(scope: scope, device: device)) }
         }
         router.post("/v1/tools/call") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -1299,7 +1299,8 @@ package final class RemoteServer {
     }
 
     @MainActor private lazy var remoteTools = RemoteTools(
-        api: api, macName: { [service] in service.hostName() }, macNode: { [service] in service.store.nodeID })
+        api: api, macName: { [service] in service.hostName() }, macNode: { [service] in service.store.nodeID },
+        toolLog: { [service] row in service.store.logTool(row) })
 
     private func tools(_ context: RemoteContext, _ body: @MainActor (RemoteTools, RemoteDevice) async throws -> RemoteTools.Reply) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }

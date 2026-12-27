@@ -57,6 +57,8 @@ package struct RemoteDevice: Equatable, Identifiable {
 package enum RemoteScope {
     /// Redacted screen capture text: the `/v1/screen/*` routes.
     package static let screen = "screen"
+    /// Run commands and change files on the Mac the device is. Only a device of kind `.mac` can hold it. See `RemoteMacControl`.
+    package static let control = "control"
 }
 
 /// One row of the access log.
@@ -146,9 +148,10 @@ package final class RemoteStore: @unchecked Sendable {
         .init(645, "remote: whether a device paired from this machine's loopback", sql: """
             ALTER TABLE remote_devices ADD COLUMN local_pairing INTEGER NOT NULL DEFAULT 0;
             """),
+        RemoteToolLog.migration,
     ]
 
-    private let database: Database
+    package let database: Database
     /// The devices this Mac syncs with (`sync_peers`), in the same database.
     package let peers: SyncPeerStore
 

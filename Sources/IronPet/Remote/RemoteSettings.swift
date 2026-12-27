@@ -159,13 +159,18 @@ private struct RemoteSettingsBody: View {
             if remote.rows.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
             ForEach(remote.rows) { row in
                 switch row.link {
-                case .inbound(let device): inboundRow(device, state: row.state, summary: row.summary, name: row.name)
-                case .outbound(let peer): outboundRow(peer, state: row.state, summary: row.summary)
+                case .inbound(let device): inboundRow(device, state: row.state, summary: row.summary, name: row.name, control: remote.controlDeviceID(for: row))
+                case .outbound(let peer): outboundRow(peer, state: row.state, summary: row.summary, control: remote.controlDeviceID(for: row))
                 }
             }
             if remote.devices.contains(where: { $0.has(RemoteScope.screen) }) {
                 Text("A device with Screen text on can read what screen capture stored, with secrets redacted as pets see it, and can pause capture. It makes at most 200 requests an hour.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if remote.devices.contains(where: { $0.has(RemoteScope.control) }) {
+                Text("A Mac with Run commands and change files on can do anything your user account can on this Mac: run any command, and read, change or delete any file, with no approval. Turn it on only for your own Macs. Each call is logged on this Mac.")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("control-caption")
             }
             if remote.canPairWithMac {
                 LabeledContent {
@@ -211,7 +216,7 @@ private struct RemoteSettingsBody: View {
         }
     }
 
-    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState, summary: SyncSummary?, name: String) -> some View {
+    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState, summary: SyncSummary?, name: String, control: String?) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(device.name)
@@ -223,6 +228,7 @@ private struct RemoteSettingsBody: View {
                     Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("screen-reads-\(device.id)")
                 }
+                controlSwitch(control, row: device.id)
             }
             Spacer()
             Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
@@ -232,14 +238,27 @@ private struct RemoteSettingsBody: View {
         }
     }
 
-    /// A Mac this Mac paired to. It holds no token of this Mac, so it has no Screen text switch, and Remove stops the sync from here.
-    private func outboundRow(_ peer: SyncPeerRecord, state: SyncPeerState, summary: SyncSummary?) -> some View {
+    /// "Run commands and change files on this Mac" for one Mac. `id` is the device row it writes; nil when the row has no token of this Mac. `row` names the switch for tests.
+    @ViewBuilder private func controlSwitch(_ id: String?, row: String) -> some View {
+        if let id {
+            Toggle("Run commands and change files on this Mac",
+                   isOn: Binding(get: { remote.devices.first { $0.id == id }?.has(RemoteScope.control) ?? false }, set: { remote.setControlAccess(id, granted: $0) }))
+                .toggleStyle(.switch).controlSize(.small)
+                .help("Lets this Mac's agent run any command and read, change or delete any file your user account can, without asking. Off until you turn it on here.")
+                .accessibilityIdentifier("control-switch-\(row)")
+        }
+    }
+
+    /// A Mac this Mac paired to. It holds no Screen text switch, and Remove stops the sync from here. It has the control switch when it
+    /// holds a token of this Mac.
+    private func outboundRow(_ peer: SyncPeerRecord, state: SyncPeerState, summary: SyncSummary?, control: String?) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(peer.name)
                 Text("Paired from this Mac").font(.caption).foregroundStyle(.secondary)
                 statusLine(state, id: peer.nodeID)
                 summaryLines(summary, peer: peer.name)
+                controlSwitch(control, row: "peer:\(peer.nodeID)")
             }
             Spacer()
             Button("Remove", role: .destructive) { remote.remove(peer: peer.nodeID) }
