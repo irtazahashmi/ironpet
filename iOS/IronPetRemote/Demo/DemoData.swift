@@ -149,6 +149,7 @@ enum DemoData {
                 - Awaits the write before the test continues
                 - Waits for `cart.ready`, which the app sets after it renders
                 """),
+            RemoteChatItem(id: "demo-c-4w", kind: "assistant", date: at(12), text: "Test runners compared: Playwright, Cypress, Vitest.", widget: comparisonWidget(sortedBySpeed: false, revision: 0)),
             RemoteChatItem(id: "demo-c-5", kind: "user", date: at(4), origin: "ios", text: "Nice. Apply it and run the checkout tests."),
             RemoteChatItem(id: "demo-c-6", kind: "tool", date: at(3.5), text: "Edited src/cart/fixture.ts", ok: true),
             RemoteChatItem(id: "demo-c-7", kind: "assistant", date: at(3), text: "Done. I need your OK to run `npm test -- checkout`."),
@@ -159,6 +160,17 @@ enum DemoData {
                                   background: [RemoteBackgroundItem(id: "demo-job-1", kind: "job", title: "Nightly dependency audit", state: "done", steps: 6,
                                                                     startedAt: at(90), endedAt: at(84), result: "No vulnerable packages")],
                                   options: chatOptions)
+    }
+
+    /// The sample widget reply: a comparison table with a toggle that sorts it. The demo Mac answers the toggle with the sorted table.
+    static func comparisonWidget(sortedBySpeed: Bool, revision: Int) -> RemoteChatWidget {
+        var rows = [["Playwright", "4.2 s", "Chromium, Firefox, WebKit"], ["Cypress", "6.8 s", "Chromium, Firefox"], ["Vitest", "1.3 s", "jsdom"]]
+        if sortedBySpeed { rows.sort { $0[1].dropLast(2).compare($1[1].dropLast(2), options: .numeric) == .orderedAscending } }
+        let tree = DashboardNode(type: "column", children: [
+            DashboardNode(type: "toggle", label: "Fastest first", value: sortedBySpeed ? "true" : "false", action: "sort"),
+            DashboardNode(type: "table", columns: ["Runner", "Checkout suite", "Browsers"], rows: rows),
+        ])
+        return RemoteChatWidget(tree: tree, title: "Test runners compared", revision: revision)
     }
 
     static func threads(now: Date) -> [RemoteChatThread] {
