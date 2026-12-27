@@ -6,22 +6,23 @@
 //! drawn, and shows its alt text while it loads or when it cannot load, a `web` node and a `terminal` node point to the host, and a SF Symbol is shown as the first letter of the title or not at all.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::dashboards::{
-    self, approval_card, child_path, color_rgb, fields, first_sheet, format_number, number_of, slider_fraction,
-    slider_step, stepped, DashboardView, DashboardsModel, Effect, InputEcho, Node, Outgoing, Tone,
+    self, approval_card, child_path, color_rgb, fields, first_sheet, DashboardView, DashboardsModel, Effect, InputEcho, Node, Outgoing,
+    Tone,
 };
-use ironpet_shell_core::{timeline, transcript};
 
 use gpui::{
-    canvas, div, fill, img, prelude::*, px, relative, rgb, rgba, AnyElement, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, PathBuilder, RenderImage, SharedString, Subscription, Window,
+    div, prelude::*, px, rgb, rgba, AnyElement, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, RenderImage, SharedString, Subscription, Window,
 };
 
-use crate::chat_view::{blocks_view, MONO};
+use crate::chat_view::MONO;
+use crate::node_view::{self, badge, card_frame, LocalState, NodeAction, NodeEnv, Sink};
 use crate::state::AppState;
 use crate::tasks_view::open_in_browser;
 use crate::text_input::{InputEvent, TextInput};
@@ -48,6 +49,8 @@ pub struct DashboardsView {
     model: DashboardsModel,
     focus: FocusHandle,
     fields: HashMap<String, Field>,
+    /// The tabs picked and the lists opened in the open dashboard. They stay on this side.
+    local: LocalState,
     /// Bumped when a dashboard is opened or left, so the timer of an earlier one stops.
     epoch: u64,
     /// Approve or Deny is on its way.
@@ -139,17 +142,6 @@ pub(crate) fn decode_picture_to(bytes: &[u8], longest: Option<u32>) -> Option<Ar
 
 impl EventEmitter<OpenChat> for DashboardsView {}
 
-fn tone_colour(tone: Tone) -> u32 {
-    let p = ui::palette();
-    match tone {
-        Tone::Neutral => p.text,
-        Tone::Good => p.good,
-        Tone::Warn => p.warn,
-        Tone::Bad => p.bad,
-        Tone::Info => p.accent,
-    }
-}
-
 impl DashboardsView {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
@@ -158,6 +150,7 @@ impl DashboardsView {
             model: DashboardsModel::new(),
             focus: cx.focus_handle(),
             fields: HashMap::new(),
+            local: LocalState::default(),
             epoch: 0,
             deciding: false,
             pictures: HashMap::new(),
@@ -356,6 +349,7 @@ impl DashboardsView {
         self.delete_asked = false;
         self.problem = None;
         self.fields.clear();
+        self.local = LocalState::default();
         self.pictures.clear();
         self.model.open(&id);
         self.deciding = false;
@@ -572,497 +566,32 @@ impl Focusable for DashboardsView {
 
 // Drawing.
 
-fn card_frame() -> gpui::Div {
-    div().rounded(px(10.0)).bg(crate::ui::card_fill()).border_1().border_color(crate::ui::field_edge())
-}
-
-fn badge(text: &str, tone: Tone) -> gpui::Div {
-    let p = ui::palette();
-    let colour = if tone == Tone::Neutral { p.text } else { tone_colour(tone) };
-    div()
-        .px(px(6.0))
-        .h(px(18.0))
-        .flex()
-        .items_center()
-        .rounded_full()
-        .bg(crate::ui::field_fill())
-        .text_size(px(10.0))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(colour))
-        .child(SharedString::from(text.to_string()))
-}
-
-fn small_button(id: impl Into<gpui::ElementId>, label: &str) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .min_w(px(24.0))
-        .h(px(22.0))
-        .px_2()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .bg(ui::button_fill())
-        .text_size(px(12.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(crate::ui::field_hover_fill()))
-        .child(SharedString::from(label.to_string()))
-}
-
 impl DashboardsView {
+    /// Draws a node of the open view with the shared renderer. What the person does comes back through `on_node_action`.
     fn node(&self, node: &Node, path: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = ui::palette();
-        let tone = Tone::parse(node.tone.as_deref());
-        let id = |what: &str| SharedString::from(format!("dn-{what}-{path}"));
-        match node.kind.as_str() {
-            "column" | "row" => {
-                let row = node.kind == "row";
-                let mut flex = div().flex().min_w_0();
-                flex = if row { flex.flex_row().items_start().gap(px(10.0)) } else { flex.flex_col().gap(px(12.0)) };
-                for (ix, child) in node.flow_children() {
-                    let child_path = child_path(path, ix);
-                    flex = flex.child(if child.kind == "spacer" {
-                        div().flex_1().into_any_element()
-                    } else if child.grows(row) {
-                        div().flex_1().min_w_0().child(self.node(child, &child_path, window, cx)).into_any_element()
-                    } else if row && child.is_field() {
-                        div().w(px(200.0)).flex_none().child(self.node(child, &child_path, window, cx)).into_any_element()
-                    } else if row && matches!(child.kind.as_str(), "stat" | "button") {
-                        div().flex_none().child(self.node(child, &child_path, window, cx)).into_any_element()
-                    } else {
-                        self.node(child, &child_path, window, cx)
-                    });
-                }
-                flex.into_any_element()
-            }
-            "card" => {
-                let mut card = card_frame().id(id("card")).p(px(12.0)).flex().flex_col().gap_2();
-                if node.text.is_some() || node.badge.is_some() {
-                    card = card.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(SharedString::from(node.text.clone().unwrap_or_default())),
-                            )
-                            .children(node.badge.as_deref().map(|b| badge(b, tone))),
-                    );
-                }
-                if let Some(caption) = &node.caption {
-                    card = card.child(ui::muted(caption.clone()));
-                }
-                for (ix, child) in node.flow_children() {
-                    card = card.child(self.node(child, &child_path(path, ix), window, cx));
-                }
-                if let Some(action) = node.action.clone() {
-                    card = card
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.enqueue(Outgoing::click(&action), cx)));
-                }
-                card.into_any_element()
-            }
-            "text" => {
-                let text = SharedString::from(node.text.clone().unwrap_or_default());
-                let base = div().whitespace_normal();
-                match node.style.as_deref() {
-                    Some("title") => base.text_size(px(17.0)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(tone_colour(tone))),
-                    Some("heading") => base.text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(tone_colour(tone))),
-                    Some("caption") => base.text_size(px(10.0)).text_color(rgb(if tone == Tone::Neutral { p.muted } else { tone_colour(tone) })),
-                    Some("code") => base.text_size(px(10.0)).font_family(MONO).text_color(rgb(tone_colour(tone))),
-                    _ => base.text_size(px(12.0)).text_color(rgb(tone_colour(tone))),
-                }
-                .child(text)
-                .into_any_element()
-            }
-            "markdown" => {
-                let text = node.text.clone().unwrap_or_default();
-                if text.trim().is_empty() {
-                    return div().into_any_element();
-                }
-                blocks_view(&transcript::markdown(&text), window, &format!("dash-{path}")).into_any_element()
-            }
-            "stat" => card_frame()
-                .p(px(12.0))
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .when_some(node.label.clone(), |c, l| c.child(ui::muted(l)))
-                .child(
-                    div()
-                        .text_2xl()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(tone_colour(tone)))
-                        .child(SharedString::from(node.value.clone().unwrap_or_default())),
-                )
-                .when_some(node.caption.clone(), |c, l| c.child(ui::muted(l)))
-                .into_any_element(),
-            "list" => {
-                let mut list = card_frame().flex().flex_col().overflow_hidden();
-                for (ix, item) in node.children.iter().enumerate() {
-                    let item_tone = Tone::parse(item.tone.as_deref());
-                    let mut row = div()
-                        .id(id(&format!("item-{ix}")))
-                        .px_3()
-                        .py(px(7.0))
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .when(ix > 0, |r| r.border_t_1().border_color(crate::ui::field_edge()))
-                        .when(item.symbol.is_some() || item.tone.is_some(), |r| {
-                            let colour = rgb(if item_tone == Tone::Neutral { p.muted } else { tone_colour(item_tone) });
-                            r.child(match item.symbol.as_deref().and_then(dashboards::known_symbol_icon) {
-                                Some(icon) => {
-                                    gpui::svg().path(icon).mt(px(1.0)).size(px(15.0)).flex_none().text_color(colour).into_any_element()
-                                }
-                                None => div().mt(px(5.0)).size(px(8.0)).flex_none().rounded_full().bg(colour).into_any_element(),
-                            })
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .whitespace_normal()
-                                        .child(SharedString::from(item.text.clone().unwrap_or_default())),
-                                )
-                                .when_some(item.caption.clone(), |c, t| c.child(ui::muted(t))),
-                        )
-                        .children(item.badge.as_deref().map(|b| badge(b, item_tone)));
-                    // The Mac's right-click menu: each action is a small button on the row.
-                    for (aix, action) in item.actions.iter().enumerate().filter(|(_, a)| a.action.is_some()) {
-                        let handler = action.action.clone().unwrap_or_default();
-                        let colour = if Tone::parse(action.tone.as_deref()) == Tone::Neutral {
-                            p.text
-                        } else {
-                            tone_colour(Tone::parse(action.tone.as_deref()))
-                        };
-                        row = row.child(
-                            small_button(id(&format!("act-{ix}-{aix}")), &action.label)
-                                .text_color(rgb(colour))
-                                .on_click(cx.listener(move |this, _, _, cx| this.enqueue(Outgoing::click(&handler), cx))),
-                        );
-                    }
-                    if let Some(handler) = item.action.clone() {
-                        row = row
-                            .cursor_pointer()
-                            .hover(|s| s.bg(crate::ui::hover_fill()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.enqueue(Outgoing::click(&handler), cx)));
-                    }
-                    list = list.child(row);
-                }
-                list.into_any_element()
-            }
-            "table" => {
-                let cell = |text: &str, head: bool| {
-                    div()
-                        .flex_1()
-                        .min_w(px(60.0))
-                        .whitespace_normal()
-                        .text_color(rgb(if head { p.muted } else { p.text }))
-                        .when(head, |c| c.font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(10.0)))
-                        .when(!head, |c| c.text_size(px(10.0)))
-                        .child(SharedString::from(text.to_string()))
-                };
-                let mut table = card_frame().p(px(10.0)).flex().flex_col().gap_1p5();
-                if !node.columns.is_empty() {
-                    table = table.child(
-                        div()
-                            .flex()
-                            .gap_4()
-                            .pb_1p5()
-                            .border_b_1()
-                            .border_color(crate::ui::field_edge())
-                            .children(node.columns.iter().map(|c| cell(c, true))),
-                    );
-                }
-                for row in &node.rows {
-                    table = table.child(div().flex().gap_4().children(row.iter().map(|c| cell(c, false))));
-                }
-                table.into_any_element()
-            }
-            "chart" => {
-                let bars = node.chart.as_deref() == Some("bar");
-                let colour = tone_colour(if node.tone.is_some() { tone } else { Tone::Info });
-                let points = node.points.clone();
-                card_frame()
-                    .p(px(12.0))
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .when_some(node.text.clone(), |c, t| {
-                        c.child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(t)))
-                    })
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| paint_chart(&points, bars, colour, bounds, window),
-                        )
-                        .w_full()
-                        .h(px(90.0)),
-                    )
-                    .when(!node.labels.is_empty(), |c| {
-                        c.child(div().flex().children(node.labels.iter().map(|l| {
-                            div().flex_1().flex().justify_center().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(l.clone()))
-                        })))
-                    })
-                    .into_any_element()
-            }
-            "button" => {
-                let Some(handler) = node.action.clone() else { return div().into_any_element() };
-                let colour = if tone == Tone::Neutral { p.text } else { tone_colour(tone) };
-                div()
-                    .flex()
-                    .child(
-                        // The Mac's button: the tone as text on a faint fill of the same tone, with its symbol first.
-                        div()
-                            .id(id("button"))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_1p5()
-                            .min_h(px(26.0))
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(7.0))
-                            .bg(rgba((colour << 8) | 0x26))
-                            .hover(|s| s.bg(rgba((colour << 8) | 0x3d)))
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(colour))
-                            .cursor_pointer()
-                            .children(
-                                node.symbol
-                                    .as_deref()
-                                    .and_then(dashboards::known_symbol_icon)
-                                    .map(|icon| gpui::svg().path(icon).size(px(13.0)).flex_none().text_color(rgb(colour))),
-                            )
-                            .when_some(node.label.clone().filter(|l| !l.is_empty()), |b, l| b.child(SharedString::from(l)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.enqueue(Outgoing::click(&handler), cx))),
-                    )
-                    .into_any_element()
-            }
-            "divider" => div().h(px(1.0)).w_full().bg(crate::ui::field_fill()).into_any_element(),
-            "web" => {
-                if node.html.as_deref().unwrap_or("").trim().is_empty() {
-                    return div().into_any_element();
-                }
-                note_card("This dashboard shows a web page, which the desktop app does not draw. Open it on the Mac.", None)
-            }
-            "terminal" => {
-                if node.approved != Some(true) {
-                    note_card("This dashboard needs approval to open a terminal", Some(node.command.join(" ")))
-                } else {
-                    note_card("Open this dashboard on the Mac to use the terminal", None)
-                }
-            }
-            "textfield" | "search" => match self.fields.get(path) {
-                Some(field) => {
-                    let magnifier = node.kind == "search";
-                    div()
-                        .w_full()
-                        .px_2p5()
-                        .py_1()
-                        .rounded(px(8.0))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .bg(ui::field_fill())
-                        .border_1()
-                        .border_color(crate::ui::field_edge())
-                        .text_size(px(12.0))
-                        .when(magnifier, |d| d.child(gpui::svg().path("icons/search.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted))))
-                        .child(div().flex_1().min_w_0().child(field.input.clone()))
-                        .into_any_element()
-                }
-                None => div().into_any_element(),
-            },
-            "image" => {
-                let alt = node.text.as_deref().filter(|t| !t.is_empty());
-                let ready = dashboards::image_source(node).and_then(|url| match self.pictures.get(url) {
-                    Some(Picture::Ready(image)) => Some(image.clone()),
-                    _ => None,
-                });
-                match (ready, alt) {
-                    (Some(image), _) => img(image).max_w_full().rounded_md().into_any_element(),
-                    // The alt text stands in while a picture loads and when it cannot load, as the Mac does.
-                    (None, Some(alt)) => div()
-                        .px_2()
-                        .py_1p5()
-                        .rounded_md()
-                        .bg(crate::ui::card_fill())
-                        .text_size(px(10.0))
-                        .text_color(rgb(p.muted))
-                        .child(SharedString::from(format!("Image: {alt}")))
-                        .into_any_element(),
-                    (None, None) => div().into_any_element(),
-                }
-            }
-            "progress" => {
-                let fill_width = node.fraction.map(|f| f.clamp(0.0, 1.0) as f32).unwrap_or(0.35);
-                let colour = if node.tone.is_some() { tone_colour(tone) } else { p.accent };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .when_some(node.text.clone(), |c, t| c.child(ui::muted(t)))
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(6.0))
-                            .rounded_full()
-                            .bg(crate::ui::field_fill())
-                            .child(div().h_full().w(relative(fill_width)).rounded_full().bg(rgb(colour))),
-                    )
-                    .into_any_element()
-            }
-            "toggle" | "picker" | "datepicker" | "stepper" | "slider" => self.control(node, path, cx),
-            // A `sheet` is drawn over the page, and an unknown kind is skipped.
-            _ => div().into_any_element(),
-        }
+        let weak = cx.entity().downgrade();
+        let sink: Sink = Rc::new(move |action, _, app| {
+            weak.update(app, |this, cx| this.on_node_action(action, cx)).ok();
+        });
+        let controls = self.model.current().map(|o| &o.controls);
+        let field = |path: &str| self.fields.get(path).map(|f| f.input.clone());
+        let picture = |url: &str| match self.pictures.get(url) {
+            Some(Picture::Ready(image)) => Some(image.clone()),
+            _ => None,
+        };
+        let value = |path: &str, node: &Node| controls.map(|c| c.value(path, node)).unwrap_or_default();
+        let env = NodeEnv { sink, prefix: "", local: &self.local, field: &field, picture: &picture, value: &value };
+        node_view::draw(&env, node, path, window)
     }
 
-    fn control(&self, node: &Node, path: &str, cx: &mut Context<Self>) -> AnyElement {
-        let p = ui::palette();
-        let value = self.model.current().map(|o| o.controls.value(path, node)).unwrap_or_default();
-        let id = |what: &str| SharedString::from(format!("dc-{what}-{path}"));
-        let handler = node.action.clone();
-        let label = node.label.clone().unwrap_or_default();
-        let row = || div().flex().items_center().gap_2().text_size(px(12.0));
-        match node.kind.as_str() {
-            "toggle" => {
-                let on = value == "true";
-                let (path, handler) = (path.to_string(), handler);
-                row()
-                    .child(div().flex_1().child(SharedString::from(label)))
-                    .child(ui::switch(id("toggle"), on, true).on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_control(&path, handler.as_deref(), if on { "false" } else { "true" }.into(), cx)
-                    })))
-                    .into_any_element()
-            }
-            "picker" => {
-                // One track with equal segments, as the Mac draws a segmented control.
-                let mut options = div()
-                    .w_full()
-                    .flex()
-                    .p(px(2.0))
-                    .rounded(px(7.0))
-                    .bg(if ui::mode() == ironpet_shell_core::theme::Mode::Light { rgba(0x00000012) } else { rgba(0x00000038) })
-                    .border_1()
-                    .border_color(ui::field_edge());
-                let selected_fill =
-                    if ui::mode() == ironpet_shell_core::theme::Mode::Light { rgb(0xffffff) } else { rgba(0xffffff4a) };
-                for (ix, option) in node.options.iter().enumerate() {
-                    let selected = *option == value;
-                    let (path, handler, chosen) = (path.to_string(), handler.clone(), option.clone());
-                    options = options.child(
-                        div()
-                            .id(id(&format!("opt-{ix}")))
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(20.0))
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.0))
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .cursor_pointer()
-                            .when(selected, |b| b.bg(selected_fill))
-                            .child(div().truncate().child(SharedString::from(option.clone())))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_control(&path, handler.as_deref(), chosen.clone(), cx)
-                            })),
-                    );
+    fn on_node_action(&mut self, action: NodeAction, cx: &mut Context<Self>) {
+        match action {
+            NodeAction::Click(handler) => self.enqueue(Outgoing::click(&handler), cx),
+            NodeAction::Control { path, handler, value } => self.set_control(&path, handler.as_deref(), value, cx),
+            other => {
+                if self.local.apply(&other) {
+                    cx.notify();
                 }
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .when(!label.is_empty(), |c| c.child(ui::muted(label)))
-                    .child(options)
-                    .into_any_element()
-            }
-            "datepicker" => {
-                let shift = |delta: i64, name: &str, glyph: &str, cx: &mut Context<Self>| {
-                    let (path, handler, current) = (path.to_string(), handler.clone(), value.clone());
-                    small_button(id(name), glyph).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(next) = timeline::shift_day(&current, delta) {
-                            this.set_control(&path, handler.as_deref(), next, cx);
-                        }
-                    }))
-                };
-                row()
-                    .child(div().flex_1().child(SharedString::from(label)))
-                    .child(shift(-1, "prev", "\u{2039}", cx))
-                    .child(div().text_color(rgb(p.muted)).child(SharedString::from(value.clone())))
-                    .child(shift(1, "next", "\u{203a}", cx))
-                    .into_any_element()
-            }
-            "stepper" => {
-                let current = number_of(node, &value);
-                let step = |direction: i32, name: &str, glyph: &str, cx: &mut Context<Self>| {
-                    let (path, handler) = (path.to_string(), handler.clone());
-                    let (min, max, size) = (node.min, node.max, node.step);
-                    small_button(id(name), glyph).on_click(cx.listener(move |this, _, _, cx| {
-                        // At a limit nothing is sent.
-                        if let Some(next) = stepped(current, direction, min, max, size) {
-                            this.set_control(&path, handler.as_deref(), format_number(next), cx);
-                        }
-                    }))
-                };
-                row()
-                    .child(div().flex_1().child(SharedString::from(label)))
-                    .child(div().text_color(rgb(p.muted)).child(SharedString::from(format_number(current))))
-                    .child(step(-1, "minus", "\u{2212}", cx))
-                    .child(step(1, "plus", "+", cx))
-                    .into_any_element()
-            }
-            _ => {
-                // A slider is drawn as a bar with - and + buttons: GPUI has no drag control here.
-                let current = number_of(node, &value);
-                let size = slider_step(node);
-                let (lo, hi) = (node.min.unwrap_or(0.0), node.max.unwrap_or(100.0));
-                let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-                let step = |direction: f64, name: &str, glyph: &str, cx: &mut Context<Self>| {
-                    let (path, handler) = (path.to_string(), handler.clone());
-                    small_button(id(name), glyph).on_click(cx.listener(move |this, _, _, cx| {
-                        let next = (((current + direction * size).clamp(lo, hi)) * 1e9).round() / 1e9;
-                        if next != current {
-                            this.set_control(&path, handler.as_deref(), format_number(next), cx);
-                        }
-                    }))
-                };
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .when(!label.is_empty(), |c| c.child(ui::muted(label)))
-                    .child(
-                        row()
-                            .child(step(-1.0, "minus", "\u{2212}", cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h(px(6.0))
-                                    .rounded_full()
-                                    .bg(crate::ui::field_fill())
-                                    .child(div().h_full().w(relative(slider_fraction(node, current) as f32)).rounded_full().bg(rgb(p.accent))),
-                            )
-                            .child(step(1.0, "plus", "+", cx))
-                            .child(div().w(px(40.0)).text_color(rgb(p.muted)).child(SharedString::from(format_number(current)))),
-                    )
-                    .into_any_element()
             }
         }
     }
@@ -1699,60 +1228,6 @@ impl DashboardsView {
                 )
                 .into_any_element(),
         )
-    }
-}
-
-/// A card that says what the desktop cannot draw, with the command a terminal would run.
-fn note_card(text: &str, detail: Option<String>) -> AnyElement {
-    let p = ui::palette();
-    div()
-        .p(px(12.0))
-        .rounded(px(10.0))
-        .bg(crate::ui::field_fill())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().text_sm().whitespace_normal().child(SharedString::from(text.to_string())))
-        .children(detail.filter(|d| !d.is_empty()).map(|d| {
-            div().text_xs().font_family(MONO).text_color(rgb(p.muted)).child(SharedString::from(d))
-        }))
-        .into_any_element()
-}
-
-/// The values of a chart as bars or as a line, scaled to the frame. Zero is the bottom unless a value is negative.
-fn paint_chart(points: &[f64], bars: bool, colour: u32, bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
-    if points.is_empty() {
-        return;
-    }
-    let low = points.iter().copied().fold(0.0f64, f64::min);
-    let high = points.iter().copied().fold(f64::MIN, f64::max).max(low + 1.0);
-    let height = f32::from(bounds.size.height);
-    let width = f32::from(bounds.size.width);
-    let y = |value: f64| bounds.origin.y + px((1.0 - ((value - low) / (high - low)) as f32) * height);
-    if bars {
-        let slot = width / points.len() as f32;
-        for (i, value) in points.iter().enumerate() {
-            let (top, base) = (y(*value), y(0.0));
-            let (top, bottom) = if top < base { (top, base) } else { (base, top) };
-            let origin = gpui::point(bounds.origin.x + px(slot * i as f32 + slot * 0.15), top);
-            let size = gpui::size(px(slot * 0.7), (bottom - top).max(px(1.0)));
-            window.paint_quad(fill(gpui::Bounds { origin, size }, rgb(colour)));
-        }
-    } else {
-        let step = if points.len() > 1 { width / (points.len() - 1) as f32 } else { 0.0 };
-        let mut path = PathBuilder::stroke(px(2.0));
-        for (i, value) in points.iter().enumerate() {
-            let x = if points.len() > 1 { bounds.origin.x + px(step * i as f32) } else { bounds.origin.x + px(width / 2.0) };
-            let point = gpui::point(x, y(*value));
-            if i == 0 {
-                path.move_to(point);
-            } else {
-                path.line_to(point);
-            }
-        }
-        if let Ok(path) = path.build() {
-            window.paint_path(path, rgb(colour));
-        }
     }
 }
 

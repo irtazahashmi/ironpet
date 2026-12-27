@@ -11,6 +11,7 @@ mod browse_view;
 mod backend;
 mod chat_view;
 mod dashboards_view;
+mod node_view;
 mod dictator;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod hotkey;

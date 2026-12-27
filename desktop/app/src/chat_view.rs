@@ -33,6 +33,7 @@ mod background;
 mod markdown;
 mod tools;
 mod voice;
+mod widgets;
 
 #[cfg(test)]
 mod selection_tests;
@@ -211,6 +212,8 @@ pub struct ChatView {
     /// The code block that shows "Copied", by its element id, and a counter that lets the newest press end the label.
     copied: Option<String>,
     copy_press: u64,
+    /// The widgets of the messages on screen by message id: the tree, what the person set and the clicks on their way.
+    widgets: HashMap<String, widgets::WidgetUi>,
 }
 
 /// A picture of the transcript, loaded once.
@@ -298,6 +301,7 @@ impl ChatView {
             reply: None,
             copied: None,
             copy_press: 0,
+            widgets: HashMap::new(),
         };
         view.sync_pet(cx);
         view.load_voice_settings(cx);
@@ -1608,7 +1612,7 @@ impl Render for ChatView {
                 .unwrap_or_else(|| "ironpet".into());
             let typing = chat.running()
                 && chat.approvals().is_empty()
-                && !matches!(rows.last(), Some(Row::Assistant { .. }));
+                && !matches!(rows.last(), Some(Row::Assistant { .. } | Row::Widget { .. }));
             let status: SharedString = if let Some(error) = self.attach_error.clone() {
                 error.into()
             } else if let Some(error) = self.attachments.error() {
@@ -1635,6 +1639,7 @@ impl Render for ChatView {
                 typing,
             )
         };
+        self.sync_widgets(cx);
         self.follow(&rows, typing);
         let marker = self.hold_place(window);
         let has_text = !self.input.read(cx).text().trim().is_empty()
@@ -1739,6 +1744,13 @@ impl Render for ChatView {
                             .children(self.connect_buttons(ix, blocks, cx))
                             .children(time_label(time.clone())),
                     ),
+                Row::Widget { id, title, time, .. } => {
+                    let row = self.widget_row(id, title.as_deref(), time.clone(), window, cx);
+                    row.on_mouse_down(MouseButton::Right, {
+                        let id = id.clone();
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_menu(&id, event.position, cx))
+                    })
+                }
                 Row::Tools { id, steps } => self.tool_row(ix, id, steps, window, cx),
                 Row::Attachment { id, name, is_image, time } => self.attachment_row(id, name, *is_image, time.clone(), cx),
                 Row::Error { text, .. } => div()

@@ -111,6 +111,10 @@ pub struct ChatItem {
     /// For a user message that answers another one: the quote the host made of it.
     #[serde(default)]
     pub reply: Option<ItemReply>,
+    /// For an assistant message: the view a script made, drawn under the card's title. A value this app cannot read is `None` and the
+    /// message shows its text.
+    #[serde(default, deserialize_with = "crate::chat_widget::lenient")]
+    pub widget: Option<crate::chat_widget::ChatWidget>,
 }
 
 /// The `reply` object of a message: who said the quoted text, and the text, which is the selection when `selection` is set.
@@ -151,6 +155,9 @@ pub struct Approval {
 /// `GET /v1/chat/current`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct ChatSnapshot {
+    /// The saved session the chat is, which a click on a widget names.
+    #[serde(default)]
+    pub thread_id: Option<String>,
     #[serde(default)]
     pub title: String,
     /// `idle`, `running`, `done` or `failed`.

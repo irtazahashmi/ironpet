@@ -299,6 +299,8 @@ enum ChatCase {
     Select,
     /// A question, a reply and an answer that quotes part of the reply.
     Quoted,
+    /// Two replies that carry a widget, a widget this app cannot read, and the rows of the tools that made them.
+    Widgets,
 }
 
 /// One reply with every element the chat draws.
@@ -364,6 +366,39 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
             let asked = ChatItem { reply: Some(quote), ..item("u2", "user", 3, "What do you mean by short?") };
             (vec![dated(item("u1", "user", 1, "Can you show how selecting text works?")), dated(item("a1", "assistant", 2, SELECT_REPLY)), dated(asked)], false, None)
         }
+        ChatCase::Widgets => {
+            let widget_tool = |id: &str, order: i64, name: &str| ChatItem {
+                ok: Some(true),
+                run: Some(ironpet_shell_core::models::ToolRunInfo { name: Some(name.into()), ran_node: None }),
+                ..item(id, "tool", order, "Used chat_widget_show")
+            };
+            let with = |mut base: ChatItem, widget: serde_json::Value| {
+                base.widget = serde_json::from_value(widget).ok();
+                base
+            };
+            let weather = with(
+                dated(item("w1", "assistant", 4, "Tuesday: 8 to 21 degrees, rain in the afternoon.")),
+                sample_widget_weather(),
+            );
+            let plan = with(dated(item("w2", "assistant", 7, "Three things for today, and two more behind Show more.")), sample_widget_list());
+            // A widget that does not decode is dropped, and the reply shows its text.
+            let broken = with(
+                dated(item("w3", "assistant", 9, "This one has a view the app cannot read, so you read the text.")),
+                serde_json::json!({ "tree": 7, "revision": "one" }),
+            );
+            let all = vec![
+                dated(item("u1", "user", 1, "what is the weather like this week?")),
+                widget_tool("t1", 2, "mcp__ironpet__chat_widget_guide"),
+                widget_tool("t2", 3, "mcp__ironpet__chat_widget_show"),
+                weather,
+                dated(item("u2", "user", 5, "and what should I do today?")),
+                widget_tool("t3", 6, "mcp__ironpet__chat_widget_show"),
+                plan,
+                dated(item("u3", "user", 8, "show it as a card")),
+                broken,
+            ];
+            (all, false, None)
+        }
         ChatCase::RichTools => {
             let step = |id: &str, order: i64, ok: Option<bool>, ran: Option<&str>, text: &str| ChatItem {
                 ok,
@@ -398,6 +433,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         vec![]
     };
     ChatSnapshot {
+        thread_id: None,
         title: "Chat".into(),
         state: if running { "running" } else { "done" }.into(),
         running,
@@ -636,6 +672,49 @@ fn sample_journal() -> (ironpet_shell_core::timeline::DayList, ironpet_shell_cor
     (list, today)
 }
 
+/// A widget of the Mac's chat sample: a title, a row of days that scrolls sideways, tabs and a range.
+fn sample_widget_weather() -> serde_json::Value {
+    use serde_json::json;
+    let day = |name: &str, high: &str, tone: &str| json!({ "type": "stat", "label": name, "value": high, "tone": tone });
+    json!({
+        "title": "Weather in Berlin",
+        "revision": 1,
+        "tree": {
+            "type": "column",
+            "children": [
+                { "type": "row", "style": "scroll", "children": [
+                    day("Mon", "18", "info"), day("Tue", "21", "warn"), day("Wed", "19", "info"), day("Thu", "16", "info"),
+                    day("Fri", "14", "bad"), day("Sat", "17", "info"), day("Sun", "20", "good"),
+                ] },
+                { "type": "tabs", "text": "Units", "options": ["°C", "°F"], "value": "°F", "children": [
+                    { "type": "text", "text": "Highs from 14 to 21 degrees." },
+                    { "type": "text", "text": "Highs from 57 to 70 degrees." },
+                ] },
+                { "type": "range", "text": "Today", "min": 0, "max": 30, "points": [8, 21], "tone": "warn", "caption": "Rain after 15:00" },
+            ]
+        }
+    })
+}
+
+/// A widget with a list that shows three of five rows, a field and a toggle.
+fn sample_widget_list() -> serde_json::Value {
+    use serde_json::json;
+    let row = |text: &str| json!({ "type": "text", "text": text });
+    json!({
+        "title": "Today",
+        "revision": 2,
+        "tree": {
+            "type": "column",
+            "children": [
+                { "type": "textfield", "placeholder": "Add a thing", "action": "typed", "submit": "add" },
+                { "type": "more", "lines": 3, "children": [row("Reply to Maya"), row("Review the sidebar order"), row("Fix the flaky login test"), row("Book the dentist"), row("Water the plants")] },
+                { "type": "toggle", "label": "Remind me at 17:00", "value": "true", "action": "remind" },
+                { "type": "button", "label": "Done for today", "action": "done", "tone": "good" },
+            ]
+        }
+    })
+}
+
 /// The dashboards of the Mac's demo: a release board that shows a count, and one that asks to run a command.
 fn sample_dashboards() -> (
     Vec<ironpet_shell_core::dashboards::Dashboard>,
@@ -754,6 +833,45 @@ fn sample_dashboards() -> (
         DashboardView { dashboard: work, root: Some(root.clone()), updated: Some(PREVIEW_NOW.into()), ..DashboardView::default() },
         DashboardView { dashboard: pending, root: Some(root), updated: Some(PREVIEW_NOW.into()), ..DashboardView::default() },
     )
+}
+
+/// A dashboard that uses the four components: a row that scrolls sideways, tabs, a list behind Show more and a range.
+fn sample_components_view(work: ironpet_shell_core::dashboards::Dashboard) -> ironpet_shell_core::dashboards::DashboardView {
+    let tree: ironpet_shell_core::dashboards::Node = serde_json::from_value(serde_json::json!({
+        "type": "column",
+        "children": [
+            { "type": "text", "text": "Components", "style": "title" },
+            { "type": "text", "text": "A row that scrolls sideways", "style": "heading" },
+            { "type": "row", "style": "scroll", "children": [
+                { "type": "stat", "label": "Mon", "value": "18", "tone": "info" }, { "type": "stat", "label": "Tue", "value": "21", "tone": "warn" },
+                { "type": "stat", "label": "Wed", "value": "19", "tone": "info" }, { "type": "stat", "label": "Thu", "value": "16", "tone": "info" },
+                { "type": "stat", "label": "Fri", "value": "14", "tone": "bad" }, { "type": "stat", "label": "Sat", "value": "17", "tone": "info" },
+                { "type": "stat", "label": "Sun", "value": "20", "tone": "good" }, { "type": "stat", "label": "Next Mon", "value": "22", "tone": "good" },
+                { "type": "stat", "label": "Next Tue", "value": "23", "tone": "good" }, { "type": "stat", "label": "Next Wed", "value": "19", "tone": "info" },
+            ] },
+            { "type": "text", "text": "Tabs", "style": "heading" },
+            { "type": "tabs", "text": "Units", "options": ["Celsius", "Fahrenheit", "Kelvin"], "value": "Fahrenheit", "children": [
+                { "type": "text", "text": "Highs from 14 to 21 degrees." },
+                { "type": "card", "text": "Fahrenheit", "children": [{ "type": "text", "text": "Highs from 57 to 70 degrees." }] },
+                { "type": "text", "text": "Highs from 287 to 294 kelvin." },
+            ] },
+            { "type": "text", "text": "More", "style": "heading" },
+            { "type": "more", "lines": 2, "children": [
+                { "type": "text", "text": "Reply to Maya" }, { "type": "text", "text": "Review the sidebar order" },
+                { "type": "text", "text": "Fix the flaky login test" }, { "type": "text", "text": "Book the dentist" },
+            ] },
+            { "type": "text", "text": "Range", "style": "heading" },
+            { "type": "range", "text": "Today", "min": 0, "max": 30, "points": [8, 21], "tone": "warn", "caption": "Rain after 15:00" },
+            { "type": "range", "text": "Week", "min": 0, "max": 30, "points": [14, 23] },
+        ]
+    }))
+    .expect("the sample tree decodes");
+    ironpet_shell_core::dashboards::DashboardView {
+        dashboard: work,
+        root: Some(tree),
+        updated: Some(PREVIEW_NOW.into()),
+        ..ironpet_shell_core::dashboards::DashboardView::default()
+    }
 }
 
 /// The notifications of the Mac's sample: an approval, a reminder that was read, and release notes with two links.
@@ -1701,6 +1819,8 @@ enum PanelCase {
     DashboardPopover(u8),
     /// A dashboard that asks to run a command, open.
     DashboardApproval,
+    /// A dashboard with Tabs, More, Range and a row that scrolls sideways.
+    DashboardComponents,
     /// A host with no screen capture, which says so.
     ScreenUnavailable,
     /// One capture open.
@@ -1786,7 +1906,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 128] = [
+const SHOTS: [Shot; 130] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -3139,6 +3259,32 @@ const SHOTS: [Shot; 128] = [
         panel: PanelCase::ChatQuote,
     },
     Shot {
+        name: "main-dashboard-components",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardComponents,
+    },
+    Shot {
+        name: "main-chat-widgets",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Widgets),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-chat-empty",
         item: NavItem::Chat,
         collapsed: false,
@@ -3417,6 +3563,10 @@ fn open_shot(
                 let open = match panel {
                     PanelCase::DashboardView | PanelCase::DashboardPopover(_) => Some(("demo-dash-work", release)),
                     PanelCase::DashboardApproval => Some(("demo-dash-work", focus)),
+                    PanelCase::DashboardComponents => {
+                        let work = list.iter().find(|d| d.id == "demo-dash-work").cloned().unwrap_or_default();
+                        Some(("demo-dash-work", sample_components_view(work)))
+                    }
                     _ => None,
                 };
                 let mut view = DashboardsView::for_preview(state.clone(), list, open, cx);
