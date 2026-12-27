@@ -171,7 +171,10 @@ package final class RemoteServer {
     /// on this listener counts as forwarded, and a phone that paired through the front is never the local desktop app.
     package var serveFront = false
     /// The port of that listener, nil when it is off or could not bind (then the front has no upstream and phones cannot pair).
+    /// `frontFailure` says why it could not bind.
     package private(set) var frontPort: Int?
+    /// Why the front listener could not start: the port and the system error. Nil when it bound, is off, or the server is stopped.
+    package private(set) var frontFailure: String?
 
     /// Starts listening on `port` (0 picks a free one, for tests), on 127.0.0.1 and, when `secureAddress` is set, on that address with TLS.
     /// With 127.0.0.1 itself as the secure address, only the HTTPS listener runs there, since two listeners cannot share the address.
@@ -207,12 +210,17 @@ package final class RemoteServer {
             }
             // The next port does not exist after 65535, and NIO would not take it as a port number. The front then has no upstream.
             if serveFront, requested == 0 || bound < 65535 {
+                let attempted = requested == 0 ? 0 : bound + 1
                 do {
-                    let front = try await listen(host: "127.0.0.1", port: requested == 0 ? 0 : bound + 1, router: router, bind: transport.bind, forwarded: true)
+                    let front = try await listen(host: "127.0.0.1", port: attempted, router: router, bind: transport.bind, forwarded: true)
                     started.append(front)
                     frontPort = front.port
+                    frontFailure = nil
                 } catch {
-                    NSLog("ironpet: the listener for the TLS front could not start: %@", error.localizedDescription)
+                    let place = attempted == 0 ? "on any free port" : "on port \(attempted)"
+                    let text = "the listener for the TLS front could not start \(place): \(String(describing: error))"
+                    frontFailure = text
+                    NSLog("ironpet: %@", text)
                 }
             }
         } catch {
@@ -235,6 +243,7 @@ package final class RemoteServer {
         listeners = []
         port = nil
         frontPort = nil
+        frontFailure = nil
         secureAddress = nil
         servedFingerprint = nil
         service.closeAllSockets()

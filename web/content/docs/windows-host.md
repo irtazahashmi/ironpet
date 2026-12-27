@@ -31,10 +31,12 @@ IronPetHost [--port N] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]
 When it is listening, it prints one line you can wait for, a pairing link and the certificate folder:
 
 ```
-ironpet host listening port=47380 secure=none kind=windows
+ironpet host listening port=47380 secure=none kind=windows front=47381
 pairing loopback ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=...
 tls folder C:\Users\you\AppData\Local\IronPet\tls
 ```
+
+`front=none` means the host has no front port. When it tried to bind one and failed, the line before it names the port and the system error.
 
 A code works once.
 
