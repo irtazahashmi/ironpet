@@ -17,21 +17,25 @@ final class RemoteMacControlTests: XCTestCase {
 
     // MARK: S6
 
-    func testOnlyAMacCanHoldTheControlScope() throws {
+    func testOnlyAMacOrAPhoneCanHoldTheControlScope() throws {
         let service = try service()
         try add(service, "phone", kind: .phone)
         try add(service, "watch", kind: .watch)
         try add(service, "mac", kind: .mac)
-        XCTAssertFalse(service.setControlAccess("phone", granted: true))
         XCTAssertFalse(service.setControlAccess("watch", granted: true))
         XCTAssertFalse(service.setControlAccess("gone", granted: true))
-        XCTAssertTrue(service.store.devices().allSatisfy { !($0.id != "mac" && $0.has(RemoteScope.control)) })
+        XCTAssertTrue(service.store.devices().allSatisfy { !$0.has(RemoteScope.control) })
         XCTAssertTrue(service.setControlAccess("mac", granted: true))
         let mac = try XCTUnwrap(service.store.devices().first { $0.id == "mac" })
         XCTAssertTrue(RemoteMacControl.allowed(mac))
-        // A phone with the scope written straight to the store is still not allowed.
-        let phone = RemoteDevice(id: "p", name: "p", created: now, scopes: [RemoteScope.control], kind: .phone)
-        XCTAssertFalse(RemoteMacControl.allowed(phone))
+        // Each has its own switch.
+        let phoneBefore = try XCTUnwrap(service.store.devices().first { $0.id == "phone" })
+        XCTAssertFalse(RemoteMacControl.allowed(phoneBefore))
+        XCTAssertTrue(service.setControlAccess("phone", granted: true))
+        XCTAssertTrue(RemoteMacControl.allowed(try XCTUnwrap(service.store.devices().first { $0.id == "phone" })))
+        // A watch with the scope written straight to the store is still not allowed.
+        let watch = RemoteDevice(id: "w", name: "w", created: now, scopes: [RemoteScope.control], kind: .watch)
+        XCTAssertFalse(RemoteMacControl.allowed(watch))
     }
 
     func testRevokingTheSwitchTellsTheListenerAndTheActivityFeed() throws {
@@ -73,7 +77,7 @@ final class RemoteMacControlTests: XCTestCase {
         let devices = [hidden, inbound, phone]
         let rows = PairedDevices.rows(devices: devices, peers: [outbound, lonely], now: now)
         XCTAssertEqual(rows.map(\.id), ["mac-a", "phone", "peer:node_b", "peer:node_c"])
-        XCTAssertEqual(rows.map { PairedDevices.controlDeviceID(for: $0, devices: devices) }, ["mac-a", nil, "tok-b", nil])
+        XCTAssertEqual(rows.map { PairedDevices.controlDeviceID(for: $0, devices: devices) }, ["mac-a", "phone", "tok-b", nil])
     }
 
     // MARK: S8

@@ -442,7 +442,7 @@ final class RemoteController: ObservableObject {
         refreshDevices()
     }
 
-    /// Allows or stops running commands and changing files for one Mac. `id` is the row `controlDeviceID(for:)` found.
+    /// Allows or stops running commands and changing files for one Mac or phone. `id` is the row `controlDeviceID(for:)` found.
     func setControlAccess(_ id: String, granted: Bool) {
         service.setControlAccess(id, granted: granted)
         refreshDevices()

@@ -164,13 +164,33 @@ struct MacTool: AgentTool {
     }
 
     func run(_ arguments: [String: Any]) async throws -> String {
+        // IronPetKit cannot import IronPetCore, so the names of RemoteShell are written out here.
+        var arguments = arguments
+        var shellRunID: String?
+        if tool.name == "shell_run" {
+            // The same id on a second send makes the Mac start nothing, so a dropped connection never runs a command twice.
+            shellRunID = (arguments["run_id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString.lowercased()
+            arguments["run_id"] = shellRunID
+        }
         let outcome: RemoteToolOutcome
         do {
             outcome = try await target.remote.call(tool.name, arguments: arguments)
         } catch {
+            if let shellRunID, let client = error as? ClientError, case .transport = client {
+                throw droppedShell(shellRunID)
+            }
+            if let shellRunID, let client = error as? ClientError, case .timedOut = client {
+                throw droppedShell(shellRunID)
+            }
             throw failure(error)
         }
         return try await finish(outcome)
+    }
+
+    /// A `shell_run` whose connection dropped may be running on the Mac. The message sends the agent to `shell_output` so it does not run the command twice.
+    private func droppedShell(_ id: String) -> AgentError {
+        let output = MacTools.deviceToolName(prefix: prefix, tool: "shell_output")
+        return AgentError("The connection to \(macName) dropped while the command was starting. It may be running there as \(id). Do not run it again: call \(output) with id \(id) once \(macName) is reachable.")
     }
 
     /// Follows a call to its end. A call that needs approval waits for the user on the phone, and the Mac runs it only after approve.

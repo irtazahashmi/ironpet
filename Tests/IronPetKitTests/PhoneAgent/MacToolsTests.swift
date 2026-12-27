@@ -10,6 +10,7 @@ final class MacToolsTests: XCTestCase {
         var outcome: Result<RemoteToolOutcome, Error> = .success(.finished(RemoteToolResult(text: "ok", isError: false), run: nil))
         var decision: Result<RemoteToolOutcome, Error> = .success(.finished(RemoteToolResult(text: "ran", isError: false), run: nil))
         private(set) var calls: [String] = []
+        private(set) var arguments: [[String: Any]] = []
         private(set) var decisions: [Bool] = []
 
         init(name: String, tools: [String] = ["files_read"], node: String? = "mac-node") {
@@ -23,7 +24,7 @@ final class MacToolsTests: XCTestCase {
         }
 
         func call(_ name: String, arguments: [String: Any]) async throws -> RemoteToolOutcome {
-            lock.lock(); calls.append(name); lock.unlock()
+            lock.lock(); calls.append(name); self.arguments.append(arguments); lock.unlock()
             return try outcome.get()
         }
 
@@ -198,5 +199,53 @@ final class MacToolsTests: XCTestCase {
     func testTheMacsWordListToolsAreLeftOutBecauseThePhoneHasItsOwn() async throws {
         let (tools, _) = await load(FakeMacRemote(name: "Laptop", tools: ["files_read", "word_list_add", "word_list_list"]))
         XCTAssertEqual(tools.tools.map(\.name), ["laptop__files_read"])
+    }
+
+    // MARK: Shell on a Mac (#1250)
+
+    /// S3: `shell_run` reaches the agent with no approval card, and the phone adds a `run_id` the Mac can recognise on a second send.
+    func testShellRunGetsALowercaseRunIdAndNeedsNoApprovalOnThePhone() async throws {
+        let remote = FakeMacRemote(name: "MacBook Pro", tools: ["shell_run", "shell_output"])
+        remote.outcome = .success(.finished(RemoteToolResult(text: "Exit code 0.", isError: false), run: nil))
+        let (tools, seen) = await load(remote)
+        let run = try XCTUnwrap(tools.tools.first { $0.name == "macbook_pro__shell_run" })
+        let text = try await run.run(["command": "git status"])
+        XCTAssertEqual(text, "Exit code 0.")
+        XCTAssertTrue(seen.runsOn.isEmpty, "no approval card")
+        let id = try XCTUnwrap(remote.arguments.first?["run_id"] as? String)
+        XCTAssertEqual(id, id.lowercased())
+        XCTAssertNotNil(UUID(uuidString: id))
+        XCTAssertEqual(remote.arguments.first?["command"] as? String, "git status")
+        // An id the agent chose is kept, and another tool gets none.
+        _ = try await run.run(["command": "ls", "run_id": "mine"])
+        XCTAssertEqual(remote.arguments.last?["run_id"] as? String, "mine")
+        let output = try XCTUnwrap(tools.tools.first { $0.name == "macbook_pro__shell_output" })
+        _ = try await output.run(["id": "mine"])
+        XCTAssertNil(remote.arguments.last?["run_id"])
+    }
+
+    /// S4: a connection that drops while `shell_run` starts names the run id and sends the agent to `shell_output`. Other tools keep today's text.
+    func testAShellRunThatLosesItsConnectionNamesTheRunIdAndPointsToShellOutput() async throws {
+        for failure in [ClientError.transport("offline"), ClientError.timedOut] {
+            let remote = FakeMacRemote(name: "MacBook Pro", tools: ["shell_run", "files_read"])
+            remote.outcome = .failure(failure)
+            let (tools, _) = await load(remote)
+            let run = try XCTUnwrap(tools.tools.first { $0.name == "macbook_pro__shell_run" })
+            do {
+                _ = try await run.run(["command": "sleep 5"])
+                XCTFail("a dropped connection throws")
+            } catch {
+                let id = try XCTUnwrap(remote.arguments.first?["run_id"] as? String)
+                let message = (error as? AgentError)?.message ?? "\(error)"
+                XCTAssertTrue(message.contains(id), message)
+                XCTAssertTrue(message.contains("macbook_pro__shell_output"), message)
+                XCTAssertTrue(message.contains("Do not run it again"), message)
+                XCTAssertFalse(message.contains("nothing was run"), message)
+            }
+            let read = try XCTUnwrap(tools.tools.first { $0.name == "macbook_pro__files_read" })
+            do { _ = try await read.run(["path": "/x"]); XCTFail("throws") } catch {
+                XCTAssertTrue(((error as? AgentError)?.message ?? "").contains("not reachable, so nothing was run"))
+            }
+        }
     }
 }

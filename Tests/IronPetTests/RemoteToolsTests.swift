@@ -420,22 +420,103 @@ final class RemoteToolsTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "two!\n")
     }
 
-    /// S6: a phone or a watch with the scope written straight to the store gets today's list and a refusal.
-    func testAPhoneOrWatchWithTheScopeInTheStoreStillGetsNothing() async throws {
+    /// A watch with the scope written straight to the store still gets today's list and a refusal, and no switch can be set for it.
+    func testAWatchWithTheScopeInTheStoreStillGetsNothing() async throws {
         // A watch pairs through its phone, so the row is written straight to the store with a token of its own.
         let watch = RemoteDevice(id: "watch-1", name: "Watch", created: Date(), nodeID: NodeIdentity.prefix + UUID().uuidString.replacingOccurrences(of: "-", with: ""), kind: .watch)
         try h.service.store.add(watch, tokenHash: RemoteHash.hex("watch-token"))
-        let phoneID = try await h.pairDevice(name: "Phone2").deviceID
-        for (id, bearer) in [(watch.id, "watch-token"), (phoneID, token)] {
-            XCTAssertTrue(h.service.store.setScope(RemoteScope.control, granted: true, device: id))
-            XCTAssertFalse(h.service.setControlAccess(id, granted: true))
-            let names = try await toolNames(bearer)
-            for name in RemoteMacControl.toolNames { XCTAssertFalse(names.contains(name)) }
-        }
+        XCTAssertTrue(h.service.store.setScope(RemoteScope.control, granted: true, device: watch.id))
+        XCTAssertFalse(h.service.setControlAccess(watch.id, granted: true))
+        let names = try await toolNames("watch-token")
+        for name in RemoteMacControl.toolNames { XCTAssertFalse(names.contains(name)) }
         let target = outside.appendingPathComponent("watch.txt")
         let reply = try await call(RemoteMacControl.writeName, ["path": target.path, "content": "x"], token: "watch-token")
         XCTAssertTrue(isError(reply))
         XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+    }
+
+    // MARK: Phones with the switch (#1250)
+
+    private func pairedPhone() throws -> IronPetCore.RemoteDevice { try XCTUnwrap(h.service.store.devices().first { $0.kind == .phone }) }
+
+    /// S1: a phone with the switch off, the default, gets today's list and a refused, logged call.
+    func testAPhoneWithTheSwitchOffListsTodaysToolsAndIsRefusedAndLogged() async throws {
+        let phone = try pairedPhone()
+        XCTAssertFalse(phone.has(RemoteScope.control))
+        let names = try await toolNames(token)
+        XCTAssertEqual(names, MCPEndpoint.tools.compactMap { $0["name"] as? String }.filter { !SettingsMCP.mutatingNames.contains($0) } + [RemoteFileTool.name])
+        for name in RemoteMacControl.toolNames { XCTAssertFalse(names.contains(name)) }
+        let marker = outside.appendingPathComponent("phone-marker.txt")
+        for (tool, arguments) in [("shell_run", ["command": "touch '\(marker.path)'", "cwd": outside.path]), (RemoteMacControl.writeName, ["path": marker.path, "content": "x"])] {
+            let reply = try await call(tool, arguments)
+            XCTAssertTrue(isError(reply))
+            XCTAssertTrue(text(reply).contains("is off"))
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        let rows = h.service.store.toolLog()
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.allSatisfy { !$0.ok && $0.deviceID == phone.id })
+    }
+
+    /// S2: with the switch on, the phone runs `git status` and reads and writes files outside the chat's folders, with no approval.
+    func testAPhoneWithTheSwitchOnRunsCommandsAndFilesWithoutApprovalAndIsLogged() async throws {
+        let phone = try pairedPhone()
+        XCTAssertTrue(h.service.setControlAccess(phone.id, granted: true))
+        let repo = outside.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: repo)
+        let names = try await toolNames(token)
+        XCTAssertTrue(RemoteMacControl.toolNames.allSatisfy(names.contains))
+        let status = try await call("shell_run", ["command": "git status", "cwd": repo.path])
+        XCTAssertFalse(isError(status), text(status))
+        XCTAssertTrue(text(status).contains("On branch"), text(status))
+        let target = outside.appendingPathComponent("phone/new.txt")
+        let write = try await call(RemoteMacControl.writeName, ["path": target.path, "content": "from the phone\n"])
+        XCTAssertFalse(isError(write), text(write))
+        let read = try await call(RemoteFileTool.name, ["path": target.path])
+        XCTAssertFalse(isError(read), text(read))
+        XCTAssertTrue(text(read).contains("from the phone"))
+        let rows = h.service.store.toolLog()
+        XCTAssertEqual(Set(rows.map(\.tool)), ["shell_run", RemoteMacControl.writeName, RemoteFileTool.name])
+        XCTAssertTrue(rows.allSatisfy { $0.ok && $0.deviceID == phone.id && $0.deviceName == phone.name })
+    }
+
+    /// S5: turning the phone's switch off, or revoking the phone, stops its running commands.
+    func testTurningAPhonesSwitchOffOrRevokingItStopsItsCommands() async throws {
+        let phone = try pairedPhone()
+        let pidFile = outside.appendingPathComponent("phone.pid")
+        let command = "sleep 30 & echo $! > '\(pidFile.path)'; wait"
+        func start() async throws -> Int32 {
+            XCTAssertTrue(h.service.setControlAccess(phone.id, granted: true))
+            _ = try await call("shell_run", ["command": command, "cwd": outside.path, "wait_seconds": 1])
+            return try XCTUnwrap(Int32((try String(contentsOf: pidFile, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let first = try await start()
+        XCTAssertEqual(h.controller.server!.shell.count(device: phone.id), 1)
+        XCTAssertTrue(h.service.setControlAccess(phone.id, granted: false))
+        try await waitUntilGone(first)
+        XCTAssertEqual(h.controller.server!.shell.count(device: phone.id), 0)
+        let second = try await start()
+        XCTAssertTrue(h.service.revoke(phone.id))
+        try await waitUntilGone(second)
+    }
+
+    /// S6: a phone and a Mac each have their own switch.
+    func testAPhoneAndAMacHaveSeparateSwitches() async throws {
+        let phone = try pairedPhone()
+        let mac = try await pairMac()
+        XCTAssertTrue(h.service.setControlAccess(phone.id, granted: true))
+        func allowed(_ id: String) throws -> Bool { RemoteMacControl.allowed(try XCTUnwrap(h.service.store.devices().first { $0.id == id })) }
+        XCTAssertTrue(try allowed(phone.id))
+        XCTAssertFalse(try allowed(mac.id))
+        XCTAssertTrue(h.service.setControlAccess(mac.id, granted: true))
+        XCTAssertTrue(h.service.setControlAccess(phone.id, granted: false))
+        XCTAssertFalse(try allowed(phone.id))
+        XCTAssertTrue(try allowed(mac.id))
+        let devices = h.service.store.devices()
+        let row = PairedDeviceRow(link: .inbound(try XCTUnwrap(devices.first { $0.id == phone.id })), state: .reachable, syncedName: nil, summary: nil)
+        XCTAssertEqual(PairedDevices.controlDeviceID(for: row, devices: devices), phone.id)
     }
 
     // MARK: Shell tools (#1250)

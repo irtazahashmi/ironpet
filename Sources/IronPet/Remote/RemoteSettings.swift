@@ -168,7 +168,7 @@ private struct RemoteSettingsBody: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if remote.devices.contains(where: { $0.has(RemoteScope.control) }) {
-                Text("A Mac with Run commands and change files on can do anything your user account can on this Mac: run any command, and read, change or delete any file, with no approval. Turn it on only for your own Macs. Each call is logged on this Mac.")
+                Text("A device with Run commands and change files on can do anything your user account can on this Mac: run any command, and read, change or delete any file, with no approval. A phone is easier to lose than a Mac, so revoke one you lose. Each call is logged on this Mac.")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("control-caption")
             }
@@ -244,7 +244,7 @@ private struct RemoteSettingsBody: View {
             Toggle("Run commands and change files on this Mac",
                    isOn: Binding(get: { remote.devices.first { $0.id == id }?.has(RemoteScope.control) ?? false }, set: { remote.setControlAccess(id, granted: $0) }))
                 .toggleStyle(.switch).controlSize(.small)
-                .help("Lets this Mac's agent run any command and read, change or delete any file your user account can, without asking. Off until you turn it on here.")
+                .help("Lets this device's agent run any command and read, change or delete any file your user account can, without asking. Off until you turn it on here.")
                 .accessibilityIdentifier("control-switch-\(row)")
         }
     }
