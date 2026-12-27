@@ -301,6 +301,8 @@ enum ChatCase {
     Quoted,
     /// Two replies that carry a widget, a widget this app cannot read, and the rows of the tools that made them.
     Widgets,
+    /// A long chat that ends with the person's message while the turn runs, so the typing dots are the last row.
+    Typing,
 }
 
 /// One reply with every element the chat draws.
@@ -355,6 +357,18 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         ChatCase::RichText => (vec![dated(item("1", "user", 1, "show me what you can draw")), dated(item("2", "assistant", 2, RICH_TEXT))], false, None),
         ChatCase::RichBlocks => (vec![dated(item("2", "assistant", 2, RICH_BLOCKS))], false, None),
         ChatCase::Select => (vec![dated(item("u1", "user", 1, "Can you show how selecting text works?")), dated(item("a1", "assistant", 2, SELECT_REPLY))], false, None),
+        ChatCase::Typing => {
+            let mut all = Vec::new();
+            for round in 0..3 {
+                for (n, base) in first.iter().enumerate() {
+                    let mut copy = base.clone();
+                    copy.id = format!("{}-{round}", base.id);
+                    copy.order = Some((round * first.len() as i64 + n as i64) + 1);
+                    all.push(copy);
+                }
+            }
+            (all, true, None)
+        }
         ChatCase::Quoted => {
             let quote = ironpet_shell_core::models::ItemReply {
                 item_id: Some("a1".into()),
@@ -1854,6 +1868,10 @@ enum PanelCase {
     ChatMenu,
     /// A quote above the composer, and a sent message that has one.
     ChatQuote,
+    /// The pointer over a reply: Reply and Read aloud beside its time.
+    ChatReplyHover,
+    /// A reply being read aloud, its button in the accent colour with no pointer over the row.
+    ChatReading,
     /// The microphone held down, 7 seconds in.
     ChatVoiceRecording,
     /// A host that has no voice, whose words show on the status line.
@@ -1961,7 +1979,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 131] = [
+const SHOTS: [Shot; 134] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -3314,6 +3332,45 @@ const SHOTS: [Shot; 131] = [
         panel: PanelCase::ChatQuote,
     },
     Shot {
+        name: "main-chat-reply-hover",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Select),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatReplyHover,
+    },
+    Shot {
+        name: "main-chat-reading",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Select),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatReading,
+    },
+    Shot {
+        name: "main-chat-typing",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Typing),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-dashboard-components",
         item: NavItem::Dashboards,
         collapsed: false,
@@ -3574,6 +3631,8 @@ fn open_shot(
                     PanelCase::ChatSelectionUser => view.preview_selection("u1", (&[0], 8), (&[0], 26)),
                     PanelCase::ChatMenu => view.preview_menu("a1", (440.0, 250.0)),
                     PanelCase::ChatQuote => view.preview_reply("a1", "Ghost", "Selecting works across the blocks of a reply.", Some("Selecting works across the blocks of a reply.")),
+                    PanelCase::ChatReplyHover => view.preview_hover("a1"),
+                    PanelCase::ChatReading => view.preview_reading("a1"),
                     PanelCase::ChatVoiceRecording => view.preview_voice(true),
                     PanelCase::ChatVoiceUnavailable => view.preview_voice(false),
                     _ => {}

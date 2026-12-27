@@ -704,6 +704,8 @@ pub enum SpeechAction {
 #[derive(Debug, Default)]
 pub struct Speech {
     reply: Option<String>,
+    /// The reply whose stream ended. Its audio may still be playing, so it counts as read until the player is done.
+    ended: Option<String>,
     /// The chunk whose audio is next.
     expect: Option<(String, u32)>,
     error: Option<String>,
@@ -716,6 +718,11 @@ impl Speech {
 
     pub fn speaking(&self) -> bool {
         self.reply.is_some()
+    }
+
+    /// The message being read: the reply being streamed, else the last one while `audio_left` says its audio is still playing.
+    pub fn reading(&self, audio_left: bool) -> Option<&str> {
+        self.reply.as_deref().or(if audio_left { self.ended.as_deref() } else { None })
     }
 
     /// Why the last reply could not be read, from the host.
@@ -733,7 +740,11 @@ impl Speech {
         if self.reply.is_some() {
             actions.push(SpeechAction::Send(tts_stop_message()));
             actions.push(SpeechAction::ClearPlayback);
+        } else if self.ended.is_some() {
+            // The stream is over, but its queued audio would play before the new reply.
+            actions.push(SpeechAction::ClearPlayback);
         }
+        self.ended = None;
         self.reply = Some(item.to_string());
         self.expect = None;
         self.error = None;
@@ -742,6 +753,7 @@ impl Speech {
     }
 
     pub fn stop(&mut self) -> Vec<SpeechAction> {
+        self.ended = None;
         if self.reply.take().is_none() {
             return vec![];
         }
@@ -757,12 +769,13 @@ impl Speech {
             }
             ServerMessage::TtsEnd { reply } if self.reply.as_deref() == Some(reply) => {
                 // The audio is queued and keeps playing. Only the stream is over.
-                self.reply = None;
+                self.ended = self.reply.take();
                 self.expect = None;
                 vec![]
             }
             ServerMessage::Error { id: None, message } if self.reply.is_some() => {
                 self.error = Some(message.clone());
+                self.ended = None;
                 self.reply = None;
                 self.expect = None;
                 vec![]
@@ -783,6 +796,7 @@ impl Speech {
     /// The socket closed under a reply.
     pub fn closed(&mut self) {
         self.reply = None;
+        self.ended = None;
         self.expect = None;
     }
 }
@@ -1277,6 +1291,45 @@ mod tests {
         // The old reply's audio is now stale.
         s.message(&ServerMessage::TtsChunk { reply: "a1".into(), index: 0, last: true });
         assert!(s.binary(&tts_frame(0, b"W")).is_empty());
+    }
+
+    #[test]
+    fn the_message_being_read_stays_until_its_audio_is_done_or_it_is_stopped() {
+        let mut s = Speech::new();
+        assert_eq!(s.reading(false), None);
+        s.speak("a1");
+        assert_eq!(s.reading(false), Some("a1"));
+        // The stream ended and audio is left: still being read. The player is done: it is not.
+        s.message(&ServerMessage::TtsEnd { reply: "a1".into() });
+        assert!(!s.speaking());
+        assert_eq!(s.reading(true), Some("a1"));
+        assert_eq!(s.reading(false), None);
+        // Stopping clears it, and so does an error or a closed socket.
+        s.stop();
+        assert_eq!(s.reading(true), None);
+        s.speak("a1");
+        s.message(&ServerMessage::TtsEnd { reply: "a1".into() });
+        s.closed();
+        assert_eq!(s.reading(true), None);
+        s.speak("a1");
+        s.message(&ServerMessage::Error { id: None, message: "no model".into() });
+        assert_eq!(s.reading(true), None);
+        s.speak("a1");
+        s.message(&ServerMessage::TtsEnd { reply: "a1".into() });
+        s.message(&ServerMessage::Error { id: None, message: "late".into() });
+        assert_eq!(s.reading(true), Some("a1"));
+    }
+
+    #[test]
+    fn reading_a_second_message_stops_the_first() {
+        let mut s = Speech::new();
+        s.speak("a1");
+        assert_eq!(s.speak("a2"), vec![SpeechAction::Send(tts_stop_message()), SpeechAction::ClearPlayback, SpeechAction::Send(tts_speak_message("a2"))]);
+        assert_eq!(s.reading(false), Some("a2"));
+        // The first one's stream had ended and its audio is queued: the new reading clears it.
+        s.message(&ServerMessage::TtsEnd { reply: "a2".into() });
+        assert_eq!(s.speak("a3"), vec![SpeechAction::ClearPlayback, SpeechAction::Send(tts_speak_message("a3"))]);
+        assert_eq!(s.reading(true), Some("a3"));
     }
 
     #[test]

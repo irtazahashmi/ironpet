@@ -545,3 +545,234 @@ fn finish_sends(rig: &mut Rig) {
         }
     });
 }
+
+// The buttons beside a message's time, the reading state and the gap at the end of the chat.
+
+use ironpet_shell_core::voice_link::{Incoming, Outgoing, VoiceLink};
+
+/// Turns on speech and gives the view a connected voice socket that the test holds the other end of.
+fn with_speech(rig: &mut Rig, on: bool) -> Receiver<Outgoing> {
+    let (out_tx, out_rx) = channel();
+    let (_in_tx, in_rx) = channel::<Incoming>();
+    // The sender of the incoming side is dropped: the pump sees a disconnected channel and no events.
+    rig.view(|view, _, _| view.voice.set_speech_for_test(on, Some(VoiceLink { outgoing: out_tx, incoming: in_rx })));
+    rig.draw();
+    out_rx
+}
+
+fn over(rig: &mut Rig, row: usize) {
+    let scroll = rig.view(|view, _, _| view.scroll.clone());
+    let bounds = scroll.bounds_for_item(row).unwrap();
+    rig.vcx.simulate_mouse_move(point(bounds.left() + px(120.0), bounds.center().y), None::<MouseButton>, Modifiers::none());
+    rig.draw();
+}
+
+fn away(rig: &mut Rig) {
+    rig.vcx.simulate_mouse_move(point(px(790.0), px(880.0)), None::<MouseButton>, Modifiers::none());
+    rig.draw();
+}
+
+fn chat() -> Vec<serde_json::Value> {
+    vec![message("u1", "user", 1, "please explain"), message("a1", "assistant", 2, "Some answer text.")]
+}
+
+#[test]
+fn which_buttons_a_row_gets() {
+    assert_eq!(row_buttons("a1", false, true), RowButtons { reply: true, speak: true });
+    assert_eq!(row_buttons("a1", false, false), RowButtons { reply: true, speak: false });
+    assert_eq!(row_buttons("u1", true, true), RowButtons { reply: true, speak: false });
+    assert_eq!(row_buttons("pending-3", true, true), RowButtons { reply: false, speak: false });
+    assert_eq!(row_buttons("pending-3", false, true), RowButtons { reply: false, speak: false });
+}
+
+#[gpui::test]
+fn hovering_a_row_shows_reply_and_a_click_quotes_the_message(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    assert!(rig.vcx.debug_bounds("reply-button").is_none(), "no button without the pointer");
+    over(&mut rig, 0);
+    assert!(rig.vcx.debug_bounds("reply-button").is_some(), "a user row shows Reply");
+    over(&mut rig, 1);
+    let reply = rig.vcx.debug_bounds("reply-button").expect("an assistant row shows Reply");
+    rig.click(reply.center(), 1, Modifiers::none());
+    let quote = rig.view(|view, _, _| view.reply.clone()).unwrap();
+    assert_eq!(quote.item_id, "a1");
+    let focused = rig.view(|view, window, cx| view.input.read(cx).focus_handle(cx).is_focused(window));
+    assert!(focused, "the composer has the keyboard");
+}
+
+#[gpui::test]
+fn showing_the_buttons_moves_nothing(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    with_speech(&mut rig, true);
+    let scroll = rig.view(|view, _, _| view.scroll.clone());
+    let before: Vec<_> = (0..2).map(|row| scroll.bounds_for_item(row).unwrap()).collect();
+    let text = rig.at("a1", &[0], 3);
+    for row in 0..2 {
+        over(&mut rig, row);
+        let now: Vec<_> = (0..2).map(|r| scroll.bounds_for_item(r).unwrap()).collect();
+        assert_eq!(now, before, "row {row} hovered");
+        assert_eq!(rig.at("a1", &[0], 3), text);
+    }
+    away(&mut rig);
+    assert!(rig.vcx.debug_bounds("reply-button").is_none() && rig.vcx.debug_bounds("speak-button").is_none(), "hidden buttons cannot be hit");
+}
+
+#[gpui::test]
+fn read_aloud_sends_the_item_stays_while_read_and_stops_on_a_second_click(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    let out = with_speech(&mut rig, true);
+    over(&mut rig, 0);
+    assert!(rig.vcx.debug_bounds("speak-button").is_none(), "a user message cannot be read");
+    over(&mut rig, 1);
+    let speak = rig.vcx.debug_bounds("speak-button").expect("Read aloud after Reply");
+    let reply = rig.vcx.debug_bounds("reply-button").unwrap();
+    assert!(speak.left() > reply.right() - px(1.0), "Read aloud comes after Reply");
+    rig.click(speak.center(), 1, Modifiers::none());
+    let sent: Vec<String> = out.try_iter().filter_map(|o| if let Outgoing::Text(t) = o { Some(t) } else { None }).collect();
+    assert_eq!(sent, vec![ironpet_shell_core::voice::tts_speak_message("a1")]);
+    assert_eq!(rig.view(|view, _, _| view.voice.reading_item()), Some("a1".to_string()));
+    // The button stays without the pointer, and a click stops the reading.
+    away(&mut rig);
+    let speak = rig.vcx.debug_bounds("speak-button").expect("the button stays while the message is read");
+    rig.click(speak.center(), 1, Modifiers::none());
+    let sent: Vec<String> = out.try_iter().filter_map(|o| if let Outgoing::Text(t) = o { Some(t) } else { None }).collect();
+    assert_eq!(sent, vec![ironpet_shell_core::voice::tts_stop_message()]);
+    assert_eq!(rig.view(|view, _, _| view.voice.reading_item()), None);
+    away(&mut rig);
+    assert!(rig.vcx.debug_bounds("speak-button").is_none());
+}
+
+#[gpui::test]
+fn without_speech_a_row_has_only_reply(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    over(&mut rig, 1);
+    assert!(rig.vcx.debug_bounds("reply-button").is_some());
+    assert!(rig.vcx.debug_bounds("speak-button").is_none());
+    let at = rig.at("a1", &[0], 3);
+    rig.vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    rig.vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("menu-copy").is_some());
+    assert!(rig.vcx.debug_bounds("menu-speak").is_none());
+}
+
+#[gpui::test]
+fn the_menu_reads_an_assistant_or_widget_message_but_not_a_user_one(cx: &mut TestAppContext) {
+    let widget = serde_json::json!({
+        "id": "w1", "kind": "assistant", "order": 3, "text": "Rain",
+        "widget": { "tree": { "type": "column", "children": [{ "type": "text", "text": "Rain" }] }, "title": "Weather", "revision": 1 }
+    });
+    let mut items = chat();
+    items.push(widget);
+    let mut rig = Rig::new(cx, &items);
+    let out = with_speech(&mut rig, true);
+    let scroll = rig.view(|view, _, _| view.scroll.clone());
+    let right_click = |rig: &mut Rig, at: Point<Pixels>| {
+        rig.vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        rig.vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        rig.draw();
+    };
+    let on_user = rig.at("u1", &[0], 2);
+    right_click(&mut rig, on_user);
+    assert!(rig.vcx.debug_bounds("menu-copy").is_some() && rig.vcx.debug_bounds("menu-speak").is_none(), "no Read Aloud for a user message");
+    rig.click(point(px(790.0), px(300.0)), 1, Modifiers::none());
+    let on_reply = rig.at("a1", &[0], 3);
+    right_click(&mut rig, on_reply);
+    let copy = rig.vcx.debug_bounds("menu-copy").unwrap();
+    let speak = rig.vcx.debug_bounds("menu-speak").expect("Read Aloud on an assistant message");
+    assert!(speak.top() > copy.top(), "after Copy");
+    rig.click(speak.center(), 1, Modifiers::none());
+    let sent: Vec<String> = out.try_iter().filter_map(|o| if let Outgoing::Text(t) = o { Some(t) } else { None }).collect();
+    assert_eq!(sent, vec![ironpet_shell_core::voice::tts_speak_message("a1")]);
+    // While it is read the item says Stop Reading, and the widget row has its own entry.
+    let on_reply = rig.at("a1", &[0], 3);
+    right_click(&mut rig, on_reply);
+    assert!(rig.vcx.debug_bounds("menu-speak").is_some());
+    rig.click(point(px(790.0), px(300.0)), 1, Modifiers::none());
+    let card = scroll.bounds_for_item(2).unwrap();
+    right_click(&mut rig, point(card.left() + px(120.0), card.center().y));
+    assert!(rig.vcx.debug_bounds("menu-speak").is_some(), "a widget row has Read Aloud");
+    rig.click(point(px(790.0), px(300.0)), 1, Modifiers::none());
+    // A widget row has no hover buttons.
+    // (The first message is still being read, and its button stays, so stop that first.)
+    rig.view(|view, _, cx| view.stop_reading(cx));
+    over(&mut rig, 2);
+    assert!(rig.vcx.debug_bounds("reply-button").is_none() && rig.vcx.debug_bounds("speak-button").is_none());
+}
+
+#[gpui::test]
+fn the_end_of_the_chat_keeps_the_same_gap_above_the_composer(cx: &mut TestAppContext) {
+    let items: Vec<_> = (0..30)
+        .map(|n| message(&format!("m{n}"), if n % 2 == 0 { "user" } else { "assistant" }, n, "A line of text in a message."))
+        .collect();
+    let mut rig = Rig::new(cx, &items);
+    let scroll = rig.view(|view, _, _| view.scroll.clone());
+    let gap = |rig: &mut Rig| {
+        scroll.scroll_to_bottom();
+        rig.draw();
+        let foot = rig.view(|view, _, _| view.foot);
+        let last = scroll.bounds_for_item(scroll.children_count() - 1).unwrap().bottom() + scroll.offset().y;
+        px(900.0) - foot - last
+    };
+    let ends = |_: &mut Rig| scroll.offset().y == -scroll.max_offset().y;
+    let want = END_GAP;
+    let room = gap(&mut rig);
+    assert!((room - want).abs() < px(0.5), "{room:?} after the last message");
+    assert!(ends(&mut rig));
+    // The typing dots take the place of the end.
+    let snapshot = |running: bool, approval: bool| {
+        let mut value = serde_json::json!({ "items": items, "running": running, "state": if running { "running" } else { "idle" } });
+        if approval {
+            value["approvals"] = serde_json::json!([{ "id": "p1", "title": "Run this command?", "detail": "npm test" }]);
+        }
+        value
+    };
+    let apply = |rig: &mut Rig, value: serde_json::Value| {
+        let snapshot = serde_json::from_value(value).unwrap();
+        rig.state.update(&mut rig.vcx, |state, cx| {
+            let key = state.pets.selected_key();
+            state.pets.apply_snapshot(&key, snapshot);
+            cx.notify();
+        });
+        rig.draw();
+    };
+    // The last item is an assistant message, so a running turn shows no dots: end with a user message instead.
+    let mut with_user = items.clone();
+    with_user.push(message("m30", "user", 30, "one more thing"));
+    let value = |running: bool, approval: bool| {
+        let mut v = snapshot(running, approval);
+        v["items"] = serde_json::json!(with_user);
+        v
+    };
+    apply(&mut rig, value(true, false));
+    let room = gap(&mut rig);
+    assert!((room - TYPING_GAP).abs() < px(0.5), "{room:?} after the typing dots");
+    // The dots keep their gap with a taller composer, the status line and the background work line above it.
+    let file = std::env::temp_dir().join(format!("ironpet-gap-{}.png", std::process::id()));
+    image::RgbaImage::new(60, 30).save(&file).unwrap();
+    rig.view(|view, _, cx| view.attach_paths(vec![file.clone()], cx));
+    rig.vcx.run_until_parked();
+    let _ = std::fs::remove_file(&file);
+    let room = gap(&mut rig);
+    assert!((room - TYPING_GAP).abs() < px(0.5), "{room:?} with a taller composer");
+    let before = rig.view(|view, _, _| view.foot);
+    rig.view(|view, _, cx| {
+        view.attach_error = Some("The file is too large.".into());
+        cx.notify();
+    });
+    let room = gap(&mut rig);
+    assert!(rig.view(|view, _, _| view.foot) > before, "the status line adds a line above the composer");
+    assert!((room - TYPING_GAP).abs() < px(0.5), "{room:?} with the status line");
+    let before = rig.view(|view, _, _| view.foot);
+    let mut running = value(true, false);
+    running["background"] = serde_json::json!([{ "id": "sh-1", "kind": "shell", "title": "npm run dev", "state": "running", "now": "ready", "started_at": "2026-12-26T10:00:00Z", "can_stop": true }]);
+    apply(&mut rig, running);
+    assert!(rig.vcx.debug_bounds("background-capsule").is_some(), "the background work line shows");
+    assert!(rig.view(|view, _, _| view.foot) > before, "the background line adds room above the composer");
+    let room = gap(&mut rig);
+    assert!((room - TYPING_GAP).abs() < px(0.5), "{room:?} with the background work line");
+    // An approval card ends the dots, and the last message keeps its gap above the card.
+    apply(&mut rig, value(true, true));
+    let room = gap(&mut rig);
+    assert!((room - want).abs() < px(0.5), "{room:?} with an approval card");
+}
