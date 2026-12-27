@@ -385,7 +385,7 @@ final class RemoteDesktopHostTests: XCTestCase {
     func testAHostThatCannotRecordSaysSoForSpeakersAndVoicesButStillKeepsTheRecordingsChoice() throws {
         let api = APITestSupport.makeAPI(meeting: UnsupportedMeetingRecorder())
         api.meetings.settingsDatabase = h.database
-        let host = RemoteDesktopHost(api: api, desktop: true)
+        let host = RemoteDesktopHost(api: api, desktop: true, sameMachine: true)
         let state = try host.meetingSettingsState()
         XCTAssertEqual(state["recording_supported"] as? Bool, false)
         XCTAssertEqual(try host.meetingKeepRecordings(["value": "forever"])["keep_recordings"] as? String, "forever")
