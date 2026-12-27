@@ -59,8 +59,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mac == 'true'
     runs-on: macos-15
-    # Build and tests (25) plus the release build and bundle (20).
-    timeout-minutes: 45
+    # Build and tests (25) plus the release build and bundle (35). The bundle step took 11 to 14 minutes on main and over 17 on a
+    # batch that changed many files, so 45 cancelled the job after the tests had passed.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
