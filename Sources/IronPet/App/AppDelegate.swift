@@ -1635,11 +1635,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.warmLive()
     }
 
-    /// Offers the tools of the paired Macs and of the phones with an open tool channel to this Mac's agent. A call that needs approval
+    /// Offers the tools of the paired Macs and of the devices (phones and desktop apps) with an open tool channel to this Mac's agent. A call that needs approval
     /// shows the desktop approval bubble with "Runs on: <device>".
     private func setUpDeviceTools() {
         let tools = DeviceTools(asker: { ThreadStore.localNode }, approver: { [weak self] title, detail, runsOn in
             await self?.desktopApprovals?.ask(DesktopApproval(title: title, detail: detail, runsOn: runsOn)) ?? false
+        }, paired: { [weak self] in
+            // Every paired device, connected or not, so a tool prefix never depends on who connects first.
+            guard let self, let api = self.api else { return [] }
+            // A paired Mac is listed once, as its peer, so its inbound device row is left out.
+            var all = (self.remote?.service.store.devices() ?? []).filter { $0.kind != .mac }.map { (id: $0.id, name: $0.name) }
+            if let clients = api.syncClients { all += clients.peers.all().filter { $0.kind == .mac }.map { (id: $0.nodeID, name: $0.name) } }
+            return all
         }, targets: { [weak self] in
             guard let self, let api = self.api else { return [] }
             var targets: [DeviceToolTarget] = []
@@ -1649,15 +1656,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     targets.append(DeviceToolTarget(id: peer.nodeID, name: peer.name, remote: MacDeviceRemote(client: client, pairedName: peer.name)))
                 }
             }
-            if let channels = self.remote?.server?.phoneTools {
+            if let channels = self.remote?.server?.toolChannels {
                 for device in channels.reachable {
-                    targets.append(DeviceToolTarget(id: device.id, name: device.name, remote: PhoneDeviceRemote(channels: channels, device: device)))
+                    targets.append(DeviceToolTarget(id: device.id, name: device.name, remote: ChannelDeviceRemote(channels: channels, device: device)))
                 }
             }
             return targets
         })
         deviceTools = tools
         ChatSession.deviceRanNode = { [weak tools] name in tools?.ranNode(forToolNamed: name) }
+        ChatSession.deviceRanName = { [weak tools] name in tools?.ranName(forToolNamed: name) }
     }
 
     /// The approval bubble for an action an agent wants to take. An action that runs on another device says "Runs on: <device>".

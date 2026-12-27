@@ -6,6 +6,8 @@ import IronPetKit
 package final class ChatSession {
     /// The node id of the other device that runs the tool with this name, nil for a tool of this Mac. The app sets it from `DeviceTools`.
     package static var deviceRanNode: ((String) -> String?)?
+    /// The running device's name for the same tool name, for the tool row's `ranName`.
+    package static var deviceRanName: ((String) -> String?)?
 
     /// Fires before any observed property changes, as `@Published` did. The Mac `ObservableObject` conformance forwards it to SwiftUI.
     package let changes = ChangeSignal()
@@ -2318,7 +2320,8 @@ package final class ChatSession {
             // A tool of another device (`macbook_pro__files_read`) ran there. Every other tool runs on this Mac.
             let node = ThreadStore.localNode
             let ran = name.flatMap { Self.deviceRanNode?($0) } ?? node
-            let item = Item(kind: .tool(summary, ok: nil), run: ToolRun(name: name, askedNode: node, askedAgent: ownerAgentID, ranNode: ran))
+            let ranName = name.flatMap { Self.deviceRanName?($0) }
+            let item = Item(kind: .tool(summary, ok: nil), run: ToolRun(name: name, askedNode: node, askedAgent: ownerAgentID, ranNode: ran, ranName: ranName))
             toolBase[id] = summary
             toolItems[id] = item.id
             toolStarts[id] = backgroundClock()

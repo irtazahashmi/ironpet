@@ -116,6 +116,8 @@ package struct SessionDevices: Equatable, Sendable {
     /// Nil for a row that ran on the session's own device and for one that does not say where it ran.
     package func ranOn(_ run: ToolRun?, sessionOwner owner: String?) -> String? {
         guard let node = run?.remoteNode(sessionOwner: owner ?? thisNode) else { return nil }
+        // A desktop client has no node id of its own, so its row carries the device id and the name the server knew it by.
+        if devices[node] == nil, let name = run?.ranName, !name.isEmpty { return "Ran on \(name)" }
         return "Ran on \(device(node).name)"
     }
 

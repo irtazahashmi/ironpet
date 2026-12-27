@@ -102,7 +102,7 @@ final class ThreeDeviceToolsTests: XCTestCase {
         return try XCTUnwrap(tools.tools.first { $0.name == name })
     }
 
-    private func attachPhone(_ channels: PhoneToolChannels, device: IronPetCore.RemoteDevice, phone: FakePhone) -> UUID {
+    private func attachPhone(_ channels: DeviceToolChannels, device: IronPetCore.RemoteDevice, phone: FakePhone) -> UUID {
         var link: UUID?
         link = channels.attach(device: device, send: { text in
             guard let frame = PhoneToolWire.decode(text), let id = frame["id"] as? String else { return }
@@ -122,7 +122,7 @@ final class ThreeDeviceToolsTests: XCTestCase {
 
     private struct LaptopAgent {
         let devices: DeviceTools
-        let channels: PhoneToolChannels
+        let channels: DeviceToolChannels
         let phone: FakePhone
         let link: UUID
         /// Every question the Laptop's user was asked: the title and the device it runs on.
@@ -140,7 +140,7 @@ final class ThreeDeviceToolsTests: XCTestCase {
 
     /// The Laptop's agent with Studio (over its routes) and the phone (over its channel) as the other devices.
     private func laptopAgent(allow: Bool = true) -> LaptopAgent {
-        let channels = PhoneToolChannels(macNode: { [laptopNode] in laptopNode })
+        let channels = DeviceToolChannels(macNode: { [laptopNode] in laptopNode })
         let phoneDevice = IronPetCore.RemoteDevice(id: "dev-phone", name: "Ada's iPhone", created: Date(), nodeID: phoneNode, kind: .phone)
         let phone = FakePhone()
         let link = attachPhone(channels, device: phoneDevice, phone: phone)
@@ -152,7 +152,7 @@ final class ThreeDeviceToolsTests: XCTestCase {
             return allow
         }, targets: {
             [DeviceToolTarget(id: "studio", name: "Studio", remote: MacDeviceRemote(client: client, pairedName: "Studio"))]
-                + channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: PhoneDeviceRemote(channels: channels, device: $0)) }
+                + channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: ChannelDeviceRemote(channels: channels, device: $0)) }
         })
         return LaptopAgent(devices: devices, channels: channels, phone: phone, link: link, asked: asked)
     }

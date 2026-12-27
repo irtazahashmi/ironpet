@@ -125,13 +125,18 @@ public struct MacTools: Sendable {
     /// phone's agent use the same rule.
     public static func deviceToolName(prefix: String, tool: String) -> String { String("\(prefix)__\(tool)".prefix(64)) }
 
-    /// `macbook_pro` for "MacBook Pro". Two Macs with the same name get `_2`, so every tool name stays unique.
-    public static func uniquePrefix(for name: String, taken: inout Set<String>) -> String {
+    /// `macbook_pro` for "MacBook Pro", before any suffix that keeps two prefixes apart.
+    public static func prefixBase(for name: String) -> String {
         var base = String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "_" })
         while base.contains("__") { base = base.replacingOccurrences(of: "__", with: "_") }
         base = base.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
         if base.isEmpty { base = "mac" }
-        base = String(base.prefix(24))
+        return String(base.prefix(24))
+    }
+
+    /// `macbook_pro` for "MacBook Pro". Two Macs with the same name get `_2`, so every tool name stays unique.
+    public static func uniquePrefix(for name: String, taken: inout Set<String>) -> String {
+        let base = prefixBase(for: name)
         var candidate = base
         var count = 2
         while taken.contains(candidate) { candidate = "\(base)_\(count)"; count += 1 }

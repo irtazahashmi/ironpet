@@ -65,8 +65,8 @@
 1 Sources/IronPetCore/Notifications/NotificationMCP.swift
 1 Sources/IronPetCore/Onboarding/JobPetCreator.swift
 2 Sources/IronPetCore/Records/RecordReaders.swift
+4 Sources/IronPetCore/Remote/DeviceToolChannels.swift
 1 Sources/IronPetCore/Remote/DeviceTools.swift
-4 Sources/IronPetCore/Remote/PhoneToolChannels.swift
 3 Sources/IronPetCore/Remote/RemoteAutomations.swift
 5 Sources/IronPetCore/Remote/RemoteChat.swift
 1 Sources/IronPetCore/Remote/RemoteDashboards.swift

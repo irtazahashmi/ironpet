@@ -4,7 +4,7 @@ import XCTest
 import IronPetKit
 
 /// The phone's tool channel over a real listener: the phone side is `PhoneToolChannel` on the client's own WebSocket, the Mac side is
-/// `PhoneToolChannels` behind `GET /v1/phone-tools`.
+/// `DeviceToolChannels` behind `GET /v1/phone-tools`.
 @MainActor
 final class RemotePhoneToolsTests: XCTestCase {
     private var h: RemoteServerHarness!
@@ -43,7 +43,7 @@ final class RemotePhoneToolsTests: XCTestCase {
         await h.stop()
     }
 
-    private var channels: PhoneToolChannels { h.controller.server!.phoneTools }
+    private var channels: DeviceToolChannels { h.controller.server!.toolChannels }
 
     /// The phone side: a channel on the real socket that serves the phone's calendar tools, once the Mac has registered it.
     private func openPhone(token override: String? = nil) async -> PhoneToolChannel {
@@ -111,7 +111,7 @@ final class RemotePhoneToolsTests: XCTestCase {
         XCTAssertEqual(calendar.calls, 0, "the failed call never ran")
     }
 
-    func testACallThatWaitsWhenTheChannelClosesFailsAsNotReachable() async throws {
+    func testACallThatWaitsWhenTheChannelClosesFailsAsResultUnknown() async throws {
         let tools: [any AgentTool] = [SlowTool()]
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:\(h.port)")!), token: token)
         let phone = PhoneToolChannel(transport: client.openToolChannel(), host: PhoneToolHost(tools: { tools }))
@@ -121,7 +121,7 @@ final class RemotePhoneToolsTests: XCTestCase {
         async let call = channels.call(deviceID: deviceID, name: "slow")
         try await Task.sleep(nanoseconds: 100_000_000)
         phone.close()
-        do { _ = try await call; XCTFail("expected not_reachable") } catch let failure as RemoteFailure { XCTAssertEqual(failure.code, "not_reachable") }
+        do { _ = try await call; XCTFail("expected result_unknown") } catch let failure as RemoteFailure { XCTAssertEqual(failure.code, "result_unknown") }
     }
 
     // MARK: Who may open it

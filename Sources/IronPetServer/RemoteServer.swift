@@ -109,8 +109,8 @@ package final class RemoteServer {
     /// Answers `session.hello` on the event socket. Nothing else of the method table is reachable through a socket.
     private let rpc: RPCDispatcher
     private let uploads: RemoteUploads
-    /// The tool channels phones hold open. The Mac's agent will list and call a phone's tools through it.
-    package let phoneTools: PhoneToolChannels
+    /// The tool channels paired devices hold open, phones and desktop apps. This server's agents list and call a device's tools through it.
+    package let toolChannels: DeviceToolChannels
     /// The messages phones sent over the event socket, so a resend creates nothing.
     private let sends = RemoteSendLedger()
     /// How often one message's `chat.item` event may reach a socket.
@@ -150,9 +150,17 @@ package final class RemoteServer {
         self.rpc = RPCDispatcher(api: api)
         self.service = service
         self.uploads = uploads ?? RemoteUploads()
-        self.phoneTools = PhoneToolChannels(macNode: { [service] in service.store.nodeID })
+        self.toolChannels = DeviceToolChannels(macNode: { [service] in service.store.nodeID }, serverName: { [service] in service.hostName() })
+        // A second channel of a device replaced its first: the access log says so.
+        toolChannels.onTakeover = { [service] device in
+            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: "/v1/phone-tools", status: 409, bytes: 0, durationMs: 0))
+        }
         // A revoked device, and a device whose switch went off, lose the commands they started here.
-        service.onDeviceRemoved = { [shell] id in shell.stopAll(device: id) }
+        service.onDeviceRemoved = { [shell, toolChannels] id in
+            shell.stopAll(device: id)
+            // Its tool channel closes at once, so a call waiting on it fails as result unknown.
+            Task { @MainActor in toolChannels.close(deviceID: id) }
+        }
         service.onControlRevoked = { [shell] id in shell.stopAll(device: id) }
     }
 
@@ -2000,14 +2008,26 @@ package final class RemoteServer {
 
     // MARK: Tool channel
 
-    /// The longest frame the phone sends on the tool channel. The listener refuses frames over 16 KiB anyway.
-    nonisolated static let maxToolFrame = 16 << 10
+    /// The longest message a device sends on the tool channel. The listener takes frames of 16 KiB and joins them up to this size, so a
+    /// device splits a longer message into frames. Only this socket takes messages this large.
+    nonisolated static let maxToolFrame = 1 << 20
+    /// The messages that may wait to be written to a device. A device that reads slower than that is closed.
+    nonisolated static let maxToolBacklog = 64
 
-    /// `/v1/phone-tools`: the phone opens it while its app is in front. The Mac sends list and call requests, and the phone answers.
-    /// `PhoneToolChannels` holds the rules. The channel is open exactly while the phone is reachable for tools.
+    /// Where a closing channel leaves its close code for the writer, which sends it after the frames still waiting.
+    private final class CloseCode: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: UInt16?
+        func set(_ code: UInt16) { lock.withLock { if value == nil { value = code } } }
+        var code: UInt16? { lock.withLock { value } }
+    }
+
+    /// `/v1/phone-tools`: a phone opens it while its app is in front, and a desktop app opens it while it is connected. The server
+    /// sends list and call requests, and the device answers. `DeviceToolChannels` holds the rules. The channel is open exactly while
+    /// the device is reachable for tools.
     private func addPhoneToolSocket(to router: Router) {
         let service = service
-        let channels = phoneTools
+        let channels = toolChannels
         router.ws("/v1/phone-tools", shouldUpgrade: { request, _ in
             let header = request.headers[.authorization]
             guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
@@ -2017,15 +2037,34 @@ package final class RemoteServer {
             return .upgrade([:])
         }) { inbound, outbound, context in
             guard case .device(let device) = service.authenticate(authorization: context.request.headers[.authorization], origin: nil, count: false) else { return }
-            let (frames, send) = AsyncStream<String>.makeStream(bufferingPolicy: .unbounded)
+            let (frames, send) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(Self.maxToolBacklog))
+            let closing = CloseCode()
             guard let socket = service.openSocket(device: device.id, kind: RemoteService.toolSocket, close: { send.finish() }) else { return }
-            let link = await MainActor.run { channels.attach(device: device, send: { send.yield($0) }, close: { send.finish() }) }
+            // A revoke between the check above and the count would otherwise leave this socket open.
+            guard case .device = service.authenticate(authorization: context.request.headers[.authorization], origin: nil, count: false) else {
+                service.socketClosed(socket)
+                return
+            }
+            let link = await MainActor.run {
+                channels.attach(device: device, send: { text in
+                    // A full queue means the device does not read. Close it, and its waiting calls fail as result unknown.
+                    if case .dropped = send.yield(text) {
+                        closing.set(DeviceToolChannels.policyCode)
+                        send.finish()
+                    }
+                }, close: { code in
+                    closing.set(code)
+                    send.finish()
+                })
+            }
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
                     do {
                         for try await message in inbound.messages(maxSize: Self.maxToolFrame) {
                             guard case .text(let text) = message else { continue }
-                            await MainActor.run { channels.receive(text, link: link) }
+                            // Decoding the JSON happens here. The main actor only looks the `id` up.
+                            let frame = DeviceToolFrame(text)
+                            await MainActor.run { channels.receive(frame, link: link) }
                         }
                     } catch {}
                     send.finish()
@@ -2034,6 +2073,7 @@ package final class RemoteServer {
                     for await frame in frames {
                         do { try await outbound.write(.text(frame)) } catch { break }
                     }
+                    if let code = closing.code { outbound.close(code: .unknown(code)) }
                 }
                 await group.next()
                 group.cancelAll()

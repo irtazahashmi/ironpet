@@ -59,7 +59,7 @@ final class MacUsesDeviceToolsTests: XCTestCase {
         func called() { lock.lock(); count += 1; lock.unlock() }
     }
 
-    private func attachPhone(_ channels: PhoneToolChannels, device: IronPetCore.RemoteDevice, phone: FakePhone) -> UUID {
+    private func attachPhone(_ channels: DeviceToolChannels, device: IronPetCore.RemoteDevice, phone: FakePhone) -> UUID {
         var link: UUID?
         link = channels.attach(device: device, send: { text in
             guard let frame = PhoneToolWire.decode(text), let id = frame["id"] as? String else { return }
@@ -90,12 +90,12 @@ final class MacUsesDeviceToolsTests: XCTestCase {
     }
 
     func testS1PhoneCalendarThroughMCP() async throws {
-        let channels = PhoneToolChannels(macNode: { "node-this-mac" })
+        let channels = DeviceToolChannels(macNode: { "node-this-mac" })
         let device = IronPetCore.RemoteDevice(id: "dev-phone", name: "Ada's iPhone", created: Date(), nodeID: "node-phone", kind: .phone)
         let phone = FakePhone()
         _ = attachPhone(channels, device: device, phone: phone)
         let devices = DeviceTools(asker: { "node-this-mac" }, approver: { _, _, _ in false }, targets: {
-            channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: PhoneDeviceRemote(channels: channels, device: $0)) }
+            channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: ChannelDeviceRemote(channels: channels, device: $0)) }
         })
 
         let listed = names(await rpc(devices, "tools/list"))
@@ -145,13 +145,13 @@ final class MacUsesDeviceToolsTests: XCTestCase {
 
     func testS3UnreachableDeviceLeavesTheListAndNothingRunsLater() async throws {
         let studio = FakeMac(name: "Studio", node: "node-studio")
-        let channels = PhoneToolChannels(macNode: { "node-this-mac" })
+        let channels = DeviceToolChannels(macNode: { "node-this-mac" })
         let device = IronPetCore.RemoteDevice(id: "dev-phone", name: "Ada's iPhone", created: Date(), nodeID: "node-phone", kind: .phone)
         let phone = FakePhone()
         let link = attachPhone(channels, device: device, phone: phone)
         let devices = DeviceTools(asker: { "node-this-mac" }, timeout: 0.5, approver: { _, _, _ in true }, targets: {
             [DeviceToolTarget(id: "node-studio", name: "Studio", remote: studio)]
-                + channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: PhoneDeviceRemote(channels: channels, device: $0)) }
+                + channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: ChannelDeviceRemote(channels: channels, device: $0)) }
         })
         let first = names(await rpc(devices, "tools/list"))
         XCTAssertTrue(first.contains("ada_s_iphone__calendar_events"))
