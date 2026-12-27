@@ -117,7 +117,9 @@ struct RootView: View {
             phone.voice.sceneChanged("\(next)")
             switch next {
             case .active: phone.sync.start(); phone.toolLinks.start(); phone.voice.warmModels()
-            case .background: phone.sync.stop(); phone.toolLinks.stop()
+            case .background:
+                phone.sync.stop(); phone.toolLinks.stop()
+                BackgroundFlush.application.flush()
             default: break
             }
         }
