@@ -97,6 +97,9 @@ pub(super) struct VoiceState {
     transcribing_since: Option<Instant>,
     /// Why a reply could not be read aloud, shown until the next press.
     speech_note: Option<String>,
+    /// A message shown as being read, for the previews.
+    #[cfg(feature = "previews")]
+    pub(super) preview_reading: Option<String>,
 }
 
 impl VoiceState {
@@ -119,7 +122,21 @@ impl VoiceState {
             pumping: false,
             transcribing_since: None,
             speech_note: None,
+            #[cfg(feature = "previews")]
+            preview_reading: None,
         }
+    }
+
+    /// Whether the host can read a reply aloud, which is what the Mac calls `speech.canSpeak`.
+    pub(super) fn can_speak(&self) -> bool {
+        self.settings.speech
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_speech_for_test(&mut self, on: bool, link: Option<VoiceLink>) {
+        self.settings.speech = on;
+        self.connected = link.is_some();
+        self.link = link;
     }
 
     pub(super) fn in_conversation(&self) -> bool {
@@ -131,7 +148,21 @@ impl VoiceState {
     }
 
     fn reading(&self) -> bool {
-        self.speech.speaking() || self.speaker.as_ref().is_some_and(Speaker::playing)
+        self.speech.speaking() || self.audio_left()
+    }
+
+    /// Audio of a reply is still queued or playing, though the host has sent all of it.
+    fn audio_left(&self) -> bool {
+        self.speaker.as_ref().is_some_and(Speaker::playing)
+    }
+
+    /// The id of the message being read now, for its button.
+    pub(super) fn reading_item(&self) -> Option<String> {
+        #[cfg(feature = "previews")]
+        if let Some(item) = &self.preview_reading {
+            return Some(item.clone());
+        }
+        self.speech.reading(self.audio_left()).map(str::to_string)
     }
 
     /// The line above the composer for voice, or none.
@@ -156,6 +187,13 @@ impl VoiceState {
         for ix in 0..180u32 {
             self.waveform.bars.push_back(0.2 + 0.7 * (ix as f32 * 0.37).sin().abs() * (ix as f32 * 0.11).cos().abs());
         }
+    }
+
+    /// Speech is set up, and `reading` (when given) is the message shown as being read.
+    #[cfg(feature = "previews")]
+    pub(super) fn preview_speech(&mut self, reading: Option<&str>) {
+        self.settings.speech = true;
+        self.preview_reading = reading.map(str::to_string);
     }
 
     #[cfg(feature = "previews")]
@@ -379,6 +417,25 @@ impl ChatView {
     pub(super) fn cancel_dictation(&mut self, cx: &mut Context<Self>) {
         let actions = self.voice.dictation.cancel();
         self.run_actions(actions, cx);
+        cx.notify();
+    }
+
+    /// The button of a message: stops it while it is read, otherwise reads it on this computer, replacing any other reading.
+    pub(super) fn toggle_reading(&mut self, item: &str, cx: &mut Context<Self>) {
+        if self.voice.reading_item().as_deref() == Some(item) {
+            self.stop_reading(cx);
+        } else {
+            // The socket is dropped when idle, so it opens again for this.
+            self.ensure_link(cx);
+            if self.voice.link.is_none() {
+                // No host to ask: marking the message as read would leave its button on "Stop reading" for good.
+                self.voice.speech_note = Some("Not paired with a host.".into());
+                cx.notify();
+                return;
+            }
+            let actions = self.voice.speech.speak(item);
+            self.run_speech(actions, cx);
+        }
         cx.notify();
     }
 

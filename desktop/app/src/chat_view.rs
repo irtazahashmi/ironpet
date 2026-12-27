@@ -139,6 +139,31 @@ fn time_label(time: Option<String>) -> Option<gpui::Div> {
     })
 }
 
+/// The room between the last message and the composer at the end of the chat, and the room under the typing dots. Both were measured
+/// on the Mac's and this app's previews, as the distance from the last thing drawn (the clock under a message, the dots' capsule) to
+/// the top of the composer: 29 points on the Mac for a message and 19 for the dots. This app draws its last row 11 and 5 points
+/// short of that with the Mac's own 14 points of air, so the room is 14 plus the difference.
+const END_GAP: Pixels = px(25.0);
+const TYPING_GAP: Pixels = px(19.0);
+
+/// The buttons a message row gets beside its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowButtons {
+    reply: bool,
+    speak: bool,
+}
+
+/// Whether a message is still being sent.
+fn is_pending(id: &str) -> bool {
+    id.starts_with("pending-")
+}
+
+/// A message still being sent has none. Only an assistant message can be read, and only when the host can speak.
+fn row_buttons(id: &str, from_user: bool, can_speak: bool) -> RowButtons {
+    let sent = !is_pending(id);
+    RowButtons { reply: sent, speak: sent && !from_user && can_speak }
+}
+
 /// The blocks without the connect links, which the chat draws as buttons.
 fn without_connect(blocks: &[Block]) -> std::borrow::Cow<'_, [Block]> {
     if blocks.iter().any(|b| matches!(b, Block::Connect { .. })) {
@@ -207,6 +232,8 @@ pub struct ChatView {
     transcript_focus: FocusHandle,
     /// The right-click menu of a message, while it is open.
     menu: Option<RowMenu>,
+    /// The message the pointer is over, whose Reply and Read aloud buttons show.
+    hovered: Option<String>,
     /// The quote above the composer.
     reply: Option<ReplyDraft>,
     /// The code block that shows "Copied", by its element id, and a counter that lets the newest press end the label.
@@ -298,6 +325,7 @@ impl ChatView {
             select: selectable_text::shared(),
             transcript_focus: cx.focus_handle(),
             menu: None,
+            hovered: None,
             reply: None,
             copied: None,
             copy_press: 0,
@@ -408,6 +436,19 @@ impl ChatView {
     #[cfg(feature = "previews")]
     pub fn preview_menu(&mut self, message: &str, at: (f32, f32)) {
         self.menu = Some(RowMenu { message: message.to_string(), at: gpui::point(px(at.0), px(at.1)) });
+    }
+
+    /// The pointer over a message, with speech set up, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_hover(&mut self, message: &str) {
+        self.voice.preview_speech(None);
+        self.hovered = Some(message.to_string());
+    }
+
+    /// A message shown as being read, with no pointer over any row, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_reading(&mut self, message: &str) {
+        self.voice.preview_speech(Some(message));
     }
 
     /// A quote above the composer, for previews.
@@ -1003,6 +1044,62 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Tracks the row under the pointer. The buttons are drawn in every row, so only a change of row redraws.
+    fn hover_listener(&self, id: &str, cx: &mut Context<Self>) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+        let (id, view) = (id.to_string(), cx.entity().downgrade());
+        move |over: &bool, _, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                let next = if *over { Some(id.clone()) } else if this.hovered.as_deref() == Some(&id) { None } else { this.hovered.clone() };
+                if next != this.hovered {
+                    this.hovered = next;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }
+    }
+
+    /// The line under a message: its time with Reply, and for an assistant message Read aloud, in the order the Mac draws them. The
+    /// buttons show while the pointer is over the row, and the one being read stays. A hidden button keeps its room, so the row does
+    /// not change height.
+    fn row_footer(&self, id: &str, from_user: bool, time: Option<String>, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let p = ui::palette();
+        let buttons = row_buttons(id, from_user, self.voice.can_speak());
+        let hovered = self.hovered.as_deref() == Some(id);
+        let reading = buttons.speak && self.voice.reading_item().as_deref() == Some(id);
+        let button = |key: &'static str, path: &'static str, tip: &'static str, colour: u32, visible: bool| {
+            let icon = div()
+                .id(SharedString::from(format!("{key}-{id}")))
+                .flex_none()
+                .size(px(14.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(gpui::svg().path(path).size(px(10.0)).text_color(rgb(colour)));
+            if visible {
+                icon.debug_selector(|| key.to_string()).cursor_pointer().tooltip(ui::tooltip(tip))
+            } else {
+                icon.invisible()
+            }
+        };
+        let reply = buttons.reply.then(|| {
+            let target = id.to_string();
+            button("reply-button", "icons/reply.svg", "Reply", p.muted, hovered)
+                .on_click(cx.listener(move |this, _, window, cx| this.quote(&target, false, window, cx)))
+        });
+        let speak = buttons.speak.then(|| {
+            let target = id.to_string();
+            let (path, tip, colour) = if reading { ("icons/stop-circle.svg", "Stop reading", p.accent) } else { ("icons/speaker.svg", "Read aloud", p.muted) };
+            button("speak-button", path, tip, colour, hovered || reading)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_reading(&target, cx)))
+        });
+        if time.is_none() && reply.is_none() {
+            return None;
+        }
+        let footer = div().flex().items_center().gap_1();
+        Some(if from_user { footer.children(reply).children(time_label(time)) } else { footer.children(time_label(time)).children(reply).children(speak) })
+    }
+
     /// The text of a user or assistant message as the host sent it, and whether the person wrote it.
     fn message_text(&self, id: &str, cx: &App) -> Option<(bool, String)> {
         self.state.read(cx).chat().items().iter().find(|item| item.id == id).and_then(|item| match item.kind.as_str() {
@@ -1138,6 +1235,14 @@ impl ChatView {
                 .child(label)
         };
         let (reply_id, ask_id, copy_id) = (menu.message.clone(), menu.message.clone(), menu.message.clone());
+        let from_user = self.message_text(&menu.message, cx).is_none_or(|(user, _)| user);
+        let speak = row_buttons(&menu.message, from_user, self.voice.can_speak()).speak.then(|| {
+            let (id, reading) = (menu.message.clone(), self.voice.reading_item().as_deref() == Some(menu.message.as_str()));
+            item("menu-speak", if reading { "Stop Reading" } else { "Read Aloud" }).on_click(cx.listener(move |this, _, _, cx| {
+                this.menu = None;
+                this.toggle_reading(&id, cx);
+            }))
+        });
         let panel = div()
             .id("row-menu")
             .occlude()
@@ -1153,7 +1258,8 @@ impl ChatView {
             .text_color(rgb(ui::palette().text))
             .child(item("menu-reply", "Reply").on_click(cx.listener(move |this, _, window, cx| this.quote(&reply_id, false, window, cx))))
             .child(item("menu-ask", "Ask about selection").on_click(cx.listener(move |this, _, window, cx| this.quote(&ask_id, true, window, cx))))
-            .child(item("menu-copy", "Copy").on_click(cx.listener(move |this, _, _, cx| this.copy_message(&copy_id, cx))));
+            .child(item("menu-copy", "Copy").on_click(cx.listener(move |this, _, _, cx| this.copy_message(&copy_id, cx))))
+            .children(speak);
         let close = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
             this.menu = None;
             cx.notify();
@@ -1664,8 +1770,8 @@ impl Render for ChatView {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .pt_3()
-            // The composer floats over the messages. At the end the last one stands clear of it.
-            .pb(self.foot + px(4.0))
+            // The composer floats over the messages. At the end the last row stands clear of it as far as on the Mac.
+            .pb(self.foot + if typing { TYPING_GAP } else { END_GAP })
             .px(crate::ui::gutter(14.0))
             .flex()
             .flex_col()
@@ -1678,7 +1784,7 @@ impl Render for ChatView {
             transcript = transcript.child(match row {
                 Row::User { id, text, time, reply } => {
                     let shown = SharedString::from(text.clone());
-                    let body: gpui::AnyElement = if id.starts_with("pending-") {
+                    let body: gpui::AnyElement = if is_pending(id) {
                         shown.into_any_element()
                     } else {
                         SelectableText::new(
@@ -1694,13 +1800,15 @@ impl Render for ChatView {
                         .into_any_element()
                     };
                     div()
+                        .id(SharedString::from(format!("row-{id}")))
                         .flex_none()
                         .w_full()
                         .flex()
                         .flex_col()
                         .items_end()
                         .gap_0p5()
-                        .when(!id.starts_with("pending-"), |row| {
+                        .on_hover(self.hover_listener(id, cx))
+                        .when(!is_pending(id), |row| {
                             let id = id.clone();
                             row.on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_menu(&id, event.position, cx)))
                         })
@@ -1720,13 +1828,16 @@ impl Render for ChatView {
                                 .children(reply.as_ref().map(sent_quote))
                                 .child(div().child(body)),
                         )
-                        .children(time_label(time.clone()))
+                        .children(self.row_footer(id, true, time.clone(), cx))
+                        .into_any_element()
                 }
                 Row::Assistant { id, blocks, time } => div()
+                    .id(SharedString::from(format!("row-{id}")))
                     .flex_none()
                     .w_full()
                     .flex()
                     .gap_2()
+                    .on_hover(self.hover_listener(id, cx))
                     .on_mouse_down(MouseButton::Right, {
                         let id = id.clone();
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_menu(&id, event.position, cx))
@@ -1742,24 +1853,27 @@ impl Render for ChatView {
                             .gap_0p5()
                             .child(blocks_view_selectable(&without_connect(blocks), window, &format!("chat-{id}"), &selectable, id))
                             .children(self.connect_buttons(ix, blocks, cx))
-                            .children(time_label(time.clone())),
-                    ),
+                            .children(self.row_footer(id, false, time.clone(), cx)),
+                    )
+                    .into_any_element(),
                 Row::Widget { id, title, time, .. } => {
                     let row = self.widget_row(id, title.as_deref(), time.clone(), window, cx);
                     row.on_mouse_down(MouseButton::Right, {
                         let id = id.clone();
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_menu(&id, event.position, cx))
                     })
+                    .into_any_element()
                 }
-                Row::Tools { id, steps } => self.tool_row(ix, id, steps, window, cx),
-                Row::Attachment { id, name, is_image, time } => self.attachment_row(id, name, *is_image, time.clone(), cx),
+                Row::Tools { id, steps } => self.tool_row(ix, id, steps, window, cx).into_any_element(),
+                Row::Attachment { id, name, is_image, time } => self.attachment_row(id, name, *is_image, time.clone(), cx).into_any_element(),
                 Row::Error { text, .. } => div()
                     .flex_none()
                     .w_full()
                     .text_sm()
                     .text_color(rgb(p.bad))
                     .whitespace_normal()
-                    .child(SharedString::from(text.clone())),
+                    .child(SharedString::from(text.clone()))
+                    .into_any_element(),
             });
         }
 
@@ -2363,7 +2477,7 @@ mod tests {
             (foot, px(500.0) - foot - last)
         };
         let (foot, room) = clear(&mut vcx);
-        assert!(room >= px(0.0) && room < px(12.0), "{room:?} between the last message and the composer");
+        assert!((room - END_GAP).abs() < px(0.5), "{room:?} between the last message and the composer");
         // An attached picture makes the composer taller, and the chat stays at its end.
         let file = std::env::temp_dir().join(format!("ironpet-thumb-{}.png", std::process::id()));
         image::RgbaImage::new(60, 30).save(&file).unwrap();
@@ -2374,7 +2488,7 @@ mod tests {
         assert!(ready, "the picture is loaded from the disk");
         let (taller, room) = clear(&mut vcx);
         assert!(taller >= foot + px(48.0), "{foot:?} grew to {taller:?}");
-        assert!(room >= px(0.0) && room < px(12.0), "{room:?} after attaching");
+        assert!((room - END_GAP).abs() < px(0.5), "{room:?} after attaching");
     }
 
     #[gpui::test]
