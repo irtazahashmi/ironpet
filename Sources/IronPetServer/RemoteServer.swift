@@ -984,7 +984,12 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in
                 guard RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) else {
-                    return try await RemotePhoneSettings(api: api).patch(body)
+                    do {
+                        return try await RemotePhoneSettings(api: api).patch(body)
+                    } catch let failure as RemoteFailure where failure.status == 403 && context.device?.kind == .windows {
+                        // A desktop app without Full control gets the answer for the desktop routes, not one that blames a phone.
+                        throw RemoteDesktopHost.desktopOnly()
+                    }
                 }
                 // The desktop app may set the phone's keys and the Mac's own pages' keys. Nothing is written when one is wrong.
                 guard !body.isEmpty else { throw RemoteFailure.invalid("the patch is empty") }

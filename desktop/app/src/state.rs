@@ -210,10 +210,18 @@ impl AppState {
         } else if let Some(seconds) = self.throttled_for {
             Some(throttle_notice(seconds))
         } else if !self.online {
-            Some(format!(
-                "Cannot reach the host. {}",
-                self.offline_detail.clone().unwrap_or_default()
-            ))
+            // The reason from the transport names the request URL and the socket error. The windows say the plain sentence;
+            // Settings, Devices keeps the full reason.
+            let name = match &self.setup {
+                Some(setup) if !setup.host_name.is_empty() => setup.host_name.clone(),
+                _ => "the host".to_string(),
+            };
+            let firewall = self.offline_detail.as_deref().is_some_and(|d| d.contains("firewall"));
+            Some(if firewall {
+                format!("Cannot reach {name}. A firewall on its computer may be blocking ironpet.")
+            } else {
+                format!("Cannot reach {name}. It may be turned off, asleep or off the network.")
+            })
         } else {
             None
         }
@@ -373,6 +381,23 @@ mod tests {
         assert!(!notice.contains("Cannot reach"));
     }
 
+    #[test]
+    fn the_unreachable_notice_names_the_server_and_hides_the_transport_text() {
+        let (tx, _rx) = channel();
+        let mut state = AppState::new(tx);
+        let dir = tempfile::tempdir().unwrap();
+        state.setup = Some(Setup {
+            client: Arc::new(Client::new("https://192.168.1.20:47800", Some("t".into()))),
+            settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+            host_name: "Studio Mac".into(),
+        });
+        state.online = false;
+        state.offline_detail = Some("cannot reach the host: tcp connect error: os error 61".into());
+        assert_eq!(state.connection_notice().unwrap(), "Cannot reach Studio Mac. It may be turned off, asleep or off the network.");
+        state.offline_detail = Some("the host's computer answers the connection but not the secure handshake. A firewall on that computer may be blocking ironpet. (x)".into());
+        assert_eq!(state.connection_notice().unwrap(), "Cannot reach Studio Mac. A firewall on its computer may be blocking ironpet.");
+    }
+
     #[gpui::test]
     fn an_unreachable_server_keeps_the_loaded_lists_and_sets_the_notice_until_the_next_success(cx: &mut gpui::TestAppContext) {
         let (tx, _rx) = channel();
@@ -385,7 +410,7 @@ mod tests {
             assert_eq!(state.connection_notice(), None);
             state.apply(Update::Connection { online: false, detail: Some("connection refused".into()) }, cx);
             let notice = state.connection_notice().unwrap();
-            assert!(notice.contains("Cannot reach the host") && notice.contains("connection refused"), "{notice}");
+            assert!(notice.starts_with("Cannot reach the host.") && !notice.contains("connection refused"), "{notice}");
             // Nothing the app loaded is dropped, and it is still paired.
             assert!(!state.unpaired);
             assert_eq!(state.open_tasks(), 1);

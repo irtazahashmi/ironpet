@@ -89,6 +89,19 @@ final class RemoteFullControlTests: XCTestCase {
         XCTAssertTrue(message.contains(h.service.hostName()), message)
     }
 
+    func testADesktopWithoutTheGrantIsToldAboutFullControlWhenItChangesAKeyOnlyTheDesktopSets() async throws {
+        let reply = try await far("PATCH", "/v1/settings", ["journal": ["retentionDays": 30]])
+        XCTAssertEqual(reply.status, 403)
+        XCTAssertEqual(code(reply), "desktop_only")
+        let message = try XCTUnwrap((reply.json["error"] as? [String: Any])?["message"] as? String)
+        XCTAssertTrue(message.contains("Full control"), message)
+        XCTAssertFalse(message.contains("phone"), message)
+        // A phone still gets the phone's answer.
+        let phoneReply = try await call("PATCH", "/v1/settings", as: phone, ["journal": ["retentionDays": 30]])
+        XCTAssertEqual(phoneReply.status, 403)
+        XCTAssertEqual(code(phoneReply), "forbidden")
+    }
+
     // MARK: S5
 
     func testTakingTheGrantBackRefusesTheNextCallWithTheSameToken() async throws {

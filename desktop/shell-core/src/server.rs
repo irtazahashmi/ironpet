@@ -170,6 +170,10 @@ impl std::fmt::Display for SwitchError {
             Self::BadLink(e) => write!(f, "That is not a pairing link: {e}"),
             Self::Pair(PairError::Denied) => write!(f, "The other server refused this app. Press Allow on that server next time."),
             Self::Pair(PairError::Expired) => write!(f, "The pairing link expired. Make a new one on the other server."),
+            // The server answers 401 to a code it does not hold: one already used, or one that ran out.
+            Self::Pair(PairError::Client(e)) if e.is_unauthorized() => {
+                write!(f, "The pairing link was already used or has expired. Make a new one on the other server.")
+            }
             Self::Pair(e) => write!(f, "Could not connect: {e}"),
             Self::Check(e) => write!(f, "The other server did not accept the new pairing: {e}"),
             Self::Store(e) => write!(f, "Could not save the new pairing: {e}"),
@@ -262,6 +266,15 @@ mod tests {
         let message = "Turn on Full control for Office PC in ironpet Settings \u{2192} Devices on Studio Mac to do this from another computer.";
         assert_eq!(refusal_text(&api(403, "desktop_only", message)).as_deref(), Some(message));
         assert!(crate::client::host_message(&api(403, "desktop_only", message)).contains("Turn on Full control for Office PC"));
+    }
+
+    #[test]
+    fn a_used_or_expired_link_says_so_and_does_not_show_a_bare_unauthorized() {
+        let error = SwitchError::Pair(PairError::Client(api(401, "unauthorized", "unauthorized")));
+        let text = error.to_string();
+        assert!(text.contains("already used or has expired") && text.contains("Make a new one"), "{text}");
+        let other = SwitchError::Pair(PairError::Client(api(500, "internal", "boom"))).to_string();
+        assert!(other.starts_with("Could not connect"), "{other}");
     }
 
     #[test]

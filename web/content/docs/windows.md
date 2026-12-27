@@ -42,7 +42,27 @@ ironpet.exe --pair "ironpet://pair?u=http://127.0.0.1:PORT&c=CODE"
 
 You can set `IRONPET_PAIR_LINK` instead of the flag. The host asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. Windows encrypts the token in that file for your account, so the file does not work on another account or another PC. If the host forgets the device, the next start asks for a link again.
 
-The app only connects to a host on the same PC (`127.0.0.1`, `[::1]` or `localhost`, over plain HTTP). It refuses any other address.
+A link with `http` works only for a host on the same PC (`127.0.0.1`, `[::1]` or `localhost`). A host on another computer needs an `https` link, which the next section explains.
+
+## Use a server on another computer
+
+The app does not have to run on the computer that runs the host. You can keep the host, the agents and your data on one computer and open the app on a second one on the same network. The computer with the host is called the server here.
+
+**Make the link on the server.** Open the pairing link for a phone on the server, because the app and a phone pair the same way. On a Windows or Linux host run `ironpet --phone-link "<loopback link>"` or `ironpet-front link "<loopback link>"` as the section on pairing an iPhone describes. On a Mac, open Settings, Devices, turn on the remote API and press Copy pairing link. The link starts with `ironpet://pair?u=https://` and has an `f` part, the fingerprint of the server's certificate. A link that starts with `http://` for another computer is refused, because nothing on the network could then tell the real server from another one.
+
+**Connect.** Start the app with the link, or paste it in the Connect window that an app with no pairing opens, or, in an app that already has a server, open Settings, Devices and use Connect to another server. Check the server's name and address in the Server group when you are done.
+
+**Allow on the server.** The server shows an Allow request with this computer's name. Press Allow on the server. Until you do, the app says "Waiting for the server". The link works once and expires, so make a new one if it was used or too old. If you connect to another server from Settings, the app keeps its current server until the new one has allowed it. A link that is refused, used or expired leaves the current server in place and says why.
+
+**Full control.** Out of the box the app on another computer can read and chat but cannot change the server's settings, prompts, writing rules or automations. Those calls are refused, and the app says "Turn on Full control for this device in ironpet Settings, Devices on <server name>". Turn Full control on for this device on the server's computer: in the app on the server (Settings, Devices) or in the Mac app's Settings, Devices. Turn it off there too. The next call after you turn it off is refused, with no restart. Full control does not include Screen text or Run commands and change files, which stay separate switches, and a device with Full control cannot pair other devices or change who may reach the server. Only a desktop app can have it. A phone or a watch never can. The Server group shows whether Full control is On or Off for this app.
+
+**What stays on the server's computer.** The chats, memory, automations, prompts, files and agents are on the server, and so is every file path the app shows. The app does not open such a path on its own computer. When a file has a copy the API serves, it downloads the copy and opens that. Otherwise it shows the path and a Copy path button. A folder picker in the app never sends the server a path from this computer. Links and sign-in pages open in the browser on the computer in front of you. Giving a device, person or bot access to the server, and a browser sign-in that returns to the server's own address, stay on the server's computer even with Full control.
+
+**When the server is away.** If the server stops or the network drops, the windows say "Cannot reach" followed by the server's name, and Settings, Devices shows the full reason. They keep the last lists on screen and keep the pairing. The app tries again on its own, and the notice goes away when the server answers. You do not pair again. Only a server that says it no longer knows this app (it was forgotten in the server's Devices list) makes the app ask for a new link.
+
+**Where the token is kept.** The app stores the pairing in `desktop-pairing.json` in its own folder. On Windows the token is encrypted for your account. On macOS and Linux the file is readable by your user only. A packaged macOS app, with the token in the Keychain and the microphone prompt, is not there yet. The macOS build is a plain program for now, and [#1262](https://github.com/irtazahashmi/ironpet/issues/1262) tracks the package.
+
+**When the connection never completes.** If Connect says "the host's computer answers the connection but not the secure handshake", a firewall on the server's computer is probably blocking ironpet. On a Mac, open System Settings, Network, Firewall on that computer and allow incoming connections for ironpet and for ironpet-front, the program that takes connections from other computers, or turn the firewall off for a test. Then press Connect again. When a server you paired with earlier stops answering this way, the windows say "Cannot reach" followed by the server's name and that a firewall on its computer may be blocking ironpet, and Settings, Devices shows the full message.
 
 ## Change the hotkey
 

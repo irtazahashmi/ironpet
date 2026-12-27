@@ -1,0 +1,351 @@
+//! The test-only script driver of the end-to-end check on two computers. It is compiled only with the `e2e-hooks` feature, which no
+//! normal or release build turns on. With `IRONPET_E2E_SCRIPT=<file>` the app runs one command per line on its main thread. Pages open
+//! through the same view methods a click on the sidebar calls. A change or a message goes through the app's own `Client`, the one built
+//! from the stored pairing with its pinned transport, and the same calls the views make. The driver moves no pointer and sends no
+//! key, so the paste keystroke itself is not exercised. It never prints the token.
+//!
+//! Commands, one per line:
+//! - `open main|<page>|settings.<tab>` shows a page. Pages: chat, agents, alerts, notifications, tasks, transcripts, memory, screen,
+//!   actions, timeline, dashboards, automations, settings. Tabs: general, shortcuts, permissions, memory, inbox, prompts,
+//!   writing-style, automations, integrations, connections, voice, meetings, usage, screen, devices.
+//! - `connect <link>` types the link in Settings, Devices, Connect to another server, and presses Connect.
+//! - `send <text>` sends a chat message. `set-setting <json>` patches the settings. `save-prompt first|<id> <text>` saves a prompt.
+//!   `new-automation <json>` creates an automation. `read-prompts` reads the prompts. The answer or the error goes into the next dump.
+//! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`.
+//!
+//! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{App, Entity};
+use ironpet_shell_core::client::Client;
+use ironpet_shell_core::nav::NavItem;
+use ironpet_shell_core::notify::Target;
+use ironpet_shell_core::pairing::PairingStore;
+use ironpet_shell_core::setup::SettingsTab;
+use serde_json::{json, Value};
+
+use crate::state::AppState;
+use crate::windows::{open_target, Windows};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Open(NavItem, Option<SettingsTab>),
+    Connect(String),
+    Send(String),
+    SetSetting(Value),
+    SavePrompt(String, String),
+    NewAutomation(Value),
+    ReadPrompts,
+    Wait(f64),
+    WaitFile(PathBuf),
+    Snapshot(String),
+    /// The file is `<name>.json`, or `<the last snapshot's name>.json` when no name is given.
+    Dump(Option<String>),
+    Quit,
+}
+
+const PAGES: [(&str, NavItem); 13] = [
+    ("main", NavItem::Chat),
+    ("chat", NavItem::Chat),
+    ("agents", NavItem::Agents),
+    ("alerts", NavItem::Alerts),
+    ("notifications", NavItem::Notifications),
+    ("tasks", NavItem::Tasks),
+    ("transcripts", NavItem::Transcripts),
+    ("memory", NavItem::Memory),
+    ("screen", NavItem::Screen),
+    ("actions", NavItem::Actions),
+    ("timeline", NavItem::Timeline),
+    ("dashboards", NavItem::Dashboards),
+    ("automations", NavItem::Automations),
+];
+
+const TABS: [(&str, SettingsTab); 15] = [
+    ("general", SettingsTab::General),
+    ("shortcuts", SettingsTab::Shortcuts),
+    ("permissions", SettingsTab::Permissions),
+    ("memory", SettingsTab::Memory),
+    ("inbox", SettingsTab::Inbox),
+    ("prompts", SettingsTab::Prompts),
+    ("writing-style", SettingsTab::WritingStyle),
+    ("automations", SettingsTab::Automations),
+    ("integrations", SettingsTab::Integrations),
+    ("connections", SettingsTab::Connections),
+    ("voice", SettingsTab::Voice),
+    ("meetings", SettingsTab::Meetings),
+    ("usage", SettingsTab::Usage),
+    ("screen", SettingsTab::Screen),
+    ("devices", SettingsTab::Devices),
+];
+
+fn parse_open(rest: &str) -> Option<Command> {
+    if rest == "settings" {
+        return Some(Command::Open(NavItem::Settings, None));
+    }
+    if let Some(tab) = rest.strip_prefix("settings.") {
+        return TABS.iter().find(|(name, _)| *name == tab).map(|(_, tab)| Command::Open(NavItem::Settings, Some(*tab)));
+    }
+    PAGES.iter().find(|(name, _)| *name == rest).map(|(_, item)| Command::Open(*item, None))
+}
+
+/// Reads a script: one command per line. Blank lines and lines that start with `#` are skipped.
+pub fn parse(text: &str) -> Result<Vec<Command>, String> {
+    let mut commands = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = |message: &str| format!("line {}: {message}", index + 1);
+        let (word, rest) = match line.split_once(char::is_whitespace) {
+            Some((word, rest)) => (word, rest.trim()),
+            None => (line, ""),
+        };
+        let json_of = |rest: &str| serde_json::from_str::<Value>(rest).map_err(|e| at(&format!("the JSON does not parse: {e}")));
+        let command = match word {
+            "open" => parse_open(rest).ok_or_else(|| at(&format!("cannot open {rest:?}")))?,
+            "connect" if !rest.is_empty() => Command::Connect(rest.to_string()),
+            "send" if !rest.is_empty() => Command::Send(rest.to_string()),
+            "set-setting" => Command::SetSetting(json_of(rest)?),
+            "new-automation" => Command::NewAutomation(json_of(rest)?),
+            "save-prompt" => match rest.split_once(char::is_whitespace) {
+                Some((id, text)) if !text.trim().is_empty() => Command::SavePrompt(id.to_string(), text.trim().to_string()),
+                _ => return Err(at("save-prompt takes an id (or first) and a text")),
+            },
+            "read-prompts" if rest.is_empty() => Command::ReadPrompts,
+            "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
+            "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
+            "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
+            "dump" if !rest.contains(['/', '\\']) && !rest.contains(char::is_whitespace) => Command::Dump((!rest.is_empty()).then(|| rest.to_string())),
+            "quit" if rest.is_empty() => Command::Quit,
+            _ => return Err(at(&format!("cannot read {line:?}"))),
+        };
+        commands.push(command);
+    }
+    Ok(commands)
+}
+
+/// What a call through the client answered, for the dump.
+fn outcome<T>(name: &str, result: Result<T, ironpet_shell_core::client::ClientError>) -> Value {
+    match result {
+        Ok(_) => json!({"call": name, "ok": true}),
+        Err(e) => json!({"call": name, "ok": false, "error": e.to_string(), "unauthorized": e.is_unauthorized()}),
+    }
+}
+
+fn run_call(client: &Client, command: &Command) -> Value {
+    match command {
+        Command::Send(text) => outcome("send", client.send_message(text, &ironpet_shell_core::chat::new_client_id(), &[], None)),
+        Command::SetSetting(patch) => outcome("set-setting", client.patch_settings(patch)),
+        Command::NewAutomation(body) => outcome("new-automation", client.create_automation(body)),
+        Command::ReadPrompts => outcome("read-prompts", client.prompts()),
+        Command::SavePrompt(id, text) => {
+            let id = if id == "first" {
+                match client.prompts().ok().and_then(|p| p.first().map(|p| p.id.clone())) {
+                    Some(id) => id,
+                    None => return json!({"call": "save-prompt", "ok": false, "error": "no prompt to save"}),
+                }
+            } else {
+                id.clone()
+            };
+            let mut answer = outcome("save-prompt", client.save_prompt(&id, text));
+            answer["id"] = json!(id);
+            answer
+        }
+        _ => json!({}),
+    }
+}
+
+/// Starts the script named by `IRONPET_E2E_SCRIPT`, if any.
+pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>>) {
+    let Some(script) = std::env::var_os("IRONPET_E2E_SCRIPT").map(PathBuf::from) else {
+        return;
+    };
+    let commands = match std::fs::read_to_string(&script).map_err(|e| e.to_string()).and_then(|t| parse(&t)) {
+        Ok(commands) => commands,
+        Err(e) => {
+            eprintln!("ironpet e2e: {e}");
+            std::process::exit(2);
+        }
+    };
+    let out = std::env::var_os("IRONPET_E2E_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| script.parent().map(|p| p.to_path_buf()).unwrap_or_default());
+    cx.spawn(async move |cx| {
+        let mut last = String::from("dump");
+        let mut calls: Vec<Value> = Vec::new();
+        for command in commands {
+            // The text of a message or a prompt stays out of the log line.
+            eprintln!("ironpet e2e: {}", format!("{command:?}").chars().take(60).collect::<String>());
+            match command {
+                Command::Open(item, tab) => {
+                    let _ = cx.update(|cx| open_target(cx, &state, &windows, Target::Chat));
+                    cx.background_executor().timer(Duration::from_millis(1500)).await;
+                    let handle = windows.borrow().main;
+                    if let Some(handle) = handle {
+                        let _ = cx.update(|cx| handle.update(cx, |view, window, cx| view.e2e_open(item, tab, window, cx)));
+                    }
+                    cx.background_executor().timer(Duration::from_millis(1500)).await;
+                }
+                Command::Connect(link) => {
+                    let handle = windows.borrow().main;
+                    if let Some(handle) = handle {
+                        let _ = cx.update(|cx| {
+                            handle.update(cx, |view, _, cx| view.e2e_settings().update(cx, |settings, cx| settings.e2e_connect(&link, cx)))
+                        });
+                    } else {
+                        eprintln!("ironpet e2e: connect needs open settings.devices first");
+                    }
+                }
+                Command::Send(_) | Command::SetSetting(_) | Command::NewAutomation(_) | Command::SavePrompt(..) | Command::ReadPrompts => {
+                    let client: Option<Arc<Client>> = cx.update(|cx| state.read(cx).setup.as_ref().map(|s| s.client.clone()));
+                    let Some(client) = client else {
+                        calls.push(json!({"ok": false, "error": "the app has no server"}));
+                        continue;
+                    };
+                    let answer = cx.background_executor().spawn(async move { run_call(&client, &command) }).await;
+                    calls.push(answer);
+                    // The server limits requests per device, and the views read the lists again on an event. Give both a moment.
+                    cx.background_executor().timer(Duration::from_millis(1500)).await;
+                }
+                Command::Wait(seconds) => cx.background_executor().timer(Duration::from_secs_f64(seconds)).await,
+                Command::WaitFile(path) => {
+                    while !path.exists() {
+                        cx.background_executor().timer(Duration::from_millis(200)).await;
+                    }
+                }
+                Command::Snapshot(name) => {
+                    last = name.clone();
+                    let handle = windows.borrow().main;
+                    let image = handle
+                        .and_then(|h| {
+                            cx.update(|cx| {
+                                // Not `WindowHandle::update`: that holds the main view, which the draw needs.
+                                gpui::AnyWindowHandle::from(h).update(cx, |_, window, cx| {
+                                    // A window that is covered, or whose session is not active, is not redrawn by the system. Draw
+                                    // the frame now, so the picture shows the page the last command opened.
+                                    let arena = window.draw(cx);
+                                    arena.clear(cx);
+                                    window.render_to_image()
+                                })
+                                .ok()
+                                .and_then(|r| r.ok())
+                            })
+                        });
+                    match image {
+                        Some(image) => match image.save(out.join(format!("{name}.png"))) {
+                            Ok(()) => eprintln!("ironpet e2e: wrote {name}.png"),
+                            Err(e) => eprintln!("ironpet e2e: cannot write {name}.png: {e}"),
+                        },
+                        None => eprintln!("ironpet e2e: no picture of the main window for {name}"),
+                    }
+                }
+                Command::Dump(named) => {
+                    if let Some(name) = named {
+                        last = name;
+                    }
+                    let handle = windows.borrow().main;
+                    let notice = cx.update(|cx| state.read(cx).connection_notice());
+                    let (rows, note) = handle
+                        .and_then(|h| cx.update(|cx| h.update(cx, |view, _, cx| view.e2e_settings().update(cx, |s, cx| s.e2e_server_rows(cx))).ok()))
+                        .unwrap_or_default();
+                    // No token goes into the file.
+                    let pairing = PairingStore::default_path().map(PairingStore::new).and_then(|s| s.load());
+                    let client: Option<Arc<Client>> = cx.update(|cx| state.read(cx).setup.as_ref().map(|s| s.client.clone()));
+                    // What the server shows this app, read the way the pages read it.
+                    let lists = match client {
+                        Some(client) => cx
+                            .background_executor()
+                            .spawn(async move {
+                                let chat = client.chat(None, None).ok().map(|c| c.items.iter().rev().take(6).filter_map(|i| i.text.clone()).collect::<Vec<_>>());
+                                json!({
+                                    "pet": client.pet().ok().map(|p| p.name),
+                                    "tasks": client.tasks().ok().map(|t| t.len()),
+                                    "automations": client.automations().ok().map(|a| a.len()),
+                                    "memory_pages": client.memory().ok().map(|m| m.len()),
+                                    "chat_newest_first": chat,
+                                })
+                            })
+                            .await,
+                        None => Value::Null,
+                    };
+                    let json = json!({
+                        "name": last,
+                        "connection_notice": notice,
+                        "server_rows": rows.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
+                        "connect_note": note,
+                        "pairing": pairing.map(|p| json!({"base_url": p.base_url, "host_name": p.host_name})),
+                        "lists": lists,
+                        "calls": std::mem::take(&mut calls),
+                    });
+                    let path = out.join(format!("{last}.json"));
+                    match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {
+                        Ok(()) => eprintln!("ironpet e2e: wrote {}", path.display()),
+                        Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
+                    }
+                }
+                Command::Quit => {
+                    let _ = cx.update(|cx| cx.quit());
+                    return;
+                }
+            }
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_reads_one_command_per_line() {
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nquit\n";
+        assert_eq!(
+            parse(script).unwrap(),
+            vec![
+                Command::Open(NavItem::Chat, None),
+                Command::Open(NavItem::Settings, Some(SettingsTab::Devices)),
+                Command::Open(NavItem::Automations, None),
+                Command::Connect("ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2".into()),
+                Command::Send("hello there".into()),
+                Command::SetSetting(json!({"a": {"b": 1}})),
+                Command::SavePrompt("first".into(), "New text here".into()),
+                Command::NewAutomation(json!({"name": "x"})),
+                Command::ReadPrompts,
+                Command::Wait(1.5),
+                Command::WaitFile("/tmp/go".into()),
+                Command::Snapshot("s8-down".into()),
+                Command::Dump(None),
+                Command::Dump(Some("named-dump".into())),
+                Command::Quit,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bad_line_names_its_number() {
+        for (text, line) in [
+            ("open nowhere", 1),
+            ("open settings.nothing", 1),
+            ("open main\nwait soon", 2),
+            ("snapshot", 1),
+            ("snapshot ../x", 1),
+            ("connect", 1),
+            ("send", 1),
+            ("set-setting {oops", 1),
+            ("save-prompt first", 1),
+            ("fly", 1),
+            ("dump now now", 1),
+            ("dump ../x", 1),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(error.starts_with(&format!("line {line}:")), "{text:?}: {error}");
+        }
+    }
+}
