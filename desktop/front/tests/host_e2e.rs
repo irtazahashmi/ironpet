@@ -34,8 +34,26 @@ fn env_path(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set. Build IronPetHost and IronPetStubAgent and set it to the executable")))
 }
 
+/// A port whose next port is free too. The host listens on this one and puts its front on the one after it, and the test forwards to that.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    for _ in 0..100 {
+        let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = first.local_addr().unwrap().port();
+        if port < u16::MAX && std::net::TcpListener::bind(("127.0.0.1", port + 1)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no two free ports in a row");
+}
+
+/// Waits until something accepts connections on `port`. The host prints its listening line before its front port is bound, and the
+/// front answers 502 for as long as it cannot reach its upstream.
+fn wait_for_port(port: u16) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "nothing listened on port {port} within 60 s");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn start_host(data: &std::path::Path, bin: &std::path::Path, port: u16) -> Host {
@@ -142,6 +160,7 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     let host = start_host(&data, &bin, port);
     wait_for_line(&host, "ironpet host listening");
     let loopback_link = wait_for_line(&host, "pairing loopback ");
+    wait_for_port(port + 1);
 
     // The front reads the certificate the host wrote and listens on a port of its own. It forwards to the host's front port, the one
     // after `port`. The host counts every connection there as forwarded, so a device paired through it is never the local desktop.
