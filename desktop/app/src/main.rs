@@ -76,8 +76,10 @@ fn main() {
     if let Some(link) = std::env::args().skip_while(|a| a != "--phone-link").nth(1) {
         std::process::exit(phone::print_phone_link(&link));
     }
+    #[cfg(feature = "e2e-hooks")]
+    e2e::require_throwaway_keychain();
     // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
-    let pairing = connect_or_pair();
+    let (pairing, token_notice) = connect_or_pair();
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
     let settings_at_start = SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load();
     if let Some(pairing) = &pairing {
@@ -132,7 +134,7 @@ fn main() {
             if paired {
                 open_app(cx);
             } else {
-                connect::open_connect_window(cx, &state, open_app);
+                connect::open_connect_window(cx, &state, token_notice.clone(), open_app);
             }
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -288,14 +290,14 @@ fn run_action(
     }
 }
 
-/// The stored pairing, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`. `None` when there is neither, and then the app
-/// opens its Connect window.
-fn connect_or_pair() -> Option<Pairing> {
+/// The stored pairing, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`. With neither, the app opens its Connect window.
+/// With a pairing whose token its store cannot give, the window says so and offers Try again. That is not the same as no pairing.
+fn connect_or_pair() -> (Option<Pairing>, Option<String>) {
     let Some(path) = PairingStore::default_path() else {
         eprintln!("ironpet: cannot find the folder for the pairing file");
-        return None;
+        return (None, None);
     };
-    let store = PairingStore::new(path);
+    let store = PairingStore::system(path);
     let args: Vec<String> = std::env::args().collect();
     let link = args
         .iter()
@@ -306,13 +308,17 @@ fn connect_or_pair() -> Option<Pairing> {
         eprintln!("ironpet: waiting for you to allow this device on the host");
     }) {
         // A pairing saved before pairing ids existed gets its id now. The switch "Commands and files" is keyed to it.
-        Start::Paired(p) if p.pairing_id.is_none() => store.ensure_pairing_id().or(Some(p)),
-        Start::Paired(p) => Some(p),
+        Start::Paired(p) if p.pairing_id.is_none() => (store.ensure_pairing_id().or(Some(p)), None),
+        Start::Paired(p) => (Some(p), None),
         Start::NeedsLink { note } => {
             if let Some(note) = note {
                 eprintln!("ironpet: {note}");
             }
-            None
+            (None, None)
+        }
+        Start::TokenUnavailable { message } => {
+            eprintln!("ironpet: {message}");
+            (None, Some(message))
         }
     }
 }

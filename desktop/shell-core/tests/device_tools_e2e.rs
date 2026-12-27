@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use ironpet_front::{lan_address, phone_link, Front, FrontConfig, Identity};
 use ironpet_shell_core::device_tools::channel::Status;
 use ironpet_shell_core::device_tools::service::{Availability, ToolService};
+use ironpet_shell_core::secret::MemoryStore;
 use ironpet_shell_core::pairing::{pair, Pairing, PairingLink, PairingStore};
 use serde_json::{json, Value};
 
@@ -143,7 +144,7 @@ impl Rig {
         let Some(helper_pairing) = helper.as_ref() else {
             // The printed link goes to the helper, so the clients under test always get a link the helper asked for.
             let link = PairingLink::parse(&self.loopback_link).unwrap();
-            let store = PairingStore::new(self.work.path().join("helper/desktop-pairing.json"));
+            let store = PairingStore::with_store(self.work.path().join("helper/desktop-pairing.json"), Box::new(MemoryStore::new()));
             *helper = Some(pair(&link, "Helper", &store, Duration::from_millis(200), || {}).expect("the helper pairs over loopback"));
             drop(helper);
             return self.next_loopback_link();
@@ -163,7 +164,7 @@ impl Rig {
         let link = phone_link(&loopback, &self.lan.to_string(), self.front_port, &self.fingerprint).unwrap();
         let link = PairingLink::parse(&link).unwrap();
         let config = self.work.path().join(format!("config-{}", name.replace(' ', "-")));
-        let store = PairingStore::new(config.join("desktop-pairing.json"));
+        let store = PairingStore::with_store(config.join("desktop-pairing.json"), Box::new(MemoryStore::new()));
         let pairing = pair(&link, name, &store, Duration::from_millis(200), || {}).expect("pairing over pinned TLS");
         Client { service: ToolService::new(&config), pairing, config }
     }

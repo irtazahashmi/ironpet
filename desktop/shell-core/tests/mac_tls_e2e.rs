@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::events::{Event, EventStream};
 use ironpet_shell_core::pairing::{pair, PairingLink, PairingStore};
+use ironpet_shell_core::secret::MemoryStore;
 
 #[test]
 #[ignore = "needs the Swift test RemoteMacTLSLinkE2E, see the file comment"]
@@ -35,7 +36,7 @@ fn the_mac_tls_listener_passes_the_pin_check_and_serves_rest_and_events() {
     assert!(link.base_url.starts_with("https://"), "{}", link.base_url);
     assert!(link.fingerprint.is_some(), "the Mac's https link carries f");
     let dir = tempfile::tempdir().unwrap();
-    let store = PairingStore::new(dir.path().join("pairing.json"));
+    let store = PairingStore::with_store(dir.path().join("pairing.json"), Box::new(MemoryStore::new()));
     let pairing = pair(&link, "Test PC", &store, Duration::from_millis(200), || {}).expect("pairing over the pinned TLS");
     let client = Client::for_pairing(&pairing);
     client.check_token().expect("GET /v1/devices/me");

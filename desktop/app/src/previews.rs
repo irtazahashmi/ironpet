@@ -1917,6 +1917,12 @@ enum PagesCase {
     ServerRemote,
     /// Devices, as the desktop app on the server's computer sees it: other desktop devices have a Full control switch.
     ServerLocal,
+    /// Devices on another computer's server, with the token kept in the Secret Service, the Windows data protection, a file with no
+    /// Secret Service running, or a plain token in the file that could not be moved to the secure store yet.
+    ServerSecretService,
+    ServerDpapi,
+    ServerNoService,
+    ServerMoveFailed,
     /// The Keyboard shortcuts page with a changed row, an Off row and a system warning.
     Shortcuts,
     /// Windows with the microphone off, for Voice and Permissions.
@@ -1996,7 +2002,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 138] = [
+const SHOTS: [Shot; 142] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2372,6 +2378,58 @@ const SHOTS: [Shot; 138] = [
         open_tools: &[],
         settings_tab: SettingsTab::Devices,
         pages: PagesCase::ServerRemote,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-server-secret-service",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
+        pages: PagesCase::ServerSecretService,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-server-dpapi",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
+        pages: PagesCase::ServerDpapi,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-server-file",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
+        pages: PagesCase::ServerNoService,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-server-move-failed",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
+        pages: PagesCase::ServerMoveFailed,
         panel: PanelCase::None,
     },
     Shot {
@@ -3843,9 +3901,17 @@ fn open_shot(
                     PagesCase::WritingSlack => view.preview_writing(Some("app:com.tinyspeck.slackmacgap"), false),
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
-                    PagesCase::ServerRemote | PagesCase::ServerLocal => {
+                    PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
+                        use ironpet_shell_core::secret::{FileReason, TokenKeeping};
                         use ironpet_shell_core::server::{DeviceMe, ServerStatus};
-                        let remote = matches!(case_pages, PagesCase::ServerRemote);
+                        let remote = !matches!(case_pages, PagesCase::ServerLocal);
+                        view.preview_keeping(match case_pages {
+                            PagesCase::ServerSecretService => TokenKeeping::SecretService,
+                            PagesCase::ServerDpapi => TokenKeeping::Dpapi,
+                            PagesCase::ServerNoService => TokenKeeping::File { reason: FileReason::NoSecretService },
+                            PagesCase::ServerMoveFailed => TokenKeeping::MovePending,
+                            _ => TokenKeeping::Keychain,
+                        });
                         let mut status = ServerStatus::from_parts(Some("Studio Mac"), if remote { "https://192.168.1.20:47800" } else { "http://127.0.0.1:47800" });
                         status.apply(Ok(DeviceMe { name: "OFFICE-PC".into(), full_control: false, same_machine: !remote }));
                         view.preview_server(status);
@@ -4097,6 +4163,17 @@ pub fn run(dir: PathBuf) {
             let connect_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
                 cx.new(|cx| crate::connect::ConnectView::new(connect_state, Box::new(|_| {}), cx))
             });
+            // The same window when the Keychain is locked.
+            let locked_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+            let locked_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
+                let notice = ironpet_shell_core::secret::StoreError::Locked("User interaction is not allowed. (status -25308)".into()).start_notice("Keychain");
+                cx.new(|cx| crate::connect::ConnectView::token_locked(locked_state, notice, Box::new(|_| {}), cx))
+            });
+            let service_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+            let service_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
+                let notice = ironpet_shell_core::secret::StoreError::Locked("the unlock prompt was dismissed or not answered".into()).start_notice("Secret Service");
+                cx.new(|cx| crate::connect::ConnectView::token_locked(service_state, notice, Box::new(|_| {}), cx))
+            });
             let shots: Vec<_> = SHOTS
                 .iter()
                 .map(|shot| {
@@ -4134,6 +4211,20 @@ pub fn run(dir: PathBuf) {
                             eprintln!("ironpet: the {name} window did not open: {e}");
                             std::process::exit(1);
                         }
+                    }
+                }
+                match service_window.await {
+                    Ok(handle) => images.push(("connect-window-secret-service-locked".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the Secret Service connect window did not open: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                match locked_window.await {
+                    Ok(handle) => images.push(("connect-window-keychain-locked".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the locked connect window did not open: {e}");
+                        std::process::exit(1);
                     }
                 }
                 match connect_window.await {

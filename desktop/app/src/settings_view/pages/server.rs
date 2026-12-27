@@ -18,6 +18,8 @@ pub(in crate::settings_view) struct ServerPanel {
     pub busy: bool,
     /// The line under the field: whether it is good news, and the text.
     pub note: Option<(bool, String)>,
+    /// How the pairing token is kept, read with the server's answer.
+    pub keeping: Option<ironpet_shell_core::secret::TokenKeeping>,
 }
 
 impl SettingsView {
@@ -26,11 +28,15 @@ impl SettingsView {
         let Some(setup) = self.state.read(cx).setup.clone() else {
             return;
         };
-        let task = cx.background_spawn(async move { ServerStatus::load(Some(&setup.host_name), &setup.client) });
+        let task = cx.background_spawn(async move {
+            let keeping = ironpet_shell_core::pairing::PairingStore::default_path().map(|p| ironpet_shell_core::pairing::PairingStore::system(p).token_keeping());
+            (ServerStatus::load(Some(&setup.host_name), &setup.client), keeping)
+        });
         cx.spawn(async move |this, cx| {
-            let status = task.await;
+            let (status, keeping) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.server.status = Some(status);
+                this.server.keeping = keeping;
                 cx.notify();
             });
         })
@@ -93,6 +99,13 @@ impl SettingsView {
                 None,
                 div().max_w(px(380.0)).text_size(px(12.0)).text_color(rgb(colour)).child(SharedString::from(row.value)),
             ));
+        }
+        if let Some(keeping) = &self.server.keeping {
+            let line = muted(keeping.description());
+            rows.push(if matches!(keeping, ironpet_shell_core::secret::TokenKeeping::MovePending) { line.text_color(rgb(p.warn)) } else { line }.py_1());
+        }
+        if let Some(line) = ironpet_shell_core::pairing::leftover() {
+            rows.push(muted(line).text_color(rgb(p.warn)).py_1());
         }
         let open = self.server.open;
         let busy = self.server.busy;

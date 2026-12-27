@@ -446,6 +446,12 @@ impl SettingsView {
         self.server.status = Some(status);
     }
 
+    /// Previews only: the line under the Server rows says the token is kept this way.
+    #[cfg(feature = "previews")]
+    pub fn preview_keeping(&mut self, keeping: ironpet_shell_core::secret::TokenKeeping) {
+        self.server.keeping = Some(keeping);
+    }
+
     #[cfg(feature = "previews")]
     pub fn preview_now(&mut self, now: i64) {
         self.now = Some(now);
@@ -863,7 +869,7 @@ impl SettingsView {
         let mut model = self.model.clone();
         let task = cx.background_spawn(async move {
             let done = path
-                .map(|p| model.unpair(&*setup.client, &PairingStore::new(p)).is_ok())
+                .map(|p| model.unpair(&*setup.client, &PairingStore::system(p)).is_ok())
                 .unwrap_or(false);
             (model, done)
         });
