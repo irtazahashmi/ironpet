@@ -145,7 +145,7 @@ impl Dictator {
             self.run(actions, cx);
             return;
         };
-        self.link = Some(VoiceLink::open(setup.client.base_url(), setup.client.token()));
+        self.link = Some(VoiceLink::open(setup.client.base_url(), setup.client.trust(), setup.client.token()));
         self.connected = false;
     }
 
