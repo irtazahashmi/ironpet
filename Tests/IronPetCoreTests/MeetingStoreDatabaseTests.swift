@@ -50,7 +50,7 @@ final class MeetingStoreDatabaseTests: XCTestCase {
 
         // Library lists DB-backed meeting even when no folder exists on disk
         let library = MeetingLibrary(root: meetingsDir)
-        library.reload()
+        await library.reloaded()
         XCTAssertEqual(library.meetings.count, 1)
         XCTAssertEqual(library.meetings.first?.id, id)
         XCTAssertEqual(library.meetings.first?.title, "Weekly Sync")
@@ -59,14 +59,14 @@ final class MeetingStoreDatabaseTests: XCTestCase {
         XCTAssertEqual(library.meetings.first?.isRoom, true)
 
         // Speaker rename updates transcript labels and summary names in DB
-        let outcome = library.renameSpeaker(from: "Speaker 1", to: "Alice")
+        let outcome = await library.renameSpeaker(from: "Speaker 1", to: "Alice")
         XCTAssertEqual(outcome.meetings, 1)
         XCTAssertEqual(outcome.failed, 0)
         XCTAssertTrue(MeetingStore.readTranscript(folder)?.contains("[10:00:05] Alice: Hello team.") ?? false)
         XCTAssertTrue(MeetingStore.readSummary(folder)?.contains("Alice greeted everyone.") ?? false)
 
         // Delete removes row from DB
-        try library.delete(id)
+        try await library.delete(id)
         XCTAssertNil(MeetingStore.row(id: id, in: db))
         XCTAssertTrue(library.meetings.isEmpty)
     }

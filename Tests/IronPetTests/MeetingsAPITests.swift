@@ -25,7 +25,7 @@ final class MeetingsAPITests: XCTestCase {
         library.regenerator.summarize = { _, _, _, _ in "## Summary\nRebuilt.\n" }
         controller = MeetingController()
         api = APITestSupport.makeAPI(events: events, meeting: controller, meetingLibrary: library)
-        api.meetings.reload()
+        await api.meetings.reloaded()
     }
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
@@ -37,20 +37,26 @@ final class MeetingsAPITests: XCTestCase {
         if let transcript { try transcript.write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8) }
     }
 
-    func testListShowsMeetingsNewestFirstWithWhatEachHas() throws {
-        let list = api.meetings.list()
+    func testListShowsMeetingsNewestFirstWithWhatEachHas() async throws {
+        let list = await api.meetings.list()
         XCTAssertEqual(list.map(\.id), ["2026-11-15-1000", "2026-11-14-1400"])
         XCTAssertEqual(list[1].preview, "Planned the launch.")
         XCTAssertTrue(list[1].hasSummary)
         XCTAssertFalse(list[0].hasSummary)
         XCTAssertFalse(list[0].hasAudio)
-        XCTAssertThrowsError(try api.meetings.get("nope")) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
+        do {
+            try await api.meetings.get("nope")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, .notFound)
+        }
     }
 
     /// The phone asks right after the app starts, before the Transcripts page has ever loaded the folder.
     func testListReadsTheFolderWhenNothingLoadedItYet() async throws {
         let fresh = APITestSupport.makeAPI(events: events, meeting: controller, meetingLibrary: MeetingLibrary(root: root))
-        XCTAssertEqual(fresh.meetings.list().map(\.id), ["2026-11-15-1000", "2026-11-14-1400"])
+        let listed = await fresh.meetings.list()
+        XCTAssertEqual(listed.map(\.id), ["2026-11-15-1000", "2026-11-14-1400"])
         let summary = try await fresh.meetings.text(MeetingTextRequest(id: "2026-11-14-1400", kind: .summary))
         XCTAssertNotNil(summary)
     }
@@ -91,11 +97,17 @@ final class MeetingsAPITests: XCTestCase {
         XCTAssertThrowsError(try api.meetings.ask("nope")) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
     }
 
-    func testDeleteMovesTheFolderToTheTrash() throws {
-        try api.meetings.delete("2026-11-15-1000")
-        XCTAssertEqual(api.meetings.list().map(\.id), ["2026-11-14-1400"])
+    func testDeleteMovesTheFolderToTheTrash() async throws {
+        try await api.meetings.delete("2026-11-15-1000")
+        let remaining = await api.meetings.list()
+        XCTAssertEqual(remaining.map(\.id), ["2026-11-14-1400"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("2026-11-15-1000").path))
-        XCTAssertThrowsError(try api.meetings.delete("2026-11-15-1000")) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
+        do {
+            try await api.meetings.delete("2026-11-15-1000")
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, .notFound)
+        }
     }
 
     func testStopRecordingWithNothingRecordingIsAConflict() {
@@ -121,8 +133,9 @@ final class MeetingsAPITests: XCTestCase {
         XCTAssertTrue(seen.contains { $0.kind == .meetingsChanged })
     }
 
-    func testTypesRoundTripAsJSON() throws {
-        let info = try XCTUnwrap(api.meetings.list().first)
+    func testTypesRoundTripAsJSON() async throws {
+        let listed = await api.meetings.list()
+        let info = try XCTUnwrap(listed.first)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let decoder = JSONDecoder()

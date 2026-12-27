@@ -63,7 +63,7 @@ package enum RecordReaders {
             },
             .meeting: { key in
                 guard let meetings = meetings() else { return .failure(RecordError(message: "meetings are not available")) }
-                do { return .success(object(try meetings.get(key))) } catch {
+                do { return .success(object(try meetings.current(key))) } catch {
                     return .failure(RecordError(message: (error as? APIError)?.message ?? "no meeting with id \(key)"))
                 }
             },

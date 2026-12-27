@@ -413,9 +413,9 @@ package final class RPCDispatcher {
 
     private func registerMeetings() {
         let meetings = api.meetings
-        add("meetings.list", "GET /v1/meetings", result: "[MeetingInfo]") { meetings.list() }
-        add("meetings.get", "none", params: "ID", result: "MeetingInfo") { (p: ID) in try meetings.get(p.id) }
-        addVoid("meetings.delete", "DELETE /v1/meetings/:id", params: "ID") { (p: ID) in try meetings.delete(p.id) }
+        add("meetings.list", "GET /v1/meetings", result: "[MeetingInfo]") { await meetings.list() }
+        add("meetings.get", "none", params: "ID", result: "MeetingInfo") { (p: ID) in try await meetings.get(p.id) }
+        addVoid("meetings.delete", "DELETE /v1/meetings/:id", params: "ID") { (p: ID) in try await meetings.delete(p.id) }
         addVoid("meetings.stop", "POST /v1/meetings/stop") { try meetings.stopRecording() }
     }
 

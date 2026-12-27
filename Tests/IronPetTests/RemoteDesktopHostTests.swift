@@ -382,7 +382,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         }
     }
 
-    func testAHostThatCannotRecordSaysSoForSpeakersAndVoicesButStillKeepsTheRecordingsChoice() throws {
+    func testAHostThatCannotRecordSaysSoForSpeakersAndVoicesButStillKeepsTheRecordingsChoice() async throws {
         let api = APITestSupport.makeAPI(meeting: UnsupportedMeetingRecorder())
         api.meetings.settingsDatabase = h.database
         let host = RemoteDesktopHost(api: api, desktop: true, sameMachine: true)
@@ -399,7 +399,12 @@ final class RemoteDesktopHostTests: XCTestCase {
         refused { try host.meetingSpeakerAnswer("1", ["name": "Sam"]) }
         refused { try host.meetingSpeakerClip("1") }
         refused { try host.meetingRegenerateSummary() }
-        refused { try host.meetingVoiceRename("v1", ["name": "Sam"]) }
+        do {
+            _ = try await host.meetingVoiceRename("v1", ["name": "Sam"])
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual((error as? RemoteFailure)?.status, 503)
+        }
         refused { try host.meetingVoiceForget("v1") }
         refused { try host.meetingVoicesForgetAll(["confirm": true]) }
     }

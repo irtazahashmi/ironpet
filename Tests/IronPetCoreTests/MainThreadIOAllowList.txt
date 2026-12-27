@@ -56,7 +56,6 @@
 4 Sources/IronPetCore/Jobs/JobService.swift
 1 Sources/IronPetCore/Keys/APIKeys.swift
 6 Sources/IronPetCore/Meeting/MeetingImporter.swift
-4 Sources/IronPetCore/Meeting/MeetingLibrary.swift
 5 Sources/IronPetCore/Meeting/MeetingRegenerator.swift
 14 Sources/IronPetCore/Memory/EntityMemoryStore.swift
 1 Sources/IronPetCore/Memory/MemoryMCP.swift

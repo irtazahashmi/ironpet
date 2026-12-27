@@ -1023,14 +1023,16 @@ struct SpeakerSettings: View {
     }
 
     private func commitRename(_ voice: StoredVoice) {
-        do {
-            try meetings?.renameVoice(voice.id, to: draft)
-            renaming = nil
-            renameError = nil
-        } catch {
-            renameError = (error as? APIError)?.message ?? error.localizedDescription
+        Task {
+            do {
+                try await meetings?.renameVoice(voice.id, to: draft)
+                renaming = nil
+                renameError = nil
+            } catch {
+                renameError = (error as? APIError)?.message ?? error.localizedDescription
+            }
+            reload()
         }
-        reload()
     }
 
     @ViewBuilder private var status: some View {

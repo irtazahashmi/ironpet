@@ -65,7 +65,7 @@ final class MeetingNotesTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let library = MeetingLibrary(root: dir)
         let api = MeetingsAPI(recorder: UnsupportedMeetingRecorder(), library: library)
-        api.reload()
+        await api.reloaded()
         XCTAssertEqual(api.notes(folder.lastPathComponent), "")
 
         try api.saveNotes(folder.lastPathComponent, "")

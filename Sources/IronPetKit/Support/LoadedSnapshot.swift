@@ -13,6 +13,9 @@ public final class LoadedSnapshot<Value: Sendable> {
     /// Called on the main actor after a reload or a change was applied.
     public var onChange: (() -> Void)?
 
+    /// How many reloads were applied. A caller that waits for a load it asked for compares it with the value it saw before asking.
+    public private(set) var reloadsApplied = 0
+
     private var requestCounter = 0
     private var changeCounter = 0
     private var lastLoader: (@Sendable () async throws -> Value)?
@@ -46,6 +49,17 @@ public final class LoadedSnapshot<Value: Sendable> {
         guard let result else { return }
         value = result
         isLoaded = true
+        reloadsApplied += 1
+        onChange?()
+    }
+
+    /// Puts a value that was loaded on the calling thread in place of the snapshot and counts it as a load. For a preview that renders
+    /// at once; a store does not call it.
+    public func applyLoaded(_ loaded: Value) {
+        requestCounter += 1
+        value = loaded
+        isLoaded = true
+        reloadsApplied += 1
         onChange?()
     }
 

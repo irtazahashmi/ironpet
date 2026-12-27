@@ -435,7 +435,7 @@ enum PreviewVideos {
             window.sidebarCollapsed = false
             window.section = section
             let library = MeetingLibrary(root: PreviewRenderer.sampleMeetings())
-            library.reload()
+            library.loadNow()
             let view = IronPetWindowView(model: window, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks,
                                          dashboards: dashboards, chat: chatModel,
                                          meetings: MeetingsAPI(recorder: MeetingController(), library: library), actions: .none)

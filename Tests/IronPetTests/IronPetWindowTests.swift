@@ -328,7 +328,7 @@ final class IronPetWindowTests: XCTestCase {
         XCTAssertNil(MeetingLibrary.firstLine("# Summary\n\n"))
     }
 
-    func testTheLibraryListsMeetingFoldersNewestFirst() throws {
+    func testTheLibraryListsMeetingFoldersNewestFirst() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         for name in ["2026-11-15-1000", "2026-11-16-0930", "2026-11-16-0930-2", "not-a-meeting"] {
@@ -336,7 +336,7 @@ final class IronPetWindowTests: XCTestCase {
         }
         try "# Transcript\nHello there".write(to: root.appendingPathComponent("2026-11-15-1000/transcript.md"), atomically: true, encoding: .utf8)
         let library = MeetingLibrary(root: root)
-        library.reload()
+        await library.reloaded()
         XCTAssertEqual(library.meetings.map(\.id), ["2026-11-16-0930-2", "2026-11-16-0930", "2026-11-15-1000"])
         XCTAssertEqual(library.meetings.last?.preview, "Hello there")
         XCTAssertEqual(library.meetings.last?.hasTranscript, true)

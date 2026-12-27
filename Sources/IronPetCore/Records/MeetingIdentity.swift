@@ -19,7 +19,6 @@ package enum MeetingIdentity {
     /// The id of the meeting in `folder`. The first read assigns one and writes the marker; a marker that names a meeting id is
     /// adopted, and when the database already has a different id for that folder, the database's id wins and the marker follows it.
     package static func ref(folder: URL, records: RecordRefs) -> String? {
-        let key = folder.lastPathComponent
         let marker = folder.appendingPathComponent(markerName)
         let stored: String?
         if MeetingStore.database != nil {
@@ -27,6 +26,13 @@ package enum MeetingIdentity {
         } else {
             stored = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        return ref(folder: folder, stored: stored, records: records)
+    }
+
+    /// `ref(folder:records:)` for a caller that already read the stored id, such as the meeting list's one query.
+    package static func ref(folder: URL, stored: String?, records: RecordRefs) -> String? {
+        let key = folder.lastPathComponent
+        let marker = folder.appendingPathComponent(markerName)
         let ref: String?
         if let stored, RecordID.parse(stored)?.kind == .meeting {
             ref = records.adopt(stored, .meeting, key)

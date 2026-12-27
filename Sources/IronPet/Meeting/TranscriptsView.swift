@@ -64,7 +64,9 @@ struct TranscriptsView: View {
                 if let message = meetings.importError {
                     Text(message).scaledFont(.caption).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).padding(8)
                 }
-                if meetings.meetings.isEmpty {
+                if meetings.isLoading {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if meetings.meetings.isEmpty {
                     EmptyState(symbol: SharedSymbols.meetings, title: "No meetings yet",
                                detail: "Start one from \(SettingsAPI.live.config.pet.name)'s right-click menu, or press Import or drop an m4a, mp3 or wav file here. Its transcript and summary show up here.")
                 } else if selected != nil {
@@ -91,6 +93,7 @@ struct TranscriptsView: View {
             loadNotes()
         }
         .onChange(of: focus.wrappedValue) { selectFocus() }
+        .onChange(of: meetings.isLoaded) { selectFocus(); load(); loadSuggestions(); loadNotes() }
         .onChange(of: selection) { load(); loadSuggestions(); loadNotes() }
         .onChange(of: meetings.notesRevision) { loadNotes() }
         .onChange(of: page) { load() }
@@ -279,23 +282,25 @@ struct TranscriptsView: View {
     }
 
     private func acceptSpeaker(_ meeting: MeetingRecord, _ label: String) {
-        run { try meetings.acceptSpeakerSuggestion(meeting.id, label: label, name: speakerDrafts[label] ?? suggestions.speakers[label] ?? "") }
+        let name = speakerDrafts[label] ?? suggestions.speakers[label] ?? ""
+        run { try await meetings.acceptSpeakerSuggestion(meeting.id, label: label, name: name) }
     }
 
     private func dismissSuggestions(_ meeting: MeetingRecord) {
         run { try meetings.dismissSuggestions(meeting.id) }
     }
 
-    private func run(_ action: () throws -> Void) {
-        do {
-            try action()
-            error = nil
-        } catch {
-            self.error = (error as? APIError)?.message ?? error.localizedDescription
+    private func run(_ action: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await action()
+                error = nil
+            } catch {
+                self.error = (error as? APIError)?.message ?? error.localizedDescription
+            }
+            loadSuggestions()
+            load()
         }
-        meetings.reload()
-        loadSuggestions()
-        load()
     }
 
     private func toolbar(_ meeting: MeetingRecord, askLabel: Bool) -> some View {
@@ -361,12 +366,14 @@ struct TranscriptsView: View {
     }
 
     private func delete(_ meeting: MeetingRecord) {
-        do {
-            try meetings.delete(meeting.id)
-            error = nil
-            selection = nil
-        } catch {
-            self.error = (error as? APIError)?.message ?? error.localizedDescription
+        Task {
+            do {
+                try await meetings.delete(meeting.id)
+                error = nil
+                selection = nil
+            } catch {
+                self.error = (error as? APIError)?.message ?? error.localizedDescription
+            }
         }
     }
 }

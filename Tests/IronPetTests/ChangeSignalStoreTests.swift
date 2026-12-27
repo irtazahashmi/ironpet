@@ -105,7 +105,7 @@ final class ChangeSignalStoreTests: XCTestCase {
     }
 
     // S3
-    func testMeetingLibraryRegeneratorAndMeetingsAPI() {
+    func testMeetingLibraryRegeneratorAndMeetingsAPI() async {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-signal-\(UUID().uuidString)")
         let library = MeetingLibrary(root: root)
         let api = MeetingsAPI(recorder: MeetingController(), library: library)
@@ -113,7 +113,7 @@ final class ChangeSignalStoreTests: XCTestCase {
         let token = api.changes.observe { apiCount += 1 }
         var libraryCount = 0
         let libraryToken = library.changes.observe { libraryCount += 1 }
-        library.reload()
+        await library.reloaded()
         XCTAssertEqual(libraryCount, 1)
         XCTAssertEqual(apiCount, 1)
         var regeneratorCount = 0

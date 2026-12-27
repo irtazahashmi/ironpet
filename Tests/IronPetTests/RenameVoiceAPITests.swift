@@ -15,7 +15,7 @@ final class RenameVoiceAPITests: XCTestCase {
 
     override func tearDown() async throws { try? FileManager.default.removeItem(at: dir) }
 
-    func testAPIRenamesTheVoiceAndItsMeetingsAndRefusesBadNames() throws {
+    func testAPIRenamesTheVoiceAndItsMeetingsAndRefusesBadNames() async throws {
         let key = SymmetricKey(size: .bits256)
         let store = VoiceStore(url: dir.appendingPathComponent("voices.enc"), key: { key })
         var embedding = [Float](repeating: 0, count: 256)
@@ -32,11 +32,16 @@ final class RenameVoiceAPITests: XCTestCase {
         let api = MeetingsAPI(recorder: controller, library: MeetingLibrary(root: dir.appendingPathComponent("meetings")))
 
         for bad in ["", "   ", "ana"] {
-            XCTAssertThrowsError(try api.renameVoice(voice.id, to: bad)) { XCTAssertEqual(($0 as? APIError)?.code, .invalid) }
+            do {
+                try await api.renameVoice(voice.id, to: bad)
+                XCTFail("expected an error")
+            } catch {
+                XCTAssertEqual((error as? APIError)?.code, .invalid)
+            }
         }
         XCTAssertEqual(api.voiceprints().map(\.name).sorted(), ["Ana", "Jonas Ruskanen"])
 
-        try api.renameVoice(voice.id, to: "Joonas Ruuskanen")
+        try await api.renameVoice(voice.id, to: "Joonas Ruuskanen")
         XCTAssertEqual(api.voiceprints().map(\.name).sorted(), ["Ana", "Joonas Ruuskanen"])
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8),
                        "# Meeting x (Zoom)\n[10:00:01] Joonas Ruuskanen: hi\n")

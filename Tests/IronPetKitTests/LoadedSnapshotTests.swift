@@ -17,6 +17,22 @@ final class LoadedSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshot.value, 5)
     }
 
+    func testReloadsAppliedCountsOnlyAppliedLoads() async {
+        let snapshot = LoadedSnapshot(initial: 0)
+        XCTAssertEqual(snapshot.reloadsApplied, 0)
+        snapshot.reload { try await Task.sleep(nanoseconds: 100_000_000); return 1 }
+        snapshot.reload { 2 }
+        await until { snapshot.reloadsApplied > 0 }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertEqual(snapshot.reloadsApplied, 1, "the superseded load never applies")
+        snapshot.change { $0 += 1 }
+        XCTAssertEqual(snapshot.reloadsApplied, 1, "a change is not a load")
+        snapshot.applyLoaded(9)
+        XCTAssertEqual(snapshot.reloadsApplied, 2)
+        XCTAssertEqual(snapshot.value, 9)
+        XCTAssertTrue(snapshot.isLoaded)
+    }
+
     func testAChangeDuringAReloadIsNotOverwritten() async {
         let snapshot = LoadedSnapshot(initial: 0)
         let calls = Counter()

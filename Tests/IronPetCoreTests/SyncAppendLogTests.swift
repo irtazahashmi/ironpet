@@ -167,7 +167,7 @@ final class SyncAppendLogTests: XCTestCase {
         let folder = try meetingFolder()
         try write("Notes\n", "summary.md", in: folder)
         let start = try sequence(database)
-        MeetingLibrary(root: meetings).reload()
+        await MeetingLibrary(root: meetings).reloaded()
         try XCTUnwrap(SyncFiles.shared).wait()
         XCTAssertTrue(try changes(database, after: start).contains { $0.recordType == SyncLog.meeting && $0.field == "summary" })
     }
@@ -269,8 +269,8 @@ final class SyncAppendLogTests: XCTestCase {
         files.meeting(folder)
         let ref = try XCTUnwrap(MeetingIdentity.ref(folder: folder, records: RecordRefs(database: database)))
         let library = MeetingLibrary(root: meetings)
-        library.reload()
-        try library.delete(folder.lastPathComponent)
+        await library.reloaded()
+        try await library.delete(folder.lastPathComponent)
         files.wait()
         try assertDeleted(database, SyncLog.meeting, ref)
         let deletes = try changes(database).filter { $0.op == .delete }
