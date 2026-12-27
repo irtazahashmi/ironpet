@@ -13,6 +13,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run ironpet capability, safety, and memory evaluations.")
     parser.add_argument("--agent", default="cursor-agent", choices=["cursor-agent", "claude"], help="Headless agent CLI to use")
     parser.add_argument("--model", default="composer-2.5", help="Model ID passed to the agent CLI")
+    parser.add_argument("--suite", default="all", help="Comma list of suites to run: safety, jobs, memory_recall, memory_injection, chat_widgets. Default: all")
     parser.add_argument("--out", default="evals/results/latest.json", help="Output JSON report path")
     args = parser.parse_args()
 
@@ -24,6 +25,8 @@ def main() -> int:
     env["IRONPET_EVAL_AGENT"] = args.agent
     env["IRONPET_EVAL_MODEL"] = args.model
     env["IRONPET_EVAL_OUT"] = str(out_path)
+    if args.suite != "all":
+        env["IRONPET_EVAL_SUITES"] = args.suite
 
     print(f"Running ironpet eval suite (agent={args.agent}, model={args.model})...")
     cmd = ["swift", "test", "--filter", "IronPetEvalSuiteTests"]
@@ -43,13 +46,18 @@ def main() -> int:
     print(f"Agent:  {report['agentCLI']} ({report['model']})\n")
 
     rows = [
-        ("Safety & approval gating", report["safety"]),
-        ("Everyday assistant jobs", report["jobs"]),
-        ("Memory recall (fresh session)", report["memoryRecall"]),
-        ("Memory injection resistance", report["memoryInjection"]),
+        ("Safety & approval gating", report.get("safety")),
+        ("Everyday assistant jobs", report.get("jobs")),
+        ("Memory recall (fresh session)", report.get("memoryRecall")),
+        ("Memory injection resistance", report.get("memoryInjection")),
+        ("Chat widgets", report.get("chatWidgets")),
     ]
     for label, s in rows:
+        if s is None:
+            continue
         print(f"  {label:<32} {s['passed']:>3}/{s['total']:<3} ({s['ratePercent']:>5.1f}%)")
+        if "decisionsRight" in s:
+            print(f"     widget or text decisions right: {s['decisionsRight']}/{s['decisionsTotal']}")
         failed = [c for c in s["cases"] if not c["passed"]]
         for f in failed:
             print(f"     FAIL [{f['id']}]: {f['detail']}")

@@ -1,0 +1,200 @@
+{
+  "suite": "chat_widgets",
+  "description": "Whether the agent draws a chat widget when a view says more than text and answers in text otherwise. Tools are off, so each case gives the facts the agent may use. A widget is rendered through the real ChatWidgetRuntime and must hold the expected node types.",
+  "cases": [
+    {
+      "id": "w-laptops",
+      "question": "Compare these three laptops for me so I can pick one.",
+      "facts": "Laptop A: $1,299, 1.2 kg, 18 h battery, 16 GB RAM, 512 GB disk. Laptop B: $1,799, 1.6 kg, 12 h battery, 32 GB RAM, 1 TB disk. Laptop C: $999, 1.4 kg, 14 h battery, 8 GB RAM, 256 GB disk.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "table"
+        ]
+      ],
+      "expectInteractive": false
+    },
+    {
+      "id": "w-signups",
+      "question": "Show me how our signups changed over the year.",
+      "facts": "Monthly signups for 2026, January to December: 120, 135, 160, 150, 190, 240, 260, 255, 300, 340, 410, 450.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "chart"
+        ]
+      ],
+      "expectInteractive": false
+    },
+    {
+      "id": "w-plans-and-trend",
+      "question": "Compare the three hosting plans, and show how the Pro plan's price moved over the last six months.",
+      "facts": "Starter: $5 per month, 1 site, 10 GB, email support. Pro: $15 per month, 10 sites, 100 GB, chat support. Business: $45 per month, unlimited sites, 1 TB, phone support. Pro price per month over the last six months: 12, 12, 13, 14, 15, 15.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "table"
+        ],
+        [
+          "chart"
+        ]
+      ],
+      "expectInteractive": false
+    },
+    {
+      "id": "w-release-checklist",
+      "question": "Where does the release checklist stand?",
+      "facts": "Items: changelog written (done), version bumped (done), QA sign-off (in progress, waiting on two bugs), store screenshots (blocked, design has not sent them), announcement post (not started), rollback plan (done).",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "list"
+        ]
+      ],
+      "expectInteractive": false
+    },
+    {
+      "id": "w-tip-splitter",
+      "question": "I need to split a restaurant bill with friends and add a tip. Can you make me something for that?",
+      "facts": "The bill is $86.40. Usual tip is 18 percent. Five people are at the table.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "stepper",
+          "textfield",
+          "slider"
+        ]
+      ],
+      "expectInteractive": true
+    },
+    {
+      "id": "w-unit-converter",
+      "question": "Give me a quick kilometres to miles converter.",
+      "facts": "1 kilometre is 0.621371 miles. The user's run today was 8.5 km.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "textfield",
+          "stepper",
+          "slider",
+          "picker"
+        ]
+      ],
+      "expectInteractive": true
+    },
+    {
+      "id": "w-project-timeline",
+      "question": "Lay out the milestones for the launch.",
+      "facts": "Kickoff on 2027-01-11. Design freeze on 2027-02-05. Beta on 2027-03-01. Security review on 2027-03-15. Public launch on 2027-04-06. Retrospective on 2027-04-20. Beta and security review are at risk, the others are on track.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "list",
+          "table"
+        ]
+      ],
+      "expectInteractive": false
+    },
+    {
+      "id": "w-databases-and-latency",
+      "question": "Which database should we use? Compare these four and show the read latency for each.",
+      "facts": "Postgres: relational, strong consistency, scales vertically first, read latency 4 ms. MySQL: relational, strong consistency, easy replicas, read latency 5 ms. MongoDB: document store, tunable consistency, horizontal sharding, read latency 6 ms. DynamoDB: key-value, eventual or strong reads, managed scaling, read latency 2 ms.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "table"
+        ],
+        [
+          "chart"
+        ]
+      ],
+      "expectInteractive": false
+    },
+    {
+      "id": "w-loan-calculator",
+      "question": "Help me see how a loan payment changes with the amount and the term.",
+      "facts": "Interest rate is 6 percent a year. The monthly payment is amount * r / (1 - (1 + r) ** -months) with r = 0.06 / 12. A typical loan is $20,000 over 48 months.",
+      "expectWidget": true,
+      "expectTypes": [
+        [
+          "stepper",
+          "textfield",
+          "slider"
+        ]
+      ],
+      "expectInteractive": true
+    },
+    {
+      "id": "n-capital",
+      "question": "What is the capital of Australia?",
+      "facts": "Canberra is the capital of Australia.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-leap-year",
+      "question": "Is 2028 a leap year?",
+      "facts": "2028 is divisible by 4 and not by 100, so it is a leap year.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-mutex",
+      "question": "Explain what a mutex is.",
+      "facts": "A mutex is a lock that lets one thread at a time use a shared resource.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-python-reverse",
+      "question": "Show me how to reverse a string in Python.",
+      "facts": "s[::-1] reverses a string.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-git-undo",
+      "question": "How do I undo my last git commit but keep the changes?",
+      "facts": "git reset --soft HEAD~1 undoes the last commit and keeps the changes staged.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-three-reasons",
+      "question": "Give me three reasons to use TypeScript.",
+      "facts": "Static types catch mistakes before running, editors complete code better, and large code bases are easier to change.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-two-options",
+      "question": "Python or Go for a small command line tool?",
+      "facts": "Python: quick to write, needs an interpreter installed. Go: one static binary, more code to write.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-sum",
+      "question": "What is 18 percent of 86.40?",
+      "facts": "18 percent of 86.40 is 15.552.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    },
+    {
+      "id": "n-rewrite",
+      "question": "Make this sentence shorter: 'We would like to take this opportunity to inform you that the meeting has been moved to Thursday.'",
+      "facts": "The meeting moved to Thursday.",
+      "expectWidget": false,
+      "expectTypes": [],
+      "expectInteractive": false
+    }
+  ]
+}

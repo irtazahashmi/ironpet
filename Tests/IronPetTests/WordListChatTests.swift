@@ -61,6 +61,20 @@ final class WordListChatTests: XCTestCase {
         XCTAssertTrue(turn.preamble?.contains(WordListAgent.instructions) == true)
     }
 
+    // The chat widget rule (#1237) goes where the word list text goes.
+    func testANewChatSessionsFirstTurnHasTheChatWidgetRuleOnce() async throws {
+        let turn = try await turn { _ = $0.submitLocal("hello", files: [], reply: nil) }
+        let preamble = try XCTUnwrap(turn.preamble)
+        XCTAssertEqual(preamble.components(separatedBy: ChatWidgetAgent.rule).count - 1, 1)
+    }
+
+    func testAJobsPreambleHasNoChatWidgetRule() {
+        let job = Job(id: "job-1", title: "Fix", prompt: "Fix it", folder: FileManager.default.temporaryDirectory.path, agent: "claude", created: Date())
+        let service = JobService(database: Database.open(path: nil, migrations: AppMigrations.all).database)
+        XCTAssertFalse(service.preamble(job).contains(ChatWidgetAgent.rule))
+        XCTAssertFalse(service.preamble(job).contains("chat_widget_guide"))
+    }
+
     func testAJobsPreambleHasNoWordListText() {
         let job = Job(id: "job-1", title: "Fix", prompt: "Fix it", folder: FileManager.default.temporaryDirectory.path, agent: "claude", created: Date())
         let service = JobService(database: Database.open(path: nil, migrations: AppMigrations.all).database)
@@ -84,5 +98,7 @@ final class WordListAutomationTests: AutomationTestCase {
         XCTAssertEqual(turns.count, 1)
         XCTAssertFalse(turns.first?.preamble?.contains("word_list_add") == true)
         XCTAssertFalse(turns.first?.prompt.contains("word_list_add") == true)
+        XCTAssertFalse(turns.first?.preamble?.contains(ChatWidgetAgent.rule) == true, "S1: an automation session has no chat widget rule")
+        XCTAssertFalse(turns.first?.prompt.contains(ChatWidgetAgent.rule) == true)
     }
 }

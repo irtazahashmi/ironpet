@@ -93,6 +93,13 @@ final class WordListAgentToolsTests: XCTestCase {
         XCTAssertTrue(WordListAgent.instructions.contains(text))
         XCTAssertTrue(ChatSession.withWordList("NOTES")?.hasPrefix("NOTES\n\n") == true)
         XCTAssertTrue(ChatSession.withWordList("NOTES")?.contains(text) == true)
-        XCTAssertEqual(ChatSession.withWordList(nil), WordListAgent.instructions)
+        XCTAssertEqual(ChatSession.withWordList(nil), WordListAgent.instructions + "\n\n" + ChatWidgetAgent.rule)
+    }
+
+    // The chat widget rule sits once, right after the word list instruction.
+    func testTheChatWidgetRuleFollowsTheWordListOnce() throws {
+        let preamble = try XCTUnwrap(ChatSession.withWordList("NOTES"))
+        XCTAssertEqual(preamble.components(separatedBy: ChatWidgetAgent.rule).count - 1, 1)
+        XCTAssertTrue(preamble.hasSuffix(WordListAgent.instructions + "\n\n" + ChatWidgetAgent.rule))
     }
 }

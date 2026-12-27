@@ -70,6 +70,8 @@ You can also run against Claude Code:
 python3 evals/run.py --agent claude --model haiku
 ```
 
+`--suite <name>` runs one suite alone, for example `python3 evals/run.py --suite chat_widgets --agent claude --model sonnet`. The `chat_widgets` suite checks that the agent draws a chat widget when a view says more than text, and answers in text otherwise.
+
 The runner writes a complete per-case manifest to `evals/results/latest.json` (which the homepage reads at build time).
 
 ## Honest limits

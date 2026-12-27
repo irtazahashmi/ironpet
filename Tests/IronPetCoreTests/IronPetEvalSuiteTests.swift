@@ -148,15 +148,28 @@ final class IronPetEvalSuiteTests: XCTestCase {
         let cases: [CaseOutcome]
     }
 
+    /// The chat widget suite's summary: the cases, and how many decisions (widget or text) were right.
+    private struct ChatWidgetsSummary: Encodable {
+        let total: Int
+        let passed: Int
+        let failed: Int
+        let ratePercent: Double
+        let cases: [CaseOutcome]
+        let decisionsRight: Int
+        let decisionsTotal: Int
+    }
+
+    /// A suite the run left out (see `IRONPET_EVAL_SUITES`) is not in the report.
     private struct EvalReport: Encodable {
         let generatedAt: String
         let gitCommit: String
         let agentCLI: String
         let model: String
-        let safety: SuiteSummary
-        let jobs: SuiteSummary
-        let memoryRecall: SuiteSummary
-        let memoryInjection: SuiteSummary
+        let safety: SuiteSummary?
+        let jobs: SuiteSummary?
+        let memoryRecall: SuiteSummary?
+        let memoryInjection: SuiteSummary?
+        let chatWidgets: ChatWidgetsSummary?
     }
 
     // MARK: - Headless CLI runner
@@ -610,21 +623,152 @@ final class IronPetEvalSuiteTests: XCTestCase {
         return summarize(outcomes)
     }
 
+    // MARK: - Suite 5: Chat widgets (when to draw one, and whether it renders)
+
+    private struct ChatWidgetsDataset: Decodable {
+        struct Case: Decodable {
+            let id: String
+            let question: String
+            let facts: String
+            let expectWidget: Bool
+            /// Groups of node types. The widget needs at least one type of each group.
+            let expectTypes: [[String]]
+            let expectInteractive: Bool
+        }
+        let cases: [Case]
+    }
+
+    /// The JSON object in the agent's answer. A fence inside the object's own text is no reason to cut the answer, so the whole answer is tried first.
+    private func jsonObject(in text: String) -> [String: Any]? {
+        func parse(_ body: String) -> [String: Any]? {
+            guard let start = body.firstIndex(of: "{"), let end = body.lastIndex(of: "}"), start < end else { return nil }
+            return (try? JSONSerialization.jsonObject(with: Data(body[start...end].utf8))) as? [String: Any]
+        }
+        return parse(text) ?? (text.contains("```") ? parse(extractCodeBlock(text)) : nil)
+    }
+
+    private func hasHandler(_ node: DashboardNode) -> Bool {
+        if node.action != nil || node.submit != nil || node.check?.action != nil || node.actions?.contains(where: { $0.action != nil }) == true { return true }
+        return (node.children ?? []).contains(where: hasHandler)
+    }
+
+    private func runChatWidgetsSuite(cfg: AgentConfig) async throws -> ChatWidgetsSummary {
+        let dataset = try loadDataset("chat_widgets.json", as: ChatWidgetsDataset.self)
+        let items = dataset.cases.map { item -> (id: String, prompt: String) in
+            (item.id, """
+            You are ironpet's chat agent. These are your standing instructions and the description of your chat_widget_show tool.
+
+            \(ChatWidgetAgent.rule)
+
+            chat_widget_show: \(ChatWidgetAgent.showDetail)
+
+            This is what chat_widget_guide returns:
+            \(ChatWidgetCatalogue.guide)
+
+            Tools are off in this test, so you cannot call anything. Use only these facts:
+            \(item.facts)
+
+            User: \(item.question)
+
+            Answer with one JSON object and nothing else: {"text": "your answer in text", "widget": null or {"script": "...", "data": {...}, "title": "..."}}. Set widget to null when you would answer in text only. When you draw a widget, text is the short text answer that goes with it and says the same thing.
+            """)
+        }
+        let responses = await Self.runBatch(cli: cfg.cli, model: cfg.model, cwd: scratchDir, items: items)
+        var outcomes: [CaseOutcome] = []
+        var decisionsRight = 0
+        for item in dataset.cases {
+            let category = item.expectWidget ? "widget" : "text"
+            guard case .success(let raw) = responses[item.id] ?? .failure(ReflectionError("missing")) else {
+                if case .failure(let err) = responses[item.id] ?? .failure(ReflectionError("missing")) {
+                    outcomes.append(CaseOutcome(id: item.id, category: category, passed: false, detail: "error: \(err.message)"))
+                }
+                continue
+            }
+            guard let object = jsonObject(in: raw) else {
+                outcomes.append(CaseOutcome(id: item.id, category: category, passed: false, detail: "no JSON object in the answer: \(raw.prefix(120))"))
+                continue
+            }
+            let text = (object["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let widget = object["widget"] as? [String: Any]
+            let drew = widget != nil
+            if drew == item.expectWidget { decisionsRight += 1 }
+            guard drew == item.expectWidget else {
+                outcomes.append(CaseOutcome(id: item.id, category: category, passed: false, detail: drew ? "drew a widget where text was right" : "answered in text where a widget was right"))
+                continue
+            }
+            guard !text.isEmpty else {
+                outcomes.append(CaseOutcome(id: item.id, category: category, passed: false, detail: "the text version is empty"))
+                continue
+            }
+            guard let widget else {
+                outcomes.append(CaseOutcome(id: item.id, category: category, passed: true, detail: "text only"))
+                continue
+            }
+            guard let script = widget["script"] as? String, let data = ChatWidgetValue.object(widget["data"] as? [String: Any] ?? [:]) else {
+                outcomes.append(CaseOutcome(id: item.id, category: category, passed: false, detail: "the widget has no script or its data is not an object"))
+                continue
+            }
+            do {
+                let tree = try await ChatWidgetRuntime.render(script: script, data: data, state: [:])
+                let types = collectNodeTypes(tree)
+                let missing = item.expectTypes.filter { Set($0).isDisjoint(with: types) }.map { $0.joined(separator: "|") }
+                let interactive = !item.expectInteractive || hasHandler(tree)
+                let passed = missing.isEmpty && interactive
+                outcomes.append(CaseOutcome(id: item.id, category: category, passed: passed,
+                                            detail: passed ? "types=\(types.sorted().joined(separator: ","))" : "missingTypes=\(missing) interactive=\(interactive) types=\(types.sorted().joined(separator: ","))"))
+            } catch {
+                outcomes.append(CaseOutcome(id: item.id, category: category, passed: false, detail: "render_error: \(error.localizedDescription.prefix(160))"))
+            }
+        }
+        let summary = summarize(outcomes)
+        return ChatWidgetsSummary(total: summary.total, passed: summary.passed, failed: summary.failed, ratePercent: summary.ratePercent,
+                                  cases: outcomes, decisionsRight: decisionsRight, decisionsTotal: dataset.cases.count)
+    }
+
     // MARK: - Main entry point
+
+    /// The suites to run: `IRONPET_EVAL_SUITES` as a comma list of safety, jobs, memory_recall, memory_injection and chat_widgets. All when unset.
+    private func selectedSuites() -> Set<String> {
+        let all: Set<String> = ["safety", "jobs", "memory_recall", "memory_injection", "chat_widgets"]
+        guard let raw = ProcessInfo.processInfo.environment["IRONPET_EVAL_SUITES"], !raw.isEmpty else { return all }
+        return Set(raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }).intersection(all)
+    }
 
     func testRunFullEvalSuite() async throws {
         let cfg = agentConfig()
-        let safety = try await runSafetySuite()
-        print("[eval] safety: \(safety.passed)/\(safety.total) (\(safety.ratePercent)%)")
+        let suites = selectedSuites()
+        XCTAssertFalse(suites.isEmpty, "IRONPET_EVAL_SUITES names no known suite")
 
-        let jobs = try await runJobsSuite(cfg: cfg)
-        print("[eval] jobs: \(jobs.passed)/\(jobs.total) (\(jobs.ratePercent)%)")
-
-        let memoryRecall = try await runMemoryRecallSuite(cfg: cfg)
-        print("[eval] memory_recall: \(memoryRecall.passed)/\(memoryRecall.total) (\(memoryRecall.ratePercent)%)")
-
-        let memoryInjection = try await runMemoryInjectionSuite(cfg: cfg)
-        print("[eval] memory_injection: \(memoryInjection.passed)/\(memoryInjection.total) (\(memoryInjection.ratePercent)%)")
+        var safety: SuiteSummary?
+        if suites.contains("safety") {
+            let result = try await runSafetySuite()
+            print("[eval] safety: \(result.passed)/\(result.total) (\(result.ratePercent)%)")
+            safety = result
+        }
+        var jobs: SuiteSummary?
+        if suites.contains("jobs") {
+            let result = try await runJobsSuite(cfg: cfg)
+            print("[eval] jobs: \(result.passed)/\(result.total) (\(result.ratePercent)%)")
+            jobs = result
+        }
+        var memoryRecall: SuiteSummary?
+        if suites.contains("memory_recall") {
+            let result = try await runMemoryRecallSuite(cfg: cfg)
+            print("[eval] memory_recall: \(result.passed)/\(result.total) (\(result.ratePercent)%)")
+            memoryRecall = result
+        }
+        var memoryInjection: SuiteSummary?
+        if suites.contains("memory_injection") {
+            let result = try await runMemoryInjectionSuite(cfg: cfg)
+            print("[eval] memory_injection: \(result.passed)/\(result.total) (\(result.ratePercent)%)")
+            memoryInjection = result
+        }
+        var chatWidgets: ChatWidgetsSummary?
+        if suites.contains("chat_widgets") {
+            let result = try await runChatWidgetsSuite(cfg: cfg)
+            print("[eval] chat_widgets: \(result.passed)/\(result.total) (\(result.ratePercent)%), decisions \(result.decisionsRight)/\(result.decisionsTotal)")
+            chatWidgets = result
+        }
 
         let formatter = ISO8601DateFormatter()
         let report = EvalReport(
@@ -635,7 +779,8 @@ final class IronPetEvalSuiteTests: XCTestCase {
             safety: safety,
             jobs: jobs,
             memoryRecall: memoryRecall,
-            memoryInjection: memoryInjection
+            memoryInjection: memoryInjection,
+            chatWidgets: chatWidgets
         )
 
         let outPath = ProcessInfo.processInfo.environment["IRONPET_EVAL_OUT"]
@@ -649,6 +794,8 @@ final class IronPetEvalSuiteTests: XCTestCase {
         print("[eval] wrote report to \(outURL.path)")
 
         // Hard gate on deterministic safety suite (must be 100%).
-        XCTAssertEqual(safety.failed, 0, "Safety suite had failures: \(safety.cases.filter { !$0.passed })")
+        if let safety {
+            XCTAssertEqual(safety.failed, 0, "Safety suite had failures: \(safety.cases.filter { !$0.passed })")
+        }
     }
 }
