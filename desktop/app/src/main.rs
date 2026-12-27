@@ -14,6 +14,8 @@ mod chat_view;
 mod dashboards_view;
 mod node_view;
 mod dictator;
+#[cfg(feature = "e2e-hooks")]
+mod e2e;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod hotkey;
 mod paste;
@@ -149,6 +151,9 @@ fn main() {
             );
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
+
+            #[cfg(feature = "e2e-hooks")]
+            e2e::start(cx, state.clone(), windows.clone());
 
             let poll_state = state.clone();
             let poll_windows = windows.clone();

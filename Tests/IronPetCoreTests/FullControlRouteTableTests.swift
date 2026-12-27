@@ -54,7 +54,7 @@ final class FullControlRouteTableTests: XCTestCase {
         for row in rows {
             let cells = row.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
             XCTAssertGreaterThanOrEqual(cells.count, 4, "\(row)")
-            XCTAssertTrue(["open with Full control", "server's computer only"].contains(cells[2]), "\(row)")
+            XCTAssertTrue(["open with Full control", "open to every paired device", "server's computer only"].contains(cells[2]), "\(row)")
             XCTAssertFalse(cells[3].isEmpty, "a decision needs a reason: \(row)")
         }
     }

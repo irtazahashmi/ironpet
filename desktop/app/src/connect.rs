@@ -98,7 +98,10 @@ impl ConnectView {
 }
 
 impl Render for ConnectView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // No main window exists yet, so this window picks the palette from the saved theme, as the main window does.
+        let system_is_light = matches!(window.appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight);
+        ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
         let p = ui::palette();
         let busy = self.busy;
         let mut column = div()

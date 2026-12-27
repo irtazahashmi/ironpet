@@ -398,6 +398,21 @@ impl MainView {
         &self.nav
     }
 
+    /// Test hook: shows `item`, and on Settings the `tab`, as a click on the sidebar and the tab would.
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_open(&mut self, item: NavItem, tab: Option<ironpet_shell_core::setup::SettingsTab>, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(item, window, cx);
+        if let Some(tab) = tab {
+            self.screens.settings.update(cx, |v, cx| v.open_tab(tab, cx));
+        }
+    }
+
+    /// Test hook: the Settings view.
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_settings(&self) -> Entity<SettingsView> {
+        self.screens.settings.clone()
+    }
+
     /// Shows the item a tray action, the hotkey or a notification click names. For Chat, a notification's pet choice picks the pet. A new window may not know the pets yet, so the nav keeps the
     /// id until the list arrives.
     pub fn open_for(&mut self, target: Target, pet: &PetChoice, window: &mut Window, cx: &mut Context<Self>) {
