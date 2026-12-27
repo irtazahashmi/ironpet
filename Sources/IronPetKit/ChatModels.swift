@@ -97,19 +97,23 @@ public struct ToolRun: Codable, Equatable, Hashable, Sendable {
     public var askedAgent: String?
     /// The node id of the device that ran the call.
     public var ranNode: String?
+    /// The name of the device that ran the call, as the server that ran it knew it. A chat uses it when it has no name for `ranNode`,
+    /// as for a desktop client that has no node id of its own.
+    public var ranName: String?
 
     enum CodingKeys: String, CodingKey {
         case name
         case askedNode = "asked_node"
         case askedAgent = "asked_agent"
         case ranNode = "ran_node"
+        case ranName = "ran_name"
     }
 
     /// The id of the agent a device attributes its own calls to until the agent list exists, for a device outside this package.
     public static let defaultAgent = AgentID.default.rawValue
 
-    public init(name: String? = nil, askedNode: String? = nil, askedAgent: String? = nil, ranNode: String? = nil) {
-        self.name = name; self.askedNode = askedNode; self.askedAgent = askedAgent; self.ranNode = ranNode
+    public init(name: String? = nil, askedNode: String? = nil, askedAgent: String? = nil, ranNode: String? = nil, ranName: String? = nil) {
+        self.name = name; self.askedNode = askedNode; self.askedAgent = askedAgent; self.ranNode = ranNode; self.ranName = ranName
     }
 
     /// The value as a JSON object with its set fields, as a saved Mac chat item holds it. Nil when no field is set.
@@ -119,6 +123,7 @@ public struct ToolRun: Codable, Equatable, Hashable, Sendable {
         if let askedNode { object["asked_node"] = askedNode }
         if let askedAgent { object["asked_agent"] = askedAgent }
         if let ranNode { object["ran_node"] = ranNode }
+        if let ranName { object["ran_name"] = ranName }
         return object.isEmpty ? nil : object
     }
 
@@ -164,7 +169,7 @@ public struct RanOnLabels: Equatable, Sendable {
     /// "Ran on <device name>" for a row that ran on a device other than the session's own. Nil for any other row.
     public func label(_ run: ToolRun?) -> String? {
         guard let node = run?.remoteNode(sessionOwner: sessionOwner) else { return nil }
-        return "Ran on \(names[node] ?? unknownName)"
+        return "Ran on \(names[node] ?? run?.ranName.flatMap { $0.isEmpty ? nil : $0 } ?? unknownName)"
     }
 }
 

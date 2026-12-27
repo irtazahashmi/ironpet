@@ -84,6 +84,35 @@ final class RemoteToolsTests: XCTestCase {
         XCTAssertTrue(jobNames.contains(RemoteFileTool.name))
     }
 
+    /// #1264 S6: a client's tools are for this server's agents only. The list this Mac offers other devices never has them, and another
+    /// device cannot call one by name.
+    func testAConnectedClientsToolsAreNotOfferedToOtherDevices() async throws {
+        let channels = try XCTUnwrap(h.controller.server?.toolChannels)
+        let desktop = IronPetCore.RemoteDevice(id: "dev-desktop", name: "Office PC", created: Date(), kind: .windows)
+        var link: UUID?
+        link = channels.attach(device: desktop, send: { text in
+            guard let frame = PhoneToolWire.decode(text), let id = frame["id"] as? String else { return }
+            let answer: [String: Any] = frame["kind"] as? String == PhoneToolWire.list
+                ? ["kind": PhoneToolWire.listResult, "id": id, "tools": [["name": "shell_run", "description": "Runs a command."]]]
+                : ["kind": PhoneToolWire.callResult, "id": id, "result": ["content": [["type": "text", "text": "ran on the desktop"]], "isError": false]]
+            let reply = PhoneToolWire.encode(answer)
+            Task { @MainActor in if let link { channels.receive(reply, link: link) } }
+        })
+        let offered = try await channels.list(deviceID: "dev-desktop")
+        XCTAssertEqual(offered.map(\.name), ["shell_run"], "the channel works")
+
+        let reply = try await h.request("GET", "/v1/tools", token: token)
+        let names = (reply.json["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertFalse(names.contains { $0.contains("shell_run") || $0.hasPrefix("office_pc") }, "\(names)")
+        let job = try await h.request("GET", "/v1/tools?scope=job", token: token)
+        let jobNames = (job.json["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertFalse(jobNames.contains { $0.contains("shell_run") || $0.hasPrefix("office_pc") }, "\(jobNames)")
+
+        let call = try await self.call("office_pc__shell_run")
+        XCTAssertFalse(text(call).contains("ran on the desktop"), "another device cannot call a client's tool: \(text(call))")
+        XCTAssertTrue(isError(call) || call.status >= 400)
+    }
+
     func testAnUnpairedTokenIsRefusedOnEveryToolRoute() async throws {
         for bad in [nil, "not-a-token"] as [String?] {
             let list = try await h.request("GET", "/v1/tools", token: bad)

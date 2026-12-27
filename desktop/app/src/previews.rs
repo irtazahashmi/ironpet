@@ -321,6 +321,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         run: Some(ironpet_shell_core::models::ToolRunInfo {
             name: Some(name.into()),
             ran_node: None,
+            ran_name: None,
         }),
         ..item(id, "tool", order, text)
     };
@@ -383,7 +384,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         ChatCase::Widgets => {
             let widget_tool = |id: &str, order: i64, name: &str| ChatItem {
                 ok: Some(true),
-                run: Some(ironpet_shell_core::models::ToolRunInfo { name: Some(name.into()), ran_node: None }),
+                run: Some(ironpet_shell_core::models::ToolRunInfo { name: Some(name.into()), ran_node: None, ran_name: None }),
                 ..item(id, "tool", order, "Used chat_widget_show")
             };
             let with = |mut base: ChatItem, widget: serde_json::Value| {
@@ -420,7 +421,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         ChatCase::RichTools => {
             let step = |id: &str, order: i64, ok: Option<bool>, ran: Option<&str>, text: &str| ChatItem {
                 ok,
-                run: Some(ironpet_shell_core::models::ToolRunInfo { name: Some("Bash".into()), ran_node: ran.map(str::to_string) }),
+                run: Some(ironpet_shell_core::models::ToolRunInfo { name: Some("Bash".into()), ran_node: ran.map(str::to_string), ran_name: None }),
                 ..item(id, "tool", order, text)
             };
             let all = vec![

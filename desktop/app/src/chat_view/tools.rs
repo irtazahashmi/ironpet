@@ -285,6 +285,6 @@ impl ChatView {
 
     fn ran_on(&self, step: &ToolStep) -> Option<String> {
         let (owner, names) = self.owner.as_ref()?;
-        ran_on_label(step.ran_node.as_deref(), Some(owner), names)
+        ran_on_label(step.ran_node.as_deref(), step.ran_name.as_deref(), Some(owner), names)
     }
 }

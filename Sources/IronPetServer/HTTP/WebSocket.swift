@@ -94,6 +94,9 @@ struct WebSocketOutbound: Sendable {
     func write(_ message: WebSocketMessage) async throws {
         try await connection.send(message)
     }
+
+    /// Closes the socket with `code` once the close frame is written.
+    func close(code: WebSocketErrorCode) { connection.close(code: code) }
 }
 
 /// One upgraded connection. It joins fragments, answers pings and closes, and pings the device every 20 seconds.

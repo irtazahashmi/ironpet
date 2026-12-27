@@ -37,6 +37,9 @@ package final class HostApp {
     /// The agents the chat can start. A test points agent 1 at the stub CLI through it.
     package let registry: AgentRegistry
     package let server: RemoteServer
+    /// The tools of the devices with an open tool channel (phones and desktop apps), offered to this host's agents. Channel devices ask
+    /// no approval, so its approver always declines.
+    package let deviceTools: DeviceTools
     package let database: Database
     package let settings: HostSettings
     package let spawner: ProcessSpawner
@@ -154,6 +157,16 @@ package final class HostApp {
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
         service.hostName = { name }
         server = RemoteServer(api: api, service: service, transport: HostTransport.make())
+        let channels = server.toolChannels
+        let paired = service
+        let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { _, _, _ in false }, paired: { [paired] in
+            paired.store.devices().map { (id: $0.id, name: $0.name) }
+        }, targets: {
+            channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: ChannelDeviceRemote(channels: channels, device: $0)) }
+        })
+        deviceTools = tools
+        ChatSession.deviceRanNode = { [weak tools] name in tools?.ranNode(forToolNamed: name) }
+        ChatSession.deviceRanName = { [weak tools] name in tools?.ranName(forToolNamed: name) }
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
         let secrets = FileSecretStore.host()
         server.secrets = secrets
@@ -284,12 +297,12 @@ package final class HostApp {
         if let caller { headers[MCPEndpoint.callerHeader] = caller }
         if let agent { headers[MCPEndpoint.agentHeader] = agent }
         let request = HTTPRequest(method: "POST", path: path, headers: headers, body: body)
-        let api = api, composio = composio, apps = apps
+        let api = api, composio = composio, apps = apps, devices = deviceTools
         return await withCheckedContinuation { continuation in
             MCPEndpoint.route(request, automations: { api.automations }, tasks: { api.tasks }, screen: { api.screen },
                               desktop: { api.desktop }, memory: { api.memory }, assistant: { api.assistant },
                               notifications: { api.notifications }, records: { api.records }, agentRecords: { api.agentRecords },
-                              chat: { api.chat }, dashboards: { api.dashboards }, journal: { api.journal }, composio: { composio },
+                              chat: { api.chat }, dashboards: { api.dashboards }, journal: { api.journal }, devices: { devices }, composio: { composio },
                               apps: { apps }, settings: {
                                   SettingsMCP.Services(api: api, composio: composio) { approval in
                                       if let override = DesktopService.approver { return await override(approval) }

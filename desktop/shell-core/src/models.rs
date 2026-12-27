@@ -140,6 +140,9 @@ pub struct ToolRunInfo {
     /// The node id of the device that ran the tool. Missing for a step saved before steps recorded their device.
     #[serde(default)]
     pub ran_node: Option<String>,
+    /// The name of that device as the host knew it, for a device the chat has no name for, such as a desktop client with no node id.
+    #[serde(default)]
+    pub ran_name: Option<String>,
 }
 
 /// A tool call that waits for the person to allow or deny it.

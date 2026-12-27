@@ -41,16 +41,17 @@ package struct MacDeviceRemote: DeviceToolRemote {
     }
 }
 
-/// A phone, through its open tool channel. The phone runs every call under its own rules, so a call never waits for approval here.
-package struct PhoneDeviceRemote: DeviceToolRemote {
-    let channels: PhoneToolChannels
+/// A phone or a desktop app, through its open tool channel. The device runs every call under its own rules, so a call never waits for
+/// approval here.
+package struct ChannelDeviceRemote: DeviceToolRemote {
+    let channels: DeviceToolChannels
     let device: RemoteDevice
 
-    package init(channels: PhoneToolChannels, device: RemoteDevice) { self.channels = channels; self.device = device }
+    package init(channels: DeviceToolChannels, device: RemoteDevice) { self.channels = channels; self.device = device }
 
     package func list() async throws -> DeviceToolList {
         let tools = try await channels.list(deviceID: device.id)
-        return DeviceToolList(name: device.name, node: device.nodeID, tools: tools)
+        return DeviceToolList(name: device.name, node: DeviceToolChannels.ranNode(of: device), tools: tools)
     }
 
     package func call(_ name: String, arguments: [String: Any], agent: String?) async throws -> RemoteToolOutcome {
@@ -59,7 +60,7 @@ package struct PhoneDeviceRemote: DeviceToolRemote {
     }
 
     package func decide(_ approval: RemoteToolApprovalRequest, approve: Bool) async throws -> RemoteToolOutcome {
-        throw RemoteFailure(status: 404, code: "not_found", message: "a phone asks no approval through its channel")
+        throw RemoteFailure(status: 404, code: "not_found", message: "a device asks no approval through its channel")
     }
 }
 
@@ -95,12 +96,17 @@ package final class DeviceTools {
     /// The prefix each device got, by device id. A prefix stays with its device, so a call after the device dropped still finds it.
     private var prefixes: [String: String] = [:]
     private var names: [String: String] = [:]
-    private var taken = Set<String>()
-    /// For each tool name the model sees: the running device's node id, from the last list.
+    /// The prefixes in use, with the device that has each.
+    private var taken: [String: String] = [:]
+    /// For each tool name the model sees: the running device's node id and name, from the last list.
     private var nodes: [String: String] = [:]
+    private var nodeNames: [String: String] = [:]
+    /// Every device this server is paired with, connected or not. A prefix depends on this set and never on who connects first.
+    private let paired: () -> [(id: String, name: String)]
 
     package init(asker: @escaping () -> String?, timeout: TimeInterval = DeviceTools.listTimeout, approver: @escaping Approver,
-                 targets: @escaping () -> [DeviceToolTarget]) {
+                 paired: @escaping () -> [(id: String, name: String)] = { [] }, targets: @escaping () -> [DeviceToolTarget]) {
+        self.paired = paired
         self.asker = asker
         self.timeout = timeout
         self.approver = approver
@@ -126,17 +132,22 @@ package final class DeviceTools {
         }
         var listing = Listing()
         var live: [String: String] = [:]
+        var liveNames: [String: String] = [:]
+        refreshPrefixes(for: current)
         for (index, list) in answers {
             let target = current[index]
             let prefix = prefix(for: target)
             guard let list else { listing.unreachable.append(target.name); continue }
+            let shared = nameIsShared(target)
             for tool in list.tools {
                 let name = MacTools.deviceToolName(prefix: prefix, tool: tool.name)
-                listing.tools.append(Self.definition(named: name, device: target.name, tool: tool))
+                listing.tools.append(Self.definition(named: name, device: target.name, shortID: shared ? Self.shortID(target.id) : nil, tool: tool))
                 live[name] = list.node ?? target.id
+                liveNames[name] = target.name
             }
         }
         nodes = live
+        nodeNames = liveNames
         return listing
     }
 
@@ -147,7 +158,14 @@ package final class DeviceTools {
     /// a call may carry the MCP server's prefix, as `mcp__ironpet__macbook_pro__files_read`.
     package func ranNode(forToolNamed name: String) -> String? {
         if let node = nodes[name] { return node }
-        return nodes.first { name.hasSuffix("__\($0.key)") }?.value
+        // The longest key wins, so a tool of one device cannot pass for a tool of another whose name it ends with.
+        return nodes.filter { name.hasSuffix("__\($0.key)") }.max { $0.key.count < $1.key.count }?.value
+    }
+
+    /// The running device's name for the tool row's `ranName`, from the last list. Nil for a tool of this Mac.
+    package func ranName(forToolNamed name: String) -> String? {
+        if let device = nodeNames[name] { return device }
+        return nodeNames.filter { name.hasSuffix("__\($0.key)") }.max { $0.key.count < $1.key.count }?.value
     }
 
     /// The result of the call as the MCP endpoint answers it: `content` and `isError`, with the run the call made.
@@ -177,22 +195,23 @@ package final class DeviceTools {
             outcome = try await target.remote.call(tool.name, arguments: arguments, agent: agent)
         } catch {
             if let shellRunID, Self.isTransportFailure(error) {
+                // The run id is the same on a second send, so a repeat after the connection came back starts nothing twice.
                 let output = MacTools.deviceToolName(prefix: seen.prefix, tool: RemoteShell.shellOutputName)
                 return Outcome(result: Self.text("The connection to \(display) dropped while the command was starting. It may be running there as \(shellRunID). Do not run it again: call \(output) with id \(shellRunID) once \(display) is reachable.", isError: true))
             }
-            return Self.failure(error, device: display)
+            return Self.failure(error, device: display, tool: tool.name)
         }
         // The device answers an approval with the result, so one round is enough. The bound stops a device that asks again and again.
         for _ in 0..<3 {
             switch outcome {
             case .finished(let result, let run):
-                return Outcome(result: Self.text(result.text, isError: result.isError), run: run ?? ToolRun(name: tool.name, askedNode: asker(), askedAgent: agent ?? ToolRun.defaultAgent, ranNode: list.node ?? target.id))
+                return Outcome(result: Self.text(result.text, isError: result.isError), run: run ?? ToolRun(name: tool.name, askedNode: asker(), askedAgent: agent ?? ToolRun.defaultAgent, ranNode: list.node ?? target.id, ranName: display))
             case .needsApproval(let request):
                 let allowed = await approver(request.title, request.detail, request.runsOn.isEmpty ? display : request.runsOn)
                 do {
                     outcome = try await target.remote.decide(request, approve: allowed)
                 } catch {
-                    return Self.failure(error, device: display)
+                    return Self.failure(error, device: display, tool: tool.name)
                 }
                 if !allowed {
                     if case .finished(let result, _) = outcome, result.isError { return Outcome(result: Self.text(result.text, isError: true)) }
@@ -205,17 +224,49 @@ package final class DeviceTools {
 
     // MARK: Names
 
+    /// The first four hex digits of a device id, which tell apart two devices with the same name.
+    private static func shortID(_ id: String) -> String {
+        String(id.lowercased().filter { $0.isHexDigit }.prefix(4))
+    }
+
+    /// Whether another paired device has a name with the same prefix. Counts the connected devices too, since a targets list can name a
+    /// device the pairing list does not.
+    private func nameIsShared(_ target: DeviceToolTarget) -> Bool {
+        let slug = MacTools.prefixBase(for: target.name)
+        var ids = Set(paired().filter { MacTools.prefixBase(for: $0.name) == slug }.map(\.id))
+        for other in targets() where MacTools.prefixBase(for: other.name) == slug { ids.insert(other.id) }
+        ids.insert(target.id)
+        return ids.count > 1
+    }
+
+    /// A device whose name is unique among all paired devices gets the plain slug. Devices with the same name each get the slug and
+    /// four hex digits of their id, so a prefix never depends on which device connected first, and survives a restart.
+    private func computePrefix(for target: DeviceToolTarget) -> String {
+        let base = MacTools.prefixBase(for: target.name)
+        var candidate = nameIsShared(target) ? "\(base)_\(Self.shortID(target.id))" : base
+        // A rare clash (another kind of device with the same slug, or the same four digits) still gets a unique prefix.
+        var count = 2
+        let root = candidate
+        while let owner = taken[candidate], owner != target.id { candidate = "\(root)_\(count)"; count += 1 }
+        return candidate
+    }
+
+    private func refreshPrefixes(for current: [DeviceToolTarget]) {
+        for target in current { _ = prefix(for: target) }
+    }
+
     private func prefix(for target: DeviceToolTarget) -> String {
         names[target.id] = target.name
-        if let existing = prefixes[target.id] { return existing }
-        let made = MacTools.uniquePrefix(for: target.name, taken: &taken)
+        let made = computePrefix(for: target)
+        if let old = prefixes[target.id], old != made, taken[old] == target.id { taken[old] = nil }
         prefixes[target.id] = made
+        taken[made] = target.id
         return made
     }
 
     private func device(forToolNamed name: String) -> (id: String, name: String, prefix: String)? {
         // A device that is reachable now has its prefix from this call, and one that dropped keeps the prefix it had.
-        for target in targets() { _ = prefix(for: target) }
+        refreshPrefixes(for: targets())
         // The longest prefix wins, so `mac` does not take the tools of `mac_2`.
         let match = prefixes.filter { name.hasPrefix("\($0.value)__") }.max { $0.value.count < $1.value.count }
         return match.map { ($0.key, names[$0.key] ?? "", $0.value) }
@@ -236,12 +287,12 @@ package final class DeviceTools {
         }
     }
 
-    private static func definition(named name: String, device: String, tool: RemoteTool) -> [String: Any] {
+    private static func definition(named name: String, device: String, shortID: String?, tool: RemoteTool) -> [String: Any] {
         var schema: [String: Any] = ["type": "object", "properties": [String: Any]()]
         if let text = tool.inputSchema, let data = text.data(using: .utf8), let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             schema = object
         }
-        return ["name": name, "description": "Runs on \(device). " + (tool.description ?? ""), "inputSchema": schema]
+        return ["name": name, "description": "Runs on \(device)\(shortID.map { " (device \($0))" } ?? ""). " + (tool.description ?? ""), "inputSchema": schema]
     }
 
     private static func unreachable(_ device: String) -> Outcome {
@@ -250,7 +301,7 @@ package final class DeviceTools {
 
     /// A timeout or a connection that could not be made or kept, as opposed to an answer from the device.
     private static func isTransportFailure(_ error: Error) -> Bool {
-        if let failure = error as? RemoteFailure { return failure.code == "not_reachable" || failure.code == "timeout" }
+        if let failure = error as? RemoteFailure { return failure.code == "not_reachable" || failure.code == "timeout" || failure.code == "result_unknown" }
         if let client = error as? ClientError {
             switch client {
             case .transport, .timedOut: return true
@@ -261,9 +312,12 @@ package final class DeviceTools {
     }
 
     /// A refusal from the device keeps its words. A call that could not reach the device says so.
-    private static func failure(_ error: Error, device: String) -> Outcome {
-        if let failure = error as? RemoteFailure, failure.code != "not_reachable", failure.code != "timeout" {
-            return Outcome(result: text(failure.message, isError: true))
+    private static func failure(_ error: Error, device: String, tool: String) -> Outcome {
+        if let failure = error as? RemoteFailure {
+            if failure.code == "result_unknown" || failure.code == "timeout" {
+                return Outcome(result: text("The connection to \(device) dropped during the call, so it is not known whether \(tool) ran. It is not sent again. Check on \(device) before trying again.", isError: true))
+            }
+            if failure.code != "not_reachable" { return Outcome(result: text(failure.message, isError: true)) }
         }
         if let client = error as? ClientError {
             switch client {

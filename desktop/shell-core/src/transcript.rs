@@ -42,6 +42,8 @@ pub struct ToolStep {
     pub ok: Option<bool>,
     /// The node id of the device that ran the call, when the host says.
     pub ran_node: Option<String>,
+    /// The device's name as the host knew it when the call ran.
+    pub ran_name: Option<String>,
 }
 
 /// The mark of a folded tool row.
@@ -141,12 +143,14 @@ pub fn has_line_breaks(text: &str) -> bool {
 
 /// "Ran on <device name>" for a step that ran on another node than the chat's owner. `names` are the nodes the host lists.
 /// Nothing when the step does not say where it ran, when the owner is not known, or when both are the same node.
-pub fn ran_on_label(ran_node: Option<&str>, owner: Option<&str>, names: &[(String, String)]) -> Option<String> {
+/// A node that `names` does not list takes `ran_name`, the name the host recorded with the step, before "Another device".
+pub fn ran_on_label(ran_node: Option<&str>, ran_name: Option<&str>, owner: Option<&str>, names: &[(String, String)]) -> Option<String> {
     let (ran, owner) = (ran_node?, owner?);
     if ran == owner {
         return None;
     }
-    let name = names.iter().find(|(node, _)| node == ran).map(|(_, name)| name.trim()).filter(|n| !n.is_empty());
+    let listed = names.iter().find(|(node, _)| node == ran).map(|(_, name)| name.trim()).filter(|n| !n.is_empty());
+    let name = listed.or(ran_name.map(str::trim).filter(|n| !n.is_empty()));
     Some(format!("Ran on {}", name.unwrap_or("Another device")))
 }
 
@@ -217,6 +221,7 @@ pub fn rows(items: &[ChatItem], offset_secs: i32, cache: &mut MarkdownCache, pet
                     text: t.text.clone().unwrap_or_default(),
                     ok: t.ok,
                     ran_node: t.run.as_ref().and_then(|r| r.ran_node.clone()),
+                    ran_name: t.run.as_ref().and_then(|r| r.ran_name.clone()),
                 })
                 .collect(),
         });
@@ -788,13 +793,13 @@ mod tests {
     fn tool(id: &str, name: &str, ok: Option<bool>) -> ChatItem {
         ChatItem {
             ok,
-            run: Some(ToolRunInfo { name: Some(name.into()), ran_node: None }),
+            run: Some(ToolRunInfo { name: Some(name.into()), ran_node: None, ran_name: None }),
             ..item(id, "tool", &format!("{name} output"))
         }
     }
 
     fn step(text: &str, ok: Option<bool>) -> ToolStep {
-        ToolStep { id: text.into(), text: text.into(), ok, ran_node: None }
+        ToolStep { id: text.into(), text: text.into(), ok, ran_node: None, ran_name: None }
     }
 
     #[test]
@@ -898,12 +903,16 @@ mod tests {
     #[test]
     fn the_ran_on_label_names_another_device_and_stays_out_for_the_owner() {
         let names = vec![("n2".to_string(), "Studio".to_string()), ("n3".to_string(), " ".to_string())];
-        assert_eq!(ran_on_label(Some("n2"), Some("n1"), &names).as_deref(), Some("Ran on Studio"));
-        assert_eq!(ran_on_label(Some("n9"), Some("n1"), &names).as_deref(), Some("Ran on Another device"));
-        assert_eq!(ran_on_label(Some("n3"), Some("n1"), &names).as_deref(), Some("Ran on Another device"));
-        assert_eq!(ran_on_label(Some("n1"), Some("n1"), &names), None);
-        assert_eq!(ran_on_label(None, Some("n1"), &names), None);
-        assert_eq!(ran_on_label(Some("n2"), None, &names), None);
+        assert_eq!(ran_on_label(Some("n2"), None, Some("n1"), &names).as_deref(), Some("Ran on Studio"));
+        assert_eq!(ran_on_label(Some("n9"), None, Some("n1"), &names).as_deref(), Some("Ran on Another device"));
+        assert_eq!(ran_on_label(Some("n3"), None, Some("n1"), &names).as_deref(), Some("Ran on Another device"));
+        assert_eq!(ran_on_label(Some("n1"), None, Some("n1"), &names), None);
+        assert_eq!(ran_on_label(None, None, Some("n1"), &names), None);
+        assert_eq!(ran_on_label(Some("n2"), None, None, &names), None);
+        // A desktop client has no node id, so the host sends its device id and its name with the step (S7).
+        assert_eq!(ran_on_label(Some("dev-7"), Some("Office PC"), Some("n1"), &names).as_deref(), Some("Ran on Office PC"));
+        assert_eq!(ran_on_label(Some("n2"), Some("Old name"), Some("n1"), &names).as_deref(), Some("Ran on Studio"), "a listed node keeps its listed name");
+        assert_eq!(ran_on_label(Some("dev-7"), Some("  "), Some("n1"), &names).as_deref(), Some("Ran on Another device"));
     }
 
     #[test]

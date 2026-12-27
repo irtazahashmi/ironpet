@@ -85,6 +85,23 @@ final class TestSocket: @unchecked Sendable {
         try await channel.writeAndFlush(WebSocketFrame(fin: true, opcode: .text, maskKey: .random(), data: buffer)).get()
     }
 
+    /// Sends one message as a text frame followed by continuation frames of at most `frameSize` bytes, as a client must for a message
+    /// longer than the listener's 16 KiB frame limit.
+    func send(fragmentedText text: String, frameSize: Int = 16 << 10) async throws {
+        let bytes = Array(text.utf8)
+        var offset = 0
+        var first = true
+        repeat {
+            let end = min(offset + frameSize, bytes.count)
+            var buffer = channel.allocator.buffer(capacity: end - offset)
+            buffer.writeBytes(bytes[offset..<end])
+            let frame = WebSocketFrame(fin: end == bytes.count, opcode: first ? .text : .continuation, maskKey: .random(), data: buffer)
+            try await channel.writeAndFlush(frame).get()
+            first = false
+            offset = end
+        } while offset < bytes.count
+    }
+
     func ping() async throws {
         try await channel.writeAndFlush(WebSocketFrame(fin: true, opcode: .ping, maskKey: .random(), data: ByteBuffer(string: "p"))).get()
     }
