@@ -1116,6 +1116,11 @@ impl SettingsModel {
         }
     }
 
+    /// The app connected to another server.
+    pub fn set_host(&mut self, host: impl Into<String>) {
+        self.host = host.into();
+    }
+
     pub fn host(&self) -> &str {
         &self.host
     }

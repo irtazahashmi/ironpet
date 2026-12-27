@@ -73,6 +73,14 @@ pub trait PagesHost {
     fn device_revoke(&self, _id: &str) -> Result<(), String> {
         Err("Devices cannot be revoked on this host.".into())
     }
+    /// Whether this app is on the server's own computer, which is what lets it give Full control to another device.
+    fn same_machine(&self) -> bool {
+        false
+    }
+    /// Gives or takes back Full control for a desktop device. The answer is the state the server holds.
+    fn set_device_full_control(&self, _id: &str, _granted: bool) -> Result<bool, String> {
+        Err("Full control cannot be changed on this host.".into())
+    }
     fn devices_revoke_others(&self) -> Result<(), String> {
         Err("Devices cannot be revoked on this host.".into())
     }
@@ -324,6 +332,12 @@ impl PagesHost for Client {
     }
     fn device_revoke(&self, id: &str) -> Result<(), String> {
         Client::device_revoke(self, id).map_err(|e| host_message(&e))
+    }
+    fn same_machine(&self) -> bool {
+        Client::device_me(self).map(|me| me.same_machine).unwrap_or(false)
+    }
+    fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, String> {
+        Client::set_device_full_control(self, id, granted).map_err(|e| host_message(&e))
     }
     fn screen_status(&self) -> Result<crate::screen::Status, String> {
         Client::screen_status(self).map_err(|e| host_message(&e))
@@ -616,6 +630,8 @@ pub(crate) mod fake {
         /// A call that fails while the others work: its name as it is recorded in `calls`, with the message.
         pub fail_call: RefCell<Option<(String, String)>>,
         pub devices: RefCell<Vec<Device>>,
+        /// Whether the fake app is on the server's computer.
+        pub same_machine: std::cell::Cell<bool>,
         pub pet_records: RefCell<Vec<PetRecord>>,
         pub meeting: RefCell<crate::meeting_page::MeetingState>,
     }
@@ -643,6 +659,7 @@ pub(crate) mod fake {
                 facts: RefCell::new(Vec::new()),
                 fail_call: RefCell::new(None),
                 devices: RefCell::new(Vec::new()),
+                same_machine: std::cell::Cell::new(false),
                 pet_records: RefCell::new(Vec::new()),
                 meeting: RefCell::new(crate::meeting_page::MeetingState::default()),
             }
@@ -924,6 +941,16 @@ pub(crate) mod fake {
             let device = devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
             device.screen = enabled;
             Ok(enabled)
+        }
+        fn same_machine(&self) -> bool {
+            self.same_machine.get()
+        }
+        fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, String> {
+            self.check(format!("set_device_full_control {id} {granted}"))?;
+            let mut devices = self.devices.borrow_mut();
+            let device = devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
+            device.full_control = granted;
+            Ok(granted)
         }
         fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
             self.fails()?;

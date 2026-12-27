@@ -314,6 +314,18 @@ pub fn pair(
     poll_interval: Duration,
     on_waiting: impl FnOnce(),
 ) -> Result<Pairing, PairError> {
+    let pairing = request_pairing(link, device_name, poll_interval, on_waiting)?;
+    store.save(&pairing).map_err(PairError::Store)?;
+    Ok(pairing)
+}
+
+/// The same exchange as `pair`, without writing a file. The caller decides whether the result is kept.
+pub fn request_pairing(
+    link: &PairingLink,
+    device_name: &str,
+    poll_interval: Duration,
+    on_waiting: impl FnOnce(),
+) -> Result<Pairing, PairError> {
     let client = Client::with_trust(&link.base_url, None, link.trust());
     let accepted = client.pair(&PairRequest {
         code: link.code.clone(),
@@ -333,16 +345,14 @@ pub fn pair(
                 let (Some(token), Some(device_id)) = (poll.token, poll.device_id) else {
                     return Err(PairError::Incomplete);
                 };
-                let pairing = Pairing {
+                return Ok(Pairing {
                     base_url: link.base_url.clone(),
                     token,
                     device_id,
                     node_id: poll.node_id,
                     host_name: poll.name,
                     fingerprint: link.fingerprint.clone(),
-                };
-                store.save(&pairing).map_err(PairError::Store)?;
-                return Ok(pairing);
+                });
             }
         }
     }

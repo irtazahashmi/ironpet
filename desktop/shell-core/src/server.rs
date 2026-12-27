@@ -1,0 +1,442 @@
+//! Which server this app uses: its name and address, whether it answers, whether this app has Full control there, how a refusal of a
+//! desktop-only route reads, and how the app switches to another server. No GUI code.
+
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::client::{Client, ClientError};
+use crate::pairing::{request_pairing, LinkError, PairError, Pairing, PairingLink, PairingStore};
+
+/// `GET /v1/devices/me`: this device's own row and what it may do on the server.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct DeviceMe {
+    #[serde(default)]
+    pub name: String,
+    /// This device holds Full control on the server.
+    #[serde(default)]
+    pub full_control: bool,
+    /// This app is on the server's own computer, so it needs no grant.
+    #[serde(default)]
+    pub same_machine: bool,
+}
+
+/// The line a page shows for a `403 desktop_only` or `403 server_computer_only`, or `None` for any other error. The server's own
+/// message names the device and the server. The fallback covers a server that sent no message.
+pub fn refusal_text(error: &ClientError) -> Option<String> {
+    let ClientError::Api { status: 403, code, message, .. } = error else {
+        return None;
+    };
+    let message = message.trim();
+    match code.as_str() {
+        "desktop_only" if !message.is_empty() => Some(message.to_string()),
+        "desktop_only" => Some("Turn on Full control for this device in ironpet Settings \u{2192} Devices on the server to do this.".into()),
+        "server_computer_only" if !message.is_empty() => Some(message.to_string()),
+        "server_computer_only" => Some("This can only be done on the computer that runs the ironpet server.".into()),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Good,
+    Warn,
+}
+
+/// One line of the Server section: a label, its value and how to colour it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusRow {
+    pub label: &'static str,
+    pub value: String,
+    pub tone: Tone,
+}
+
+/// What Settings shows about the paired server. `reachable` and the Full control state stay unknown until the first answer, and an
+/// unreachable server keeps the last Full control state it gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerStatus {
+    pub name: String,
+    pub address: String,
+    /// The server is on this computer, so the app never needs a grant.
+    pub same_computer: bool,
+    pub reachable: Option<bool>,
+    /// Why the server did not answer.
+    pub detail: Option<String>,
+    pub full_control: Option<bool>,
+    pub same_machine: Option<bool>,
+}
+
+impl ServerStatus {
+    pub fn new(pairing: &Pairing) -> Self {
+        Self::from_parts(pairing.host_name.as_deref(), &pairing.base_url)
+    }
+
+    /// The status of the server at `address`, called `name` when it has a name.
+    pub fn from_parts(name: Option<&str>, address: &str) -> Self {
+        Self {
+            name: name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(address).to_string(),
+            address: address.to_string(),
+            same_computer: crate::pairing::is_loopback_url(address),
+            reachable: None,
+            detail: None,
+            full_control: None,
+            same_machine: None,
+        }
+    }
+
+    /// Reads `GET /v1/devices/me` from the server of `client` and builds the status from the answer.
+    pub fn load(name: Option<&str>, client: &Client) -> Self {
+        let mut status = Self::from_parts(name, client.base_url());
+        status.apply(client.device_me());
+        status
+    }
+
+    /// Takes the answer of `GET /v1/devices/me`.
+    pub fn apply(&mut self, answer: Result<DeviceMe, ClientError>) {
+        match answer {
+            Ok(me) => {
+                self.reachable = Some(true);
+                self.detail = None;
+                self.full_control = Some(me.full_control);
+                self.same_machine = Some(me.same_machine);
+            }
+            // The server answered, so it is up. It no longer knows this app.
+            Err(e) if e.is_unauthorized() => {
+                self.reachable = Some(true);
+                self.detail = Some("The server no longer knows this app. Connect again.".into());
+            }
+            Err(e) => {
+                self.reachable = Some(false);
+                self.detail = Some(e.to_string());
+            }
+        }
+    }
+
+    /// The line under the rows when Full control is off: where to turn it on.
+    pub fn full_control_hint(&self) -> Option<String> {
+        let needed = !self.same_computer && self.same_machine != Some(true);
+        (needed && self.full_control == Some(false))
+            .then(|| format!("Turn on Full control for this device in ironpet Settings \u{2192} Devices on {}.", self.name))
+    }
+
+    /// The rows of the Server section.
+    pub fn rows(&self) -> Vec<StatusRow> {
+        let row = |label, value: String, tone| StatusRow { label, value, tone };
+        let status = match (self.reachable, &self.detail) {
+            (None, _) => row("Status", "Checking\u{2026}".into(), Tone::Plain),
+            (Some(true), None) => row("Status", "Reachable".into(), Tone::Good),
+            (Some(true), Some(detail)) => row("Status", detail.clone(), Tone::Warn),
+            (Some(false), Some(detail)) => row("Status", format!("Not reachable. {detail}"), Tone::Warn),
+            (Some(false), None) => row("Status", "Not reachable".into(), Tone::Warn),
+        };
+        let full_control = if self.same_computer || self.same_machine == Some(true) {
+            row("Full control", "Not needed, this app is on the server's computer".into(), Tone::Plain)
+        } else {
+            match self.full_control {
+                Some(true) => row("Full control", "On".into(), Tone::Good),
+                Some(false) => row("Full control", "Off".into(), Tone::Warn),
+                None => row("Full control", "Unknown".into(), Tone::Plain),
+            }
+        };
+        vec![
+            row("Server", self.name.clone(), Tone::Plain),
+            row("Address", self.address.clone(), Tone::Plain),
+            status,
+            full_control,
+        ]
+    }
+}
+
+/// The name this computer gives the server when it pairs.
+pub fn this_device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "Desktop".to_string())
+}
+
+#[derive(Debug)]
+pub enum SwitchError {
+    BadLink(LinkError),
+    Pair(PairError),
+    /// The new server gave a token that it does not accept.
+    Check(ClientError),
+    Store(std::io::Error),
+}
+
+impl std::fmt::Display for SwitchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BadLink(e) => write!(f, "That is not a pairing link: {e}"),
+            Self::Pair(PairError::Denied) => write!(f, "The other server refused this app. Press Allow on that server next time."),
+            Self::Pair(PairError::Expired) => write!(f, "The pairing link expired. Make a new one on the other server."),
+            Self::Pair(e) => write!(f, "Could not connect: {e}"),
+            Self::Check(e) => write!(f, "The other server did not accept the new pairing: {e}"),
+            Self::Store(e) => write!(f, "Could not save the new pairing: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SwitchError {}
+
+/// Pairs with the server of `link`, checks the new token with `GET /v1/devices/me`, and only then replaces the stored pairing. Any
+/// failure leaves the file as it was, so the app never has no working pairing. `on_waiting` runs when the server shows its Allow.
+pub fn switch_server(
+    link: &str,
+    device_name: &str,
+    store: &PairingStore,
+    poll_interval: Duration,
+    on_waiting: impl FnOnce(),
+) -> Result<Pairing, SwitchError> {
+    let link = PairingLink::parse(link.trim()).map_err(SwitchError::BadLink)?;
+    let pairing = request_pairing(&link, device_name, poll_interval, on_waiting).map_err(SwitchError::Pair)?;
+    Client::for_pairing(&pairing).check_token().map_err(SwitchError::Check)?;
+    store.save(&pairing).map_err(SwitchError::Store)?;
+    Ok(pairing)
+}
+
+/// What the app does first on a start.
+#[derive(Debug)]
+pub enum Start {
+    /// The stored pairing, or one made from the link the app was started with. The server may still be starting, and the windows say
+    /// so until it answers.
+    Paired(Pairing),
+    /// There is no pairing to use. The app opens its Connect window. `note` says why a link it was started with did not work.
+    NeedsLink { note: Option<String> },
+}
+
+/// Reads the stored pairing and checks it, or pairs with `link` when there is none.
+pub fn start(
+    store: &PairingStore,
+    link: Option<&str>,
+    device_name: &str,
+    poll_interval: Duration,
+    on_waiting: impl FnOnce(),
+) -> Start {
+    match crate::pairing::reconnect(store) {
+        crate::pairing::Reconnect::Connected(p) => return Start::Paired(p),
+        // The host may still be starting. The pairing is kept, and the windows say the server cannot be reached.
+        crate::pairing::Reconnect::Unreachable(_) => {
+            return match store.load() {
+                Some(p) => Start::Paired(p),
+                None => Start::NeedsLink { note: None },
+            };
+        }
+        crate::pairing::Reconnect::NeedsPairing => {}
+    }
+    let Some(link) = link.map(str::trim).filter(|l| !l.is_empty()) else {
+        return Start::NeedsLink { note: None };
+    };
+    let link = match PairingLink::parse(link) {
+        Ok(link) => link,
+        Err(e) => return Start::NeedsLink { note: Some(SwitchError::BadLink(e).to_string()) },
+    };
+    match crate::pairing::pair(&link, device_name, store, poll_interval, on_waiting) {
+        Ok(p) => Start::Paired(p),
+        Err(e) => Start::NeedsLink { note: Some(SwitchError::Pair(e).to_string()) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::fake::serve;
+
+    fn api(status: u16, code: &str, message: &str) -> ClientError {
+        ClientError::Api { status, code: code.into(), message: message.into(), retry_after: None }
+    }
+
+    fn pairing(url: &str, name: Option<&str>) -> Pairing {
+        Pairing {
+            base_url: url.into(),
+            token: "old-token-123".into(),
+            device_id: "dev_old".into(),
+            node_id: None,
+            host_name: name.map(str::to_string),
+            fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn a_desktop_only_refusal_shows_the_servers_message() {
+        let message = "Turn on Full control for Office PC in ironpet Settings \u{2192} Devices on Studio Mac to do this from another computer.";
+        assert_eq!(refusal_text(&api(403, "desktop_only", message)).as_deref(), Some(message));
+        assert!(crate::client::host_message(&api(403, "desktop_only", message)).contains("Turn on Full control for Office PC"));
+    }
+
+    #[test]
+    fn a_server_computer_only_refusal_shows_its_reason() {
+        let message = "This can only be done on the computer that runs ironpet: it gives a device access to the server.";
+        assert_eq!(refusal_text(&api(403, "server_computer_only", message)).as_deref(), Some(message));
+    }
+
+    #[test]
+    fn a_refusal_without_a_message_still_says_where_to_turn_it_on() {
+        let text = refusal_text(&api(403, "desktop_only", "")).unwrap();
+        assert!(text.contains("Full control") && text.contains("Settings"), "{text}");
+        let text = refusal_text(&api(403, "server_computer_only", " ")).unwrap();
+        assert!(text.contains("computer that runs"), "{text}");
+    }
+
+    #[test]
+    fn other_errors_are_not_mapped() {
+        assert_eq!(refusal_text(&api(403, "forbidden", "no")), None);
+        assert_eq!(refusal_text(&api(500, "desktop_only", "no")), None);
+        assert_eq!(refusal_text(&ClientError::Transport("down".into())), None);
+    }
+
+    #[test]
+    fn settings_shows_name_address_reachability_and_full_control() {
+        let mut status = ServerStatus::new(&pairing("https://192.168.1.20:47800", Some("Studio Mac")));
+        assert_eq!(status.rows()[2].value, "Checking\u{2026}");
+        status.apply(Ok(DeviceMe { name: "Office PC".into(), full_control: false, same_machine: false }));
+        let rows = status.rows();
+        assert_eq!(rows[0], StatusRow { label: "Server", value: "Studio Mac".into(), tone: Tone::Plain });
+        assert_eq!(rows[1].value, "https://192.168.1.20:47800");
+        assert_eq!(rows[2], StatusRow { label: "Status", value: "Reachable".into(), tone: Tone::Good });
+        assert_eq!(rows[3].label, "Full control");
+        assert_eq!(rows[3].value, "Off");
+        let hint = status.full_control_hint().unwrap();
+        assert!(hint.contains("Full control") && hint.contains("Devices on Studio Mac"), "{hint}");
+        status.apply(Ok(DeviceMe { name: "Office PC".into(), full_control: true, same_machine: false }));
+        assert_eq!(status.rows()[3].value, "On");
+        assert_eq!(status.full_control_hint(), None);
+    }
+
+    #[test]
+    fn an_unreachable_server_keeps_the_last_full_control_and_says_so() {
+        let mut status = ServerStatus::new(&pairing("https://192.168.1.20:47800", None));
+        assert_eq!(status.rows()[0].value, "https://192.168.1.20:47800");
+        status.apply(Ok(DeviceMe { full_control: true, ..Default::default() }));
+        status.apply(Err(ClientError::Transport("connection refused".into())));
+        let rows = status.rows();
+        assert!(rows[2].value.starts_with("Not reachable") && rows[2].tone == Tone::Warn, "{:?}", rows[2]);
+        assert_eq!(rows[3].value, "On");
+        status.apply(Ok(DeviceMe { full_control: true, ..Default::default() }));
+        assert_eq!(status.rows()[2].value, "Reachable");
+    }
+
+    #[test]
+    fn a_server_on_this_computer_needs_no_grant() {
+        let mut status = ServerStatus::new(&pairing("http://127.0.0.1:47800", Some("This PC")));
+        status.apply(Ok(DeviceMe::default()));
+        assert!(status.rows()[3].value.starts_with("Not needed"));
+    }
+
+    #[test]
+    fn a_refused_token_says_to_connect_again() {
+        let mut status = ServerStatus::new(&pairing("https://192.168.1.20:47800", Some("Studio Mac")));
+        status.apply(Err(api(401, "unauthorized", "unauthorized")));
+        let rows = status.rows();
+        assert!(rows[2].value.contains("Connect again"), "{:?}", rows[2]);
+    }
+
+    const ALLOWED: &str = r#"{"status":"allowed","token":"new-token-456","device_id":"dev_new","node_id":"n","name":"Laptop"}"#;
+    const ACCEPTED: (u16, &str) = (202, r#"{"pairing_id":"p1","secret":"s1","expires_in":30}"#);
+
+    fn stored_old(dir: &std::path::Path) -> PairingStore {
+        let store = PairingStore::new(dir.join("pairing.json"));
+        store.save(&pairing("http://127.0.0.1:1", Some("Old"))).unwrap();
+        store
+    }
+
+    #[test]
+    fn a_new_link_replaces_the_stored_pairing_after_the_new_token_works() {
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let link = format!("ironpet://pair?u={}&c=123456", fake.url);
+        let mut waited = false;
+        let new = switch_server(&link, "My PC", &store, Duration::from_millis(1), || waited = true).unwrap();
+        assert!(waited);
+        assert_eq!(new.token, "new-token-456");
+        assert_eq!(store.load(), Some(new));
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[2].line, "GET /v1/devices/me HTTP/1.1");
+        assert_eq!(seen[2].header("authorization"), Some("Bearer new-token-456"));
+    }
+
+    #[test]
+    fn a_denied_link_keeps_the_old_pairing_and_says_why() {
+        let fake = serve(vec![ACCEPTED, (200, r#"{"status":"denied"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let before = store.load();
+        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        assert!(err.to_string().contains("refused"), "{err}");
+        assert_eq!(store.load(), before);
+    }
+
+    #[test]
+    fn an_expired_link_keeps_the_old_pairing() {
+        let fake = serve(vec![ACCEPTED, (200, r#"{"status":"expired"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let before = store.load();
+        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        assert!(err.to_string().contains("expired"), "{err}");
+        assert_eq!(store.load(), before);
+    }
+
+    #[test]
+    fn a_bad_link_keeps_the_old_pairing_and_contacts_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let before = store.load();
+        let err = switch_server("hello", "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        assert!(matches!(err, SwitchError::BadLink(_)), "{err}");
+        assert!(err.to_string().starts_with("That is not a pairing link"));
+        assert_eq!(store.load(), before);
+    }
+
+    #[test]
+    fn a_new_token_the_server_does_not_accept_keeps_the_old_pairing() {
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED), (401, r#"{"error":{"code":"unauthorized","message":"unauthorized"}}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let before = store.load();
+        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}).unwrap_err();
+        assert!(matches!(err, SwitchError::Check(_)), "{err}");
+        assert_eq!(store.load(), before);
+        assert!(!err.to_string().contains("new-token-456"));
+    }
+
+    #[test]
+    fn no_pairing_and_no_link_needs_a_link_instead_of_exiting() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("pairing.json"));
+        let started = start(&store, None, "PC", Duration::from_millis(1), || {});
+        assert!(matches!(started, Start::NeedsLink { note: None }), "{started:?}");
+        let started = start(&store, Some("  "), "PC", Duration::from_millis(1), || {});
+        assert!(matches!(started, Start::NeedsLink { note: None }), "{started:?}");
+    }
+
+    #[test]
+    fn a_bad_start_link_needs_a_link_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("pairing.json"));
+        let started = start(&store, Some("nonsense"), "PC", Duration::from_millis(1), || {});
+        let Start::NeedsLink { note: Some(note) } = started else { panic!("{started:?}") };
+        assert!(note.starts_with("That is not a pairing link"), "{note}");
+    }
+
+    #[test]
+    fn a_stored_pairing_of_an_unreachable_server_starts_the_app_and_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let started = start(&store, None, "PC", Duration::from_millis(1), || {});
+        assert!(matches!(started, Start::Paired(_)), "{started:?}");
+        assert!(store.load().is_some());
+    }
+
+    #[test]
+    fn a_start_link_pairs_when_nothing_is_stored() {
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = PairingStore::new(dir.path().join("pairing.json"));
+        let link = format!("ironpet://pair?u={}&c=123456", fake.url);
+        let started = start(&store, Some(&link), "PC", Duration::from_millis(1), || {});
+        assert!(matches!(started, Start::Paired(_)), "{started:?}");
+        assert_eq!(store.load().unwrap().token, "new-token-456");
+    }
+}

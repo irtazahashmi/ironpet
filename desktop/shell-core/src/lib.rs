@@ -41,6 +41,7 @@ pub mod prompts;
 pub mod qr;
 pub mod screen;
 pub mod secret;
+pub mod server;
 pub mod settings_form;
 pub mod setup;
 pub mod shortcut_backend;

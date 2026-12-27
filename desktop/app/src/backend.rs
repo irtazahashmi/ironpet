@@ -1,6 +1,8 @@
 //! The threads that talk to the host. The window code never blocks on the network: it sends a `Command` and reads `Update`s.
 
 use std::collections::{HashMap, HashSet};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -67,6 +69,8 @@ pub enum Command {
     RefreshPet,
     Tasks(TaskCommand),
     Automations(AutomationCommand),
+    /// The person connected to another server. Talk to it from now on, with nothing kept from the old one.
+    UsePairing(Box<Pairing>),
     /// The host announced a bubble or an automation that needs approval. Look it up and show a notification.
     Announce(Announcement),
 }
@@ -243,15 +247,22 @@ pub struct Backend {
     pub updates: Receiver<Update>,
 }
 
-pub fn start(pairing: Pairing, notifier: Notifier) -> Backend {
+/// Starts the threads. With no pairing the worker waits for `Command::UsePairing` and asks nobody.
+pub fn start(pairing: Option<Pairing>, notifier: Notifier) -> Backend {
     let (command_tx, command_rx) = channel::<Command>();
     let (update_tx, update_rx) = channel::<Update>();
 
-    let events_commands = command_tx.clone();
-    let events_updates = update_tx.clone();
-    let events_pairing = pairing.clone();
-    thread::spawn(move || run_events(events_pairing, events_commands, events_updates));
-    thread::spawn(move || run_worker(pairing, command_rx, update_tx, notifier));
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Some(events_pairing) = pairing.clone() {
+        let events_commands = command_tx.clone();
+        let events_updates = update_tx.clone();
+        let events_stop = stop.clone();
+        thread::spawn(move || run_events(events_pairing, events_commands, events_updates, events_stop));
+    }
+    // The worker starts the event thread of a new pairing itself, so it keeps a sender and the stop flag of the current thread.
+    let again = command_tx.clone();
+    let again_updates = update_tx.clone();
+    thread::spawn(move || run_worker(pairing, command_rx, update_tx, notifier, Restart { commands: again, updates: again_updates, stop }));
 
     let _ = command_tx.send(Command::RefreshPet);
     let _ = command_tx.send(Command::RefreshPets);
@@ -264,14 +275,30 @@ pub fn start(pairing: Pairing, notifier: Notifier) -> Backend {
     }
 }
 
-fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Update>) {
+/// The address of the client of an app with no pairing. Nothing listens there, and the worker sends nothing until it has a pairing.
+pub(crate) const UNPAIRED_ADDRESS: &str = "http://127.0.0.1:1";
+
+/// What the worker needs to replace the event thread when the person connects to another server.
+struct Restart {
+    commands: Sender<Command>,
+    updates: Sender<Update>,
+    /// Set to end the event thread that runs now.
+    stop: Arc<AtomicBool>,
+}
+
+fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Update>, stop: Arc<AtomicBool>) {
     let mut backoff = Duration::from_secs(1);
     let mut last: Option<(i64, String)> = None;
     loop {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
         let resume = last.as_ref().map(|(seq, epoch)| (*seq, epoch.as_str()));
         match EventStream::connect(&pairing.base_url, &pairing.trust(), &pairing.token, resume) {
             Err(EventError::Unauthorized) => {
-                let _ = updates.send(Update::Unpaired);
+                if !stop.load(Ordering::SeqCst) {
+                    let _ = updates.send(Update::Unpaired);
+                }
                 return;
             }
             Err(EventError::RateLimited(seconds)) => {
@@ -289,6 +316,10 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                 let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                 let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                 loop {
+                    // A stream of a server the app has left must not feed the new one's commands.
+                    if stop.load(Ordering::SeqCst) {
+                        return;
+                    }
                     match stream.next(Duration::from_secs(30)) {
                         Ok(None) => continue,
                         Ok(Some(Event::Hello { epoch: e, .. })) => epoch = e,
@@ -331,23 +362,29 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
 }
 
 fn run_worker(
-    pairing: Pairing,
+    pairing: Option<Pairing>,
     commands: Receiver<Command>,
     updates: Sender<Update>,
     notifier: Notifier,
+    mut restart: Restart,
 ) {
-    let client = Client::for_pairing(&pairing);
+    let mut client = match &pairing {
+        Some(pairing) => Client::for_pairing(pairing),
+        None => Client::new(UNPAIRED_ADDRESS, None),
+    };
     let mut chats = ChatReader::default();
     let mut sheet_sha: Option<String> = None;
-    let mut online: Option<bool> = None;
+    let online: Cell<Option<bool>> = Cell::new(None);
+    // After a 401 the worker waits for a new pairing. Any other command would only ask the old server again.
+    let mut unpaired = pairing.is_none();
     let mut announced = Announced::new();
     let mut blocked_until: Option<Instant> = None;
     let mut last_refresh = Instant::now().checked_sub(REFRESH_EVERY).unwrap_or_else(Instant::now);
 
     let mut report = |result: &Result<(), String>, updates: &Sender<Update>| {
         let now = result.is_ok();
-        if online != Some(now) {
-            online = Some(now);
+        if online.get() != Some(now) {
+            online.set(Some(now));
             let _ = updates.send(Update::Connection {
                 online: now,
                 detail: result.clone().err(),
@@ -386,7 +423,29 @@ fn run_worker(
             batch.push(Command::RefreshPets);
         }
         for command in coalesce(batch) {
+            if unpaired && !matches!(command, Command::UsePairing(_)) {
+                continue;
+            }
             match command {
+                Command::UsePairing(next) => {
+                    // The old server's chats, cursors, faces and quiet period mean nothing on the new one.
+                    restart.stop.store(true, Ordering::SeqCst);
+                    restart.stop = Arc::new(AtomicBool::new(false));
+                    let (events_commands, events_updates, events_stop) = (restart.commands.clone(), restart.updates.clone(), restart.stop.clone());
+                    let events_pairing = (*next).clone();
+                    thread::spawn(move || run_events(events_pairing, events_commands, events_updates, events_stop));
+                    client = Client::for_pairing(&next);
+                    chats = ChatReader::default();
+                    sheet_sha = None;
+                    online.set(None);
+                    unpaired = false;
+                    announced = Announced::new();
+                    blocked_until = None;
+                    chats.refresh_pets(&client, &updates, &mut report, &mut blocked_until);
+                    restart.commands.send(Command::RefreshPet).ok();
+                    restart.commands.send(Command::Tasks(TaskCommand::Refresh)).ok();
+                    restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                }
                 Command::Send {
                     agent,
                     text,
@@ -466,7 +525,7 @@ fn run_worker(
                     }
                     Err(e) if e.is_unauthorized() => {
                         let _ = updates.send(Update::Unpaired);
-                        return;
+                        unpaired = true;
                     }
                     Err(e) if e.is_rate_limited() => {
                         limit(&e, &updates, &mut blocked_until);
@@ -759,7 +818,7 @@ mod tests {
     #[test]
     fn with_two_pets_every_chat_request_names_its_pet_and_a_send_to_bunny_carries_agent_id() {
         let (url, seen) = host(TWO_PETS);
-        let backend = start(pairing(&url), Arc::new(|_| {}));
+        let backend = start(Some(pairing(&url)), Arc::new(|_| {}));
         assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-2"), "{:?}", seen.lock().unwrap());
         assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-1"), "{:?}", seen.lock().unwrap());
         backend
@@ -789,9 +848,27 @@ mod tests {
     }
 
     #[test]
+    fn an_app_with_no_pairing_asks_nobody_until_it_is_given_one_and_then_reads_the_new_server() {
+        let (old_url, old_seen) = host(ONE_PET);
+        let (new_url, new_seen) = host(TWO_PETS);
+        let backend = start(None, Arc::new(|_| {}));
+        thread::sleep(Duration::from_millis(300));
+        assert!(old_seen.lock().unwrap().is_empty() && new_seen.lock().unwrap().is_empty());
+        backend.commands.send(Command::UsePairing(Box::new(pairing(&old_url)))).unwrap();
+        assert!(wait_for(&old_seen, "GET /v1/agent-records"), "{:?}", old_seen.lock().unwrap());
+        // A second pairing replaces the first: the new server is read, and the old one is not asked again for the chat.
+        backend.commands.send(Command::UsePairing(Box::new(pairing(&new_url)))).unwrap();
+        assert!(wait_for(&new_seen, "GET /v1/chat/current?agentId=agent-2"), "{:?}", new_seen.lock().unwrap());
+        let before = old_seen.lock().unwrap().len();
+        backend.commands.send(Command::RefreshChat).unwrap();
+        thread::sleep(Duration::from_millis(800));
+        assert_eq!(old_seen.lock().unwrap().len(), before, "the old server is not asked again");
+    }
+
+    #[test]
     fn with_one_pet_no_chat_request_carries_agent_id() {
         let (url, seen) = host(ONE_PET);
-        let backend = start(pairing(&url), Arc::new(|_| {}));
+        let backend = start(Some(pairing(&url)), Arc::new(|_| {}));
         assert!(wait_for(&seen, "GET /v1/agent-records"));
         backend
             .commands

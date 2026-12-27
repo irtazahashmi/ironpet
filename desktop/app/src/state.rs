@@ -12,6 +12,7 @@ use ironpet_shell_core::pet_chats::PetChats;
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
+use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
 use ironpet_shell_core::theme::ThemeChoice;
 
@@ -148,10 +149,37 @@ impl AppState {
         }
     }
 
+    /// The person connected to another server. The windows draw nothing of the old one, and the backend talks to the new one.
+    pub fn use_server(&mut self, pairing: &Pairing, cx: &mut Context<Self>) {
+        if let Some(old) = self.setup.take() {
+            self.setup = Some(Setup {
+                client: Arc::new(Client::for_pairing(pairing)),
+                settings: old.settings,
+                host_name: pairing.host_name.clone().unwrap_or_else(|| pairing.base_url.clone()),
+            });
+        }
+        self.pets = PetChats::new();
+        self.faces.clear();
+        self.tasks = TasksModel::new();
+        self.automations = AutomationsModel::new();
+        self.pet = None;
+        self.sheet = None;
+        self.online = true;
+        self.offline_detail = None;
+        self.throttled_for = None;
+        self.runtime_error = None;
+        self.unpaired = false;
+        self.chrome = Chrome::default();
+        self.counts = Badges::default();
+        crate::phone::remember_host(&pairing.base_url);
+        let _ = self.commands.send(Command::UsePairing(Box::new(pairing.clone())));
+        cx.notify();
+    }
+
     /// The line that says the host is out of reach or the app is not paired, for the windows that list the host's data.
     pub fn connection_notice(&self) -> Option<String> {
         if self.unpaired {
-            Some("Not paired. Start ironpet with a pairing link.".into())
+            Some("Not paired. Open Settings, Devices, and connect to a server with a pairing link.".into())
         } else if let Some(seconds) = self.throttled_for {
             Some(throttle_notice(seconds))
         } else if !self.online {
@@ -316,6 +344,51 @@ mod tests {
             "{notice}"
         );
         assert!(!notice.contains("Cannot reach"));
+    }
+
+    #[gpui::test]
+    fn an_unreachable_server_keeps_the_loaded_lists_and_sets_the_notice_until_the_next_success(cx: &mut gpui::TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        state.update(cx, |state, cx| {
+            state.apply(Update::Pets { pets: Vec::new(), faces: Vec::new() }, cx);
+            let task: ironpet_shell_core::models::Task = serde_json::from_str(r#"{"id":"t1","title":"Call the bank"}"#).unwrap();
+            state.apply(Update::Tasks(ironpet_shell_core::tasks::TasksOutcome { tasks: Ok(vec![task]), change_error: None }), cx);
+            assert_eq!(state.open_tasks(), 1);
+            assert_eq!(state.connection_notice(), None);
+            state.apply(Update::Connection { online: false, detail: Some("connection refused".into()) }, cx);
+            let notice = state.connection_notice().unwrap();
+            assert!(notice.contains("Cannot reach the host") && notice.contains("connection refused"), "{notice}");
+            // Nothing the app loaded is dropped, and it is still paired.
+            assert!(!state.unpaired);
+            assert_eq!(state.open_tasks(), 1);
+            state.apply(Update::Connection { online: true, detail: None }, cx);
+            assert_eq!(state.connection_notice(), None);
+            assert_eq!(state.open_tasks(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn connecting_to_another_server_drops_the_old_servers_lists_and_tells_the_backend(cx: &mut gpui::TestAppContext) {
+        let (tx, rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        let task: ironpet_shell_core::models::Task = serde_json::from_str(r#"{"id":"t1","title":"Call the bank"}"#).unwrap();
+        let pairing = Pairing {
+            base_url: "https://192.168.1.20:47800".into(),
+            token: "tok-123456".into(),
+            device_id: "d".into(),
+            node_id: None,
+            host_name: Some("Studio Mac".into()),
+            fingerprint: None,
+        };
+        state.update(cx, |state, cx| {
+            state.apply(Update::Tasks(ironpet_shell_core::tasks::TasksOutcome { tasks: Ok(vec![task]), change_error: None }), cx);
+            state.apply(Update::Connection { online: false, detail: Some("down".into()) }, cx);
+            state.use_server(&pairing, cx);
+            assert_eq!(state.open_tasks(), 0);
+            assert_eq!(state.connection_notice(), None);
+        });
+        assert!(matches!(rx.try_recv(), Ok(Command::UsePairing(p)) if p.base_url == "https://192.168.1.20:47800"));
     }
 
     #[gpui::test]

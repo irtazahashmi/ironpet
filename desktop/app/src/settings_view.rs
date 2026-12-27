@@ -141,6 +141,8 @@ pub struct SettingsView {
     /// The link a phone scans, made from the host's pairing code, or why there is none.
     phone_link: Option<Result<String, String>>,
     pairing_busy: bool,
+    /// The Server group of Devices: its status, the Connect field and the last note.
+    server: pages::ServerPanel,
     rotate_confirm: bool,
     link_copied: bool,
     custom_address: bool,
@@ -224,6 +226,7 @@ struct PageInputs {
     voice_rename: Entity<TextInput>,
     rule_project: Entity<TextInput>,
     pair_link: Entity<TextInput>,
+    server_link: Entity<TextInput>,
     new_word: Entity<TextInput>,
     new_misheard: Entity<TextInput>,
     /// The term and the forms of each word of the list, by the word's id.
@@ -296,6 +299,7 @@ impl SettingsView {
             composio_poll: false,
             phone_link: None,
             pairing_busy: false,
+            server: Default::default(),
             rotate_confirm: false,
             link_copied: false,
             custom_address: false,
@@ -360,6 +364,7 @@ impl SettingsView {
             composio_poll: false,
             phone_link: None,
             pairing_busy: false,
+            server: Default::default(),
             rotate_confirm: false,
             link_copied: false,
             custom_address: false,
@@ -399,6 +404,12 @@ impl SettingsView {
     pub fn preview_remote(&mut self) {
         crate::phone::preview_listening("192.168.1.20", 47380);
         self.phone_link = Some(Ok("ironpet://pair?c=sample-code-for-the-preview&u=https%3A%2F%2F192.168.1.20%3A47380&f=0000".to_string()));
+    }
+
+    /// Previews only: the Server group shows this status.
+    #[cfg(feature = "previews")]
+    pub fn preview_server(&mut self, status: ironpet_shell_core::server::ServerStatus) {
+        self.server.status = Some(status);
     }
 
     #[cfg(feature = "previews")]
@@ -528,6 +539,9 @@ impl SettingsView {
             self.sync_shortcut_inputs(cx);
         }
         self.load_tab(cx);
+        if tab == SettingsTab::Devices {
+            self.refresh_server(cx);
+        }
         cx.notify();
     }
 
