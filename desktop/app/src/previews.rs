@@ -1861,6 +1861,8 @@ enum PanelCase {
     AutomationLogs,
     /// Two files attached to a message and a third uploading.
     ChatAttach,
+    /// A chat after a file that does not open from the chat was shown in its folder.
+    ChatFileShown,
     /// A chat with two pictures drawn and a file chip.
     ChatPictures,
     /// An inbox item open on its own page.
@@ -2002,7 +2004,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 142] = [
+const SHOTS: [Shot; 143] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2197,6 +2199,19 @@ const SHOTS: [Shot; 142] = [
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::ChatAttach,
+    },
+    Shot {
+        name: "main-chat-file-shown",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatFileShown,
     },
     Shot {
         name: "main-chat-popover",
@@ -3751,6 +3766,7 @@ fn open_shot(
                 let mut view = ChatView::for_preview(state.clone(), window, open_tools, cx);
                 match panel {
                     PanelCase::ChatAttach => view.preview_attachments(cx),
+                    PanelCase::ChatFileShown => view.preview_file_shown(),
                     PanelCase::ChatPictures => view.preview_pictures(),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
                     PanelCase::BackgroundList => view.preview_background(&["toolu_1"], cx),

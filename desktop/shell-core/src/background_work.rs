@@ -374,9 +374,10 @@ pub fn monospaced(kind: &str) -> bool {
     matches!(kind, "shell" | "monitor")
 }
 
-/// "Open output file" shows when the host names a file and this computer has it.
-pub fn shows_output_file(path: Option<&str>, exists: bool) -> bool {
-    path.is_some_and(|p| !p.is_empty()) && exists
+/// "Open output file" shows when the host names a file, the host is on this computer and this computer has the file. A host on another
+/// computer sends a path that is not a path here, so `exists` is never called for it.
+pub fn shows_output_file(path: Option<&str>, same_computer: bool, exists: impl FnOnce() -> bool) -> bool {
+    path.is_some_and(|p| !p.is_empty()) && same_computer && exists()
 }
 
 #[cfg(test)]
@@ -554,10 +555,11 @@ mod tests {
 
     #[test]
     fn the_output_file_shows_only_when_it_is_named_and_on_this_computer() {
-        assert!(shows_output_file(Some("/tmp/out"), true));
-        assert!(!shows_output_file(Some("/tmp/out"), false));
-        assert!(!shows_output_file(None, true));
-        assert!(!shows_output_file(Some(""), true));
+        assert!(shows_output_file(Some("/tmp/out"), true, || true));
+        assert!(!shows_output_file(Some("/tmp/out"), true, || false));
+        assert!(!shows_output_file(None, true, || true));
+        assert!(!shows_output_file(Some(""), true, || true));
+        assert!(!shows_output_file(Some("/tmp/out"), false, || panic!("a path from a server elsewhere is not probed")));
     }
 
     #[test]
