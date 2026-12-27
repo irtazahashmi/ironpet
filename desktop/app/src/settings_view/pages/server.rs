@@ -37,9 +37,8 @@ impl SettingsView {
         .detach();
     }
 
-    /// The group at the top of Devices: the server's name, address, whether it answers, Full control, and Connect to another server.
-    pub(in crate::settings_view) fn server_group(&self, cx: &mut Context<Self>) -> Div {
-        let p = ui::palette();
+    /// What the Server group shows: the last read of the server, corrected by the app's own view of the connection.
+    pub(in crate::settings_view) fn current_status(&self, cx: &mut Context<Self>) -> ServerStatus {
         let state = self.state.read(cx);
         let setup = state.setup.clone();
         let mut status = self
@@ -60,6 +59,28 @@ impl SettingsView {
             status.reachable = Some(true);
             status.detail = None;
         }
+        status
+    }
+
+    /// Test hook: types `link` into the Connect field and presses Connect.
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_connect(&mut self, link: &str, cx: &mut Context<Self>) {
+        self.server.open = true;
+        self.inputs.server_link.update(cx, |input, cx| input.set_text(link, cx));
+        self.connect_server(cx);
+    }
+
+    /// Test hook: the Server rows as the page shows them, and the last note under the Connect field.
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_server_rows(&self, cx: &mut Context<Self>) -> (Vec<(String, String)>, Option<String>) {
+        let rows = self.current_status(cx).rows().into_iter().map(|r| (r.label.to_string(), r.value)).collect();
+        (rows, self.server.note.as_ref().map(|(_, t)| t.clone()))
+    }
+
+    /// The group at the top of Devices: the server's name, address, whether it answers, Full control, and Connect to another server.
+    pub(in crate::settings_view) fn server_group(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let status = self.current_status(cx);
         let mut rows: Vec<Div> = Vec::new();
         for row in status.rows() {
             let colour = match row.tone {

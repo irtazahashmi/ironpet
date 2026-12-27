@@ -83,10 +83,25 @@ impl std::fmt::Display for ClientError {
             Self::Api {
                 status, message, ..
             } => write!(f, "the host answered {status}: {message}"),
+            Self::Transport(m) if looks_blocked(m) => write!(
+                f,
+                "the host's computer answers the connection but not the secure handshake. A firewall on that computer may be blocking ironpet. ({m})"
+            ),
             Self::Transport(m) => write!(f, "cannot reach the host: {m}"),
             Self::Decode(m) => write!(f, "the host sent an unexpected answer: {m}"),
         }
     }
+}
+
+/// A TCP connection that opens while the TLS handshake gets no answer (os error 35 on macOS, 11 on Linux, a timeout on Windows)
+/// is what a firewall that has not allowed the program looks like from the other side.
+fn looks_blocked(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    // A pin that does not match fails the same step with "invalid peer certificate". That is not a firewall.
+    if m.contains("certificate") {
+        return false;
+    }
+    m.contains("tls connection init failed") || (m.contains("handshake") && (m.contains("timed out") || m.contains("temporarily unavailable")))
 }
 
 impl std::error::Error for ClientError {}
@@ -1479,6 +1494,16 @@ pub(crate) mod fake {
 mod tests {
     use super::fake::serve;
     use super::*;
+
+    #[test]
+    fn a_handshake_that_gets_no_answer_points_at_the_hosts_firewall() {
+        let blocked = ClientError::Transport("tls connection init failed: Resource temporarily unavailable (os error 35)".into()).to_string();
+        assert!(blocked.contains("firewall") && blocked.contains("os error 35"), "{blocked}");
+        let wrong_pin = ClientError::Transport("Connection Failed: tls connection init failed: invalid peer certificate: ApplicationVerificationFailure".into()).to_string();
+        assert!(wrong_pin.starts_with("cannot reach the host") && !wrong_pin.contains("firewall"), "{wrong_pin}");
+        let refused = ClientError::Transport("Connection refused (os error 61)".into()).to_string();
+        assert!(refused.starts_with("cannot reach the host") && !refused.contains("firewall"), "{refused}");
+    }
 
     #[test]
     fn pair_sends_the_windows_kind_and_reads_the_answer() {

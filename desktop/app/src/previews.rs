@@ -4045,6 +4045,11 @@ pub fn run(dir: PathBuf) {
                 .into_iter()
                 .map(|(name, bar)| (name, cx.open_window(options(crate::pill::WIDTH + 40.0, crate::pill::HEIGHT + 24.0, false), move |_, cx| cx.new(|_| PillPreview { bar }))))
                 .collect();
+            // The small window an app with no pairing opens.
+            let connect_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+            let connect_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
+                cx.new(|cx| crate::connect::ConnectView::new(connect_state, Box::new(|_| {}), cx))
+            });
             let shots: Vec<_> = SHOTS
                 .iter()
                 .map(|shot| {
@@ -4082,6 +4087,13 @@ pub fn run(dir: PathBuf) {
                             eprintln!("ironpet: the {name} window did not open: {e}");
                             std::process::exit(1);
                         }
+                    }
+                }
+                match connect_window.await {
+                    Ok(handle) => images.push(("connect-window".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the connect window did not open: {e}");
+                        std::process::exit(1);
                     }
                 }
                 for (name, task) in shots {

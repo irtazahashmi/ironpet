@@ -668,7 +668,7 @@ A caller that passes neither rule gets `403` with the code `desktop_only` (`mac_
 
 ### Route decisions
 
-Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` or `RemoteConnections` (`desktop`), `RemoteChat.runtime(desktop:)`, `authorizeScreen(implicit:)`, `RemoteResources.bubbles(desktop:)` or the dashboard `relay` is listed here with its decision. "Open with Full control" means a device that passes either rule may call it. "Server's computer only" means a device that holds Full control gets `403 server_computer_only`. These routes give a device, a person or a bot access to the server, or start a sign-in that returns to the server's loopback address. `RemoteFullControlTests.testEveryGatedRouteIsInTheRouteTable` fails when a gated route in `RemoteServer.swift` is missing from this table.
+Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` or `RemoteConnections` (`desktop`), `RemoteChat.runtime(desktop:)`, `authorizeScreen(implicit:)`, `RemoteResources.bubbles(desktop:)` or the dashboard `relay` is listed here with its decision. "Open with Full control" means a device that passes either rule may call it. "Open to every paired device" means the route has no desktop check at all, so a phone may call it too; it is listed because it runs through the same host code. "Server's computer only" means a device that holds Full control gets `403 server_computer_only`. These routes give a device, a person or a bot access to the server, or start a sign-in that returns to the server's loopback address. `RemoteFullControlTests.testEveryGatedRouteIsInTheRouteTable` fails when a gated route in `RemoteServer.swift` is missing from this table.
 
 | Route | Decision | Reason |
 |---|---|---|
@@ -726,8 +726,8 @@ Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` o
 | `GET /v1/journal/days` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
 | `GET /v1/journal/apps/icon` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
 | `GET /v1/journal/:day` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/prompts` | open with Full control | what the Mac's own Settings pages and views do. |
-| `GET /v1/prompts/:id` | open with Full control | what the Mac's own Settings pages and views do. |
+| `GET /v1/prompts` | open to every paired device | reading changes nothing and the Mac's own pages need it, so every paired device may read it, a phone too. Only the writes are desktop only. |
+| `GET /v1/prompts/:id` | open to every paired device | reading changes nothing and the Mac's own pages need it, so every paired device may read it, a phone too. Only the writes are desktop only. |
 | `PUT /v1/prompts/:id` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/prompts/:id/reset` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/prompts/:id/keep` | open with Full control | what the Mac's own Settings pages and views do. |
@@ -781,7 +781,7 @@ Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` o
 | `POST /v1/settings/telegram/users` | server's computer only | it lets a Telegram user talk to the agent. |
 | `DELETE /v1/settings/telegram/users/:id` | server's computer only | it decides who may talk to the agent. |
 | `POST /v1/settings/voice-test` | open with Full control | what the Mac's own Settings pages and views do. |
-| `GET /v1/writing-style` | open with Full control | what the Mac's own Settings pages and views do. |
+| `GET /v1/writing-style` | open to every paired device | reading changes nothing and the Mac's own pages need it, so every paired device may read it, a phone too. Only the writes are desktop only. |
 | `GET /v1/writing-style/drafts` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/writing-style` | open with Full control | what the Mac's own Settings pages and views do. |
 | `PATCH /v1/writing-style/:id` | open with Full control | what the Mac's own Settings pages and views do. |
