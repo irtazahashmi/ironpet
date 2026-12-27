@@ -78,6 +78,24 @@ The Linux parts run in containers that copy how GitHub runs a `container:` job: 
 - Linux. The local Docker VM is aarch64 and CI is x86_64, so the runner uses the native arm64 image: Swift under emulation is too slow and crashes. Architecture-specific behaviour is not covered. The desktop part builds in a container, where CI uses the runner VM, so its Rust version is whatever rustup installed when the image was built; the report prints it.
 - Windows. See "Windows app" below.
 
+#### iPhone UI tests in shards
+
+CI runs the whole `IronPetRemoteUITests` target on one simulator. The local `ios` part splits it into `IOS_UI_SHARDS` shards (default 2, set in `~/.config/ironpet-local-ci/config`) and runs them at the same time, each as `simslot -- xcodebuild test-without-building` on its own simulator slot, all from the one build. A shard with no free slot waits like any simslot job. No shard names a simulator. The shards share no port or file. The mock Mac of each test (`MockIronPetServer`) asks the system for a free port (port 0), and each simulator has its own app sandbox.
+
+The part reads the classes from the built bundle, so no list needs editing. It enumerates the classes of the built bundle with `-enumerate-tests` and compares them with the `XCTestCase` classes in `iOS/IronPetRemoteUITests/*.swift`. A difference fails the step. Then `scripts/local_ci/ios_shards.py` puts the classes longest first into the shortest shard, using the class times of the last local run (`~/Library/Caches/ironpet-local-ci/ios-ui-durations.json`). A class with no recorded time counts as the median, so a new class gets a shard without any edit.
+
+A test that did not run fails the step. After the shards finish, every enumerated test must have a result in exactly one shard's result bundle. A shard that crashed, timed out or lost its simulator, a bundle that is missing, zero tests, or a test with no result fails the step, even when `xcodebuild` exited 0. The unit tests get the same check in the "Unit tests ran" step. A test that skips itself counts as run, and the count is printed. The report shows each shard's time, estimate and classes, and lists the failing tests of all shards together. `scripts/test_local_ci_ios.sh` checks the planner and these failure cases with fake results.
+
+Measured on 2026-12-27 on this Mac (4 simulator slots, shared with other agents), the UI step only, 76 tests, all green:
+
+| Shards | Runs (UI step wall time) | Load average at start |
+|---|---|---|
+| 1 | 2418 s, 2453 s | 6, 10 |
+| 2 | 1847 s, 1945 s | 65, 99 |
+| 3 | 946 s, 1616 s | 39, 133 |
+
+Other agents caused the load and I could not control it, so the rows are not like for like. With 3 shards the run at the lowest load took 946 s, 39% of the single shard time, and in the run at load 133 one shard waited and took 1407 s. No test failed only at a higher shard count. The default stays 2, which leaves two slots for other agents. Set `IOS_UI_SHARDS=3` when the Mac is quiet.
+
 ### Website
 
 `web/` is the ironpet.ai site: Next.js with a static export, docs and blog posts as Markdown in `web/content/`, and the FAQ in `web/content/faq.json`. It needs Node 22 or newer.
