@@ -2,7 +2,7 @@ import Foundation
 
 /// A macOS permission ironpet uses, with what it is for and where the user changes it.
 package enum SystemPermission: String, CaseIterable, Sendable {
-    case accessibility, screenRecording, microphone, inputMonitoring, notifications, calendars, automationITerm
+    case accessibility, screenRecording, microphone, inputMonitoring, notifications, calendars, reminders, automationITerm
 
     /// The bundle id of the terminal the Automation row is about.
     package static let iTermBundleID = "com.googlecode.iterm2"
@@ -15,6 +15,7 @@ package enum SystemPermission: String, CaseIterable, Sendable {
         case .inputMonitoring: "Input Monitoring"
         case .notifications: "Notifications"
         case .calendars: "Calendars"
+        case .reminders: "Reminders"
         case .automationITerm: "Automation (iTerm2)"
         }
     }
@@ -27,7 +28,8 @@ package enum SystemPermission: String, CaseIterable, Sendable {
         case .microphone: "Voice notes, dictation, meetings and the desktop agent's voice."
         case .inputMonitoring: "Sees the Fn key, for hold-to-talk."
         case .notifications: "Shows system notifications when the pet has something for you."
-        case .calendars: "Finds meetings in the room you are in, to suggest recording them."
+        case .calendars: "Finds meetings in the room you are in, to suggest recording them, and lets agents read and add events once you connect Calendar."
+        case .reminders: "Lets agents read, add and finish reminders once you connect Reminders."
         case .automationITerm: "Jumps to the right iTerm2 tab and reads which folder a session runs in."
         }
     }
@@ -47,6 +49,7 @@ package enum SystemPermission: String, CaseIterable, Sendable {
         case .microphone: "Privacy_Microphone"
         case .inputMonitoring: "Privacy_ListenEvent"
         case .calendars: "Privacy_Calendars"
+        case .reminders: "Privacy_Reminders"
         case .automationITerm: "Privacy_Automation"
         case .notifications: nil
         }

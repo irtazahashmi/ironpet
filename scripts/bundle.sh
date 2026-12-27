@@ -122,7 +122,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>ironpet switches to the iTerm tab where an agent is waiting, and loads an address in the front tab of your browser when an agent asks it to with desktop control on.</string>
-  <key>NSCalendarsFullAccessUsageDescription</key><string>ironpet reads the times, titles and locations of your events, only when you turn on Suggest recording room meetings, to offer a room recording shortly before one starts.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>ironpet reads the times, titles and locations of your events to offer a room recording shortly before one starts, when you turn on Suggest recording room meetings, and to let your agents read and add events, when you connect Calendar in Settings, Connect apps, This Mac.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>ironpet reads, adds and finishes your reminders for your agents, only when you connect Reminders in Settings, Connect apps, This Mac.</string>
   <key>NSMicrophoneUsageDescription</key><string>ironpet records your voice when you start a voice note, and sends it to the transcription server you set in Settings.</string>
   <key>NSScreenCaptureUsageDescription</key><string>ironpet captures a window or region when you ask it for help with your screen, the audio of the app you pick when you start a meeting transcript, and, only with Screen capture on, small header strips of an app such as Viber, read as text on this Mac.</string>
 </dict>
