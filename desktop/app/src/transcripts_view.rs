@@ -344,21 +344,18 @@ impl TranscriptsView {
         cx.notify();
     }
 
-    /// Opens the meeting's folder in the file manager. The app and the host run on one machine, so the host's path is a path here.
+    /// Opens the meeting's folder in the file manager when the server is on this computer. For a server elsewhere the main window says
+    /// the folder is on the server.
     fn reveal(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.meeting() else { return };
-        let folder = std::path::Path::new(&m.folder);
-        if !folder.is_dir() {
+        let folder = m.folder.clone();
+        let same = self.state.read(cx).setup.as_ref().is_none_or(|s| s.same_computer());
+        if same && !std::path::Path::new(&folder).is_dir() {
             self.error = Some("The meeting's folder is not on this computer.".into());
             cx.notify();
             return;
         }
-        #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("open").arg(folder).spawn();
-        #[cfg(windows)]
-        let _ = std::process::Command::new("explorer").arg(folder).spawn();
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = std::process::Command::new("xdg-open").arg(folder).spawn();
+        self.state.update(cx, |state, cx| state.open_server_path(&folder, false, cx));
     }
 
     fn delete(&mut self, cx: &mut Context<Self>) {

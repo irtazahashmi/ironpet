@@ -750,7 +750,7 @@ impl SettingsView {
                     Effect::Open(url) => crate::tasks_view::open_in_browser(&url),
                     Effect::Clear(field) => this.clear_field(field, cx),
                     Effect::Export(files) => this.choose_export_folder(files, cx),
-                    Effect::OpenPath(path) => open_path(&path),
+                    Effect::OpenPath(path) => this.state.update(cx, |state, cx| state.open_server_path(&path, false, cx)),
                     Effect::Play(wavs) => this.play_preview(wavs),
                     Effect::MakeLink => this.make_phone_link(cx),
                     Effect::KeepRenaming(id) => this.voice_renaming = Some(id),
@@ -965,16 +965,6 @@ impl Render for SettingsView {
             )
             .children(sheet)
     }
-}
-
-/// Opens a file with the program the system has for it.
-fn open_path(path: &str) {
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(path).spawn();
-    #[cfg(windows)]
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
-    #[cfg(not(any(target_os = "macos", windows)))]
-    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
 #[cfg(test)]
