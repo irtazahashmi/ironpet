@@ -24,10 +24,20 @@ pub fn open_socket(
     trust: &ServerTrust,
     timeout: Duration,
 ) -> Result<WebSocket<Stream>, OpenError> {
+    open_socket_with_config(request, trust, timeout, None)
+}
+
+/// `open_socket` with the WebSocket limits set by the caller (the tool channel takes messages of 1 MiB, not tungstenite's 64 MiB).
+pub fn open_socket_with_config(
+    request: tungstenite::handshake::client::Request,
+    trust: &ServerTrust,
+    timeout: Duration,
+    config: Option<tungstenite::protocol::WebSocketConfig>,
+) -> Result<WebSocket<Stream>, OpenError> {
     let stream = connect_stream(&request.uri().to_string(), trust, timeout).map_err(OpenError::Connect)?;
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
-    match tungstenite::client(request, stream) {
+    match tungstenite::client::client_with_config(request, stream, config) {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::HandshakeError::Failure(e)) => Err(OpenError::Upgrade(e)),
         Err(tungstenite::HandshakeError::Interrupted(_)) => {

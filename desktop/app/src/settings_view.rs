@@ -104,6 +104,30 @@ pub struct OpenScreen;
 
 impl gpui::EventEmitter<OpenScreen> for SettingsView {}
 
+/// The group "Commands and files" as last read from the service. A read looks at the log file, so the page reads at most every 2 s.
+pub(crate) struct CommandsState {
+    /// None for a state a preview set, which is never read again.
+    read_at: Option<std::time::Instant>,
+    pub(crate) snapshot: ironpet_shell_core::device_tools::service::Snapshot,
+}
+
+impl CommandsState {
+    fn read() -> Self {
+        Self {
+            read_at: Some(std::time::Instant::now()),
+            snapshot: ironpet_shell_core::device_tools::service::global().snapshot(ironpet_shell_core::permissions::LOG_ROWS),
+        }
+    }
+
+    pub(crate) fn refresh(&mut self, force: bool) {
+        if let Some(at) = self.read_at {
+            if force || at.elapsed() > std::time::Duration::from_secs(2) {
+                *self = Self::read();
+            }
+        }
+    }
+}
+
 pub struct SettingsView {
     state: Entity<AppState>,
     model: SettingsModel,
@@ -176,6 +200,8 @@ pub struct SettingsView {
     launch_at_login: bool,
     /// What the system allows, read again when a page opens and when the window gets focus.
     permissions: Permissions<Box<dyn StatusSource>>,
+    /// The state of "Commands and files", read again every 2 s while the page draws, and after a toggle. Previews fix it.
+    commands: std::cell::RefCell<CommandsState>,
     was_active: bool,
     /// The time the Devices tab counts "last seen" from. Previews fix it.
     now: Option<i64>,
@@ -266,6 +292,12 @@ impl SettingsView {
         self.permissions = Permissions::new(kind, Box::new(FixedStatus(status)));
     }
 
+    /// Previews only: shows the "Commands and files" group from made-up state.
+    #[cfg(feature = "previews")]
+    pub fn preview_commands(&mut self, snapshot: ironpet_shell_core::device_tools::service::Snapshot) {
+        *self.commands.borrow_mut() = CommandsState { read_at: None, snapshot };
+    }
+
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let (host, hotkey) = match &state.read(cx).setup {
@@ -319,6 +351,7 @@ impl SettingsView {
             local_error: None,
             launch_at_login: Self::read_login(),
             permissions: Self::read_permissions(),
+            commands: std::cell::RefCell::new(CommandsState::read()),
             was_active: false,
             now: None,
         };
@@ -384,6 +417,7 @@ impl SettingsView {
             local_error: None,
             launch_at_login: Self::read_login(),
             permissions: Self::read_permissions(),
+            commands: std::cell::RefCell::new(CommandsState::read()),
             was_active: false,
             now: None,
         };
@@ -525,9 +559,19 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// The Permissions toggle "Commands and files". It calls the one function that writes the switch.
+    pub(super) fn toggle_commands(&mut self, cx: &mut Context<Self>) {
+        let service = ironpet_shell_core::device_tools::service::global();
+        let on = service.snapshot(0).switch_on;
+        self.local_error = service.set_switch(!on).err().map(|e| format!("Could not change the switch: {e}"));
+        self.commands.borrow_mut().refresh(true);
+        cx.notify();
+    }
+
     pub fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.launch_at_login = Self::read_login();
         self.permissions.refresh();
+        self.commands.borrow_mut().refresh(true);
         self.tab = tab;
         self.local_error = None;
         self.confirm_delete = None;
@@ -831,6 +875,8 @@ impl SettingsView {
                 cx.notify();
             });
             if done {
+                // The channel and every command it started end with the pairing.
+                ironpet_shell_core::device_tools::service::global().close();
                 state.update(cx, |state, cx| {
                     state.unpaired = true;
                     cx.notify();

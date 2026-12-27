@@ -1921,6 +1921,10 @@ enum PagesCase {
     Shortcuts,
     /// Windows with the microphone off, for Voice and Permissions.
     MicDenied,
+    /// Permissions with "Commands and files" reached by a web address, off, and another connection having taken the channel.
+    CommandsPublic,
+    /// Permissions scrolled to the last calls of "Commands and files".
+    CommandsLog,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
     /// No Composio account. Direct apps and custom servers still list and connect.
@@ -1992,7 +1996,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 136] = [
+const SHOTS: [Shot; 138] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2706,6 +2710,32 @@ const SHOTS: [Shot; 136] = [
         open_tools: &[],
         settings_tab: SettingsTab::Permissions,
         pages: PagesCase::MicDenied,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-log",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::CommandsLog,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-public",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::CommandsPublic,
         panel: PanelCase::None,
     },
     Shot {
@@ -3788,6 +3818,22 @@ fn open_shot(
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);
+                        view.preview_commands(commands_snapshot(true));
+                    }
+                    PagesCase::CommandsLog => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::Windows, Status::Allowed);
+                        view.preview_commands(commands_snapshot(true));
+                        view.preview_scroll(640.0);
+                    }
+                    PagesCase::CommandsPublic => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::Windows, Status::Allowed);
+                        let mut snapshot = commands_snapshot(false);
+                        snapshot.public_certificate = true;
+                        snapshot.rows.clear();
+                        snapshot.channel = ironpet_shell_core::device_tools::channel::Status::Replaced;
+                        view.preview_commands(snapshot);
                     }
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
@@ -4173,5 +4219,31 @@ mod window_tests {
             let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             assert!(x + 780.0 < -1000.0 && y + 560.0 < -1000.0, "a preview window sits far off every display: {x},{y}");
         }
+    }
+}
+
+/// "Commands and files" with made-up names: a pinned server, the switch as given, and a few calls.
+fn commands_snapshot(on: bool) -> ironpet_shell_core::device_tools::service::Snapshot {
+    use ironpet_shell_core::device_tools::log::Row;
+    use ironpet_shell_core::device_tools::{channel::Status, service::{Availability, Snapshot}};
+    let server = "Harbor Studio (pin 3f9a1c7e)";
+    let at = ironpet_shell_core::inbox::epoch("2026-12-14T07:41:00Z").unwrap_or(0);
+    let mut build = Row::new(at, server, "claude", "shell_run").with_command("cargo test", "~/projects/lighthouse").with_run_id("a1b2c3d4");
+    build.exit_code = Some(0);
+    let mut failed = Row::new(at - 120, server, "claude", "shell_run").with_command("npm run lint", "~/projects/lighthouse").with_run_id("e5f6a7b8");
+    failed.exit_code = Some(1);
+    Snapshot {
+        availability: Availability::Available,
+        server_label: server.into(),
+        switch_on: on,
+        channel: Status::Connected,
+        public_certificate: false,
+        rows: vec![
+            build,
+            Row::new(at - 60, server, "claude", "files_edit").with_path("~/projects/lighthouse/src/beam.rs"),
+            failed,
+            Row::new(at - 300, server, "claude", "files_read").with_path("~/projects/lighthouse/README.md"),
+            Row::new(at - 3600, server, "claude", "files_write").with_path("~/notes/plan.txt").refused("Commands and files is off"),
+        ],
     }
 }

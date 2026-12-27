@@ -11,6 +11,8 @@
 //! - `connect <link>` types the link in Settings, Devices, Connect to another server, and presses Connect.
 //! - `send <text>` sends a chat message. `set-setting <json>` patches the settings. `save-prompt first|<id> <text>` saves a prompt.
 //!   `new-automation <json>` creates an automation. `read-prompts` reads the prompts. The answer or the error goes into the next dump.
+//! - `tools-switch on|off` sets "Commands and files" through the handler the Settings toggle calls. `dump-tool-log` writes the log rows
+//!   and the state of the tool channel into `tool-log.json`.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -41,6 +43,8 @@ pub enum Command {
     SavePrompt(String, String),
     NewAutomation(Value),
     ReadPrompts,
+    ToolsSwitch(bool),
+    DumpToolLog,
     Wait(f64),
     WaitFile(PathBuf),
     Snapshot(String),
@@ -118,6 +122,8 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
                 _ => return Err(at("save-prompt takes an id (or first) and a text")),
             },
             "read-prompts" if rest.is_empty() => Command::ReadPrompts,
+            "tools-switch" if rest == "on" || rest == "off" => Command::ToolsSwitch(rest == "on"),
+            "dump-tool-log" if rest.is_empty() => Command::DumpToolLog,
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
             "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
@@ -213,6 +219,27 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                     // The server limits requests per device, and the views read the lists again on an event. Give both a moment.
                     cx.background_executor().timer(Duration::from_millis(1500)).await;
                 }
+                Command::ToolsSwitch(on) => {
+                    // The same function the Permissions toggle calls.
+                    if let Err(e) = ironpet_shell_core::device_tools::service::global().set_switch(on) {
+                        eprintln!("ironpet e2e: cannot set the switch: {e}");
+                    }
+                }
+                Command::DumpToolLog => {
+                    let snapshot = ironpet_shell_core::device_tools::service::global().snapshot(100);
+                    let json = json!({
+                        "availability": format!("{:?}", snapshot.availability),
+                        "channel": format!("{:?}", snapshot.channel),
+                        "switch_on": snapshot.switch_on,
+                        "public_certificate": snapshot.public_certificate,
+                        "rows": snapshot.rows,
+                    });
+                    let path = out.join("tool-log.json");
+                    match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {
+                        Ok(()) => eprintln!("ironpet e2e: wrote {}", path.display()),
+                        Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
+                    }
+                }
                 Command::Wait(seconds) => cx.background_executor().timer(Duration::from_secs_f64(seconds)).await,
                 Command::WaitFile(path) => {
                     while !path.exists() {
@@ -305,7 +332,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -318,6 +345,9 @@ mod tests {
                 Command::SavePrompt("first".into(), "New text here".into()),
                 Command::NewAutomation(json!({"name": "x"})),
                 Command::ReadPrompts,
+                Command::ToolsSwitch(true),
+                Command::ToolsSwitch(false),
+                Command::DumpToolLog,
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
                 Command::Snapshot("s8-down".into()),
@@ -341,6 +371,8 @@ mod tests {
             ("set-setting {oops", 1),
             ("save-prompt first", 1),
             ("fly", 1),
+            ("tools-switch maybe", 1),
+            ("dump-tool-log now", 1),
             ("dump now now", 1),
             ("dump ../x", 1),
         ] {

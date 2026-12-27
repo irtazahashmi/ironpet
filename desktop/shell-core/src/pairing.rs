@@ -123,6 +123,9 @@ pub struct Pairing {
     pub node_id: Option<String>,
     pub host_name: Option<String>,
     pub fingerprint: Option<String>,
+    /// 128 random bits the app made when it saved this pairing. The switch "Commands and files" is keyed to it, so every new
+    /// pairing starts with the switch off. `None` for a file saved before it existed (see `PairingStore::ensure_pairing_id`).
+    pub pairing_id: Option<String>,
 }
 
 // Written by hand so a `{:?}` of a pairing never prints the token.
@@ -135,6 +138,7 @@ impl std::fmt::Debug for Pairing {
             .field("node_id", &self.node_id)
             .field("host_name", &self.host_name)
             .field("fingerprint", &self.fingerprint)
+            .field("pairing_id", &self.pairing_id)
             .finish()
     }
 }
@@ -168,6 +172,19 @@ struct StoredPairing {
     node_id: Option<String>,
     host_name: Option<String>,
     fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pairing_id: Option<String>,
+}
+
+/// A new pairing id: 128 random bits as 32 hex digits.
+pub fn new_pairing_id() -> String {
+    let mut bytes = [0u8; 16];
+    // Without the system's random source the id is made from the clock and the process, which is still different for each pairing.
+    if getrandom::getrandom(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        bytes = (nanos ^ ((std::process::id() as u128) << 96)).to_le_bytes();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// One JSON file in the user's own app-data folder. On Windows the token in it is encrypted with DPAPI. On other platforms the file
@@ -231,6 +248,7 @@ impl PairingStore {
             node_id: stored.node_id,
             host_name: stored.host_name,
             fingerprint: stored.fingerprint,
+            pairing_id: stored.pairing_id,
         })
     }
 
@@ -254,6 +272,7 @@ impl PairingStore {
             node_id: pairing.node_id.clone(),
             host_name: pairing.host_name.clone(),
             fingerprint: pairing.fingerprint.clone(),
+            pairing_id: pairing.pairing_id.clone(),
         };
         let data = serde_json::to_vec_pretty(&stored).map_err(std::io::Error::other)?;
         let temp = self.path.with_extension("tmp");
@@ -277,6 +296,18 @@ impl PairingStore {
 
     pub fn clear(&self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+
+    /// The stored pairing. One saved before pairing ids existed gets its id now and is saved again, so the switch "Commands and
+    /// files" has a key to be off for.
+    pub fn ensure_pairing_id(&self) -> Option<Pairing> {
+        let mut pairing = self.load()?;
+        if pairing.pairing_id.is_none() {
+            pairing.pairing_id = Some(new_pairing_id());
+            // A pairing that cannot be saved keeps no id on disk, and the next start makes another one: the switch stays off.
+            let _ = self.save(&pairing);
+        }
+        Some(pairing)
     }
 }
 
@@ -357,6 +388,7 @@ pub fn request_pairing(
                     node_id: poll.node_id,
                     host_name: poll.name,
                     fingerprint: link.fingerprint.clone(),
+                    pairing_id: Some(new_pairing_id()),
                 });
             }
         }
@@ -458,6 +490,7 @@ mod tests {
             node_id: Some("node_1".into()),
             host_name: None,
             fingerprint: None,
+            pairing_id: None,
         };
         store.save(&p).unwrap();
         assert_eq!(store.load(), Some(p));
@@ -487,6 +520,7 @@ mod tests {
             node_id: None,
             host_name: None,
             fingerprint: None,
+            pairing_id: None,
         }
     }
 
@@ -607,6 +641,7 @@ mod tests {
             node_id: None,
             host_name: None,
             fingerprint: None,
+            pairing_id: None,
         };
         store.save(&saved).unwrap();
         assert!(matches!(reconnect(&store), Reconnect::Connected(p) if p == saved));
@@ -632,6 +667,7 @@ mod tests {
                 node_id: None,
                 host_name: None,
                 fingerprint: None,
+                pairing_id: None,
             })
             .unwrap();
         assert!(matches!(reconnect(&store), Reconnect::NeedsPairing));
@@ -649,6 +685,7 @@ mod tests {
             node_id: None,
             host_name: None,
             fingerprint: None,
+            pairing_id: None,
         };
         store.save(&p).unwrap();
         assert!(matches!(reconnect(&store), Reconnect::Unreachable(_)));
@@ -687,6 +724,7 @@ mod tests {
             node_id: None,
             host_name: None,
             fingerprint: fingerprint.map(str::to_string),
+            pairing_id: None,
         }
     }
 

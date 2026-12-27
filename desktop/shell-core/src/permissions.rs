@@ -141,6 +141,115 @@ pub fn page(kind: Kind, source: &dyn StatusSource) -> Page {
     }
 }
 
+// MARK: Commands and files
+
+use crate::device_tools::channel::Status as ChannelStatus;
+use crate::device_tools::service::{Availability, Snapshot};
+use crate::device_tools::text;
+
+pub const COMMANDS_TITLE: &str = "Commands and files";
+/// The help under the toggle.
+pub const COMMANDS_HELP: &str = "Off until you turn it on here. With it on, agents on the server can run any command and read or change any file this user account can, with no approval for each one and no limits from ironpet. Anyone who can make those agents act (chat, automations, Telegram) can use it. They can also change the log below, so it records what ran but cannot prove it.";
+/// Shown next to the toggle for a pairing that is not pinned.
+pub const PUBLIC_CERTIFICATE_SENTENCE: &str = "This computer reaches the server by its web address, so someone who later gets a valid certificate for that address could run commands here while this switch is on.";
+pub const SAME_COMPUTER_NOTE: &str = "The server is on this computer, so its agents already reach it. ironpet opens no separate channel and there is nothing to turn on here.";
+pub const NO_SERVER_NOTE: &str = "Connect to a server to let its agents use this computer.";
+pub const CHECKING_NOTE: &str = "Checking whether the server runs on this computer\u{2026}";
+pub const NOT_ALLOWED_NOTE: &str = "This connection to the server cannot offer commands and files.";
+pub const TAKEN_OVER_NOTE: &str = "Another connection took this computer's tool channel. ironpet tries again in a minute.";
+pub const UNAUTHORIZED_NOTE: &str = "The server no longer accepts this computer. Connect again in Settings, Devices.";
+pub const LOG_EMPTY: &str = "Nothing has run on this computer yet.";
+/// The rows the page shows.
+pub const LOG_ROWS: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toggle {
+    pub label: String,
+    pub on: bool,
+}
+
+/// One row of the log as the page draws it. The texts are cleaned and cut to 200 characters each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLine {
+    /// Unix time in seconds.
+    pub at: i64,
+    pub summary: String,
+    /// Who asked: the agent as the server reported it, and the server as this computer names it.
+    pub source: String,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandsGroup {
+    pub title: &'static str,
+    /// None while there is nothing to turn on: no server, the server on this computer, or a connection that cannot offer it.
+    pub toggle: Option<Toggle>,
+    /// Plain lines under the toggle: the help, the state of the channel.
+    pub notes: Vec<String>,
+    pub public_certificate: Option<&'static str>,
+    pub log: Vec<LogLine>,
+}
+
+fn summary_of(row: &crate::device_tools::log::Row) -> String {
+    let what = match (row.tool.as_str(), &row.command, &row.path) {
+        ("shell_run", Some(command), _) => {
+            let folder = row.cwd.as_deref().filter(|c| !c.is_empty()).map(|c| format!(" in {c}")).unwrap_or_default();
+            format!("ran {command}{folder}")
+        }
+        (tool, _, Some(path)) => format!("{tool} {path}"),
+        (tool, _, None) => match &row.run_id {
+            Some(id) => format!("{tool} {id}"),
+            None => tool.to_string(),
+        },
+    };
+    let end = match (row.ok, row.exit_code) {
+        (false, _) => " (refused or failed)".to_string(),
+        (true, Some(code)) => format!(" (exit {code})"),
+        (true, None) if row.tool == "shell_run" => " (running)".to_string(),
+        (true, None) => String::new(),
+    };
+    text::clean(&format!("{what}{end}"))
+}
+
+/// What the group on the Permissions page shows. Everything from the server went through `text::clean` once when it was logged and
+/// goes through it again here.
+pub fn commands_group(snapshot: &Snapshot) -> CommandsGroup {
+    let mut group = CommandsGroup { title: COMMANDS_TITLE, toggle: None, notes: Vec::new(), public_certificate: None, log: Vec::new() };
+    match snapshot.availability {
+        Availability::NoServer => group.notes.push(NO_SERVER_NOTE.into()),
+        Availability::SameComputer => group.notes.push(SAME_COMPUTER_NOTE.into()),
+        Availability::NotAllowed => group.notes.push(NOT_ALLOWED_NOTE.into()),
+        Availability::Checking | Availability::Available => {
+            group.toggle = Some(Toggle {
+                label: format!("Let agents on {} run commands and change files on this computer", text::clean(&snapshot.server_label)),
+                on: snapshot.switch_on,
+            });
+            group.notes.push(COMMANDS_HELP.into());
+            if snapshot.public_certificate {
+                group.public_certificate = Some(PUBLIC_CERTIFICATE_SENTENCE);
+            }
+            match (&snapshot.availability, &snapshot.channel) {
+                (Availability::Checking, _) => group.notes.push(CHECKING_NOTE.into()),
+                (_, ChannelStatus::Connected) => group.notes.push(format!("Connected to {}.", text::clean(&snapshot.server_label))),
+                (_, ChannelStatus::Replaced) => group.notes.push(TAKEN_OVER_NOTE.into()),
+                (_, ChannelStatus::Unauthorized) => group.notes.push(UNAUTHORIZED_NOTE.into()),
+                (_, ChannelStatus::Down(reason)) => group.notes.push(format!("Not connected: {}", text::clean(reason))),
+                (_, ChannelStatus::Connecting | ChannelStatus::Stopped) => group.notes.push("Connecting\u{2026}".into()),
+            }
+        }
+    }
+    for row in snapshot.rows.iter().take(LOG_ROWS) {
+        let agent = if row.agent.trim().is_empty() { "agent".to_string() } else { text::clean(&row.agent) };
+        group.log.push(LogLine {
+            at: row.at,
+            summary: summary_of(row),
+            source: text::clean(&format!("{agent} (reported by the server), {}", row.server)),
+            ok: row.ok,
+        });
+    }
+    group
+}
+
 /// The Microphone line on Voice: shown on Windows while the microphone is not allowed, and nowhere else. The click opens the
 /// Permissions page.
 pub fn voice_line(kind: Kind, microphone: Status) -> Option<&'static str> {
@@ -370,5 +479,90 @@ mod tests {
         assert!(permissions.refresh());
         assert_eq!(permissions.page().rows[0].status, Some(Status::Allowed));
         assert_eq!(permissions.voice_line(), None);
+    }
+}
+
+#[cfg(test)]
+mod commands_tests {
+    use super::*;
+    use crate::device_tools::log::Row;
+
+    fn snapshot(availability: Availability) -> Snapshot {
+        Snapshot { availability, server_label: "Studio Mac (pin aabbccdd)".into(), switch_on: false, channel: ChannelStatus::Connected, public_certificate: false, rows: Vec::new() }
+    }
+
+    #[test]
+    fn a_server_on_another_computer_shows_the_toggle_with_the_help_text() {
+        let group = commands_group(&snapshot(Availability::Available));
+        let toggle = group.toggle.unwrap();
+        assert_eq!(toggle.label, "Let agents on Studio Mac (pin aabbccdd) run commands and change files on this computer");
+        assert!(!toggle.on);
+        assert!(group.notes[0].contains("Off until you turn it on here") && group.notes[0].contains("no approval for each one") && group.notes[0].contains("Telegram"));
+        assert_eq!(group.public_certificate, None);
+        assert_eq!(group.notes[1], "Connected to Studio Mac (pin aabbccdd).");
+    }
+
+    #[test]
+    fn the_lapsed_address_sentence_shows_for_a_pairing_that_is_not_pinned_only() {
+        let mut open = snapshot(Availability::Available);
+        open.public_certificate = true;
+        assert_eq!(commands_group(&open).public_certificate, Some(PUBLIC_CERTIFICATE_SENTENCE));
+        assert!(PUBLIC_CERTIFICATE_SENTENCE.contains("later gets a valid certificate for that address"));
+        open.public_certificate = false;
+        assert_eq!(commands_group(&open).public_certificate, None);
+    }
+
+    #[test]
+    fn a_server_on_this_computer_has_no_toggle_and_says_so() {
+        let group = commands_group(&snapshot(Availability::SameComputer));
+        assert!(group.toggle.is_none());
+        assert_eq!(group.notes, [SAME_COMPUTER_NOTE]);
+        assert!(commands_group(&snapshot(Availability::NoServer)).toggle.is_none());
+        assert!(commands_group(&snapshot(Availability::NotAllowed)).toggle.is_none());
+    }
+
+    #[test]
+    fn a_takeover_with_4001_says_another_connection_took_the_channel() {
+        let mut taken = snapshot(Availability::Available);
+        taken.channel = ChannelStatus::Replaced;
+        let group = commands_group(&taken);
+        assert!(group.notes.iter().any(|n| n.starts_with("Another connection took this computer's tool channel")), "{:?}", group.notes);
+        taken.channel = ChannelStatus::Down("The connection broke.".into());
+        assert!(commands_group(&taken).notes.contains(&"Not connected: The connection broke.".to_string()));
+    }
+
+    #[test]
+    fn hostile_names_in_the_log_are_cleaned_and_cut_on_the_page() {
+        let mut shown = snapshot(Availability::Available);
+        let hostile = format!("evil\n\u{202E}agent{}", "x".repeat(10_000));
+        // A row as another program could have written it into the file.
+        let mut row = Row::new(5, "Studio Mac (pin aabbccdd)", "claude", "shell_run").with_command("ls", "/tmp").with_run_id("r");
+        row.agent = hostile.clone();
+        row.command = Some(hostile);
+        shown.rows = vec![row];
+        let line = &commands_group(&shown).log[0];
+        assert!(!line.source.contains('\n') && !line.source.contains('\u{202E}') && line.source.chars().count() <= 200, "{}", line.source);
+        assert!(!line.summary.contains('\u{202E}') && line.summary.chars().count() <= 200);
+        assert!(line.source.contains("(reported by the server)") || line.source.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn the_log_shows_the_last_20_rows_newest_first_with_exit_codes_and_refusals() {
+        let mut shown = snapshot(Availability::Available);
+        let mut rows = Vec::new();
+        for n in (0..25).rev() {
+            let mut row = Row::new(n, "Studio", "claude", "shell_run").with_command("make", "/work").with_run_id("r");
+            row.exit_code = Some(2);
+            rows.push(row);
+        }
+        rows[1] = Row::new(23, "Studio", "claude", "files_write").with_path("/etc/x").refused("off");
+        shown.rows = rows;
+        let log = commands_group(&shown).log;
+        assert_eq!(log.len(), 20);
+        assert_eq!(log[0].at, 24);
+        assert_eq!(log[0].summary, "ran make in /work (exit 2)");
+        assert_eq!(log[1].summary, "files_write /etc/x (refused or failed)");
+        assert!(!log[1].ok);
+        assert_eq!(log[0].source, "claude (reported by the server), Studio");
     }
 }

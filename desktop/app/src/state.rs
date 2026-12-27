@@ -432,6 +432,7 @@ mod tests {
             node_id: None,
             host_name: Some("Studio Mac".into()),
             fingerprint: None,
+            pairing_id: None,
         };
         state.update(cx, |state, cx| {
             state.apply(Update::Tasks(ironpet_shell_core::tasks::TasksOutcome { tasks: Ok(vec![task]), change_error: None }), cx);

@@ -3173,10 +3173,13 @@ name = "ironpet-shell-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.2.17",
  "imagesize 0.13.0",
  "ironpet-front",
+ "libc",
  "pulldown-cmark",
  "qrcode",
+ "regex",
  "rustls",
  "serde",
  "serde_json",

@@ -64,6 +64,22 @@ The app does not have to run on the computer that runs the host. You can keep th
 
 **When the connection never completes.** If Connect says "the host's computer answers the connection but not the secure handshake", a firewall on the server's computer is probably blocking ironpet. On a Mac, open System Settings, Network, Firewall on that computer and allow incoming connections for ironpet and for ironpet-front, the program that takes connections from other computers, or turn the firewall off for a test. Then press Connect again. When a server you paired with earlier stops answering this way, the windows say "Cannot reach" followed by the server's name and that a firewall on its computer may be blocking ironpet, and Settings, Devices shows the full message.
 
+## Let the server's agents run commands and change files here
+
+A server on another computer can use this computer through the tool channel, a connection the app keeps open to the server while it runs, also with every window closed. The switch **Commands and files** in Settings, Permissions decides what the server's agents may do through it. It is off for every server you pair with, and you turn it on per server.
+
+With it on, an agent on the server can run commands (`shell_run`, `shell_output`, `shell_stop`) and read, write, edit, list and search files (`files_read`, `files_write`, `files_edit`, `files_list`, `files_search`) on this computer. On Windows commands run in PowerShell. Nothing asks you for each command or file, and ironpet sets no limit on which commands or paths an agent may use. It can do what your Windows account can do. Anyone who can make the server's agents act can use it, which includes the chat on any paired device, Telegram and automations.
+
+With the switch off, the server lists none of these tools, and a call by name is refused. A turn-off also stops the commands that are still running. The app does not queue calls. While the channel is down, a call fails at once and nothing runs when the channel comes back.
+
+The switch is for a server on another computer. If the server runs on this computer, the app opens no channel and the page says so.
+
+**The log.** The app writes one row for each call, and one for each call it refused, to `device-tools-log.jsonl` in the app's config folder (`%APPDATA%\IronPet`). A row has the time, the server's name, the agent (the server reports it, so the page marks it that way), the tool, the path or the command, and the exit code. It has no file contents and no output, but it holds command lines, which may contain a secret that was typed into one. The log keeps the last 10,000 rows. Settings, Permissions shows the latest 20. An agent that can run commands can also change this file, so the log records what ran but cannot prove it.
+
+**A server reached by its web address.** A pairing made with a link that has no certificate fingerprint trusts the server's public certificate. For such a server the page says that someone who later gets a valid certificate for that address could run commands here while the switch is on. Pair with a link that has the fingerprint when you can.
+
+**Other limits.** Texts and file contents that go back to the server are cut at 768 KiB. A command stops after 10 minutes unless the call names another time. At most 64 commands run at once.
+
 ## Change the hotkey
 
 Open Settings > Keyboard shortcuts, click the chip of Open chat, type the combination and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:
