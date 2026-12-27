@@ -9,6 +9,7 @@ mod backdrop;
 mod automations_view;
 mod browse_view;
 mod backend;
+mod connect;
 mod chat_view;
 mod dashboards_view;
 mod node_view;
@@ -56,7 +57,8 @@ use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
 use ironpet_shell_core::nav::PetChoice;
 use ironpet_shell_core::notify::Target;
-use ironpet_shell_core::pairing::{self, Pairing, PairingLink, PairingStore, Reconnect};
+use ironpet_shell_core::pairing::{Pairing, PairingStore};
+use ironpet_shell_core::server::{self, Start};
 
 use crate::state::{AppState, Setup};
 use crate::windows::{open_pet, open_target, open_target_for, Windows};
@@ -72,25 +74,28 @@ fn main() {
     if let Some(link) = std::env::args().skip_while(|a| a != "--phone-link").nth(1) {
         std::process::exit(phone::print_phone_link(&link));
     }
-    let Some(pairing) = connect_or_pair() else {
-        std::process::exit(2)
-    };
+    // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
+    let pairing = connect_or_pair();
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
     let settings_at_start = SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load();
-    phone::remember_host(&pairing.base_url);
+    if let Some(pairing) = &pairing {
+        phone::remember_host(&pairing.base_url);
+    }
     phone::apply(settings_at_start.remote_enabled);
     // A click on a notification arrives on another thread. The loop below opens the window it names.
     let (clicks_tx, clicks_rx) = channel();
     let setup = Setup {
-        client: Arc::new(Client::for_pairing(&pairing)),
+        // A client for nothing, until the Connect window gives the app a pairing.
+        client: Arc::new(match &pairing {
+            Some(pairing) => Client::for_pairing(pairing),
+            None => Client::new(backend::UNPAIRED_ADDRESS, None),
+        }),
         settings: Arc::new(SettingsStore::new(
             SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into()),
         )),
-        host_name: pairing
-            .host_name
-            .clone()
-            .unwrap_or_else(|| pairing.base_url.clone()),
+        host_name: pairing.as_ref().map(connect::server_label).unwrap_or_default(),
     };
+    let paired = pairing.is_some();
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let updates = backend.updates;
@@ -108,13 +113,24 @@ fn main() {
                 let mut state = AppState::new(commands_for_state);
                 state.theme = setup.settings.load().theme;
                 state.setup = Some(setup);
+                state.unpaired = !paired;
                 state
             });
             let windows = Rc::new(RefCell::new(Windows::default()));
-            open_pet(cx, &state, &windows);
-            if first_run {
-                // The first start leads the person through choosing an agent and a pet.
-                open_target(cx, &state, &windows, Target::Chat);
+            let open_app = {
+                let (state, windows) = (state.clone(), windows.clone());
+                move |cx: &mut App| {
+                    open_pet(cx, &state, &windows);
+                    if first_run {
+                        // The first start leads the person through choosing an agent and a pet.
+                        open_target(cx, &state, &windows, Target::Chat);
+                    }
+                }
+            };
+            if paired {
+                open_app(cx);
+            } else {
+                connect::open_connect_window(cx, &state, open_app);
             }
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -265,48 +281,28 @@ fn run_action(
     }
 }
 
-/// The stored pairing when it works, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`.
+/// The stored pairing, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`. `None` when there is neither, and then the app
+/// opens its Connect window.
 fn connect_or_pair() -> Option<Pairing> {
     let Some(path) = PairingStore::default_path() else {
         eprintln!("ironpet: cannot find the folder for the pairing file");
         return None;
     };
     let store = PairingStore::new(path);
-    match pairing::reconnect(&store) {
-        Reconnect::Connected(p) => return Some(p),
-        // The host may still be starting. The windows show "cannot reach the host" until it answers.
-        Reconnect::Unreachable(e) => {
-            eprintln!("ironpet: {e}");
-            return store.load();
-        }
-        Reconnect::NeedsPairing => {}
-    }
     let args: Vec<String> = std::env::args().collect();
     let link = args
         .iter()
         .position(|a| a == "--pair")
         .and_then(|i| args.get(i + 1).cloned())
         .or_else(|| std::env::var("IRONPET_PAIR_LINK").ok());
-    let Some(link) = link else {
-        eprintln!("ironpet: not paired. Start it once with --pair <ironpet://pair?...> or set IRONPET_PAIR_LINK.");
-        return None;
-    };
-    let link = match PairingLink::parse(&link) {
-        Ok(link) => link,
-        Err(e) => {
-            eprintln!("ironpet: bad pairing link: {e}");
-            return None;
-        }
-    };
-    let name = std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "Desktop".to_string());
-    match pairing::pair(&link, &name, &store, Duration::from_secs(1), || {
+    match server::start(&store, link.as_deref(), &server::this_device_name(), Duration::from_secs(1), || {
         eprintln!("ironpet: waiting for you to allow this device on the host");
     }) {
-        Ok(p) => Some(p),
-        Err(e) => {
-            eprintln!("ironpet: {e}");
+        Start::Paired(p) => Some(p),
+        Start::NeedsLink { note } => {
+            if let Some(note) = note {
+                eprintln!("ironpet: {note}");
+            }
             None
         }
     }

@@ -272,6 +272,21 @@ impl Client {
         self.finish(self.request("GET", "/v1/devices/me").call()).map(|_| ())
     }
 
+    /// `GET /v1/devices/me`: this device's own row, with what it may do on that server.
+    pub fn device_me(&self) -> Result<crate::server::DeviceMe, ClientError> {
+        self.get("/v1/devices/me")
+    }
+
+    /// `PUT /v1/devices/:id/full-control`: gives or takes back Full control for one desktop device. Only the desktop app on the
+    /// server's own computer may call it. The answer is the state the server now holds.
+    pub fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, ClientError> {
+        let answer: serde_json::Value = self.put(
+            &format!("/v1/devices/{}/full-control", path_segment(id)),
+            json!({ "granted": granted }),
+        )?;
+        Ok(answer.get("full_control").and_then(|v| v.as_bool()).unwrap_or(granted))
+    }
+
     /// `DELETE /v1/devices/me`: the host forgets this device and its token.
     pub fn unpair(&self) -> Result<(), ClientError> {
         self.finish(self.request("DELETE", "/v1/devices/me").call()).map(|_| ())
@@ -1348,6 +1363,9 @@ impl Client {
 /// The text of an error for a settings page. A refusal of the host (a 400 for a bad value, a 403 for a key the desktop app may not
 /// change) shows the host's own message.
 pub fn host_message(error: &ClientError) -> String {
+    if let Some(text) = crate::server::refusal_text(error) {
+        return text;
+    }
     match error {
         ClientError::Api {
             status, message, ..

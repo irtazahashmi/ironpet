@@ -1,0 +1,158 @@
+//! Connecting to a server: the work Settings and the Connect window both do, and the small window an app with no pairing opens.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, SharedString, Window, WindowBounds, WindowHandle, WindowOptions};
+use ironpet_shell_core::pairing::{Pairing, PairingStore};
+use ironpet_shell_core::server::{switch_server, this_device_name};
+
+use crate::state::AppState;
+use crate::text_input::{InputEvent, TextInput};
+use crate::ui::{self, button, framed, muted};
+
+/// What the person does on the other computer.
+pub const CONNECT_HELP: &str = "On the other computer, open ironpet Settings, Devices, and copy the pairing link. Paste it here. That computer then shows an Allow request. This app keeps its current server until the new one accepts it.";
+
+/// What the status line says while the server shows its Allow request.
+pub const WAITING: &str = "Waiting for the server. Press Allow on that computer.";
+
+/// Pairs with the server of `link` off the main thread. On success the app state moves to the new server. `done` gets the new pairing,
+/// or the reason the old pairing stays.
+pub fn connect<V: 'static>(
+    state: &Entity<AppState>,
+    link: String,
+    cx: &mut Context<V>,
+    done: impl FnOnce(&mut V, Result<Pairing, String>, &mut Context<V>) + 'static,
+) {
+    let path = PairingStore::default_path();
+    let task = cx.background_spawn(async move {
+        let Some(path) = path else {
+            return Err("Cannot find the folder for the pairing file.".to_string());
+        };
+        switch_server(&link, &this_device_name(), &PairingStore::new(path), Duration::from_secs(1), || {}).map_err(|e| e.to_string())
+    });
+    let state = state.clone();
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        // The new pairing is already saved, so the app state moves even when the window that asked has closed.
+        if let Ok(pairing) = &result {
+            let _ = state.update(cx, |state, cx| state.use_server(pairing, cx));
+        }
+        let _ = this.update(cx, |this, cx| done(this, result, cx));
+    })
+    .detach();
+}
+
+/// The name of a server as a person reads it.
+pub fn server_label(pairing: &Pairing) -> String {
+    pairing.host_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| pairing.base_url.clone())
+}
+
+/// What runs once when the connection worked.
+type Connected = Box<dyn FnOnce(&mut App)>;
+
+/// The small window of an app that has no pairing: one field for the link and a Connect button.
+pub struct ConnectView {
+    state: Entity<AppState>,
+    link: Entity<TextInput>,
+    busy: bool,
+    note: Option<(bool, String)>,
+    /// Runs once, with the window, when the connection worked.
+    on_connected: Option<Connected>,
+}
+
+impl ConnectView {
+    pub fn new(state: Entity<AppState>, on_connected: Connected, cx: &mut Context<Self>) -> Self {
+        let link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
+        cx.subscribe(&link, |this, _, _: &InputEvent, cx| this.submit(cx)).detach();
+        cx.observe(&link, |_, _, cx| cx.notify()).detach();
+        Self { state, link, busy: false, note: None, on_connected: Some(on_connected) }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let link = self.link.read(cx).text().trim().to_string();
+        if self.busy || link.is_empty() {
+            return;
+        }
+        self.busy = true;
+        self.note = Some((true, WAITING.into()));
+        cx.notify();
+        let state = self.state.clone();
+        connect(&state, link, cx, |this, result, cx| {
+            this.busy = false;
+            match result {
+                Ok(_) => {
+                    this.note = None;
+                    if let Some(done) = this.on_connected.take() {
+                        // The window closes itself after the app has been told, so the callback runs outside this update.
+                        cx.defer(move |cx| done(cx));
+                    }
+                }
+                Err(e) => this.note = Some((false, e)),
+            }
+            cx.notify();
+        });
+    }
+}
+
+impl Render for ConnectView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
+        let busy = self.busy;
+        let mut column = div()
+            .size_full()
+            .bg(rgb(p.content_bg))
+            .text_color(rgb(p.text))
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_size(px(15.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Connect to a server"))
+            .child(muted(CONNECT_HELP))
+            .child(
+                div().flex().items_center().gap_2().child(framed(self.link.clone())).child(
+                    button("connect-go", if busy { "Waiting\u{2026}" } else { "Connect" }, p.text)
+                        .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                ),
+            );
+        if let Some((ok, text)) = self.note.clone() {
+            column = column.child(div().text_size(px(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(SharedString::from(text)));
+        }
+        column
+    }
+}
+
+/// Opens the Connect window. `on_connected` runs when a connection worked, and the window closes.
+pub fn open_connect_window(cx: &mut App, state: &Entity<AppState>, on_connected: impl FnOnce(&mut App) + 'static) -> Rc<RefCell<Option<WindowHandle<ConnectView>>>> {
+    cx.activate(true);
+    let slot: Rc<RefCell<Option<WindowHandle<ConnectView>>>> = Rc::new(RefCell::new(None));
+    let closer = slot.clone();
+    let state = state.clone();
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(520.0), px(260.0)), cx))),
+        titlebar: Some(gpui::TitlebarOptions { title: Some("ironpet".into()), ..Default::default() }),
+        is_resizable: false,
+        app_id: Some("ai.ironpet.desktop".into()),
+        ..Default::default()
+    };
+    let done: Connected = Box::new(move |cx| {
+        if let Some(handle) = closer.borrow_mut().take() {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        on_connected(cx);
+    });
+    let done = Rc::new(RefCell::new(Some(done)));
+    let handle = cx.open_window(options, move |_, cx| {
+        let done = done.borrow_mut().take().expect("the window is built once");
+        cx.new(|cx| ConnectView::new(state, done, cx))
+    });
+    let filled = slot.clone();
+    cx.spawn(async move |_| match handle.await {
+        Ok(handle) => *filled.borrow_mut() = Some(handle),
+        Err(e) => eprintln!("ironpet: cannot open the Connect window: {e}"),
+    })
+    .detach();
+    slot
+}
