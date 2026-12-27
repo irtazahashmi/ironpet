@@ -36,8 +36,10 @@ struct IronPetHostMain {
         do {
             let host = try HostApp(settings: settings)
             let listening = try await host.start()
+            // The front listener is on the port after this one. Without it phones cannot pair, so the reason comes first.
+            if let failure = host.server.frontFailure { print("ironpet host: \(failure)") }
             // One line a script can wait for.
-            print("ironpet host listening port=\(listening) secure=none kind=\(HostApp.kind.rawValue)")
+            print("ironpet host listening port=\(listening) secure=none kind=\(HostApp.kind.rawValue) front=\(host.server.frontPort.map(String.init) ?? "none")")
             if let link = host.pairingLink() { print("pairing loopback \(HostApp.text(of: link))") }
             print("tls folder \(HostApp.tlsFolder.path)")
             fflush(stdout)

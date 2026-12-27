@@ -9,7 +9,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ironpet_front::{lan_address, phone_link, pinned_client_config, pinned_server_name, Front, FrontConfig, Identity};
@@ -34,6 +34,10 @@ fn env_path(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set. Build IronPetHost and IronPetStubAgent and set it to the executable")))
 }
 
+/// Both tests pick ports from the same pool of free ports. Run side by side, one test's host can take the pair the other just picked,
+/// so each test holds this lock for its whole run.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 /// A port whose next port is free too. The host listens on this one and puts its front on the one after it, and the test forwards to that.
 fn free_port() -> u16 {
     for _ in 0..100 {
@@ -46,7 +50,7 @@ fn free_port() -> u16 {
     panic!("no two free ports in a row");
 }
 
-/// Waits until something accepts connections on `port`. The host prints its listening line before its front port is bound, and the
+/// Waits until something accepts connections on `port`. The host prints its listening line after its front port is bound, but the
 /// front answers 502 for as long as it cannot reach its upstream.
 fn wait_for_port(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -84,18 +88,50 @@ fn start_host(data: &std::path::Path, bin: &std::path::Path, port: u16) -> Host 
 
 /// Waits for a line that starts with `prefix` and returns the rest of it.
 fn wait_for_line(host: &Host, prefix: &str) -> String {
+    wait_for_line_after(host, prefix).1
+}
+
+/// Like `wait_for_line`, and also returns the lines that came before it.
+fn wait_for_line_after(host: &Host, prefix: &str) -> (Vec<String>, String) {
+    let mut before = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         match host.lines.recv_timeout(left) {
             Ok(line) => {
                 if let Some(rest) = line.strip_prefix(prefix) {
-                    return rest.trim().to_string();
+                    return (before, rest.trim().to_string());
                 }
+                before.push(line);
             }
-            Err(_) => panic!("the host did not print a line starting with {prefix:?}"),
+            Err(_) => panic!("the host did not print a line starting with {prefix:?}, it printed: {}", before.join(" / ")),
         }
     }
+}
+
+/// How often the host is started again with another pair of ports when its front cannot bind.
+const START_ATTEMPTS: usize = 5;
+
+/// Starts the host on a port from `pick`, waits for its listening line and checks that the front listens on the port after it.
+/// The line ends in `front=<port>`, or `front=none` after a line that names the port and the system error. Another process can take
+/// the port after `pick` between the pick and the bind, so a failed front starts the host again with a new pick, at most
+/// `START_ATTEMPTS` times, and the failure then lists every line the hosts printed. Returns the host, its port and its front port.
+fn start_host_with_front(data: &std::path::Path, bin: &std::path::Path, mut pick: impl FnMut() -> u16) -> (Host, u16, u16) {
+    let mut failures = Vec::new();
+    for attempt in 1..=START_ATTEMPTS {
+        let port = pick();
+        let host = start_host(data, bin, port);
+        let (before, listening) = wait_for_line_after(&host, "ironpet host listening");
+        let front = listening.split_whitespace().find_map(|word| word.strip_prefix("front=")).unwrap_or("missing");
+        if front.parse::<u16>().ok() == port.checked_add(1) {
+            wait_for_port(port + 1);
+            return (host, port, port + 1);
+        }
+        failures.push(format!("attempt {attempt}, port {port}: {} / {listening}", before.join(" / ")));
+        // Dropping the host kills it and frees its port before the next attempt.
+        drop(host);
+    }
+    panic!("the host's front never bound the port after its own in {START_ATTEMPTS} attempts:\n{}", failures.join("\n"));
 }
 
 type Tls = StreamOwned<ClientConnection, TcpStream>;
@@ -149,6 +185,7 @@ fn pair(front: SocketAddr, fingerprint: &str, code: &str, name: &str, kind: &str
 #[test]
 #[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
 fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let work = tempfile::tempdir().unwrap();
     let data = work.path().join("data");
     let bin = work.path().join("bin");
@@ -156,11 +193,8 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     let agent = if cfg!(windows) { "cursor-agent.exe" } else { "cursor-agent" };
     std::fs::copy(env_path("IRONPET_STUB_EXE"), bin.join(agent)).unwrap();
 
-    let port = free_port();
-    let host = start_host(&data, &bin, port);
-    wait_for_line(&host, "ironpet host listening");
+    let (host, port, _) = start_host_with_front(&data, &bin, free_port);
     let loopback_link = wait_for_line(&host, "pairing loopback ");
-    wait_for_port(port + 1);
 
     // The front reads the certificate the host wrote and listens on a port of its own. It forwards to the host's front port, the one
     // after `port`. The host counts every connection there as forwarded, so a device paired through it is never the local desktop.
@@ -234,4 +268,39 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
         std::thread::sleep(Duration::from_millis(200));
     }
     assert!(reply, "the chat holds no reply from the stub agent");
+}
+
+/// The first pick has a port after it that the test holds, so the front cannot bind it. The helper must start the host again.
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+fn the_host_starts_again_with_another_pair_when_its_front_port_is_taken() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let work = tempfile::tempdir().unwrap();
+    let data = work.path().join("data");
+    let bin = work.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let agent = if cfg!(windows) { "cursor-agent.exe" } else { "cursor-agent" };
+    std::fs::copy(env_path("IRONPET_STUB_EXE"), bin.join(agent)).unwrap();
+
+    let mut picks = 0;
+    let mut held = None;
+    let (host, port, front) = start_host_with_front(&data, &bin, || {
+        picks += 1;
+        if picks > 1 {
+            return free_port();
+        }
+        // A free pair, then the second port of it is taken again and kept for the whole test.
+        for _ in 0..100 {
+            let port = free_port();
+            if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", port + 1)) {
+                held = Some(listener);
+                return port;
+            }
+        }
+        panic!("no pair whose second port the test could hold");
+    });
+    assert_eq!(picks, 2, "the host should have started twice");
+    assert!(held.is_some());
+    assert_eq!(front, port + 1);
+    drop(host);
 }
