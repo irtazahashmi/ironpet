@@ -1388,10 +1388,11 @@ package final class ChatSession {
         return preamble + "\n\n" + block
     }
 
-    /// `preamble` with the word list instruction after it. Only a chat session gets it, not a job or an automation.
+    /// `preamble` with the word list instruction and the chat widget rule after it. Only a chat session gets them, not a job or an automation.
     package nonisolated static func withWordList(_ preamble: String?) -> String? {
-        guard let preamble, !preamble.isEmpty else { return WordListAgent.instructions }
-        return preamble + "\n\n" + WordListAgent.instructions
+        let added = WordListAgent.instructions + "\n\n" + ChatWidgetAgent.rule
+        guard let preamble, !preamble.isEmpty else { return added }
+        return preamble + "\n\n" + added
     }
 
     /// Builds the memory notes for a new agent session. A test replaces it to make the build slow.

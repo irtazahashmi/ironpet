@@ -106,4 +106,42 @@ final class ChatWidgetMCPTests: XCTestCase {
         XCTAssertEqual((schema?["properties"] as? [String: Any]).map { Set($0.keys) }, ["script", "data", "text", "title"])
         XCTAssertEqual(schema?["required"] as? [String], ["script", "text"])
     }
+
+    // S2
+    func testTheInstructionsNameBothTools() async throws {
+        let reply = try await rpc("initialize")
+        let instructions = try XCTUnwrap((reply["result"] as? [String: Any])?["instructions"] as? String)
+        XCTAssertEqual(instructions.components(separatedBy: "chat_widget_show").count - 1, 1)
+        XCTAssertTrue(instructions.contains("chat_widget_guide"))
+        let reply2 = try await rpc("tools/list")
+        let tools = try XCTUnwrap((reply2["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let show = try XCTUnwrap(tools.first { $0["name"] as? String == "chat_widget_show" })
+        let description = try XCTUnwrap(show["description"] as? String)
+        XCTAssertLessThan(description.count, 1200)
+        XCTAssertTrue(description.contains("chat_widget_guide"))
+    }
+
+    // S3
+    private func guideCall(caller: String? = nil, job: Bool = false, review: Bool = false) async throws -> (text: String, isError: Bool) {
+        let reply = try await rpc("tools/call", ["name": "chat_widget_guide", "arguments": [String: Any]()], caller: caller, job: job, review: review)
+        let result = try XCTUnwrap(reply["result"] as? [String: Any], "\(reply)")
+        return (((result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "", result["isError"] as? Bool ?? false)
+    }
+
+    func testTheGuideIsReturnedToTheChatAndHiddenAndRefusedForTheRest() async throws {
+        let outcome = try await guideCall()
+        XCTAssertFalse(outcome.isError)
+        XCTAssertEqual(outcome.text, ChatWidgetCatalogue.guide)
+        XCTAssertLessThan(outcome.text.count, 7000)
+        let chatNames = try await names()
+        XCTAssertTrue(chatNames.contains("chat_widget_guide"))
+        for hidden in [try await names(caller: "automation:a1"), try await names(caller: "job:j1"), try await names(job: true), try await names(review: true)] {
+            XCTAssertFalse(hidden.contains("chat_widget_guide"))
+        }
+        for (label, refused) in [("automation", try await guideCall(caller: "automation:a1")), ("job caller", try await guideCall(caller: "job:j1")),
+                                 ("job scope", try await guideCall(job: true)), ("review scope", try await guideCall(review: true))] {
+            XCTAssertTrue(refused.isError, label)
+            XCTAssertFalse(refused.text.contains("Components."), label)
+        }
+    }
 }

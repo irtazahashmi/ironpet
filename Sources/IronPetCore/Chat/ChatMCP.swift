@@ -1,15 +1,18 @@
 import Foundation
+import IronPetKit
 
 /// The chat tool agents see (served by `MCPEndpoint` at `POST /mcp`). It only reads, through `ChatAPI`.
 @MainActor
 package enum ChatMCP {
-    package static let names: Set<String> = ["chat_threads_list", widgetShowName]
+    package static let names: Set<String> = ["chat_threads_list", widgetShowName, widgetGuideName]
 
     /// Shows a widget in the chat. Only the user's chat gets it: a background job, a review and an automation's session answer no
     /// one in the chat, so `MCPEndpoint` leaves the tool out of their lists and refuses a call by name.
-    package static let widgetShowName = "chat_widget_show"
+    package static let widgetShowName = ChatWidgetAgent.showTool
+    /// The reference for `chat_widget_show`, from `ChatWidgetCatalogue`. It is hidden and refused for the same callers.
+    package static let widgetGuideName = ChatWidgetAgent.guideTool
     /// The tools only the user's own chat sees.
-    package static let chatOnly: Set<String> = [widgetShowName]
+    package static let chatOnly: Set<String> = [widgetShowName, widgetGuideName]
 
     package static var tools: [[String: Any]] {
         [["name": "chat_threads_list",
@@ -18,13 +21,16 @@ package enum ChatMCP {
                           "properties": ["agentId": ["type": "string", "description": "The agent whose threads to list, such as agent_default for agent 1. Defaults to the calling agent."]],
                           "required": [String]()]],
          ["name": widgetShowName,
-          "description": "Show a small interface in the chat, under a message of yours. You write the script, give it data and a text version. The script is JavaScript that default-exports an object with a view(ctx) function returning components such as Column, Stat, List and Button, and reads its data from ctx.data. A click runs the script's handlers on the user's Mac. The text is shown where widgets are not drawn, so it must say the same thing. Works only while you answer in the chat. At most 5 per turn.",
+          "description": ChatWidgetAgent.showDetail,
           "inputSchema": ["type": "object",
                           "properties": ["script": ["type": "string", "description": "The widget's script, at most 32 KiB."],
                                          "data": ["type": "object", "description": "The JSON object the script reads as ctx.data, at most 32 KiB."],
                                          "text": ["type": "string", "description": "The same content as plain text, for clients that do not draw widgets."],
                                          "title": ["type": "string", "description": "A short title, optional."]],
-                          "required": ["script", "text"]]]]
+                          "required": ["script", "text"]]],
+         ["name": widgetGuideName,
+          "description": ChatWidgetAgent.guideDetail,
+          "inputSchema": ["type": "object", "properties": [String: Any](), "required": [String]()]]]
     }
 
     /// `agent` is the agent the call comes from, used when the arguments name none.
@@ -45,6 +51,8 @@ package enum ChatMCP {
             case .success(let id): return .success(["shown": true, "id": id.uuidString])
             case .failure(let failure): return .failure(.init(message: failure.message))
             }
+        case widgetGuideName:
+            return .success(ChatWidgetCatalogue.guide)
         default:
             return .failure(.init(message: "unknown chat tool \(name)"))
         }
