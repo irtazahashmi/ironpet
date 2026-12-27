@@ -2044,6 +2044,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         jobs?.shutdownAll()
         automations?.stop()
         try? FileManager.default.removeItem(at: Paths.portFile)
+        // Last: queued dashboard views, usage events and memory index writes, then every database and file write still on a queue.
+        SyncFiles.shared?.waitForDashboardViews()
+        UsageStore.shared?.flush()
+        EntityMemoryStore.openStore?.index.flush()
+        BackgroundIO.waitForAll()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

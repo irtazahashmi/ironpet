@@ -126,6 +126,8 @@ package final class Database {
     private var idleReaders: [Connection] = []
     /// How many idle read connections are kept. A read that finds none open a new one, and one returned beyond this is closed.
     private static let idleReaderLimit = 4
+    /// Set on the write queue, so DEBUG builds can catch a wait that would deadlock.
+    private static let onWriteQueue = DispatchSpecificKey<Bool>()
     /// Called after each committed write, on the write queue. Read and changed only on that queue.
     private var commitObservers: [@Sendable () -> Void] = []
 
@@ -145,6 +147,8 @@ package final class Database {
         }
         try Self.migrate(writer, migrations)
         if let path { idleReaders = [try Connection(path: path.path, readOnly: true)] }
+        writeQueue.setSpecific(key: Self.onWriteQueue, value: true)
+        BackgroundIO.register(self)
     }
 
     /// Opens the database. When it cannot be opened or migrated, logs why and uses an in-memory one, so the app still runs.
@@ -214,17 +218,80 @@ package final class Database {
     /// Runs `body` on the write queue inside one transaction. A throw rolls the transaction back and rethrows.
     @discardableResult
     package func write<T>(_ body: (Connection) throws -> T) throws -> T {
-        try writeQueue.sync {
-            try writer.script("BEGIN IMMEDIATE")
-            do {
-                let value = try body(writer)
-                try writer.script("COMMIT")
-                for observer in commitObservers { observer() }
-                return value
-            } catch {
-                try? writer.script("ROLLBACK")
-                throw error
+        try writeQueue.sync { try transaction(body) }
+    }
+
+    /// One transaction on the write queue. Call it only from there.
+    private func transaction<T>(_ body: (Connection) throws -> T) throws -> T {
+        try writer.script("BEGIN IMMEDIATE")
+        do {
+            let value = try body(writer)
+            try writer.script("COMMIT")
+            for observer in commitObservers { observer() }
+            return value
+        } catch {
+            try? writer.script("ROLLBACK")
+            throw error
+        }
+    }
+
+    // MARK: Background access
+
+    // Order guarantee: every write of this database, sync or not, runs on `writeQueue`, which is serial. So writes commit in the order
+    // the calls were made, and a background read that started after an `enqueueWrite` call sees that write.
+    //
+    // The closures of these functions run off the calling thread. They must not capture a main-actor object: capture values and
+    // thread-safe references (a `Database`, a `MemoryIndex`) instead.
+
+    /// Runs `body` as one transaction on the write queue and returns its result. The caller suspends instead of blocking, so it is safe on
+    /// the main thread. It runs after every write enqueued before this call, and before every write enqueued after it.
+    package func writeInBackground<T>(_ body: @escaping @Sendable (Connection) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            writeQueue.async { [self] in
+                continuation.resume(with: Result { try transaction(body) })
             }
+        }
+    }
+
+    /// Queues `body` as one transaction on the write queue and returns at once. It commits in call order with every other write of this
+    /// database. A throw rolls the transaction back and calls `onError` on the write queue, and later writes still run. `onError` must
+    /// return quickly. Without it the error is logged.
+    package func enqueueWrite(_ body: @escaping @Sendable (Connection) throws -> Void, onError: (@Sendable (Error) -> Void)? = nil) {
+        writeQueue.async { [self] in
+            do { try transaction(body) } catch {
+                if let onError { onError(error) } else { NSLog("ironpet: a queued database write failed: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    /// Runs `body` on a read connection after every write enqueued before this call has committed, so a store sees its own earlier
+    /// writes. The caller suspends instead of blocking. An in-memory database has no read connection, so it reads on the write queue.
+    package func readInBackground<T>(_ body: @escaping @Sendable (Connection) throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            writeQueue.async { [self] in
+                guard path != nil else {
+                    continuation.resume(with: Result { try body(writer) })
+                    return
+                }
+                // Every write enqueued before this call has committed by now, and `read` sees every write that returned before it started.
+                DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try self.read(body) }) }
+            }
+        }
+    }
+
+    /// Returns when every write enqueued before this call has finished. For a quit and for tests. Never call it on the write queue, nor
+    /// from a commit observer: it would wait for itself.
+    package func waitForPendingWrites() {
+        #if DEBUG
+        assert(DispatchQueue.getSpecific(key: Self.onWriteQueue) == nil, "waitForPendingWrites called on the write queue")
+        #endif
+        writeQueue.sync {}
+    }
+
+    /// The same wait without blocking the caller.
+    package func pendingWritesFinished() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            writeQueue.async { continuation.resume() }
         }
     }
 
