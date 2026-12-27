@@ -543,8 +543,8 @@ enum PreviewRenderer {
             try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview_air", name: "MacBook Air", kind: .mac, direction: .outbound,
                                                                   deviceID: "preview-air", endpoint: URL(string: "https://192.168.68.60:47833")),
                                                    at: now.addingTimeInterval(-40))
-            // Run commands and change files: on for the Mac that paired to this Mac, off for the Mac this Mac paired to (its hidden token row).
-            if let mini = service.store.devices().first(where: { $0.kind == .mac }) { service.setControlAccess(mini.id, granted: true) }
+            // Run commands and change files: on for the phone, off for the Mac that paired to this Mac and for the Mac this Mac paired to (its hidden token row).
+            if let phone = service.store.devices().first(where: { $0.kind == .phone }) { service.setControlAccess(phone.id, granted: true) }
             try? service.store.add(RemoteDevice(id: UUID().uuidString, name: "MacBook Air", created: now, nodeID: "node_preview_air", kind: .mac),
                                    tokenHash: RemoteHash.hex("preview-air-token"))
             // The summary of the first sync with the phone and with the Mac this one paired to (#796).

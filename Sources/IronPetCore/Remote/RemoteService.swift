@@ -799,11 +799,11 @@ package final class RemoteService: @unchecked Sendable {
     /// Called with the device id when the control scope is taken back, so a long call that device started can stop.
     package var onControlRevoked: (@Sendable (String) -> Void)?
 
-    /// Grants or takes back "Run commands and change files on this Mac" for a device. Only a Mac can hold it: this returns false for
-    /// a phone or a watch, and for a device that is gone.
+    /// Grants or takes back "Run commands and change files on this Mac" for a device. Only a Mac or a phone can hold it: this returns
+    /// false for a watch, and for a device that is gone.
     @discardableResult
     package func setControlAccess(_ id: String, granted: Bool) -> Bool {
-        guard let device = store.devices().first(where: { $0.id == id }), device.kind == .mac else { return false }
+        guard let device = store.devices().first(where: { $0.id == id }), device.kind == .mac || device.kind == .phone else { return false }
         guard store.setScope(RemoteScope.control, granted: granted, device: id) else { return false }
         activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind(granted ? "remote.control_granted" : "remote.control_revoked"), ref: id,
                                 title: "\(granted ? "Allowed" : "Stopped") commands and files for \(device.name)"))

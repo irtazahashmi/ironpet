@@ -1,10 +1,10 @@
 import Foundation
 import IronPetKit
 
-/// "Run commands and change files on this Mac": what a paired Mac's agent can do here once the user turns the switch on for that Mac in
-/// Settings → Devices. The switch is the `control` scope of the device row. It is off for every device, and only a device of kind `.mac`
-/// can hold it. With it on, `files_read` loses its folder and secret-file limits and the file tools are listed. There is no approval per
-/// call and no list of allowed folders. Every call is a row of `remote_tool_log`.
+/// "Run commands and change files on this Mac": what a paired Mac's or phone's agent can do here once the user turns the switch on for that
+/// device in Settings → Devices. The switch is the `control` scope of the device row. It is off for every device, and only a device of
+/// kind `.mac` or `.phone` can hold it. A watch never can. With it on, `files_read` loses its folder and secret-file limits and the file
+/// tools are listed. There is no approval per call and no list of allowed folders. Every call is a row of `remote_tool_log`.
 package enum RemoteMacControl {
     package static let writeName = "files_write"
     package static let editName = "files_edit"
@@ -15,8 +15,8 @@ package enum RemoteMacControl {
 
     private final class StartedFlag: @unchecked Sendable { var value = false } // Set by the start hook on the calling task before any await, read after.
 
-    /// True for a Mac that holds the control scope.
-    package static func allowed(_ device: RemoteDevice) -> Bool { device.kind == .mac && device.has(RemoteScope.control) }
+    /// True for a Mac or a phone that holds the control scope. A watch never does, even with the scope written to the store.
+    package static func allowed(_ device: RemoteDevice) -> Bool { (device.kind == .mac || device.kind == .phone) && device.has(RemoteScope.control) }
 
     package static let offMessage = "Run commands and change files is off for this device on this Mac. Turn on \"Run commands and change files on this Mac\" for it in Settings → Devices on this Mac."
 
