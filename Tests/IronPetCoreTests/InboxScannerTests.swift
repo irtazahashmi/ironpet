@@ -14,7 +14,13 @@ final class InboxScannerTests: XCTestCase {
     private var config = Config.Tasks(inboxScan: true)
     private var clock = Date(timeIntervalSince1970: 1_795_000_000)
 
+    private var promptDirectory: URL!
+    private var savedPromptDirectory: URL!
+
     override func setUp() async throws {
+        promptDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-prompts-\(UUID().uuidString)")
+        savedPromptDirectory = PromptStore.directory
+        PromptStore.directory = promptDirectory
         tasks = TaskStore(database: try Database(path: nil, migrations: AppMigrations.all), now: { [unowned self] in clock })
         scanner = InboxScanner(store: tasks) { [unowned self] prompt, reader in
             prompts.append(prompt)
@@ -28,6 +34,11 @@ final class InboxScannerTests: XCTestCase {
         scanner.captures = { [unowned self] in captures }
         scanner.digestAgent = { "claude" }
         scanner.petName = { "Ghost" }
+    }
+
+    override func tearDown() async throws {
+        PromptStore.directory = savedPromptDirectory
+        try? FileManager.default.removeItem(at: promptDirectory)
     }
 
     private func chat(_ id: String, _ items: [ChatSession.Item], automation: String? = nil, agent: String = "claude") {
@@ -699,6 +710,164 @@ final class InboxScannerTests: XCTestCase {
         scanner.tick()
         await waitIdle()
         XCTAssertTrue(prompts.isEmpty)
+    }
+
+
+    // MARK: Old text, one read per meeting, the prompt file (#1276)
+
+    private func folder(daysAgo: Double) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd-HHmm"
+        return URL(fileURLWithPath: "/tmp/meetings/" + formatter.string(from: clock.addingTimeInterval(-daysAgo * 86_400)))
+    }
+
+    private func day(_ offset: Double) -> String { String(ISO8601DateFormatter().string(from: clock.addingTimeInterval(offset * 86_400)).prefix(10)) }
+
+    private func summarize(in folder: URL, _ text: String? = nil) async {
+        scanner.lastOutcomeReset()
+        scanner.scanMeeting(folder: folder, summary: text ?? summary, agent: "claude")
+        await waitIdle()
+    }
+
+    func testAnOldMeetingItemWithoutADueDateIsNotAdded() async {
+        answers = [items("Send the deck to Anna")]
+        await summarize(in: folder(daysAgo: 21))
+        XCTAssertEqual(scanner.lastOutcome?.added, [])
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+    }
+
+    func testAnOldMeetingItemWithADueDateInThePastIsNotAdded() async {
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna","due":"\#(day(-2))"}]}"#)]
+        await summarize(in: folder(daysAgo: 21))
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+    }
+
+    func testAnOldMeetingItemWithADueDateAheadIsAddedAndThePromptNamesBothDates() async {
+        answers = [.success(#"{"items":[{"title":"Send the deck to Anna","due":"\#(day(7))"}]}"#)]
+        let old = folder(daysAgo: 21)
+        await summarize(in: old)
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the deck to Anna"])
+        XCTAssertEqual(tasks.suggestions.first?.due, day(7))
+        let meetingDay = String(old.lastPathComponent.prefix(10))
+        XCTAssertTrue(prompts[0].contains("The text is from \(meetingDay)."))
+        XCTAssertTrue(prompts[0].contains("Today is \(day(0))."))
+        XCTAssertTrue(prompts[0].contains("Resolve relative dates such as \"Friday\""))
+    }
+
+    func testAMeetingFromTodayAndOneWithoutADateInItsNameAddAnItemWithoutADueDate() async {
+        answers = [items("Send the deck to Anna")]
+        await summarize(in: folder(daysAgo: 0))
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the deck to Anna"])
+        let other = TaskStore(database: try! Database(path: nil, migrations: AppMigrations.all), now: { [unowned self] in clock })
+        scanner = InboxScanner(store: other) { [unowned self] prompt, _ in
+            prompts.append(prompt)
+            return items("Send the deck to Anna")
+        }
+        scanner.config = { [unowned self] in config }
+        scanner.now = { [unowned self] in clock }
+        await summarize()
+        XCTAssertEqual(other.suggestions.map(\.title), ["Send the deck to Anna"])
+        XCTAssertTrue(prompts.last?.contains("The text is from an unknown date.") == true)
+    }
+
+    func testAnUnreadOldChatAndOldScreenTextAddOnlyItemsWithADueDateAhead() async {
+        let old = ChatSession.Item(kind: .user("I'll send the invoice"), date: clock.addingTimeInterval(-5 * 86_400))
+        chat("t1", [old])
+        answers = [items("Send the invoice")]
+        await scan()
+        XCTAssertTrue(tasks.suggestions.isEmpty, "a chat whose newest message is 5 days old")
+        chat("t2", [.init(kind: .user("I'll send the report"), date: clock.addingTimeInterval(-5 * 86_400))])
+        answers = [.success(#"{"items":[{"title":"Send the report","due":"\#(day(3))"}]}"#)]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the report"])
+        threads = [:]
+        config.inboxScanScreen = true
+        config.inboxScan = false
+        captures = [StoredCapture(id: 3, at: clock.addingTimeInterval(-5 * 86_400), app: "a", appName: "Slack", window: "w", trigger: "typingPause", text: "I'll book the flight")]
+        answers = [items("Book the flight")]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.map(\.title), ["Send the report"], "screen text 5 days old")
+        captures[0] = StoredCapture(id: 4, at: clock.addingTimeInterval(-5 * 86_400), app: "a", appName: "Slack", window: "w", trigger: "typingPause", text: "I'll book the flight by Friday")
+        answers = [.success(#"{"items":[{"title":"Book the flight","due":"\#(day(3))"}]}"#)]
+        await scan()
+        XCTAssertEqual(tasks.suggestions.map(\.title).sorted(), ["Book the flight", "Send the report"], "screen text with a due date ahead")
+    }
+
+    func testTheScanPromptIsTheEditableInboxScanPrompt() async {
+        XCTAssertTrue(PromptsAPI().list().contains { $0.id == "inbox-scan" })
+        PromptStore.save("inbox-scan", text: "Custom for {pet} on {today}: {input}")
+        chat("t1", [.init(kind: .user("remind me to renew the passport"))])
+        await scan()
+        XCTAssertTrue(prompts[0].hasPrefix("Custom for Ghost on "))
+        XCTAssertTrue(prompts[0].contains("User: remind me to renew the passport"))
+        XCTAssertFalse(prompts[0].contains("Rules:"))
+        PromptStore.save("inbox-scan", text: "Custom with no placeholder")
+        chat("t1", threads["t1"]!.items + [.init(kind: .user("remind me to call Sam"))])
+        await scan()
+        XCTAssertTrue(prompts[1].hasPrefix("Custom with no placeholder"))
+        XCTAssertTrue(prompts[1].contains("call Sam"), "the required input is appended")
+        PromptStore.reset("inbox-scan")
+        chat("t1", threads["t1"]!.items + [.init(kind: .user("remind me to pay rent"))])
+        await scan()
+        XCTAssertTrue(prompts[2].contains("Rules:"))
+    }
+
+    func testAMeetingReadOnceIsNotSentAgainAfterARestartAndOnlyNewItemsAre() async {
+        let meeting = folder(daysAgo: 0)
+        answers = [items("Send the deck to Anna")]
+        await summarize(in: meeting)
+        XCTAssertEqual(prompts.count, 1)
+        // A restart: a second scanner over the same database.
+        scanner = InboxScanner(store: tasks) { [unowned self] prompt, reader in
+            prompts.append(prompt)
+            return answers.isEmpty ? .success(#"{"items":[]}"#) : answers.removeFirst()
+        }
+        scanner.config = { [unowned self] in config }
+        scanner.now = { [unowned self] in clock }
+        await summarize(in: meeting)
+        XCTAssertEqual(prompts.count, 1, "the same summary is not sent again")
+        let more = summary + "\n- [ ] Pay the venue (owner: Me)\n"
+        await summarize(in: meeting, more)
+        XCTAssertEqual(prompts.count, 2)
+        XCTAssertTrue(prompts[1].contains("- Pay the venue"))
+        XCTAssertFalse(prompts[1].contains("- Send the deck to Anna"), "only the new item is sent")
+        let changed = more.replacingOccurrences(of: "Pay the venue (owner: Me)", with: "Pay the venue (owner: Me, due: 2026-12-30)")
+        await summarize(in: meeting, changed)
+        XCTAssertEqual(prompts.count, 3, "a changed due date sends the item again")
+    }
+
+    func testAFailedMeetingRunRecordsNothingSoTheItemsAreSentAgain() async {
+        let meeting = folder(daysAgo: 0)
+        answers = [.failure(ReflectionError("offline"))]
+        await summarize(in: meeting)
+        XCTAssertNotNil(scanner.lastOutcome?.error)
+        await summarize(in: meeting)
+        XCTAssertEqual(prompts.count, 2)
+    }
+
+    func testAChatNewerThanTheSeedIsReadFromItsFirstMessageAfterTheSeedOnly() async {
+        scanner.seedIfNeeded()
+        let before = clock.addingTimeInterval(-3_600)
+        clock = clock.addingTimeInterval(60)
+        chat("late", [.init(kind: .user("old line"), date: before), .init(kind: .user("new line"), date: clock)])
+        await scan()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("new line"))
+        XCTAssertFalse(prompts[0].contains("old line"))
+    }
+
+    func testAnotherDevicesThreadWithoutACursorIsReadOnlyAfterTheTakeover() async {
+        scanner.isLocal = { $0.owner == nil }
+        scanner.runsJobs = { true }
+        await scan()
+        clock = clock.addingTimeInterval(60)
+        phoneChat("p9", [.init(kind: .user("before takeover"), date: clock.addingTimeInterval(-3_600)),
+                         .init(kind: .user("after takeover"), date: clock)])
+        await scan()
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("after takeover"))
+        XCTAssertFalse(prompts[0].contains("before takeover"))
     }
 
     // MARK: Seeding and parsing

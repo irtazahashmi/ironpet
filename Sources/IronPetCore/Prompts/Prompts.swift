@@ -22,6 +22,8 @@ package enum Prompts {
         PromptInfo(id: "meeting-suggestions", title: "Meetings: title and speaker names for room and imported meetings", placeholders: [], required: []),
         PromptInfo(id: "time-review", title: "Weekly review: where the time went", placeholders: [], required: []),
         PromptInfo(id: "job-instructions", title: "Jobs: what the background agent is told", placeholders: ["id", "title", "folder"], required: []),
+        PromptInfo(id: "inbox-scan", title: "Inbox: finding commitments in new text",
+                   placeholders: ["pet", "kind", "inbox", "recentlyDone", "maxItems", "today", "textDate", "input"], required: ["input"]),
         PromptInfo(id: "memory-reflection", title: "Memory: learning from a chat",
                    placeholders: ["pet", "kind", "scopes", "notes", "rule", "input", "today", "maxLength", "maxNotes", "maxEntities"], required: []),
         PromptInfo(id: "memory-resort", title: "Memory: moving notes to the page they are about",
