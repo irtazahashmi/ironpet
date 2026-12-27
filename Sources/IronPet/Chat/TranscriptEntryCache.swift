@@ -13,6 +13,8 @@ final class TranscriptEntryCache {
         var voiceRetry: UUID?
         var speaking: UUID?
         var canSpeak: Bool
+        /// The chat text size. A widget's height estimate depends on it.
+        var scale: CGFloat = 1
     }
 
     struct Result {

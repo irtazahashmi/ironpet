@@ -94,6 +94,22 @@ When this Mac is paired with other Macs or phones (see [Several devices](/docs/i
 - Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is open, and the dictation is sent automatically. With voice notes on, use the microphone beside the input for a voice note, the waveform inside the input for voice mode, or press <kbd>⌃⇧V</kbd> to talk to the chat. Right-click one of your messages and choose **Correct a word** to fix a misheard term and add it to your word list. See [Voice](/docs/voice/).
 - A paste over 4000 characters or 60 lines becomes a `pasted-text.txt` attachment instead of staying in the input. Both limits are in Settings → General.
 
+## Widgets
+
+A widget is a small interface the agent draws under one of its replies, such as a table you can sort, a chart with a range picker or a list with buttons. The agent draws one when a view says more than text would. The reply keeps its text, which is what Copy, Read Aloud and the other clients use.
+
+- A toggle, picker, text field or sort control changes the widget on the spot. That sends no message and starts no turn.
+- A button may send a message. When it does, the text appears in the chat as your own message and the agent answers it, or it waits in the queue while the agent is busy.
+- A button may open a web link in your browser. Only `http` and `https` links open.
+- If a click fails, a short note appears under the widget for a few seconds.
+- A widget is saved with the chat, so it is still there when you reopen the thread.
+
+A widget cannot run commands, use the network or read ironpet data. It runs as a script on your Mac with no capabilities, and the only things it can do besides drawing are to send a message as you and to open a web link. It cannot ask for a password.
+
+The iPhone, the desktop app and any client that does not draw widgets yet show the text version of the reply.
+
+Claude Code may ask once before the first widget, because showing one is an ironpet tool call. Choose **Allow always** to stop it asking.
+
 ## Long chats
 
 Claude Code keeps every session in one file that only grows. When that file passes 50 MB and the chat is idle, ironpet asks the old session for a short summary and continues in a fresh agent session. The chat stays one thread, with one line saying a fresh session started. Other agents are not rolled over. See `chat.sessionRolloverMB` in [Configuration](/docs/configuration/).

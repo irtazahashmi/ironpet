@@ -18,8 +18,11 @@ final class TranscriptVirtualizedTests: XCTestCase {
 
     private func thousand() -> [ChatSession.Item] {
         (0..<1000).map { index in
-            index % 2 == 0 ? .init(kind: .user("Question \(index) about the code")) :
-                .init(kind: .assistant("Answer \(index) with **markdown**, a `snippet` and some words that wrap across the column of the chat window."))
+            guard index % 2 == 1 else { return .init(kind: .user("Question \(index) about the code")) }
+            var answer = ChatSession.Item(kind: .assistant("Answer \(index) with **markdown**, a `snippet` and some words that wrap across the column of the chat window."))
+            // Ten widgets among the answers: the limits of a long chat hold with them.
+            if index % 100 == 51 { answer.widget = index % 200 == 51 ? ChatWidgetSamples.laptops() : ChatWidgetSamples.spend() }
+            return answer
         }
     }
 

@@ -420,7 +420,7 @@ struct ChatView: View {
         let context = TranscriptEntryCache.Context(
             finds: highlights, highlighted: highlightedID, expanded: expandedMessages,
             deviceOnline: session.sessionDevice?.access == .online, voiceRetry: session.voiceRetryItem,
-            speaking: config.config.speech.canSpeak ? session.speakingID : nil, canSpeak: config.config.speech.canSpeak)
+            speaking: config.config.speech.canSpeak ? session.speakingID : nil, canSpeak: config.config.speech.canSpeak, scale: textScale)
         let result = entryCache.update(items: session.items, context: context) { group in
             var entry = TranscriptEntry(id: group.id, key: rowKey(group, highlights: highlights),
                                         content: { AnyView(groupView(group, highlights: highlights)) })
@@ -430,7 +430,12 @@ struct ChatView: View {
             case .item(let item):
                 switch item.kind {
                 case .user(let text): entry.characters = text.utf8.count; entry.fixedHeight = 40
-                case .assistant(let text): entry.characters = text.utf8.count; entry.fixedHeight = 34
+                case .assistant(let text):
+                    if ChatWidgetPresentation.kind(for: item) == .widget, let widget = item.widget {
+                        entry.fixedHeight = ChatWidgetPresentation.estimatedHeight(widget, scale: textScale)
+                    } else {
+                        entry.characters = text.utf8.count; entry.fixedHeight = 34
+                    }
                 case .screenshot: entry.fixedHeight = 120
                 case .error(let text): entry.characters = text.utf8.count; entry.fixedHeight = 50
                 case .notice(let text): entry.characters = text.utf8.count; entry.fixedHeight = 28
@@ -791,6 +796,7 @@ struct ChatView: View {
             key.deviceOnline = session.sessionDevice?.access == .online
             key.voiceRetry = session.voiceRetryItem == item.id
             if case .assistant = item.kind, config.config.speech.canSpeak { key.speaking = session.speakingID == item.id }
+            key.problem = session.widgetProblems[item.id]
         }
         return key
     }
@@ -822,6 +828,15 @@ struct ChatView: View {
                         Thumbnail(path: path, height: 110)
                     }
                 }
+            case .assistant(let text) where item.widget != nil && ChatWidgetPresentation.kind(for: item) == .widget:
+                ChatWidgetRow(itemID: item.id, widget: item.widget.unsafelyUnwrapped, problem: session.widgetProblems[item.id],
+                              onClick: { handler in Task { await session.widgetClick(item: item.id, handler: handler, value: nil) } },
+                              onValue: { event in await session.widgetClick(item: item.id, handler: event.action, value: event.value) },
+                              onReply: { session.reply(to: item) }, onAsk: { askAbout(item) }, onCopy: { copyText(item, text) },
+                              highlighted: highlightedID == item.id,
+                              speech: config.config.speech.canSpeak ? SpeakButton.State(speaking: session.speakingID == item.id,
+                                                                                       toggle: { session.toggleSpeech(item) }) : nil)
+                    .equatable()
             case .assistant(let text):
                 AssistantBubble(text: text, date: item.date, highlighted: highlightedID == item.id,
                                 onReply: { session.reply(to: item) }, onAsk: { askAbout(item) }, onCopy: { copyText(item, text) },
@@ -1608,7 +1623,7 @@ private struct UserBubble: View {
 }
 
 /// The right-click menu of a message. A custom menu replaces the system one, so Copy is here too.
-private struct RowMenu: View {
+struct RowMenu: View {
     let onReply: () -> Void
     let onAsk: () -> Void
     let onCopy: () -> Void
@@ -1625,7 +1640,7 @@ private struct RowMenu: View {
 }
 
 /// Reads a reply aloud, in or out of voice mode. Stays visible while its reply is being read, so it can be stopped.
-private struct SpeakButton: View {
+struct SpeakButton: View {
     struct State {
         var speaking: Bool
         var toggle: () -> Void
@@ -1875,6 +1890,7 @@ struct TranscriptRowKey: Equatable {
     var deviceOnline = false
     var voiceRetry = false
     var speaking: Bool?
+    var problem: String?
 }
 
 /// A view that compares only `key`, so SwiftUI does not re-run `content` when the rest of the transcript changes.
@@ -1907,7 +1923,7 @@ enum TranscriptGroup {
 
     static func make(_ items: ArraySlice<ChatItem>) -> [TranscriptGroup] {
         ChatToolRuns.split(items, isTool: { if case .tool = $0.kind { return true } else { return false } },
-                           skip: { $0.isMetaOnly }).map { run in
+                           skip: { $0.isMetaOnly || ChatWidgetPresentation.hidesTool($0) }).map { run in
             run.isTool ? .tools(run.items) : .item(run.items[0])
         }
     }

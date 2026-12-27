@@ -49,6 +49,10 @@ enum PreviewRenderer {
             renderReplyDraft(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "chat-widgets" {
+            renderChatWidgets(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1,
            arguments[onlyIndex + 1] == "tool-steps" {
             renderToolStepRows(to: dir)
@@ -190,6 +194,7 @@ enum PreviewRenderer {
         renderSessionDevices(to: dir)
         renderReplyDraft(to: dir)
         renderToolStepRows(to: dir)
+        renderChatWidgets(to: dir)
         renderWeeklyReview(to: dir, config: config)
         for (file, preview) in [("chat", ChatSession.Preview.done), ("chat-approval", .approval), ("chat-markdown", .markdown), ("chat-form", .form), ("chat-rows", .rows)] {
             let session = ChatSession(restore: false)
@@ -2426,6 +2431,16 @@ enum PreviewRenderer {
         }
     }
 
+    /// A chat with two widgets under the agent's replies, in both appearances and at the largest chat text size. Made-up data.
+    private static func renderChatWidgets(to dir: URL) {
+        for (suffix, scheme, scale) in [("dark", ColorScheme.dark, 1.0), ("light", .light, 1.0), ("large-dark", .dark, 1.3), ("large-light", .light, 1.3)] {
+            let session = ChatSession(restore: false)
+            session.items = ChatWidgetSamples.conversation()
+            render(ChatView(session: chatModel(session)).environment(\.textScale, scale).frame(width: 520, height: 760).panel(), to: dir,
+                   "chat-widgets-\(suffix)", scheme: scheme)
+        }
+    }
+
     /// The reply hotkey's overlay: the animation on a message field (and the mark without a frame) and a message, in both appearances.
     private static func renderReplyDraft(to dir: URL) {
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
@@ -2978,4 +2993,48 @@ private struct SamplePermissionProbe: PermissionProbe {
         }
     }
     func request(_ permission: SystemPermission) async {}
+}
+
+
+/// Made-up widgets for the previews and the tests: a comparison table of three laptops with a sort toggle, and a chart of monthly spend
+/// with a picker for the range.
+enum ChatWidgetSamples {
+    static func laptops(sorted: Bool = false) -> ChatWidget {
+        var rows = [["Aero 14", "$1,299", "14 h", "1.2 kg"], ["Bolt 16", "$1,899", "11 h", "1.9 kg"], ["Cedar 13", "$999", "17 h", "1.0 kg"]]
+        if sorted { rows.sort { $0[1] < $1[1] } }
+        let tree = DashboardNode(type: "column", children: [
+            DashboardNode(type: "toggle", label: "Sort by price", value: sorted ? "true" : "false", action: "sort"),
+            DashboardNode(type: "table", columns: ["Model", "Price", "Battery", "Weight"], rows: rows),
+            DashboardNode(type: "button", label: "Which is cheapest?", action: "ask"),
+        ])
+        return ChatWidget(script: "export default { view() { return Column([]); } }", data: [:], tree: tree, title: "Three laptops")
+    }
+
+    static func spend(range: String = "6 months") -> ChatWidget {
+        let months = ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        let tree = DashboardNode(type: "column", children: [
+            DashboardNode(type: "picker", style: "segmented", value: range, action: "range", options: ["6 months", "12 months"]),
+            DashboardNode(type: "chart", text: "Spend per month", points: [820, 760, 910, 880, 1040, 970], labels: months, chart: "line"),
+            DashboardNode(type: "unknown-future-node", text: "A node this build does not know"),
+        ])
+        return ChatWidget(script: "export default { view() { return Column([]); } }", data: [:], tree: tree, title: "Monthly spend")
+    }
+
+    /// A question, the tool step that showed the widget (hidden), the widget, a second one, and a reply that follows.
+    static func conversation() -> [ChatItem] {
+        var tool = ChatItem(kind: .tool("Ran chat_widget_show", ok: true))
+        tool.run = ToolRun(name: "mcp__ironpet__chat_widget_show")
+        var first = ChatItem(kind: .assistant("Cedar 13 is cheapest at $999. Aero 14 costs $1,299 and Bolt 16 costs $1,899."))
+        first.widget = laptops()
+        var second = ChatItem(kind: .assistant("You spent $970 in December, up from $880 in October."))
+        second.widget = spend()
+        return [
+            ChatItem(kind: .user("Compare the three laptops I shortlisted")),
+            tool,
+            first,
+            ChatItem(kind: .user("And what did I spend per month?")),
+            second,
+            ChatItem(kind: .assistant("Both are saved in this chat, so you can come back to them.")),
+        ]
+    }
 }

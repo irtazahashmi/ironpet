@@ -14,7 +14,11 @@ final class TranscriptRowUpdateTests: XCTestCase {
 
     private func longChat(_ count: Int) -> [ChatSession.Item] {
         (0..<count).map { index in
-            index % 2 == 0 ? .init(kind: .user("Question \(index)")) : .init(kind: .assistant("Answer \(index) with **markdown** and a `snippet`."))
+            guard index % 2 == 1 else { return .init(kind: .user("Question \(index)")) }
+            var answer = ChatSession.Item(kind: .assistant("Answer \(index) with **markdown** and a `snippet`."))
+            // Ten widgets near the end, so some are in the window while the streamed reply grows.
+            if index >= count - 40, index % 4 == 1 { answer.widget = index % 8 == 1 ? ChatWidgetSamples.laptops() : ChatWidgetSamples.spend() }
+            return answer
         }
     }
 
@@ -41,6 +45,27 @@ final class TranscriptRowUpdateTests: XCTestCase {
             spin(0.02)
         }
         // Each update builds the streaming row. Without per-row comparison it built all rows of the window each time.
+        XCTAssertGreaterThanOrEqual(ChatView.rowBuildsForTesting, 10, "the streaming row was not rebuilt: the test does not drive the view")
+        XCTAssertLessThanOrEqual(ChatView.rowBuildsForTesting, 20 * 3, "builds: \(ChatView.rowBuildsForTesting)")
+    }
+
+    /// S5: a reply that streams after widgets does not draw the widget rows again.
+    func testStreamedUpdateDoesNotRebuildTheWidgetRows() async {
+        let harness = ChatHarness()
+        harness.session.items = longChat(1000)
+        harness.session.items.append(.init(kind: .assistant("")))
+        XCTAssertGreaterThanOrEqual(harness.session.items.filter { $0.widget != nil }.count, 6)
+        await harness.model.settle()
+        let view = host(harness)
+        spin(1)
+        let streaming = harness.session.items.count - 1
+        ChatView.rowBuildsForTesting = 0
+        for step in 0..<20 {
+            harness.session.items[streaming].kind = .assistant(String(repeating: "word ", count: step + 1))
+            await harness.model.settle()
+            view.layoutSubtreeIfNeeded()
+            spin(0.02)
+        }
         XCTAssertGreaterThanOrEqual(ChatView.rowBuildsForTesting, 10, "the streaming row was not rebuilt: the test does not drive the view")
         XCTAssertLessThanOrEqual(ChatView.rowBuildsForTesting, 20 * 3, "builds: \(ChatView.rowBuildsForTesting)")
     }
