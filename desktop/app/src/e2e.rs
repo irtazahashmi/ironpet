@@ -13,6 +13,7 @@
 //!   `new-automation <json>` creates an automation. `read-prompts` reads the prompts. The answer or the error goes into the next dump.
 //! - `tools-switch on|off` sets "Commands and files" through the handler the Settings toggle calls. `dump-tool-log` writes the log rows
 //!   and the state of the tool channel into `tool-log.json`.
+//! - `unpair` tells the server to forget this app and deletes the stored pairing and its token item. The answer goes into the next dump.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -28,6 +29,7 @@ use ironpet_shell_core::client::Client;
 use ironpet_shell_core::nav::NavItem;
 use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::pairing::PairingStore;
+use ironpet_shell_core::secret::sha256_hex;
 use ironpet_shell_core::setup::SettingsTab;
 use serde_json::{json, Value};
 
@@ -50,6 +52,8 @@ pub enum Command {
     Snapshot(String),
     /// The file is `<name>.json`, or `<the last snapshot's name>.json` when no name is given.
     Dump(Option<String>),
+    /// Tells the server to forget this app, then deletes the stored pairing and its token item, as Settings, Unpair does.
+    Unpair,
     Quit,
 }
 
@@ -128,6 +132,7 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
             "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
             "dump" if !rest.contains(['/', '\\']) && !rest.contains(char::is_whitespace) => Command::Dump((!rest.is_empty()).then(|| rest.to_string())),
+            "unpair" if rest.is_empty() => Command::Unpair,
             "quit" if rest.is_empty() => Command::Quit,
             _ => return Err(at(&format!("cannot read {line:?}"))),
         };
@@ -164,6 +169,20 @@ fn run_call(client: &Client, command: &Command) -> Value {
             answer
         }
         _ => json!({}),
+    }
+}
+
+/// An e2e build never touches the person's keychain. On macOS it needs `IRONPET_DESKTOP_KEYCHAIN`, the path of a throwaway keychain
+/// file, and it turns the keychain's prompts off. Called first in `main`.
+pub fn require_throwaway_keychain() {
+    #[cfg(target_os = "macos")]
+    {
+        let set = std::env::var_os(ironpet_shell_core::secret::keychain::KEYCHAIN_ENV).is_some_and(|v| !v.is_empty());
+        if !set {
+            eprintln!("ironpet e2e: set IRONPET_DESKTOP_KEYCHAIN to the path of a throwaway keychain file. This build never uses your keychain.");
+            std::process::exit(2);
+        }
+        ironpet_shell_core::secret::keychain::disable_user_interaction_for_good();
     }
 }
 
@@ -282,7 +301,7 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         .and_then(|h| cx.update(|cx| h.update(cx, |view, _, cx| view.e2e_settings().update(cx, |s, cx| s.e2e_server_rows(cx))).ok()))
                         .unwrap_or_default();
                     // No token goes into the file.
-                    let pairing = PairingStore::default_path().map(PairingStore::new).and_then(|s| s.load());
+                    let pairing = PairingStore::default_path().map(PairingStore::system).and_then(|s| s.load().ok().flatten());
                     let client: Option<Arc<Client>> = cx.update(|cx| state.read(cx).setup.as_ref().map(|s| s.client.clone()));
                     // What the server shows this app, read the way the pages read it.
                     let lists = match client {
@@ -306,7 +325,15 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         "connection_notice": notice,
                         "server_rows": rows.iter().map(|(l, v)| json!({"label": l, "value": v})).collect::<Vec<_>>(),
                         "connect_note": note,
-                        "pairing": pairing.map(|p| json!({"base_url": p.base_url, "host_name": p.host_name})),
+                        "pairing": pairing.as_ref().map(|p| json!({"base_url": p.base_url, "host_name": p.host_name, "token_sha256": sha256_hex(&p.token)})),
+                        // Whether the token's bytes are in the pairing file or its .tmp file, which they must not be.
+                        "token_in_files": pairing.as_ref().map(|p| {
+                            let path = PairingStore::default_path().unwrap_or_default();
+                            [path.clone(), path.with_extension("tmp")]
+                                .iter()
+                                .any(|f| std::fs::read(f).is_ok_and(|b| b.windows(p.token.len().max(1)).any(|w| w == p.token.as_bytes())))
+                        }),
+                        "token_keeping": PairingStore::default_path().map(PairingStore::system).map(|s| s.token_keeping().description()),
                         "lists": lists,
                         "calls": std::mem::take(&mut calls),
                     });
@@ -315,6 +342,28 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         Ok(()) => eprintln!("ironpet e2e: wrote {}", path.display()),
                         Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
                     }
+                }
+                Command::Unpair => {
+                    let client: Option<Arc<Client>> = cx.update(|cx| state.read(cx).setup.as_ref().map(|s| s.client.clone()));
+                    let answer = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let Some(client) = client else {
+                                return json!({"call": "unpair", "ok": false, "error": "the app has no server"});
+                            };
+                            if let Err(e) = client.unpair() {
+                                return json!({"call": "unpair", "ok": false, "error": e.to_string()});
+                            }
+                            match PairingStore::default_path().map(PairingStore::system) {
+                                Some(store) => match store.clear() {
+                                    Ok(()) => json!({"call": "unpair", "ok": true}),
+                                    Err(e) => json!({"call": "unpair", "ok": true, "token_item": format!("still in the store: {e}")}),
+                                },
+                                None => json!({"call": "unpair", "ok": false, "error": "no pairing file folder"}),
+                            }
+                        })
+                        .await;
+                    calls.push(answer);
                 }
                 Command::Quit => {
                     let _ = cx.update(|cx| cx.quit());
@@ -332,7 +381,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -353,6 +402,7 @@ mod tests {
                 Command::Snapshot("s8-down".into()),
                 Command::Dump(None),
                 Command::Dump(Some("named-dump".into())),
+                Command::Unpair,
                 Command::Quit,
             ]
         );

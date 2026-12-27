@@ -11,7 +11,7 @@ previews = ["gpui/test-support", "gpui_platform/test-support"]
 
 # A script-driven build for the end-to-end check of two computers. `IRONPET_E2E_SCRIPT=<file>` runs one command per line in the app (see
 # `src/e2e.rs`). It sends no key and moves no pointer. Off in every normal and release build. Dev only.
-e2e-hooks = ["gpui/test-support", "gpui_platform/test-support"]
+e2e-hooks = ["gpui/test-support", "gpui_platform/test-support", "ironpet-shell-core/e2e-hooks"]
 
 [[bin]]
 name = "ironpet"

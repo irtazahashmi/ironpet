@@ -24,6 +24,10 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 # The pairing id: 128 random bits made when a pairing is saved.
 getrandom = "0.2"
 
+[features]
+# Lets a run of the app use another keychain file, named by `IRONPET_DESKTOP_KEYCHAIN`. Dev only: a release build ignores the variable.
+e2e-hooks = []
+
 [dev-dependencies]
 tempfile = "3"
 ironpet-front = { path = "../front" }
@@ -31,6 +35,17 @@ ironpet-front = { path = "../front" }
 [target.'cfg(unix)'.dependencies]
 # `killpg` stops a command and its children (a process group).
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The legacy keychain API (`os::macos`), for an item that only this app reads without a prompt.
+security-framework = "=3.7.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The Secret Service over D-Bus in pure Rust, on the zbus 6 that GPUI already pulls in through the same crate. The features are the
+# ones GPUI enables, so the lock file gains no crate. No system library is needed.
+oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
+async-io = "=2.6.0"
+futures-lite = "=2.7.0"
 
 [target.'cfg(windows)'.dependencies]
 # The Job Object kills a command with the processes it started.

@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::client::{Client, ClientError};
-use crate::pairing::{request_pairing, LinkError, PairError, Pairing, PairingLink, PairingStore};
+use crate::pairing::{request_pairing, revoke_unsaved, LinkError, PairError, Pairing, PairingLink, PairingStore, SaveError};
 
 /// `GET /v1/devices/me`: this device's own row and what it may do on the server.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -161,7 +161,7 @@ pub enum SwitchError {
     Pair(PairError),
     /// The new server gave a token that it does not accept.
     Check(ClientError),
-    Store(std::io::Error),
+    Store(SaveError),
 }
 
 impl std::fmt::Display for SwitchError {
@@ -176,15 +176,24 @@ impl std::fmt::Display for SwitchError {
             }
             Self::Pair(e) => write!(f, "Could not connect: {e}"),
             Self::Check(e) => write!(f, "The other server did not accept the new pairing: {e}"),
-            Self::Store(e) => write!(f, "Could not save the new pairing: {e}"),
+            Self::Store(e) => write!(f, "Could not save the new pairing. {e}"),
         }
     }
 }
 
 impl std::error::Error for SwitchError {}
 
+/// What a switch leaves behind: the new pairing, and a line when the old token could not be deleted from the store.
+#[derive(Debug)]
+pub struct Switched {
+    pub pairing: Pairing,
+    /// The old server's token item is still in the store. The line names the store and the reason, never the token.
+    pub leftover: Option<String>,
+}
+
 /// Pairs with the server of `link`, checks the new token with `GET /v1/devices/me`, and only then replaces the stored pairing. Any
-/// failure leaves the file as it was, so the app never has no working pairing. `on_waiting` runs when the server shows its Allow.
+/// failure leaves the file as it was, so the app never has no working pairing. A new pairing that cannot be saved is revoked on the
+/// new server. Once the new pairing is saved, the old token item is deleted. `on_waiting` runs when the server shows its Allow.
 /// `before_save` runs after the new token works and before the file is written: the app closes the old tool channel and stops the
 /// old commands there, so nothing of the old pairing runs once the new one is saved.
 pub fn switch_server(
@@ -194,13 +203,24 @@ pub fn switch_server(
     poll_interval: Duration,
     on_waiting: impl FnOnce(),
     before_save: impl FnOnce(),
-) -> Result<Pairing, SwitchError> {
+) -> Result<Switched, SwitchError> {
     let link = PairingLink::parse(link.trim()).map_err(SwitchError::BadLink)?;
     let pairing = request_pairing(&link, device_name, poll_interval, on_waiting).map_err(SwitchError::Pair)?;
     Client::for_pairing(&pairing).check_token().map_err(SwitchError::Check)?;
     before_save();
-    store.save(&pairing).map_err(SwitchError::Store)?;
-    Ok(pairing)
+    let old_account = store.stored_account();
+    if let Err(e) = store.save(&pairing) {
+        revoke_unsaved(&pairing);
+        return Err(SwitchError::Store(e));
+    }
+    let leftover = old_account
+        .filter(|old| *old != pairing.device_id)
+        .and_then(|old| store.delete_item(&old).err())
+        .map(|e| format!("The token of the old server is still in the {}: {e}", store.store_name()));
+    if let Some(line) = &leftover {
+        crate::pairing::record_leftover(line.clone());
+    }
+    Ok(Switched { pairing, leftover })
 }
 
 /// What the app does first on a start.
@@ -211,6 +231,9 @@ pub enum Start {
     Paired(Pairing),
     /// There is no pairing to use. The app opens its Connect window. `note` says why a link it was started with did not work.
     NeedsLink { note: Option<String> },
+    /// A pairing is stored, but the store that holds its token is locked or refused access. The file is kept. The app says so, with
+    /// a way to try again, and does not ask to pair.
+    TokenUnavailable { message: String },
 }
 
 /// Reads the stored pairing and checks it, or pairs with `link` when there is none.
@@ -224,12 +247,8 @@ pub fn start(
     match crate::pairing::reconnect(store) {
         crate::pairing::Reconnect::Connected(p) => return Start::Paired(p),
         // The host may still be starting. The pairing is kept, and the windows say the server cannot be reached.
-        crate::pairing::Reconnect::Unreachable(_) => {
-            return match store.load() {
-                Some(p) => Start::Paired(p),
-                None => Start::NeedsLink { note: None },
-            };
-        }
+        crate::pairing::Reconnect::Unreachable { pairing, .. } => return Start::Paired(pairing),
+        crate::pairing::Reconnect::StoreUnavailable(message) => return Start::TokenUnavailable { message },
         crate::pairing::Reconnect::NeedsPairing => {}
     }
     let Some(link) = link.map(str::trim).filter(|l| !l.is_empty()) else {
@@ -249,6 +268,11 @@ pub fn start(
 mod tests {
     use super::*;
     use crate::client::fake::serve;
+    use crate::secret::MemoryStore;
+
+    fn mem(path: std::path::PathBuf) -> PairingStore {
+        PairingStore::with_store(path, Box::new(MemoryStore::new()))
+    }
 
     fn api(status: u16, code: &str, message: &str) -> ClientError {
         ClientError::Api { status, code: code.into(), message: message.into(), retry_after: None }
@@ -353,7 +377,7 @@ mod tests {
     const ACCEPTED: (u16, &str) = (202, r#"{"pairing_id":"p1","secret":"s1","expires_in":30}"#);
 
     fn stored_old(dir: &std::path::Path) -> PairingStore {
-        let store = PairingStore::new(dir.join("pairing.json"));
+        let store = mem(dir.join("pairing.json"));
         store.save(&pairing("http://127.0.0.1:1", Some("Old"))).unwrap();
         store
     }
@@ -367,8 +391,8 @@ mod tests {
         let mut waited = false;
         let new = switch_server(&link, "My PC", &store, Duration::from_millis(1), || waited = true, || {}).unwrap();
         assert!(waited);
-        assert_eq!(new.token, "new-token-456");
-        assert_eq!(store.load(), Some(new));
+        assert_eq!(new.pairing.token, "new-token-456");
+        assert_eq!(store.load().unwrap(), Some(new.pairing));
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[2].line, "GET /v1/devices/me HTTP/1.1");
         assert_eq!(seen[2].header("authorization"), Some("Bearer new-token-456"));
@@ -384,13 +408,13 @@ mod tests {
         let mut stored_in_hook = None;
         let mut requests_in_hook = 0;
         let new = switch_server(&link, "My PC", &store, Duration::from_millis(1), || {}, || {
-            stored_in_hook = store.load();
+            stored_in_hook = store.load().unwrap();
             requests_in_hook = fake.seen.lock().unwrap().len();
         })
         .unwrap();
-        assert_eq!(stored_in_hook, Some(old), "the old pairing is still stored when the hook runs");
+        assert_eq!(stored_in_hook, old, "the old pairing is still stored when the hook runs");
         assert_eq!(requests_in_hook, 3, "the new token was checked before the hook ran");
-        assert_eq!(store.load(), Some(new));
+        assert_eq!(store.load().unwrap(), Some(new.pairing));
     }
 
     #[test]
@@ -410,10 +434,10 @@ mod tests {
         let fake = serve(vec![ACCEPTED, (200, r#"{"status":"denied"}"#)]);
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
-        let before = store.load();
+        let before = store.load().unwrap();
         let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(err.to_string().contains("refused"), "{err}");
-        assert_eq!(store.load(), before);
+        assert_eq!(store.load().unwrap(), before);
     }
 
     #[test]
@@ -421,21 +445,21 @@ mod tests {
         let fake = serve(vec![ACCEPTED, (200, r#"{"status":"expired"}"#)]);
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
-        let before = store.load();
+        let before = store.load().unwrap();
         let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(err.to_string().contains("expired"), "{err}");
-        assert_eq!(store.load(), before);
+        assert_eq!(store.load().unwrap(), before);
     }
 
     #[test]
     fn a_bad_link_keeps_the_old_pairing_and_contacts_nobody() {
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
-        let before = store.load();
+        let before = store.load().unwrap();
         let err = switch_server("hello", "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(matches!(err, SwitchError::BadLink(_)), "{err}");
         assert!(err.to_string().starts_with("That is not a pairing link"));
-        assert_eq!(store.load(), before);
+        assert_eq!(store.load().unwrap(), before);
     }
 
     #[test]
@@ -443,17 +467,17 @@ mod tests {
         let fake = serve(vec![ACCEPTED, (200, ALLOWED), (401, r#"{"error":{"code":"unauthorized","message":"unauthorized"}}"#)]);
         let dir = tempfile::tempdir().unwrap();
         let store = stored_old(dir.path());
-        let before = store.load();
+        let before = store.load().unwrap();
         let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
         assert!(matches!(err, SwitchError::Check(_)), "{err}");
-        assert_eq!(store.load(), before);
+        assert_eq!(store.load().unwrap(), before);
         assert!(!err.to_string().contains("new-token-456"));
     }
 
     #[test]
     fn no_pairing_and_no_link_needs_a_link_instead_of_exiting() {
         let dir = tempfile::tempdir().unwrap();
-        let store = PairingStore::new(dir.path().join("pairing.json"));
+        let store = mem(dir.path().join("pairing.json"));
         let started = start(&store, None, "PC", Duration::from_millis(1), || {});
         assert!(matches!(started, Start::NeedsLink { note: None }), "{started:?}");
         let started = start(&store, Some("  "), "PC", Duration::from_millis(1), || {});
@@ -463,7 +487,7 @@ mod tests {
     #[test]
     fn a_bad_start_link_needs_a_link_and_says_why() {
         let dir = tempfile::tempdir().unwrap();
-        let store = PairingStore::new(dir.path().join("pairing.json"));
+        let store = mem(dir.path().join("pairing.json"));
         let started = start(&store, Some("nonsense"), "PC", Duration::from_millis(1), || {});
         let Start::NeedsLink { note: Some(note) } = started else { panic!("{started:?}") };
         assert!(note.starts_with("That is not a pairing link"), "{note}");
@@ -475,17 +499,88 @@ mod tests {
         let store = stored_old(dir.path());
         let started = start(&store, None, "PC", Duration::from_millis(1), || {});
         assert!(matches!(started, Start::Paired(_)), "{started:?}");
-        assert!(store.load().is_some());
+        assert!(store.load().unwrap().is_some());
     }
 
     #[test]
     fn a_start_link_pairs_when_nothing_is_stored() {
         let fake = serve(vec![ACCEPTED, (200, ALLOWED)]);
         let dir = tempfile::tempdir().unwrap();
-        let store = PairingStore::new(dir.path().join("pairing.json"));
+        let store = mem(dir.path().join("pairing.json"));
         let link = format!("ironpet://pair?u={}&c=123456", fake.url);
         let started = start(&store, Some(&link), "PC", Duration::from_millis(1), || {});
         assert!(matches!(started, Start::Paired(_)), "{started:?}");
-        assert_eq!(store.load().unwrap().token, "new-token-456");
+        assert_eq!(store.load().unwrap().unwrap().token, "new-token-456");
+    }
+
+    fn shared_store(dir: &std::path::Path) -> (std::sync::Arc<MemoryStore>, PairingStore) {
+        struct Shared(std::sync::Arc<MemoryStore>);
+        impl crate::secret::SecretStore for Shared {
+            fn kind(&self) -> crate::secret::TokenKeeping {
+                self.0.kind()
+            }
+            fn put(&self, a: &str, s: &str) -> Result<(), crate::secret::StoreError> {
+                self.0.put(a, s)
+            }
+            fn get(&self, a: &str) -> Result<Option<String>, crate::secret::StoreError> {
+                self.0.get(a)
+            }
+            fn delete(&self, a: &str) -> Result<(), crate::secret::StoreError> {
+                self.0.delete(a)
+            }
+        }
+        let memory = std::sync::Arc::new(MemoryStore::new());
+        let store = PairingStore::with_store(dir.join("pairing.json"), Box::new(Shared(memory.clone())));
+        store.save(&pairing("http://127.0.0.1:1", Some("Old"))).unwrap();
+        (memory, store)
+    }
+
+    #[test]
+    fn a_switch_deletes_the_old_token_item_after_the_new_pairing_is_saved() {
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let (memory, store) = shared_store(dir.path());
+        assert_eq!(memory.accounts(), vec!["dev_old".to_string()]);
+        let switched = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap();
+        assert_eq!(switched.leftover, None);
+        assert_eq!(memory.accounts(), vec!["dev_new".to_string()]);
+        assert_eq!(memory.peek("dev_new").as_deref(), Some("new-token-456"));
+    }
+
+    #[test]
+    fn a_switch_keeps_the_old_item_until_the_new_pairing_works() {
+        let fake = serve(vec![ACCEPTED, (200, r#"{"status":"denied"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let (memory, store) = shared_store(dir.path());
+        switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
+        assert_eq!(memory.accounts(), vec!["dev_old".to_string()]);
+    }
+
+    #[test]
+    fn a_switch_whose_old_item_cannot_be_deleted_says_so() {
+        let _serial = crate::pairing::LEFTOVER_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let (memory, store) = shared_store(dir.path());
+        memory.fail_delete_with(Some(crate::secret::StoreError::Unavailable("busy".into())));
+        let switched = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap();
+        let leftover = switched.leftover.unwrap();
+        assert!(leftover.contains("still in the Keychain") && leftover.contains("busy"), "{leftover}");
+        assert!(!leftover.contains("new-token-456") && !leftover.contains("old-token-123"));
+    }
+
+    #[test]
+    fn a_switch_the_store_refuses_keeps_the_old_pairing_and_revokes_the_new_device() {
+        let fake = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#), (200, "{}")]);
+        let dir = tempfile::tempdir().unwrap();
+        let (memory, store) = shared_store(dir.path());
+        let before = store.load().unwrap();
+        memory.fail_with(Some(crate::secret::StoreError::Locked("locked".into())));
+        let err = switch_server(&format!("ironpet://pair?u={}&c=1", fake.url), "PC", &store, Duration::from_millis(1), || {}, || {}).unwrap_err();
+        assert!(matches!(err, SwitchError::Store(_)), "{err}");
+        assert!(!err.to_string().contains("new-token-456"));
+        memory.fail_with(None);
+        assert_eq!(store.load().unwrap(), before);
+        assert_eq!(fake.seen.lock().unwrap()[3].line, "DELETE /v1/devices/me HTTP/1.1");
     }
 }

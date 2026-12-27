@@ -13,6 +13,7 @@ use ironpet_front::{lan_address, phone_link, Front, FrontConfig, Identity};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::events::{Event, EventStream};
 use ironpet_shell_core::pairing::{pair, reconnect, PairingLink, PairingStore, Reconnect};
+use ironpet_shell_core::secret::MemoryStore;
 
 struct Host {
     child: Child,
@@ -88,7 +89,7 @@ fn the_desktop_client_pairs_over_pinned_tls_and_chats_through_the_front() {
     assert!(link.base_url.starts_with(&format!("https://{lan}")), "{}", link.base_url);
 
     // Pair, and read the file the app would keep.
-    let store = PairingStore::new(work.path().join("config/desktop-pairing.json"));
+    let store = PairingStore::with_store(work.path().join("config/desktop-pairing.json"), Box::new(MemoryStore::new()));
     let pairing = pair(&link, "Test PC", &store, Duration::from_millis(200), || {}).expect("pairing over pinned TLS");
     let stored = std::fs::read_to_string(store.path()).unwrap();
     assert!(stored.contains(&format!("\"base_url\": \"https://{lan}")) && stored.contains(&fingerprint), "pairing file holds the https URL and the pin");

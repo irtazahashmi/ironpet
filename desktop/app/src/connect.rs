@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, SharedString, Window, WindowBounds, WindowHandle, WindowOptions};
 use ironpet_shell_core::pairing::{Pairing, PairingStore};
-use ironpet_shell_core::server::{switch_server, this_device_name};
+use ironpet_shell_core::server::{start, switch_server, this_device_name, Start};
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
@@ -31,7 +31,8 @@ pub fn connect<V: 'static>(
         let Some(path) = path else {
             return Err("Cannot find the folder for the pairing file.".to_string());
         };
-        switch_server(&link, &this_device_name(), &PairingStore::new(path), Duration::from_secs(1), || {}, || ironpet_shell_core::device_tools::service::global().close()).map_err(|e| e.to_string())
+        let switched = switch_server(&link, &this_device_name(), &PairingStore::system(path), Duration::from_secs(1), || {}, || ironpet_shell_core::device_tools::service::global().close()).map_err(|e| e.to_string())?;
+        Ok(switched.pairing)
     });
     let state = state.clone();
     cx.spawn(async move |this, cx| {
@@ -61,6 +62,9 @@ pub struct ConnectView {
     note: Option<(bool, String)>,
     /// Runs once, with the window, when the connection worked.
     on_connected: Option<Connected>,
+    /// Set when a pairing is stored but the store that holds its token is locked or refused access. The window then shows this line
+    /// and a Try again button instead of the link field.
+    token_notice: Option<String>,
 }
 
 impl ConnectView {
@@ -68,7 +72,55 @@ impl ConnectView {
         let link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
         cx.subscribe(&link, |this, _, _: &InputEvent, cx| this.submit(cx)).detach();
         cx.observe(&link, |_, _, cx| cx.notify()).detach();
-        Self { state, link, busy: false, note: None, on_connected: Some(on_connected) }
+        Self { state, link, busy: false, note: None, on_connected: Some(on_connected), token_notice: None }
+    }
+
+    /// The window of a start that found a pairing but could not read its token. It does not ask for a link.
+    pub fn token_locked(state: Entity<AppState>, notice: String, on_connected: Connected, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::new(state, on_connected, cx);
+        view.token_notice = Some(notice);
+        view
+    }
+
+    /// Reads the stored pairing again, after the person unlocked the store.
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        let path = PairingStore::default_path();
+        let task = cx.background_spawn(async move {
+            let Some(path) = path else {
+                return Start::NeedsLink { note: Some("Cannot find the folder for the pairing file.".into()) };
+            };
+            start(&PairingStore::system(path), None, &this_device_name(), Duration::from_secs(1), || {})
+        });
+        let state = self.state.clone();
+        cx.spawn(async move |this, cx| {
+            let started = task.await;
+            if let Start::Paired(pairing) = &started {
+                let _ = state.update(cx, |state, cx| state.use_server(pairing, cx));
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match started {
+                    Start::Paired(_) => {
+                        this.token_notice = None;
+                        if let Some(done) = this.on_connected.take() {
+                            cx.defer(move |cx| done(cx));
+                        }
+                    }
+                    Start::TokenUnavailable { message } => this.token_notice = Some(message),
+                    // The file is gone or the server refused the token while the store was locked: the person pairs again.
+                    Start::NeedsLink { note } => {
+                        this.token_notice = None;
+                        this.note = note.map(|n| (false, n));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -104,6 +156,21 @@ impl Render for ConnectView {
         ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
         let p = ui::palette();
         let busy = self.busy;
+        if let Some(notice) = self.token_notice.clone() {
+            return div()
+                .size_full()
+                .bg(rgb(p.content_bg))
+                .text_color(rgb(p.text))
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().text_size(px(15.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("ironpet cannot read its pairing token"))
+                .child(muted(notice))
+                .child(div().flex().child(
+                    button("connect-retry", if busy { "Trying\u{2026}" } else { "Try again" }, p.text).on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                ));
+        }
         let mut column = div()
             .size_full()
             .bg(rgb(p.content_bg))
@@ -128,7 +195,7 @@ impl Render for ConnectView {
 }
 
 /// Opens the Connect window. `on_connected` runs when a connection worked, and the window closes.
-pub fn open_connect_window(cx: &mut App, state: &Entity<AppState>, on_connected: impl FnOnce(&mut App) + 'static) -> Rc<RefCell<Option<WindowHandle<ConnectView>>>> {
+pub fn open_connect_window(cx: &mut App, state: &Entity<AppState>, token_notice: Option<String>, on_connected: impl FnOnce(&mut App) + 'static) -> Rc<RefCell<Option<WindowHandle<ConnectView>>>> {
     cx.activate(true);
     let slot: Rc<RefCell<Option<WindowHandle<ConnectView>>>> = Rc::new(RefCell::new(None));
     let closer = slot.clone();
@@ -149,7 +216,10 @@ pub fn open_connect_window(cx: &mut App, state: &Entity<AppState>, on_connected:
     let done = Rc::new(RefCell::new(Some(done)));
     let handle = cx.open_window(options, move |_, cx| {
         let done = done.borrow_mut().take().expect("the window is built once");
-        cx.new(|cx| ConnectView::new(state, done, cx))
+        cx.new(|cx| match token_notice.clone() {
+            Some(notice) => ConnectView::token_locked(state, notice, done, cx),
+            None => ConnectView::new(state, done, cx),
+        })
     });
     let filled = slot.clone();
     cx.spawn(async move |_| match handle.await {

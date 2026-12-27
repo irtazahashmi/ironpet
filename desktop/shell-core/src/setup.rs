@@ -1201,13 +1201,20 @@ impl SettingsModel {
         }
     }
 
-    /// Tells the host to forget this device, then deletes the stored pairing. The pairing file stays when the host cannot be reached,
-    /// so the person can try again.
+    /// Tells the host to forget this device, then deletes the stored pairing and its token item. The pairing file stays when the host
+    /// cannot be reached, so the person can try again.
     pub fn unpair(&mut self, host: &dyn HostSetup, pairing: &PairingStore) -> Result<(), String> {
         match host.unpair() {
             Ok(()) => {
-                pairing.clear();
-                self.error = None;
+                // The pairing file goes either way. When the store keeps the token item, Settings says so.
+                self.error = pairing
+                    .clear()
+                    .err()
+                    .map(|e| format!("This device is removed on the server, but its token is still in the {}: {e}", pairing.store_name()));
+                // The Settings window then shows the unpaired Server page, which reads the same line from `pairing::leftover`.
+                if let Some(line) = &self.error {
+                    crate::pairing::record_leftover(line.clone());
+                }
                 Ok(())
             }
             Err(e) => {
@@ -1611,7 +1618,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pairing_path = dir.path().join("p.json");
         std::fs::write(&pairing_path, "{}").unwrap();
-        let pairing = PairingStore::new(&pairing_path);
+        let pairing = PairingStore::with_store(&pairing_path, Box::new(crate::secret::MemoryStore::new()));
         let host = FakeHost::new();
         let mut model = SettingsModel::new("PC", None);
         *host.fail.borrow_mut() = Some("cannot reach the host".into());
@@ -1623,6 +1630,47 @@ mod tests {
         *host.fail.borrow_mut() = None;
         assert!(model.unpair(&host, &pairing).is_ok());
         assert!(!pairing_path.exists());
+    }
+
+    #[test]
+    fn unpair_says_so_when_the_token_item_stays_in_the_store() {
+        use crate::secret::{MemoryStore, SecretStore, StoreError};
+        let dir = tempfile::tempdir().unwrap();
+        let memory = std::sync::Arc::new(MemoryStore::new());
+        struct Shared(std::sync::Arc<MemoryStore>);
+        impl SecretStore for Shared {
+            fn kind(&self) -> crate::secret::TokenKeeping {
+                self.0.kind()
+            }
+            fn put(&self, a: &str, s: &str) -> Result<(), StoreError> {
+                self.0.put(a, s)
+            }
+            fn get(&self, a: &str) -> Result<Option<String>, StoreError> {
+                self.0.get(a)
+            }
+            fn delete(&self, a: &str) -> Result<(), StoreError> {
+                self.0.delete(a)
+            }
+        }
+        let pairing = PairingStore::with_store(dir.path().join("p.json"), Box::new(Shared(memory.clone())));
+        pairing
+            .save(&crate::pairing::Pairing {
+                base_url: "http://127.0.0.1:1".into(),
+                token: "tok-unpair-1".into(),
+                device_id: "dev_1".into(),
+                node_id: None,
+                host_name: None,
+                fingerprint: None,
+                pairing_id: None,
+            })
+            .unwrap();
+        memory.fail_delete_with(Some(StoreError::Locked("the keychain is locked".into())));
+        let mut model = SettingsModel::new("PC", None);
+        assert!(model.unpair(&FakeHost::new(), &pairing).is_ok());
+        let error = model.error().unwrap();
+        assert!(error.contains("still in the Keychain") && error.contains("locked"), "{error}");
+        assert!(!error.contains("tok-unpair-1"));
+        assert!(!dir.path().join("p.json").exists());
     }
 
     #[test]
