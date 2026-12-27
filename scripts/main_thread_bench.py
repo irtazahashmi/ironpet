@@ -262,7 +262,7 @@ class Run:
     def sample(self):
         """Runs `sample` in the background. Returns the output path."""
         out = os.path.join(self.root, "sample.txt")
-        t = threading.Thread(target=lambda: subprocess.run(["sample", str(self.proc.pid), str(SAMPLE_SECONDS), "-file", out],
+        t = threading.Thread(target=lambda: subprocess.run(["sample", str(self.proc.pid), str(self.args.sample_seconds), "-file", out],
                                                           capture_output=True), daemon=True)
         t.start()
         self.threads.append(t)
@@ -329,7 +329,7 @@ def run_scenario(name, args):
             drive(run, name)
         ended = time.time()
         for t in run.threads:
-            t.join(SAMPLE_SECONDS + 20)
+            t.join(args.sample_seconds + 20)
         if run.proc.poll() is not None:
             raise RuntimeError(f"the app exited with code {run.proc.returncode} during the scenario")
         seconds = ended - started
@@ -359,6 +359,8 @@ def main():
     parser.add_argument("--settle", type=int, default=10, help="seconds to wait between seeding and measuring")
     parser.add_argument("--max-load", type=float, default=4.0, help="mark a run noisy when the load average rises above this")
     parser.add_argument("--json", help="also write the numbers to this file")
+    parser.add_argument("--sample-seconds", type=int, default=SAMPLE_SECONDS,
+                        help="how long `sample` watches the main thread, from the start of the scenario (default %(default)s)")
     parser.add_argument("--keep-samples", help="a folder to copy each scenario's `sample` output and probe file into")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()

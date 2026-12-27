@@ -263,6 +263,10 @@ package final class ChatSession {
     /// whole transcript on every chunk, and `publishItemChanges` names the last item without comparing the rest.
     private var onlyLastItemEdited = false
     private var itemsBefore: [Item] = []
+    /// Position of each held item by id, built on the first lookup after a change. An edit to the last item keeps it, because that
+    /// edit changes no id and no position. Any other change drops it. A transcript that opens with thousands of items sends one
+    /// `chat.item` for each, and each of those reads its item by id, so a scan per read costs a pass over the whole transcript.
+    private var itemIndex: [UUID: Int]?
     package var items: [Item] = [] {
         willSet {
             changes.send()
@@ -284,6 +288,7 @@ package final class ChatSession {
     private func publishItemChanges() {
         let lastOnly = onlyLastItemEdited
         onlyLastItemEdited = false
+        if !lastOnly { itemIndex = nil }
         let old = itemsBefore
         itemsBefore = []
         guard events != nil else { return }
@@ -292,15 +297,22 @@ package final class ChatSession {
         for id in changed { publish(.chatItem, id: id.uuidString) }
     }
 
-    /// The ids of added or edited items, or nil when the change is not that: a removal, a reorder, a reset, or more than a few edits.
+    /// The most items one change may add or edit and still be published by id. A change to more items is a reset or a reload of the
+    /// thread. One event for each of thousands of items makes every window read each of them in turn, so it publishes one event
+    /// without an id, which tells a client to read the transcript again.
+    private static let changeIDLimit = 8
+
+    /// The ids of added or edited items, or nil when the change is not that: a removal, a reorder, a reset, or more than a few edits
+    /// or additions.
     package static func changedItems(old: [Item], new: [Item]) -> [UUID]? {
         guard new.count >= old.count else { return old.isEmpty && new.isEmpty ? [] : nil }
+        guard new.count - old.count <= changeIDLimit else { return nil }
         var changed: [UUID] = []
         for index in old.indices {
             guard old[index].id == new[index].id else { return nil }
             if old[index] != new[index] {
                 changed.append(new[index].id)
-                if changed.count > 8 { return nil }
+                if changed.count > changeIDLimit { return nil }
             }
         }
         return changed + new[old.count...].map(\.id)
@@ -752,9 +764,21 @@ package final class ChatSession {
         return true
     }
 
+    /// The held item with this id, found through `itemIndex`.
+    private func held(_ id: UUID) -> Item? {
+        if itemIndex == nil {
+            var built: [UUID: Int] = [:]
+            built.reserveCapacity(items.count)
+            for (position, item) in items.enumerated() where built[item.id] == nil { built[item.id] = position }
+            itemIndex = built
+        }
+        guard let position = itemIndex?[id], items.indices.contains(position), items[position].id == id else { return nil }
+        return items[position]
+    }
+
     /// The item with this id: one the chat holds, or a saved one before them, read from the store.
     package func item(_ id: UUID) -> Item? {
-        if let held = items.first(where: { $0.id == id }) { return held }
+        if let held = held(id) { return held }
         guard windowStart > 0, let threadID, let position = ThreadStore.position(of: id, in: threadID), position < windowStart else { return nil }
         return ThreadStore.items(threadID, from: position, to: position + 1)?.first
     }
