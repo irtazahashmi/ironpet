@@ -1065,7 +1065,7 @@ final class ChatModel: SocketModel {
         outbox.sort { $0.date < $1.date }
     }
 
-    private func persistOutbox() {
+    func persistOutbox() {
         guard let outboxStore else { return }
         let records: [OutboxRecord] = outbox.compactMap { message in
             guard let queuedAt = message.queuedAt else { return nil }

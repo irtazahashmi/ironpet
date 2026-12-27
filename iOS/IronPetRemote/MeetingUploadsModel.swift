@@ -17,6 +17,10 @@ final class MeetingUploadsModel {
     @ObservationIgnored let recordings: MeetingRecordingQueue?
     @ObservationIgnored private let recordingTransport: (any MeetingRecordingTransport)?
     @ObservationIgnored private let retryDelay: Duration
+    /// Copies one staged file into the queue. Runs off the main thread. Tests pass a slow or failing one.
+    @ObservationIgnored private let copy: @Sendable (PendingUpload, URL) throws -> Void
+    /// Files whose copy has not finished. They show as waiting at once and are not sent until the copy is done.
+    @ObservationIgnored private var copying: [PendingUpload] = []
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Names the run that owns `task`, so a run that was cancelled and replaced does not clear its successor's state when it ends.
     @ObservationIgnored private var run = UUID()
@@ -42,8 +46,10 @@ final class MeetingUploadsModel {
     }
 
     init(queue: MeetingUploadQueue, transport: any MeetingUploadTransport, recordings: MeetingRecordingQueue? = nil,
-         recordingTransport: (any MeetingRecordingTransport)? = nil, retryDelay: Duration = .seconds(30)) {
+         recordingTransport: (any MeetingRecordingTransport)? = nil, retryDelay: Duration = .seconds(30),
+         copy: (@Sendable (PendingUpload, URL) throws -> Void)? = nil) {
         self.queue = queue
+        self.copy = copy ?? { [queue] entry, source in try queue.copy(entry, from: source) }
         self.transport = transport
         self.recordings = recordings
         self.recordingTransport = recordingTransport
@@ -60,7 +66,9 @@ final class MeetingUploadsModel {
     var failedRecordings: [PendingRecording] { recordingsWaiting.filter { $0.failure != nil } }
 
     func reload() {
-        pending = queue.pending
+        let listed = queue.pending
+        // A copy lists its entry before the task that ran it reports back, so drop a copying row the queue already has.
+        pending = listed + copying.filter { entry in !listed.contains { $0.id == entry.id } }
         recordingsWaiting = recordings?.pending ?? []
     }
 
@@ -69,20 +77,42 @@ final class MeetingUploadsModel {
         reload()
     }
 
-    private var hasWork: Bool { !waiting.isEmpty || recordingsWaiting.contains { $0.failure == nil } }
+    private var hasWork: Bool { waiting.contains { entry in !copying.contains { $0.id == entry.id } } || recordingsWaiting.contains { $0.failure == nil } }
 
-    /// Queues the files the picker returned and starts sending. A file that is not m4a, mp3 or wav, or is over 1 GB, is refused with the
-    /// Mac's own words and queues nothing.
+    /// Queues the files the picker returned and starts sending. A file that is not m4a, mp3 or wav, or is over 1 GB, is refused at once
+    /// with the Mac's own words and queues nothing. The others show as waiting now and are copied off the main thread, one after the
+    /// other within one call. A copy that fails removes its row and shows the same refusal text as a file that cannot be read.
     func add(_ urls: [URL]) {
         var refusals: [String] = []
+        var staged: [(entry: PendingUpload, url: URL, scoped: Bool)] = []
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do { try queue.enqueue(copying: url) } catch { refusals.append((error as? MeetingUploadRefused)?.message ?? error.localizedDescription) }
+            do { staged.append((try queue.stage(url), url, scoped)) } catch {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                refusals.append((error as? MeetingUploadRefused)?.message ?? error.localizedDescription)
+            }
         }
         message = refusals.isEmpty ? nil : refusals.joined(separator: "\n")
+        copying += staged.map(\.entry)
         reload()
-        kick()
+        guard !staged.isEmpty else { kick(); return }
+        let copy = copy
+        Task { [weak self] in
+            for item in staged {
+                let failure: String? = await Task.detached(priority: .userInitiated) {
+                    defer { if item.scoped { item.url.stopAccessingSecurityScopedResource() } }
+                    do { try copy(item.entry, item.url); return nil } catch {
+                        return (error as? MeetingUploadRefused)?.message ?? error.localizedDescription
+                    }
+                }.value
+                // Keep copying the rest if the model is gone, so every file's security scope is closed.
+                guard let self else { continue }
+                copying.removeAll { $0.id == item.entry.id }
+                if let failure { message = [message, failure].compactMap { $0 }.joined(separator: "\n") }
+                reload()
+                kick()
+            }
+        }
     }
 
     func dismiss(_ upload: PendingUpload) {
