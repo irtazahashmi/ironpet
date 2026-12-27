@@ -169,12 +169,16 @@ extension SyncPeerStore {
     /// Adds `summary` to the one `openSummary` started, if it is still within `summaryWindow` and the user has not seen it.
     public func addToSummary(_ summary: SyncSummary, nodeID: String, at: Date = Date()) {
         guard !summary.isEmpty else { return }
-        try? database.write { db in
-            guard let row = try Self.read(db, nodeID), row.seen == nil, at.timeIntervalSince(row.opened) <= Self.summaryWindow else { return }
-            var total = row.summary
-            total.add(summary)
-            try db.execute("UPDATE sync_pairing_summaries SET summary = ? WHERE node_id = ?", [Self.encode(total), nodeID])
-        }
+        try? database.write { try Self.addToSummary($0, summary, nodeID: nodeID, at: at) }
+    }
+
+    /// `addToSummary` inside a transaction the caller runs, for a write that does not run on the main thread.
+    package static func addToSummary(_ db: Database.Connection, _ summary: SyncSummary, nodeID: String, at: Date) throws {
+        guard !summary.isEmpty,
+              let row = try read(db, nodeID), row.seen == nil, at.timeIntervalSince(row.opened) <= summaryWindow else { return }
+        var total = row.summary
+        total.add(summary)
+        try db.execute("UPDATE sync_pairing_summaries SET summary = ? WHERE node_id = ?", [encode(total), nodeID])
     }
 
     /// The summaries the user has not seen and that have something in them, oldest first.

@@ -444,6 +444,7 @@ package final class IronPetAPI {
         alertLog?.applyDismissals()
         automations.syncedInboxItemsArrived(tasks.reloadSynced())
         // A limit another device set applies to this Mac's audio.
+        meetings.forgetKeepRecordings()
         meetings.removeExpiredAudio()
         notifications.reload()
         VoiceVocabulary.shared.wordList.reload()

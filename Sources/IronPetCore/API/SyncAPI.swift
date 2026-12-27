@@ -32,38 +32,22 @@ package final class SyncAPI {
         }
     }
 
-    /// Checks and applies a batch a peer sent, in one transaction. A malformed batch is `invalid`; one that starts past what this Mac has
-    /// of a node is `conflict`, and nothing of it is kept.
+    /// Checks and applies a batch a peer sent, in one transaction on the write queue, so the main thread does not wait for it. A malformed
+    /// batch is `invalid`; one that starts past what this Mac has of a node is `conflict`, and nothing of it is kept.
     /// `node` is the device that sent it, when known: what the push brought joins that device's summary while it is open.
-    package func push(_ push: SyncPush, from node: String? = nil) throws -> SyncPushResult {
-        var summary = SyncSummary()
+    /// Two pushes that arrive together apply in the order they arrived: this call queues its write before it first suspends, and the
+    /// queue is serial.
+    package func push(_ push: SyncPush, from node: String? = nil) async throws -> SyncPushResult {
+        let apply = apply
+        let database = database
         do {
-            let result = try database.write { db in
-                let own = try Self.node(db)
-                try SyncExchange.check(push, own: own)
-                let stream = push.stream ?? .records
-                let have = try SyncExchange.vector(db, stream: stream)
-                try SyncExchange.checkNodes(push, have: have)
-                if let node = SyncExchange.gap(push, have: have) {
-                    throw APIError.conflict("the batch starts past what this Mac has of \(node); ask for its vector again")
-                }
-                var accepted = 0
-                if !push.changes.isEmpty {
-                    if let apply {
-                        accepted = try apply(db, push.changes)
-                    } else if let tracked = try SyncLog.applyTracked(db, push.changes) {
-                        accepted = tracked.outcome.recorded.count
-                        summary = SyncSummary(created: tracked.outcome.created, joined: tracked.outcome.joined)
-                        summary.merged.agents = tracked.duplicates.agents
-                        summary.merged.automations = tracked.duplicates.automations
-                        summary.settle()
-                    }
-                }
-                return SyncPushResult(accepted: accepted, have: try SyncExchange.vector(db, stream: stream))
+            let done = try await database.writeInBackground { db in try SyncPushApply.run(db, push, apply: apply) }
+            if let node, !done.summary.isEmpty {
+                let summary = done.summary
+                try? await database.writeInBackground { db in try SyncPeerStore.addToSummary(db, summary, nodeID: node, at: Date()) }
             }
-            if let node { SyncPeerStore(database: database).addToSummary(summary, nodeID: node) }
-            if result.accepted > 0 { applied?() }
-            return result
+            if done.result.accepted > 0 { applied?() }
+            return done.result
         } catch let invalid as SyncExchange.Invalid {
             throw APIError.invalid(invalid.message)
         } catch {
@@ -80,10 +64,5 @@ package final class SyncAPI {
     }
 
     /// This node's id, from the change log's clock. `unavailable` when the database has no change log.
-    private static func node(_ db: Database.Connection) throws -> String {
-        guard let node = (try? db.rows("SELECT node_id FROM sync_clock WHERE id = 1"))?.first?.first as? String else {
-            throw APIError.unavailable("this Mac has no change log")
-        }
-        return node
-    }
+    private static func node(_ db: Database.Connection) throws -> String { try SyncPushApply.node(db) }
 }

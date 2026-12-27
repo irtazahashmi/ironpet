@@ -1170,10 +1170,22 @@ package final class AutomationService {
     // MARK: Hosts
 
     /// The devices a host can be named from. Tests and previews replace it.
-    package var devices: @MainActor () -> SessionDevices? = { ChatDevices.shared?.current() }
+    package var devices: @MainActor () -> SessionDevices? = { ChatDevices.shared?.current() } {
+        didSet { devicesReplaced = true }
+    }
+    private var devicesReplaced = false
+
+    /// The devices for a request that names hosts, read once. Without a replacement in `devices` the tables are read off the main thread.
+    package func devicesForRequest() async -> SessionDevices? {
+        if devicesReplaced { return devices() }
+        return await ChatDevices.shared?.currentInBackground()
+    }
 
     /// The name of the device `node`: this Mac's name for this node, a paired or synced device's own name, else "Another device".
-    package func hostName(_ node: String) -> String { devices()?.device(node).name ?? SessionDevices.unknownName }
+    package func hostName(_ node: String) -> String { hostName(node, in: devices()) }
+
+    /// `hostName` for a caller that read the devices once for many automations.
+    package func hostName(_ node: String, in devices: SessionDevices?) -> String { devices?.device(node).name ?? SessionDevices.unknownName }
 
     /// What the Host picker offers: this Mac first, then the Macs paired with it. A phone cannot host. `current` is kept in the list
     /// when it is none of those, so a picker never drops the host the automation has.
@@ -1205,7 +1217,12 @@ package final class AutomationService {
 
     // MARK: Descriptions
 
-    package func summary(_ a: Automation) -> [String: Any] {
+    package func summary(_ a: Automation) -> [String: Any] { summary(a, hostName: { hostName($0) }) }
+
+    /// `summary` with the devices read once for a list of automations.
+    package func summary(_ a: Automation, devices: SessionDevices?) -> [String: Any] { summary(a, hostName: { hostName($0, in: devices) }) }
+
+    private func summary(_ a: Automation, hostName: (String) -> String) -> [String: Any] {
         var out: [String: Any] = ["id": a.id, "name": a.name, "enabled": a.enabled, "trigger": describe(a.trigger),
                                   "action": a.action.type, "createdBy": a.createdBy]
         if let host = a.host {

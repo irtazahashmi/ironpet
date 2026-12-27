@@ -438,6 +438,6 @@ private final class Serving: SyncPeer, @unchecked Sendable {
     func pushChanges(_ push: SyncPush) async throws -> SyncPushResult {
         let sent = try Self.wire(push)
         let api = api
-        return try Self.wire(try await MainActor.run { try api.push(sent) })
+        return try Self.wire(try await api.push(sent))
     }
 }

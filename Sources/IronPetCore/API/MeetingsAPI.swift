@@ -221,17 +221,30 @@ package final class MeetingsAPI {
     }
 
     /// The change log the Keep recordings setting is kept in. Set by the API owner once the database is open.
-    package var settingsDatabase: Database?
+    package var settingsDatabase: Database? { didSet { keepCache = nil } }
 
     /// How long this Mac keeps meeting audio, as the devices last chose it.
     package var keepRecordings: KeepRecordings {
-        get { settingsDatabase.map { KeepRecordings.current(in: $0) } ?? .default }
+        get {
+            if let keepCache { return keepCache }
+            guard let settingsDatabase else { return .default }
+            let value = KeepRecordings.current(in: settingsDatabase)
+            keepCache = value
+            return value
+        }
         set {
             guard let settingsDatabase else { return }
             KeepRecordings.set(newValue, in: settingsDatabase)
+            keepCache = newValue
             removeExpiredAudio()
         }
     }
+
+    /// The setting as last read, so a list of meetings reads it once and not once per meeting. `set` replaces it, and a sync that applied
+    /// changes (`forgetKeepRecordings`) drops it, since another device may have chosen a new limit.
+    private var keepCache: KeepRecordings?
+
+    package func forgetKeepRecordings() { keepCache = nil }
 
     /// Deletes the audio of processed meetings older than the Keep recordings limit. Runs at launch, daily, after a sync and when the
     /// setting changes. Returns how many meetings lost their audio.

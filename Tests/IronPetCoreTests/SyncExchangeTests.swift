@@ -162,10 +162,11 @@ final class SyncExchangeTests: XCTestCase {
         let batch = try page(phone, since: have, limit: 1000)
         let push = SyncPush(since: have, changes: batch.changes)
 
-        let result = try api.push(push)
+        let result = try await api.push(push)
         XCTAssertEqual(result.accepted, 5)
         XCTAssertEqual(result.have[try node(phone)], 5)
-        XCTAssertEqual(try api.push(push).accepted, 0, "the same batch again adds nothing")
+        let again = try await api.push(push)
+        XCTAssertEqual(again.accepted, 0, "the same batch again adds nothing")
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID == (try? node(phone)) }, batch.changes)
     }
 
@@ -174,8 +175,11 @@ final class SyncExchangeTests: XCTestCase {
         try log(phone, 6, type: SyncLog.inboxItem)
         let node = try node(phone)
         let tail = try page(phone, since: [node: 3], limit: 1000).changes
-        XCTAssertThrowsError(try SyncAPI(database: mac).push(SyncPush(since: [node: 3], changes: tail))) {
-            XCTAssertEqual(($0 as? APIError)?.code, .conflict)
+        do {
+            _ = try await SyncAPI(database: mac).push(SyncPush(since: [node: 3], changes: tail))
+            XCTFail("a batch past what the Mac has is refused")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, .conflict)
         }
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID == node }, [], "nothing of the batch is kept")
     }
@@ -186,8 +190,11 @@ final class SyncExchangeTests: XCTestCase {
         let changes = try page(phone, since: [:], limit: 10).changes
         let own = try node(mac)
         let api = SyncAPI(database: mac)
-        func refused(_ push: SyncPush, _ text: String, line: UInt = #line) {
-            XCTAssertThrowsError(try api.push(push), line: line) { error in
+        func refused(_ push: SyncPush, _ text: String, line: UInt = #line) async {
+            do {
+                _ = try await api.push(push)
+                XCTFail("the push is refused", line: line)
+            } catch {
                 XCTAssertEqual((error as? APIError)?.code, .invalid, line: line)
                 XCTAssertTrue((error as? APIError)?.message.contains(text) == true, "\(error)", line: line)
             }
@@ -198,27 +205,27 @@ final class SyncExchangeTests: XCTestCase {
                    op: op ?? change.op, entry: change.entry, value: value ?? change.value, version: change.version, nodeID: node ?? change.nodeID,
                    agentID: change.agentID)
         }
-        refused(SyncPush(since: [:], changes: changes.reversed()), "out of order")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.screen)]), "not exchanged")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.chatThread)]), "in the chats stream")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], id: "\(own):1", node: own)]), "change of this node")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], id: "nonsense")]), "not a change id")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], op: .delete)]), "delete with a field")
-        refused(SyncPush(since: ["phone": 1], changes: []), "not a node id")
-        refused(SyncPush(since: [:], changes: [edit(changes[0], value: "not json")]), "not JSON")
+        await refused(SyncPush(since: [:], changes: changes.reversed()), "out of order")
+        await refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.screen)]), "not exchanged")
+        await refused(SyncPush(since: [:], changes: [edit(changes[0], type: SyncLog.chatThread)]), "in the chats stream")
+        await refused(SyncPush(since: [:], changes: [edit(changes[0], id: "\(own):1", node: own)]), "change of this node")
+        await refused(SyncPush(since: [:], changes: [edit(changes[0], id: "nonsense")]), "not a change id")
+        await refused(SyncPush(since: [:], changes: [edit(changes[0], op: .delete)]), "delete with a field")
+        await refused(SyncPush(since: ["phone": 1], changes: []), "not a node id")
+        await refused(SyncPush(since: [:], changes: [edit(changes[0], value: "not json")]), "not JSON")
         let first = try XCTUnwrap(changes[0].sequence)
-        refused(SyncPush(since: [:], changes: [edit(changes[0], id: "\(changes[0].nodeID):0\(first)")]), "not a change id")
+        await refused(SyncPush(since: [:], changes: [edit(changes[0], id: "\(changes[0].nodeID):0\(first)")]), "not a change id")
         // A batch may not make the Mac's vector name more nodes than a request may.
         let many = (0...SyncExchange.maxNodes).map { index in
             let node = "node_many\(index)"
             return Change(id: Change.id(node: node, sequence: 1), recordType: SyncLog.inboxItem, recordID: "inbox_\(index)", field: "title",
                           op: .set, value: "\"Item\"", version: FieldVersion(wallMs: 1, counter: 0, node: node), nodeID: node, agentID: nil)
         }
-        refused(SyncPush(since: [:], changes: many), "more than \(SyncExchange.maxNodes) nodes")
+        await refused(SyncPush(since: [:], changes: many), "more than \(SyncExchange.maxNodes) nodes")
         // A bare `node_` would be kept and then make every later vector invalid.
         let bare = Change(id: "node_:1", recordType: SyncLog.inboxItem, recordID: "inbox_bare", field: "title", op: .set, value: "\"Item\"",
                           version: FieldVersion(wallMs: 1, counter: 0, node: "node_"), nodeID: "node_", agentID: nil)
-        refused(SyncPush(since: [:], changes: [bare]), "not a change id")
+        await refused(SyncPush(since: [:], changes: [bare]), "not a change id")
         XCTAssertEqual(try exchanged(mac).filter { $0.nodeID != own }, [])
     }
 
@@ -227,7 +234,7 @@ final class SyncExchangeTests: XCTestCase {
         try log(phone, 1, type: SyncLog.memoryPage, value: { "Secret page \($0)" })
         let pushed = try page(phone, since: [:], limit: 10).changes.filter { $0.recordType == SyncLog.memoryPage }
         XCTAssertFalse(pushed.isEmpty)
-        let accepted = try SyncAPI(database: mac).push(SyncPush(since: [:], changes: pushed)).accepted
+        let accepted = try await SyncAPI(database: mac).push(SyncPush(since: [:], changes: pushed)).accepted
         XCTAssertEqual(accepted, pushed.count)
         try mac.write { try SyncLog.forgetMemoryValues($0) }
         let kept = try mac.read { try SyncLog.changes($0) }.filter { $0.recordType == SyncLog.memoryPage }
@@ -238,8 +245,11 @@ final class SyncExchangeTests: XCTestCase {
     func testADatabaseWithoutAChangeLogIsUnavailable() async throws {
         let bare = try Database(path: nil, migrations: NodeIdentity.migrations)
         XCTAssertThrowsError(try SyncAPI(database: bare).vector()) { XCTAssertEqual(($0 as? APIError)?.code, .unavailable) }
-        XCTAssertThrowsError(try SyncAPI(database: bare).push(SyncPush(since: [:], changes: []))) {
-            XCTAssertEqual(($0 as? APIError)?.code, .unavailable)
+        do {
+            _ = try await SyncAPI(database: bare).push(SyncPush(since: [:], changes: []))
+            XCTFail("a push needs a change log")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.code, .unavailable)
         }
     }
 

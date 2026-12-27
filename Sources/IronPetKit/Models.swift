@@ -294,7 +294,7 @@ public enum WireJSON {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var c = encoder.singleValueContainer()
-            try c.encode(ISO8601DateFormatter().string(from: date))
+            try c.encode(ISO8601Formats.string(from: date))
         }
         return encoder
     }

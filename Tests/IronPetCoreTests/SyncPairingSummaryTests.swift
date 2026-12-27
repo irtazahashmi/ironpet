@@ -110,7 +110,7 @@ final class SyncPairingSummaryTests: XCTestCase {
         let peers = SyncPeerStore(database: mac)
         let device = RemoteDevice(id: "tok", name: "iPhone", created: Date(), nodeID: "node_phone", kind: .phone)
         peers.openSummary(nodeID: "node_phone")
-        _ = try api.push(SyncPush(since: try api.vector(), changes: try phone.read { try SyncLog.changes($0) }), from: "node_phone")
+        _ = try await api.push(SyncPush(since: try api.vector(), changes: try phone.read { try SyncLog.changes($0) }), from: "node_phone")
 
         let row = try XCTUnwrap(PairedDevices.rows(devices: [device], peers: [], summaries: peers.unseenSummaries(), now: Date()).first)
         XCTAssertEqual(row.summary?.added["pages"], 1)

@@ -205,6 +205,15 @@ package final class ChatDevices {
                               peers: peers, tokens: tokens, named: named, now: now())
     }
 
+    /// `current` for a request that must not wait for the tables on the main thread: the rows are read on another thread. No Mac counts
+    /// as one this Mac can chat with, as for `current` without a node.
+    package func currentInBackground() async -> SessionDevices {
+        let name = thisName()
+        logThisMac(name: name)
+        let rows = await ChatDevicesRows.read(database)
+        return SessionDevices(thisNode: rows.node, thisName: name, devices: rows.devices, peers: rows.peers, tokens: [], named: rows.named, now: now())
+    }
+
     /// A client for the Mac `node` with a token this Mac holds for it. Nil without one.
     package func client(for node: String) -> (any RemoteSessionClient)? {
         if let connect { return connect(node) }

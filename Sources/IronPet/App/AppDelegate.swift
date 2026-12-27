@@ -2307,8 +2307,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let snapshot = StatusSnapshot()
         snapshot.setAutomations { [weak self] in
             guard let service = self?.automations else { return [] }
+            let devices = service.store.automations.contains { $0.host != nil } ? service.devices() : nil
             return service.store.automations.map { a in
-                var entry = service.summary(a)
+                var entry = service.summary(a, devices: devices)
                 entry["recentRuns"] = service.history(a.id, limit: 5)
                 return entry
             }

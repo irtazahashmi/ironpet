@@ -9,8 +9,10 @@ import IronPetCore
 import class IronPetKit.IronPetClient
 import protocol IronPetKit.SecretStore
 import struct IronPetKit.PeerTokenOffer
+import enum IronPetKit.ISO8601Formats
 import enum IronPetKit.SyncStream
 import enum IronPetKit.TerminalWire
+import enum IronPetKit.WireJSON
 import enum IronPetKit.VoiceWire
 import NIOCore
 import NIOFoundationCompat
@@ -368,8 +370,8 @@ package final class RemoteServer {
                 return ["devices": self.service.store.devices().map { device -> [String: Any] in
                     var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
                                               "full_control": device.has(RemoteScope.desktop), "this_device": device.id == me]
-                    if let seen = device.lastSeen { row["last_seen"] = ISO8601DateFormatter().string(from: seen) }
-                    row["created"] = ISO8601DateFormatter().string(from: device.created)
+                    if let seen = device.lastSeen { row["last_seen"] = ISO8601Formats.string(from: seen) }
+                    row["created"] = ISO8601Formats.string(from: device.created)
                     if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
                     return row
                 }]
@@ -386,7 +388,7 @@ package final class RemoteServer {
                 parts.scheme = "ironpet"
                 parts.host = "pair"
                 parts.queryItems = [URLQueryItem(name: "u", value: "http://127.0.0.1:\(port)"), URLQueryItem(name: "c", value: code.code)]
-                return ["link": parts.string ?? "", "expires": ISO8601DateFormatter().string(from: code.expires)]
+                return ["link": parts.string ?? "", "expires": ISO8601Formats.string(from: code.expires)]
             }
         }
         router.delete("/v1/devices/:id") { [self] _, context in
@@ -592,7 +594,7 @@ package final class RemoteServer {
         router.post("/v1/sync/push") { [self] request, context in
             let body = try await Self.object(request, context)
             let node = request.headers[.ironpetNode] ?? context.device?.nodeID
-            return await self.syncCall(request, context) { try RemoteSync(api: $0).push(body, from: node) }
+            return await self.syncCall(request, context) { try await RemoteSync(api: $0).push(body, from: node) }
         }
         // The audio of a meeting moves in slices after its records (sync step 7c): read one, read what is stored, send one.
         router.get("/v1/sync/meetings/:ref/audio") { [self] request, context in
@@ -635,14 +637,14 @@ package final class RemoteServer {
         do { return try await body(api) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
-    private func syncCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) throws -> [String: Any]) async -> Response {
+    private func syncCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         // One connection per pair: the token this Mac gave a Mac it paired to is for the chat, and the sync runs from this Mac.
         if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
         let node = request.headers[.ironpetNode]
         if let node, !SyncPeerStore.isValidNodeID(node) { return Self.error(400, "invalid", "\(IronPetClient.nodeHeader) must be a node id") }
         service.syncStarting(device: device, reportedNode: node)
-        let response = await phoneFour(context) { api, _ in try body(api) }
+        let response = await phoneFour(context) { api, _ in try await body(api) }
         if response.status == .ok { service.syncSucceeded(device: device, reportedNode: node) }
         return response
     }
@@ -727,7 +729,7 @@ package final class RemoteServer {
     private func addAutomationRoutes(to router: Router) {
         router.get("/v1/automations") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).list(agentId: agent) }
+            return await self.phoneFourEncoded(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).list(agentId: agent) }
         }
         router.post("/v1/automations") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -746,7 +748,7 @@ package final class RemoteServer {
         }
         router.get("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).get(id) }
+            return await self.phoneFourEncoded(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).get(id) }
         }
         router.patch("/v1/automations/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
@@ -1310,11 +1312,9 @@ package final class RemoteServer {
                           sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local))
     }
 
-    private func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
+    private nonisolated func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(200, try await body(host(for: device, context))) } catch {
-            return Self.errorResponse(RemoteFailure(error))
-        }
+        return await Self.reply(200) { try await body(self.host(for: device, context)) }
     }
 
     /// The tools this Mac serves to a paired device. They run under the Mac's own rules, and an approval goes back to the asking device.
@@ -1352,9 +1352,44 @@ package final class RemoteServer {
     }
 
     /// Runs a phase 4 call on the main actor with the API and the calling device's id.
-    private func phoneFour(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (IronPetAPI, RemoteDevice) async throws -> [String: Any]) async -> Response {
+    private nonisolated func phoneFour(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (IronPetAPI, RemoteDevice) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(status, try await body(api, device)) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        return await Self.reply(status) { try await body(self.api, device) }
+    }
+
+    /// `phoneFour` for a reply that is a value: the main actor builds it and the encoder runs after the hop, once, off the main thread.
+    private nonisolated func phoneFourEncoded<T: Encodable & Sendable>(_ context: RemoteContext, status: Int = 200,
+                                                                       _ body: @MainActor (IronPetAPI, RemoteDevice) async throws -> T) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let value = try await Self.onMain { try await body(self.api, device) }
+            return Self.json(status, try Self.encode(value))
+        } catch { return Self.errorResponse(RemoteFailure(error)) }
+    }
+
+    /// A reply `[String: Any]` the main actor built. It is not `Sendable`, but the main actor does not touch it again once it is returned.
+    private struct Built: @unchecked Sendable { let value: [String: Any] }
+
+    /// Runs `work` on the main actor and encodes what it returns after the hop, so the JSON of a reply never runs there.
+    private nonisolated static func reply(_ status: Int, _ work: @MainActor () async throws -> [String: Any]) async -> Response {
+        do {
+            let built = try await onMain { Built(value: try await work()) }
+            return json(status, built.value)
+        } catch { return errorResponse(RemoteFailure(error)) }
+    }
+
+    private nonisolated static func onMain<T>(_ work: @MainActor () async throws -> T) async throws -> T {
+        @MainActor func run() async throws -> T { try await work() }
+        return try await run()
+    }
+
+    /// Called inside `encode`, so a test can tell which thread the encoder runs on.
+    nonisolated(unsafe) static var onEncode: (@Sendable () -> Void)?
+
+    /// The wire JSON of `value`: keys sorted, slashes unescaped, dates as `WireJSON` writes them.
+    nonisolated static func encode<T: Encodable>(_ value: T) throws -> Data {
+        onEncode?()
+        return try WireJSON.makeEncoder().encode(value)
     }
 
     /// The `limit` query value of a paged chat read, clamped to 1...200. Nil when the request names none.
@@ -1524,25 +1559,19 @@ package final class RemoteServer {
     }
 
     /// A chat call. The query parameter `agentId` names the agent whose chat it is about, and agent 1 when it is left out.
-    private func chat(_ context: RemoteContext, _ request: Request, status: Int = 200, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
+    private nonisolated func chat(_ context: RemoteContext, _ request: Request, status: Int = 200, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let chat = try RemoteChat(api: api, device: device.id, uploads: uploads, agentId: Self.query(request)["agentId"]?.first,
-                                      sender: Self.sender(device))
-            return Self.json(status, try await body(chat))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        let agent = Self.query(request)["agentId"]?.first
+        return await Self.reply(status) {
+            try await body(try RemoteChat(api: self.api, device: device.id, uploads: self.uploads, agentId: agent, sender: Self.sender(device)))
         }
     }
 
     /// A chat call about the session `id`, on the chat of the agent that owns it. A session this Mac does not run is 403 `read_only`.
-    private func session(_ id: String, _ context: RemoteContext, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
+    private nonisolated func session(_ id: String, _ context: RemoteContext, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let chat = try RemoteChat(api: api, device: device.id, uploads: uploads, thread: id, sender: Self.sender(device))
-            return Self.json(200, try await body(chat))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        return await Self.reply(200) {
+            try await body(try RemoteChat(api: self.api, device: device.id, uploads: self.uploads, thread: id, sender: Self.sender(device)))
         }
     }
 
@@ -1696,22 +1725,15 @@ package final class RemoteServer {
     }
 
     /// Runs a call on `IronPetAPI` on the main actor and turns its result or error into a response.
-    private func resources(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteResources) async throws -> [String: Any]) async -> Response {
+    private nonisolated func resources(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteResources) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(status, try await body(RemoteResources(api: api, device: device.id, sender: Self.sender(device)))) } catch {
-            return Self.errorResponse(RemoteFailure(error))
-        }
+        return await Self.reply(status) { try await body(RemoteResources(api: self.api, device: device.id, sender: Self.sender(device))) }
     }
 
     /// Runs an inbox call on the main actor, as every other client of `IronPetAPI` does, and turns its result or error into a response.
-    private func call(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteTasks) throws -> [String: Any]) async throws -> Response {
+    private nonisolated func call(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteTasks) throws -> [String: Any]) async throws -> Response {
         guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-        let api = api
-        return await MainActor.run {
-            do { return Self.json(status, try body(RemoteTasks(api: api))) } catch {
-                return Self.errorResponse(RemoteFailure(error))
-            }
-        }
+        return await Self.reply(status) { try body(RemoteTasks(api: self.api)) }
     }
 
     // MARK: Event socket
@@ -2020,16 +2042,15 @@ package final class RemoteServer {
     // MARK: JSON
 
     private nonisolated static func describe(_ event: APIEvent) -> [String: Any] {
-        var object: [String: Any] = ["seq": event.seq, "at": ISO8601DateFormatter().string(from: event.at), "kind": event.kind.rawValue]
+        var object: [String: Any] = ["seq": event.seq, "at": ISO8601Formats.string(from: event.at), "kind": event.kind.rawValue]
         if let id = event.id { object["id"] = id }
         if let agent = event.agentId { object["agentId"] = agent }
         return object
     }
 
     private nonisolated static func describe(_ device: RemoteDevice) -> [String: Any] {
-        let iso = ISO8601DateFormatter()
-        var object: [String: Any] = ["id": device.id, "name": device.name, "created": iso.string(from: device.created)]
-        if let seen = device.lastSeen { object["last_seen"] = iso.string(from: seen) }
+        var object: [String: Any] = ["id": device.id, "name": device.name, "created": ISO8601Formats.string(from: device.created)]
+        if let seen = device.lastSeen { object["last_seen"] = ISO8601Formats.string(from: seen) }
         return object
     }
 
@@ -2039,9 +2060,10 @@ package final class RemoteServer {
 
     private nonisolated static func text(_ object: Any) -> String { String(decoding: data(object), as: UTF8.self) }
 
-    nonisolated static func json(_ status: Int, _ object: Any) -> Response {
-        let bytes = data(object)
-        return Response(status: .init(code: status), headers: [.contentType: "application/json; charset=utf-8"], body: .init(byteBuffer: ByteBuffer(bytes: bytes)))
+    nonisolated static func json(_ status: Int, _ object: Any) -> Response { json(status, data(object)) }
+
+    nonisolated static func json(_ status: Int, _ bytes: Data) -> Response {
+        Response(status: .init(code: status), headers: [.contentType: "application/json; charset=utf-8"], body: .init(byteBuffer: ByteBuffer(bytes: bytes)))
     }
 
     nonisolated static func error(_ status: Int, _ code: String, _ message: String) -> Response {

@@ -209,9 +209,19 @@ package final class AutomationsAPI {
         return automation
     }
 
-    package func status(_ id: String) throws -> AutomationStatus {
+    package func status(_ id: String) throws -> AutomationStatus { try status(id) { service.hostName($0) } }
+
+    /// `status` with the devices read once for a list of automations (`devicesForRequest`), so a list asks for them once.
+    package func status(_ id: String, devices: SessionDevices?) throws -> AutomationStatus {
+        try status(id) { service.hostName($0, in: devices) }
+    }
+
+    /// The devices a list of statuses names its hosts from. Read off the main thread, once.
+    package func devicesForRequest() async -> SessionDevices? { await service.devicesForRequest() }
+
+    private func status(_ id: String, hostName: (String) -> String) throws -> AutomationStatus {
         let a = try get(id)
-        var status = AutomationStatus(id: id, trigger: service.describe(a.trigger), host: a.host, hostName: a.host.map(service.hostName))
+        var status = AutomationStatus(id: id, trigger: service.describe(a.trigger), host: a.host, hostName: a.host.map(hostName))
         status.nextRun = a.enabled ? service.engine.nextRun(a) : nil
         status.lastRun = service.lastRun(id).map { AutomationRunInfo(date: $0.date, outcome: $0.outcome, output: $0.output) }
         if service.needsApproval(a) { status.approval = service.isRejected(a) ? .rejected : .pending }

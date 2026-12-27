@@ -357,6 +357,6 @@ private final class MacPeer: SyncPeer, @unchecked Sendable { // `state` is touch
         let (sent, size) = try Self.wire(push)
         lock.withLock { state.pushSizes.append(size) }
         let api = api
-        return try Self.wire(try await MainActor.run { try api.push(sent) }).0
+        return try Self.wire(try await api.push(sent)).0
     }
 }

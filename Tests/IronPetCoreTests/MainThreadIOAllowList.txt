@@ -28,7 +28,7 @@
 8 Sources/IronPetCore/API/RPC/RPCDispatcher.swift
 7 Sources/IronPetCore/API/SettingsAPI.swift
 2 Sources/IronPetCore/API/SettingsMCP.swift
-2 Sources/IronPetCore/API/SyncAPI.swift
+1 Sources/IronPetCore/API/SyncAPI.swift
 17 Sources/IronPetCore/Agents/AgentRegistry.swift
 4 Sources/IronPetCore/Agents/BuiltinAgentSetup.swift
 4 Sources/IronPetCore/Agents/ChatGPTAuth.swift
