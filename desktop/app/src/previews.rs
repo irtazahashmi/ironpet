@@ -1615,16 +1615,24 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         name: name.into(),
         kind: kind.into(),
         screen,
+        full_control: false,
         this_device,
         last_seen: Some(last_seen.into()),
         origin: Some("192.168.1.20".into()),
         created: Some("2026-12-02T08:43:00Z".into()),
     };
-    let devices = DevicesModel::with_devices(vec![
+    let mut device_list = vec![
         device("d-work", "Work iPhone", "phone", true, false, "2026-12-14T06:55:00Z"),
         device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-14T07:42:30Z"),
         device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-13T15:43:00Z"),
-    ]);
+    ];
+    if matches!(case, PagesCase::ServerLocal) {
+        let mut laptop = device("d-laptop", "LAPTOP-7", "windows", false, false, "2026-12-14T07:30:00Z");
+        laptop.full_control = true;
+        device_list.push(laptop);
+        device_list.push(device("d-desk", "DESK-2", "windows", false, false, "2026-12-14T07:10:00Z"));
+    }
+    let devices = DevicesModel::with_devices(device_list).with_same_machine(matches!(case, PagesCase::ServerLocal));
     PagesModel { form, prompts, writing, connections, usage, data, devices, pets: {
         use ironpet_shell_core::pet_records::{PetRecord, PetRecordsModel};
         let pet = |id: &str, number: i64, name: &str, pet: Option<&str>, agent: &str, enabled: bool| PetRecord {
@@ -1904,6 +1912,10 @@ enum PanelCase {
 #[derive(Clone, Copy)]
 enum PagesCase {
     Standard,
+    /// Devices, as the desktop app on another computer sees it: the server's name, address and status, and Full control off.
+    ServerRemote,
+    /// Devices, as the desktop app on the server's computer sees it: other desktop devices have a Full control switch.
+    ServerLocal,
     /// The Keyboard shortcuts page with a changed row, an Off row and a system warning.
     Shortcuts,
     /// Windows with the microphone off, for Voice and Permissions.
@@ -1979,7 +1991,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 134] = [
+const SHOTS: [Shot; 136] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2342,6 +2354,32 @@ const SHOTS: [Shot; 134] = [
         open_tools: &["2"],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
+        pages: PagesCase::ServerRemote,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-server-grant",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
+        pages: PagesCase::ServerLocal,
         panel: PanelCase::None,
     },
     Shot {
@@ -3758,6 +3796,16 @@ fn open_shot(
                     PagesCase::WritingSlack => view.preview_writing(Some("app:com.tinyspeck.slackmacgap"), false),
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
+                    PagesCase::ServerRemote | PagesCase::ServerLocal => {
+                        use ironpet_shell_core::server::{DeviceMe, ServerStatus};
+                        let remote = matches!(case_pages, PagesCase::ServerRemote);
+                        let mut status = ServerStatus::from_parts(Some("Studio Mac"), if remote { "https://192.168.1.20:47800" } else { "http://127.0.0.1:47800" });
+                        status.apply(Ok(DeviceMe { name: "OFFICE-PC".into(), full_control: false, same_machine: !remote }));
+                        view.preview_server(status);
+                        if !remote {
+                            view.preview_scroll(700.0);
+                        }
+                    }
                     PagesCase::SignedOutKey => view.preview_composio_key(),
                     PagesCase::ConnectGrid => view.preview_scroll(240.0),
                     PagesCase::ConnectSearch => view.preview_apps_search("a", cx),

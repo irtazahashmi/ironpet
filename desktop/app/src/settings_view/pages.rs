@@ -20,6 +20,8 @@ use ironpet_shell_core::writing_style::website_scope;
 
 mod connect_apps;
 pub(super) use connect_apps::ConnectInputs;
+mod server;
+pub(super) use server::ServerPanel;
 
 use super::{AddScope, Effect, Field, OpenMemory, OpenScreen, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
@@ -253,6 +255,7 @@ impl SettingsView {
         }
         let pair_code = cx.new(|cx| TextInput::new("123456 or the link on the phone", cx));
         let pair_link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
+        let server_link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
         let speech_model = plain("mlx-community/Kokoro-82M-bf16", cx);
         let speech_voice = plain("am_puck", cx);
         let new_word = cx.new(|cx| TextInput::new("New term", cx));
@@ -286,6 +289,7 @@ impl SettingsView {
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
         on_enter(cx, &pair_link, |t, cx| t.submit_pair_link(cx));
+        on_enter(cx, &server_link, |t, cx| t.connect_server(cx));
         on_enter(cx, &machine_name, |t, cx| t.save_text("remote.machineName", cx));
         on_enter(cx, &remote_custom, |t, cx| t.save_custom_address(cx));
         on_enter(cx, &speech_voice, |t, cx| t.save_text("speech.voice", cx));
@@ -342,6 +346,7 @@ impl SettingsView {
             voice_rename,
             rule_project,
             pair_link,
+            server_link,
             new_word,
             new_misheard,
             words: Default::default(),
@@ -498,7 +503,8 @@ impl SettingsView {
             SettingsTab::Shortcuts => self.shortcuts_page(cx),
             SettingsTab::Permissions => self.permissions_page(cx),
             SettingsTab::Devices => {
-                let mut sections = self.devices_page(cx);
+                let mut sections = vec![self.server_group(cx)];
+                sections.extend(self.devices_page(cx));
                 sections.push(self.host_group(cx));
                 sections
             }
@@ -1217,13 +1223,23 @@ impl SettingsView {
             let on = row.screen;
             let switch = ui::switch(id("device-screen", &row.id), on, true)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_screen(device_id.clone(), !on, cx)));
-            let mut controls = div().flex_none().flex().items_center().gap_2().child(div().text_size(px(12.0)).child("Screen text")).child(switch);
+            let mut controls = div().flex_none().flex().items_center().gap_2();
+            // Only the app on the server's computer gives and takes back Full control, and only for another desktop device.
+            if row.full_control_switch {
+                let grant_id = row.id.clone();
+                let granted = row.full_control;
+                controls = controls.child(div().text_size(px(12.0)).child("Full control")).child(
+                    ui::switch(id("device-full-control", &row.id), granted, true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_full_control(grant_id.clone(), !granted, cx))),
+                );
+            }
+            controls = controls.child(div().text_size(px(12.0)).child("Screen text")).child(switch);
             let revoke_id = row.id.clone();
             controls = controls.child(
                 button(id("revoke-device", &row.id), "Revoke", p.text)
                     .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(revoke_id.clone(), cx))),
             );
-            let mut text = div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(row.title));
+            let mut text = div().flex_1().min_w(px(180.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(row.title));
             // One block of details, as the Mac shows. A device that sent no dates falls back to its kind and last seen.
             if row.lines.is_empty() {
                 text = text.child(muted(row.detail));
@@ -1231,7 +1247,7 @@ impl SettingsView {
             for line in row.lines {
                 text = text.child(muted(line));
             }
-            rows.push(div().flex().items_center().gap_3().py_2().child(text).child(controls));
+            rows.push(div().flex().flex_wrap().items_center().gap_3().py_2().child(text).child(controls));
         }
         if rows.is_empty() {
             rows.push(muted(NO_DEVICES).py_2());
@@ -2407,6 +2423,31 @@ impl SettingsView {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.pages.devices.finish_screen(&device_id, previous, answer);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Moves a desktop device's Full control switch at once and sends the change. The server's answer settles it.
+    pub(super) fn toggle_device_full_control(&mut self, device_id: String, on: bool, cx: &mut Context<Self>) {
+        let Some(previous) = self.pages.devices.begin_full_control(&device_id, on) else {
+            return;
+        };
+        cx.notify();
+        let Some(setup) = self.state.read(cx).setup.clone() else {
+            self.pages.devices.finish_full_control(&device_id, previous, Err("This app is not paired with a host.".into()));
+            cx.notify();
+            return;
+        };
+        let id = device_id.clone();
+        let task = cx.background_spawn(async move {
+            ironpet_shell_core::pages::PagesHost::set_device_full_control(&*setup.client, &id, on)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pages.devices.finish_full_control(&device_id, previous, answer);
                 cx.notify();
             });
         })
