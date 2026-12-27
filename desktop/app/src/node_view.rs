@@ -440,32 +440,47 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                 list.into_any_element()
             }
             "table" => {
-                let cell = |text: &str, head: bool| {
+                let (count, rows) = ironpet_shell_core::dashboards::table_grid(&node.columns, &node.rows);
+                let has_header = !node.columns.is_empty();
+                // Each column is as wide as its widest cell and no cell wraps. The column gap is right padding inside the cell, so the line
+                // under the header has no breaks.
+                let cell = |text: &str, head: bool, last: bool| {
                     div()
-                        .flex_1()
-                        .min_w(px(60.0))
-                        .whitespace_normal()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .py(px(3.0))
+                        .line_height(px(15.0))
+                        .min_h(px(15.0 + 6.0))
+                        .when(!last, |c| c.pr(px(16.0)))
                         .text_color(rgb(if head { p.muted } else { p.text }))
-                        .when(head, |c| c.font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(10.0)))
-                        .when(!head, |c| c.text_size(px(10.0)))
+                        .text_size(px(if head { 11.0 } else { 12.0 }))
+                        .when(head, |c| c.font_weight(gpui::FontWeight::SEMIBOLD))
                         .child(SharedString::from(text.to_string()))
                 };
-                let mut table = card_frame().p(px(10.0)).flex().flex_col().gap_1p5();
-                if !node.columns.is_empty() {
-                    table = table.child(
-                        div()
-                            .flex()
-                            .gap_4()
-                            .pb_1p5()
-                            .border_b_1()
-                            .border_color(crate::ui::field_edge())
-                            .children(node.columns.iter().map(|c| cell(c, true))),
-                    );
+                let mut columns = div().flex().flex_none();
+                for column in 0..count {
+                    let last = column + 1 == count;
+                    let mut col = div().flex().flex_col().flex_none();
+                    if has_header {
+                        let title = node.columns.get(column).map(String::as_str).unwrap_or("");
+                        col = col.child(
+                            cell(title, true, last).pb(px(6.0)).min_h(px(24.0)).mb(px(3.0)).border_b_1().border_color(crate::ui::field_edge()),
+                        );
+                    }
+                    for row in &rows {
+                        col = col.child(cell(&row[column], false, last));
+                    }
+                    columns = columns.child(col);
                 }
-                for row in &node.rows {
-                    table = table.child(div().flex().gap_4().children(row.iter().map(|c| cell(c, false))));
-                }
-                table.into_any_element()
+                // A table wider than its card scrolls inside the card. min_w_0 and max_w_full stop the card from growing with it.
+                card_frame()
+                    .id(id("table"))
+                    .overflow_x_scroll()
+                    .min_w_0()
+                    .max_w_full()
+                    .p(px(10.0))
+                    .child(columns)
+                    .into_any_element()
             }
             "chart" => {
                 let bars = node.chart.as_deref() == Some("bar");

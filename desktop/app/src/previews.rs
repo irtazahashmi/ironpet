@@ -381,6 +381,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
                 sample_widget_weather(),
             );
             let plan = with(dated(item("w2", "assistant", 7, "Three things for today, and two more behind Show more.")), sample_widget_list());
+            let laptops = with(dated(item("w4", "assistant", 12, "Three laptops, side by side.")), sample_widget_laptops());
             // A widget that does not decode is dropped, and the reply shows its text.
             let broken = with(
                 dated(item("w3", "assistant", 9, "This one has a view the app cannot read, so you read the text.")),
@@ -396,6 +397,9 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
                 plan,
                 dated(item("u3", "user", 8, "show it as a card")),
                 broken,
+                dated(item("u4", "user", 10, "compare the laptops")),
+                widget_tool("t4", 11, "mcp__ironpet__chat_widget_show"),
+                laptops,
             ];
             (all, false, None)
         }
@@ -696,6 +700,24 @@ fn sample_widget_weather() -> serde_json::Value {
     })
 }
 
+/// The Mac's laptops widget: a table of three made-up laptops.
+fn sample_widget_laptops() -> serde_json::Value {
+    serde_json::json!({
+        "title": "Laptops",
+        "revision": 1,
+        "tree": {
+            "type": "column",
+            "children": [
+                { "type": "table", "columns": ["Model", "Price", "Battery", "Weight"], "rows": [
+                    ["Aero 14", "$1,299", "14 h", "1.2 kg"],
+                    ["Bolt 16", "$1,899", "11 h", "1.9 kg"],
+                    ["Cedar 13", "$999", "17 h", "1.0 kg"],
+                ] },
+            ]
+        }
+    })
+}
+
 /// A widget with a list that shows three of five rows, a field and a toggle.
 fn sample_widget_list() -> serde_json::Value {
     use serde_json::json;
@@ -863,6 +885,37 @@ fn sample_components_view(work: ironpet_shell_core::dashboards::Dashboard) -> ir
             { "type": "text", "text": "Range", "style": "heading" },
             { "type": "range", "text": "Today", "min": 0, "max": 30, "points": [8, 21], "tone": "warn", "caption": "Rain after 15:00" },
             { "type": "range", "text": "Week", "min": 0, "max": 30, "points": [14, 23] },
+        ]
+    }))
+    .expect("the sample tree decodes");
+    ironpet_shell_core::dashboards::DashboardView {
+        dashboard: work,
+        root: Some(tree),
+        updated: Some(PREVIEW_NOW.into()),
+        ..ironpet_shell_core::dashboards::DashboardView::default()
+    }
+}
+
+/// A dashboard with two tables: one that fits its card, with a short row and an empty cell, and one wider than the window.
+fn sample_table_view(work: ironpet_shell_core::dashboards::Dashboard) -> ironpet_shell_core::dashboards::DashboardView {
+    let tree: ironpet_shell_core::dashboards::Node = serde_json::from_value(serde_json::json!({
+        "type": "column",
+        "children": [
+            { "type": "text", "text": "Tables", "style": "title" },
+            { "type": "stat", "label": "Runs today", "value": "128", "tone": "info" },
+            { "type": "text", "text": "Test runs", "style": "heading" },
+            { "type": "table", "columns": ["#", "Name", "Runs", "Passed", "Failed"], "rows": [
+                ["1", "Login flow", "128", "126", "2"],
+                ["2", "Checkout", "96", "96", "0"],
+                ["3", "Search results page", "1,204", "1,190", "14"],
+                ["4", "", "12", "12", "0"],
+                ["5", "Profile"],
+            ] },
+            { "type": "text", "text": "A table wider than the card", "style": "heading" },
+            { "type": "table", "columns": ["Suite", "Owner", "Last run", "Duration", "Branch", "Notes", "Environment", "Result"], "rows": [
+                ["Login flow", "Maya", "2026-12-14 09:31", "4 min 12 s", "feature/refresh-token-wait", "Waits for the token refresh before it signs in", "staging-eu-west", "Passed"],
+                ["Checkout", "Noor", "2026-12-14 09:43", "7 min 40 s", "main", "Pays with a saved card and with a gift voucher", "staging-us-east", "Failed"],
+            ] },
         ]
     }))
     .expect("the sample tree decodes");
@@ -1821,6 +1874,8 @@ enum PanelCase {
     DashboardApproval,
     /// A dashboard with Tabs, More, Range and a row that scrolls sideways.
     DashboardComponents,
+    /// A dashboard with a table that fits and one that scrolls sideways.
+    DashboardTable,
     /// A host with no screen capture, which says so.
     ScreenUnavailable,
     /// One capture open.
@@ -1906,7 +1961,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 130] = [
+const SHOTS: [Shot; 131] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -3272,6 +3327,19 @@ const SHOTS: [Shot; 130] = [
         panel: PanelCase::DashboardComponents,
     },
     Shot {
+        name: "main-dashboard-table",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardTable,
+    },
+    Shot {
         name: "main-chat-widgets",
         item: NavItem::Chat,
         collapsed: false,
@@ -3566,6 +3634,10 @@ fn open_shot(
                     PanelCase::DashboardComponents => {
                         let work = list.iter().find(|d| d.id == "demo-dash-work").cloned().unwrap_or_default();
                         Some(("demo-dash-work", sample_components_view(work)))
+                    }
+                    PanelCase::DashboardTable => {
+                        let work = list.iter().find(|d| d.id == "demo-dash-work").cloned().unwrap_or_default();
+                        Some(("demo-dash-work", sample_table_view(work)))
                     }
                     _ => None,
                 };

@@ -1200,6 +1200,20 @@ fn fetch_image_limited(url: &str, limit: usize, timeout: std::time::Duration) ->
     read_capped(response.into_reader(), limit)
 }
 
+/// The grid a `table` node draws: the column count (the longer of the header and the longest row) and every row padded with empty cells to that count.
+pub fn table_grid(columns: &[String], rows: &[Vec<String>]) -> (usize, Vec<Vec<String>>) {
+    let count = rows.iter().map(Vec::len).fold(columns.len(), usize::max);
+    let padded = rows
+        .iter()
+        .map(|row| {
+            let mut cells = row.clone();
+            cells.resize(count, String::new());
+            cells
+        })
+        .collect();
+    (count, padded)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1217,6 +1231,22 @@ mod tests {
         assert_eq!(known_symbol_icon("no.such.symbol"), None);
         assert_eq!(known_symbol_icon(""), None);
         assert_eq!(symbol_icon("no.such.symbol"), "icons/dash-grid.svg");
+    }
+
+    #[test]
+    fn a_table_grid_pads_short_rows_and_widens_to_the_longest_row() {
+        let text = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let header = text(&["#", "Name", "Runs"]);
+        let (count, rows) = table_grid(&header, &[text(&["1", "Aero"]), text(&["2", "", "9"]), text(&[])]);
+        assert_eq!(count, 3);
+        assert_eq!(rows, [text(&["1", "Aero", ""]), text(&["2", "", "9"]), text(&["", "", ""])]);
+        let (count, rows) = table_grid(&header, &[text(&["1", "Aero", "3", "extra"]), text(&["2"])]);
+        assert_eq!(count, 4, "a row longer than the header adds a column");
+        assert_eq!(rows[1], text(&["2", "", "", ""]));
+        let (count, rows) = table_grid(&[], &[text(&["a", "b"]), text(&["c"])]);
+        assert_eq!((count, rows[1].clone()), (2, text(&["c", ""])), "no header");
+        assert_eq!(table_grid(&header, &[]), (3, vec![]), "no rows keeps the header's columns");
+        assert_eq!(table_grid(&[], &[]), (0, vec![]));
     }
 
     use super::*;
