@@ -14,15 +14,17 @@ pub enum Group {
     Connections,
     /// The tools that read and operate the apps on this computer.
     Desktop,
+    /// The tools that read and add to Calendar and Reminders (macOS).
+    Calendar,
 }
 
 impl Group {
     /// The groups the app runs when the server is on this computer. The server runs commands, files and the local MCP servers itself.
-    /// On a Mac it also offers desktop control and the screen under the Swift app's tool names, so the app opens notifications only
-    /// (Calendar and Reminders join them when #1279 lands). On Linux and Windows the app runs desktop control and the screen as well.
+    /// On a Mac it also offers desktop control and the screen under the Swift app's tool names, so the app opens notifications and Calendar and Reminders
+    /// (the Mac's Swift app has no such tools of its own). On Linux and Windows the app runs desktop control and the screen as well.
     pub fn same_computer(platform: crate::setup::Platform) -> &'static [Group] {
         match platform {
-            crate::setup::Platform::Mac => &[Group::Notifications],
+            crate::setup::Platform::Mac => &[Group::Notifications, Group::Calendar],
             _ => &[Group::Notifications, Group::Screen, Group::Desktop],
         }
     }
@@ -33,7 +35,7 @@ impl Group {
     }
 
     /// Every group, in the order the Permissions page draws them.
-    pub const ALL: [Group; 5] = [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop];
+    pub const ALL: [Group; 6] = [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop, Group::Calendar];
 
     /// The name the e2e hook and the log use for the group.
     pub fn id(self) -> &'static str {
@@ -43,6 +45,7 @@ impl Group {
             Self::Screen => "screen",
             Self::Connections => "connections",
             Self::Desktop => "desktop",
+            Self::Calendar => "calendar",
         }
     }
 
@@ -59,6 +62,7 @@ impl Group {
             Self::Screen => "device-screen.json",
             Self::Connections => "device-connections-switch.json",
             Self::Desktop => "device-desktop.json",
+            Self::Calendar => "device-calendar.json",
         }
     }
 
@@ -70,6 +74,7 @@ impl Group {
             Self::Screen => "Screen",
             Self::Connections => "Connections on this computer",
             Self::Desktop => "Desktop control",
+            Self::Calendar => "Calendar and Reminders",
         }
     }
 }
@@ -80,7 +85,7 @@ mod tests {
 
     #[test]
     fn the_groups_have_fixed_ids_files_and_titles() {
-        assert_eq!(Group::ALL, [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop]);
+        assert_eq!(Group::ALL, [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop, Group::Calendar]);
         assert_eq!((Group::Commands.id(), Group::Commands.switch_file(), Group::Commands.title()), ("commands", "device-tools.json", "Commands and files"));
         assert_eq!((Group::Notifications.id(), Group::Notifications.switch_file(), Group::Notifications.title()), ("notifications", "device-notify.json", "Notifications"));
         assert_eq!((Group::Connections.id(), Group::Connections.switch_file(), Group::Connections.title()), ("connections", "device-connections-switch.json", "Connections on this computer"));
@@ -90,13 +95,15 @@ mod tests {
         assert_eq!(Group::from_id("screen"), Some(Group::Screen));
         assert_eq!((Group::Desktop.id(), Group::Desktop.switch_file(), Group::Desktop.title()), ("desktop", "device-desktop.json", "Desktop control"));
         assert_eq!(Group::from_id("desktop"), Some(Group::Desktop));
+        assert_eq!((Group::Calendar.id(), Group::Calendar.switch_file(), Group::Calendar.title()), ("calendar", "device-calendar.json", "Calendar and Reminders"));
+        assert_eq!(Group::from_id("calendar"), Some(Group::Calendar));
         assert_eq!(Group::from_id("microphone"), None);
     }
 
     #[test]
     fn a_server_on_this_computer_gets_only_the_groups_the_app_must_run() {
         use crate::setup::Platform;
-        assert_eq!(Group::same_computer(Platform::Mac), [Group::Notifications]);
+        assert_eq!(Group::same_computer(Platform::Mac), [Group::Notifications, Group::Calendar]);
         assert_eq!(Group::same_computer(Platform::Linux), [Group::Notifications, Group::Screen, Group::Desktop]);
         assert_eq!(Group::same_computer(Platform::Windows), [Group::Notifications, Group::Screen, Group::Desktop]);
         for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
