@@ -1,6 +1,9 @@
 import Foundation
 import IronPetCore
 import IronPetHostKit
+#if os(macOS)
+import IronPetMacServer
+#endif
 
 @main
 struct IronPetHostMain {
@@ -62,6 +65,9 @@ struct IronPetHostMain {
             // A setting a newer app wrote stays in `config.json` when the server saves.
             ConfigStore.shared.keepsUnknownKeys = true
             let host = try HostApp(settings: settings)
+            #if os(macOS)
+            MacHostExtras.install(on: host)
+            #endif
             // A quit from the desktop app and SIGTERM end the host the same way: stop the agents, then exit 0.
             host.onQuit = { Task { @MainActor in await host.stop(); exit(0) } }
             for signalNumber in [SIGTERM, SIGINT] {
