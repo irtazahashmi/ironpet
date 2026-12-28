@@ -1241,11 +1241,16 @@ package struct Config: Codable, Equatable {
         }
     }
 
-    package func save(to file: URL = Config.file) throws {
+    /// Writes the config. With `keepingUnknownKeysOf`, a key the file holds that neither this config nor that previous one encodes
+    /// stays in the file, at the top level and nested. That is a setting a newer build wrote. A key the previous config encoded and this one
+    /// does not (an optional set back to nil, a removed map entry) is dropped. Arrays are replaced, not merged.
+    package func save(to file: URL = Config.file, keepingUnknownKeysOf previous: Config? = nil) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoder.encode(self).write(to: file, options: .atomic)
+        var data = try encoder.encode(self)
+        if let previous { data = ConfigFileMerge.keepingUnknownKeys(of: file, in: data, previous: try encoder.encode(previous)) }
+        try data.write(to: file, options: .atomic)
     }
 
     /// The config with every value clamped into its range and every text trimmed. Loading and every change go through it.
@@ -1425,13 +1430,22 @@ package final class ConfigStore {
 
     /// False for a store that only lives in memory (tests, previews): it never reads or writes `config.json`.
     private let persists: Bool
+    private let file: URL
+    /// Keeps keys of `config.json` that this build does not know when it saves. The server turns it on, so a setting a newer app wrote
+    /// survives. Off for the Mac app, which writes the file as it always did.
+    package var keepsUnknownKeys: Bool
 
-    private init() {
+    private convenience init() { self.init(file: Config.file) }
+
+    /// A store over `file`, for the shared one and for tests.
+    package init(file: URL, keepsUnknownKeys: Bool = false) {
         persists = true
-        (config, error) = Config.load()
+        self.file = file
+        self.keepsUnknownKeys = keepsUnknownKeys
+        (config, error) = Config.load(from: file)
         apiKeyMirror.set(config.apiKeys)
         PetName.set(config.pet.name)
-        stamp = Self.modificationDate()
+        stamp = Self.modificationDate(file)
         poll = RepeatingJob(BackgroundJobs.configPoll) { [weak self] in self?.reloadIfChanged() }
         poll?.start()
     }
@@ -1439,6 +1453,8 @@ package final class ConfigStore {
     /// A store that keeps `config` in memory only, with the file poll running so a test sees its interval. The poll reads nothing.
     package init(memory config: Config, polling power: PowerState, clock: JobClock) {
         persists = false
+        file = Config.file
+        keepsUnknownKeys = false
         self.config = config.sanitized()
         apiKeyMirror.set(self.config.apiKeys)
         poll = RepeatingJob(BackgroundJobs.configPoll, power: power, clock: clock) { [weak self] in self?.reloadIfChanged() }
@@ -1451,6 +1467,8 @@ package final class ConfigStore {
     /// A store that keeps `config` in memory only.
     package init(memory config: Config) {
         persists = false
+        file = Config.file
+        keepsUnknownKeys = false
         self.config = config.sanitized()
         apiKeyMirror.set(self.config.apiKeys)
     }
@@ -1469,39 +1487,39 @@ package final class ConfigStore {
         next = next.sanitized()
         guard next != config else { return }
         guard persists else { config = next; return }
-        if error != nil, FileManager.default.fileExists(atPath: Config.file.path) {
+        if error != nil, FileManager.default.fileExists(atPath: file.path) {
             // The file on disk didn't parse; keep the user's hand edits before replacing it.
-            let backup = Config.file.deletingPathExtension().appendingPathExtension("invalid.json")
+            let backup = file.deletingPathExtension().appendingPathExtension("invalid.json")
             try? FileManager.default.removeItem(at: backup)
-            try? FileManager.default.copyItem(at: Config.file, to: backup)
+            try? FileManager.default.copyItem(at: file, to: backup)
         }
         do {
-            try next.save()
+            try next.save(to: file, keepingUnknownKeysOf: keepsUnknownKeys ? config : nil)
             error = nil
         } catch {
             self.error = "Could not save config.json: \(error.localizedDescription)"
         }
         config = next
-        stamp = Self.modificationDate()
+        stamp = Self.modificationDate(file)
     }
 
     package func reloadIfChanged() {
         guard persists else { return }
-        let current = Self.modificationDate()
+        let current = Self.modificationDate(file)
         guard current != stamp else { return }
         reload()
     }
 
     package func reload() {
         guard persists else { return }
-        stamp = Self.modificationDate()
-        let (loaded, loadError) = Config.load()
+        stamp = Self.modificationDate(file)
+        let (loaded, loadError) = Config.load(from: file)
         error = loadError
         if loaded != config { config = loaded }
     }
 
-    private static func modificationDate() -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: Config.file.path))?[.modificationDate] as? Date
+    private static func modificationDate(_ file: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
     }
 }
 
