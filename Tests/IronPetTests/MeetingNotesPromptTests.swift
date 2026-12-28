@@ -272,6 +272,24 @@ final class MeetingNotesPromptTests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
     }
 
+    /// AppKit gives a new window's first text field the keyboard. The bubble panel takes it back while it is not key (#1291).
+    func testTheMeetingBubbleDropsATextFocusItWasNotAskedFor() async throws {
+        let controller = controller()
+        controller.meetingConfig = { var m = Config.Meetings(); m.autoSummary = false; return m }
+        try await start(controller)
+        let (bubbles, _, _) = try await shownBubble(controller)
+        let panel = bubbles.panel
+        defer { panel.orderOut(nil); controller.stop() }
+        XCTAssertFalse(panel.isKeyWindow)
+        let field = try XCTUnwrap(noteFields(in: try XCTUnwrap(panel.contentView)).first)
+        panel.makeFirstResponder(field)
+        XCTAssertTrue(panel.firstResponder is NSTextView, "the test gave the field the keyboard, as AppKit's auto-pick does")
+        bubbles.follow(CGRect(x: 420, y: 220, width: 100, height: 100))
+        await Task.yield()
+        XCTAssertFalse(panel.firstResponder is NSTextView, "the panel took the unasked keyboard back")
+        XCTAssertTrue(panel.isVisible)
+    }
+
     /// S3: only the meeting bubble lets the panel become key.
     func testOnlyTheMeetingBubbleLetsThePanelBecomeKey() async throws {
         let controller = controller()
