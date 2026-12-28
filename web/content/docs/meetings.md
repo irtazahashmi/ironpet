@@ -7,6 +7,8 @@ order: 13
 
 Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes). On this Mac, **Settings → Meetings** shows the same **Speech to text model** picker as Voice, because dictation, voice notes, voice mode and meetings share one model. Speaker labels have a status line with a **Manage models** link. Downloads and Delete are on **Settings → Models**.
 
+**Systems.** Recording works on macOS only. The server on a Mac records the microphone and one app's audio, reads who is speaking in Zoom, Meet and Teams through Accessibility, recognises speakers with an on-device model, and offers to record when an app holds the microphone. Linux and Windows cannot record, and the desktop app shows no Start or recording pill there. They list meetings, play their audio, show transcripts and speakers, and take an imported audio file, which the server transcribes and summarises with a voice key.
+
 Turn them on under **Settings → Meetings**. The switch turns on only after the voice server passes the same test as **Test connection**.
 
 With the feature off there is no menu item, no shortcut and no panel, and macOS is never asked for microphone or screen access.
@@ -32,6 +34,12 @@ A room meeting has one level row, **Room**, instead of Me and Them. Its chunks a
 Room recording only starts when you start it.
 
 With **Offer to record calls** on (the default), when another app holds the microphone for about 10 seconds, your pet asks whether to record it. Nothing records until you click **Record**.
+
+## The notice before the first recording
+
+The desktop app shows a notice the first time you start a recording, titled "Tell the people on the call". It says that ironpet records your microphone and the audio of the app you pick, sends it to the transcription server from **Settings → Voice**, and writes the transcript to `~/.ironpet/meetings` on the server's computer. It also says that recording other people without their consent is illegal in many places, and asks you to tell everyone first. Choose **I will tell them** to start. The server records with no prompt of its own, so the notice comes from the app. The recording panel stays on screen for as long as ironpet records.
+
+In the desktop app, **Start meeting transcript** and **Record meeting in the room** are on the Meetings page. They appear only when the server can record, transcripts are on and nothing is recording. **Stop recording** ends it, and **Who is this?** in **Settings → Meetings** asks about voices the server could not name.
 
 ## Files
 

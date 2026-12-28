@@ -7,6 +7,8 @@ order: 14
 
 A paired iPhone reaches the same ironpet state as the Mac: one chat, one Inbox, the same agents and alerts. You pair it in **Settings → Devices** on the Mac. The remote API that makes this work is off by default.
 
+**Systems.** A phone pairs with the Mac app, or with the server of the desktop app on macOS, Linux and Windows. The phone front of the desktop app announces the computer on the local network on all three. On a Mac the desktop app's front listens on the address and port the Mac app used and presents the same certificate, and the tokens stay in the database, so a phone paired with the Mac app should need no new pairing. A signed build is checked for this before a release. A phone that loses the computer's address browses the local network for 5 seconds, at most once a minute, and follows the computer only when its node id and the certificate it presents match the pairing.
+
 There's no public cloud involved. The phone talks only to your Mac, over your Wi-Fi or Tailscale.
 
 ## Pairing

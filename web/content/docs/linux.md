@@ -5,7 +5,7 @@ section: Features
 order: 14.6
 ---
 
-The Linux app is the same desktop shell as the [Windows app](/docs/windows/), built for Linux. It does not run the agent itself. It talks to an ironpet server on another computer.
+The Linux app is the same desktop shell as the [Windows app](/docs/windows/), built for Linux. It does not run the agents itself. The package carries [the ironpet server](/docs/windows-host/), and the app starts it on first launch and talks to it. You can also pair the app with a server on another computer.
 
 ## What was tested
 
@@ -22,19 +22,21 @@ sha256sum -c IronPet-<version>-linux-amd64.deb.sha256
 sudo apt install ./IronPet-<version>-linux-amd64.deb
 ```
 
-`sha256sum` prints `OK` when the file is complete. `apt` installs the libraries the app needs, including the Vulkan driver, and puts IronPet in the application menu. Open Activities, type IronPet and press Enter. The app has no pairing yet, so it opens the Connect window.
+`sha256sum` prints `OK` when the file is complete. `apt` installs the libraries the app needs, including the Vulkan driver, and puts IronPet in the application menu. Open Activities, type IronPet and press Enter. The app has no pairing yet, so it starts its own server and pairs with it.
 
 The package is not signed. Check it against the `.sha256` file from the same release page.
 
-**Connect to a server.** The app talks to an ironpet server on another computer. [Use a server on another computer](/docs/windows/#use-a-server-on-another-computer) explains how to make the pairing link and how to allow the app on the server. Paste the link in the Connect window. The app keeps the pairing, so later starts open without a link. The token is kept in the Secret Service of your desktop (GNOME Keyring), and `desktop-pairing.json` in `~/.config/IronPet` holds only a reference to it. If your session has no Secret Service, the app tells you so in Settings, Devices, Server.
+**Your own server.** `IronPetHost` and `ironpet-front` are in `/usr/lib/ironpet`. The app starts the server detached, with its log in `~/.ironpet/host.log`, and the server keeps running when you close the app. Choose **Quit and stop the server** in the tray menu to stop it. Your data is in `~/.ironpet`.
 
-**Uninstall.** `sudo apt remove ironpet` removes the app. Your pairing and settings stay in `~/.config/IronPet` until you delete that folder.
+**Connect to a server on another computer.** The app can instead talk to an ironpet server on another computer. [Use a server on another computer](/docs/windows/#use-a-server-on-another-computer) explains how to make the pairing link and how to allow the app on the server. Paste the link in the Connect window. The app keeps the pairing, so later starts open without a link. The token is kept in the Secret Service of your desktop (GNOME Keyring), and `desktop-pairing.json` in `~/.config/IronPet` holds only a reference to it. If your session has no Secret Service, the app tells you so in Settings, Devices, Server.
+
+**Uninstall.** `sudo apt remove ironpet` removes the app and the server. Stop the server first with **Quit and stop the server**, because it keeps running after the app closes. Your pairing and settings stay in `~/.config/IronPet` and your data in `~/.ironpet` until you delete those folders.
 
 **Why a .deb.** Ubuntu 24.04 does not install `libfuse2`, which every AppImage needs, so an AppImage would not start on a clean desktop without an extra package. A `.deb` installed with `apt` pulls in the libraries it declares, and the Vulkan driver the app draws with has to come from the system either way. The package also puts the menu entry and the icon where the desktop looks for them.
 
 ## What does not work on Linux yet
 
-- **No server in the package.** The package holds the desktop app only. It cannot run the server on the same computer. Pair it with a server on another computer.
+- **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has no on-device speech, no screen history, no meeting recording and no voice agent. Each feature page has a Systems line.
 - **No system notifications from the app itself.** The app has no Linux notifier yet, so the notifications it would raise on its own go to the log, which is the terminal output of `ironpet`. The notifications that agents of a server ask for with the switch **Notifications** (below) are shown through the desktop's notification service.
 - **No automatic updates.** The app installs nothing by itself. Once a day it asks GitHub for the latest published release, and when that is newer it shows "A new version is available" under Settings, General, Updates with a button that opens the release page. The desktop notification for it is not shown yet, because the app has no Linux notifier of its own (see above). Install the newer `.deb` over the old one. Turn the check off with Tell me when a new version is available in the same place.
 - **Only x86_64.** There is no arm64 package.
@@ -64,13 +66,15 @@ The app opens a file that comes with a message with the system's program only wh
 
 ## Tray
 
-The app shows a tray icon through StatusNotifierItem, the protocol that AppIndicator also uses. The icon is a blue circle. Its menu has the same entries as on Windows:
+The app shows a tray icon through StatusNotifierItem, the protocol that AppIndicator also uses. The icon is a blue circle. Its menu has the same entries as the tray on Windows:
 
 - Chat
 - Tasks
 - Automations
+- Waiting for you
 - Hide pet, or Show pet when the pet window is closed
 - Quit
+- Quit and stop the server
 
 The tray needs a session D-Bus and a desktop that shows StatusNotifierItem icons.
 

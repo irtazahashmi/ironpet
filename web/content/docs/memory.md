@@ -7,6 +7,8 @@ order: 9
 
 Your pet learns about you, your projects and the people you work with without being asked, and every new chat starts with what it knows. Chats are saved and can be reopened, and when you ask "what did we decide about…" it searches past chats, meetings and notes. You can see every page it keeps in the Memory section of the ironpet window or the phone app, and change or delete any of it.
 
+**Systems.** Memory and its learning from chats run in the server on macOS, Linux and Windows. The screen text that the learning also reads comes from screen capture, which is on macOS only.
+
 ## What your pet keeps
 
 Memory is a set of pages in `~/.ironpet/ironpet.db`: one for you, one per person, one per project, and one for anything else your pet is told about, such as an organization, a topic or a tool. A page holds dated claims, such as "Prefers pnpm over npm", each with the day it was last said and where it came from (a chat, a meeting or an automation).
