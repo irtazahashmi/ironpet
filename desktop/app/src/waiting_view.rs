@@ -84,30 +84,3 @@ pub fn group(waiting: &Waiting, state: &Entity<AppState>) -> Option<AnyElement> 
             .into_any_element(),
     )
 }
-
-/// The count on the pet window: a small round badge at the pet's top right corner, or nothing at zero.
-pub fn pet_badge(count: usize) -> Option<AnyElement> {
-    if count == 0 {
-        return None;
-    }
-    let p = ui::palette();
-    Some(
-        div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .min_w(px(18.0))
-            .h(px(18.0))
-            .px_1()
-            .rounded_full()
-            .bg(rgb(p.bad))
-            .text_color(rgb(0xffffff))
-            .text_size(px(11.0))
-            .font_weight(gpui::FontWeight::BOLD)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(SharedString::from(if count > 9 { "9+".to_string() } else { count.to_string() }))
-            .into_any_element(),
-    )
-}

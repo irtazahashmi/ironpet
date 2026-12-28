@@ -27,6 +27,8 @@ package struct HostSettings: Sendable {
     package var name: String?
     /// Allows every pairing request without asking. Smoke tests use it. `IRONPET_AUTO_ALLOW=1` sets it from the environment.
     package var autoAllowPairing = false
+    /// Where the agents' hook files go. Nil uses the user's own folders, except that a host with its own `IRONPET_ROOT` installs none.
+    package var hookLocations: HookInstaller.Locations?
     /// How long `HostApp.start` keeps trying to bind a port that another process still holds, such as the app that is closing.
     /// Seconds between ticks of the automation clock. `IRONPET_AUTOMATION_TICK` sets it, for tests.
     package var automationTick: TimeInterval = ProcessInfo.processInfo.environment["IRONPET_AUTOMATION_TICK"].flatMap(TimeInterval.init).flatMap { $0 >= 0.2 ? $0 : nil } ?? 30
@@ -79,6 +81,8 @@ package final class HostApp {
     package let jobs: JobService
     /// The first-run helpers the desktop app reaches through `/v1/onboarding/...`.
     package let firstRun: FirstRunHost
+    /// The jobs the Mac app runs on a schedule: memory learning, inbox scan, journal, brief, welcome back (`HostApp+Jobs.swift`).
+    package let hostJobs: HostJobs
     /// The kind this host reports for itself to a client: `windows` on Windows, `mac` on macOS and `cli` elsewhere.
     package nonisolated static var kind: ClientKind {
         #if os(Windows)
@@ -98,6 +102,8 @@ package final class HostApp {
     private lazy var apps = AppsService(connections: connections, composio: composio, approver: api.appsApprover())
     /// The loopback listener behind `ironpet mcp`, running while the host does.
     private var agentListener: AgentListener?
+    /// The coding agents' hooks and sessions.
+    let hooks = HostHooks()
     /// The port this host wrote to `Paths.portFile`, nil when it left a running app's file alone.
     private var publishedPort: Int?
     /// The token a request to `agentListener` carries. Also in `Paths.tokenFile`, readable by this user only.
@@ -146,6 +152,8 @@ package final class HostApp {
         chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
         let bubbleStore = BubbleStore()
+        let signals = SignalStore()
+        let sessions = SessionStore()
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
         let automations = AutomationService(store: store, engine: engine, database: database)
@@ -153,8 +161,8 @@ package final class HostApp {
         let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
         let meetingLibrary = MeetingLibrary(root: Paths.meetings)
         api = IronPetAPI(stores: .init(
-            tasks: tasks, automations: automations, signals: SignalStore(), bubbles: bubbleStore,
-            notifications: NotificationStore(database: database), sessions: SessionStore(), chat: chat,
+            tasks: tasks, automations: automations, signals: signals, bubbles: bubbleStore,
+            notifications: NotificationStore(database: database), sessions: sessions, chat: chat,
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: meetingLibrary, config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
             usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
@@ -175,7 +183,6 @@ package final class HostApp {
             memoryStore.index.indexMeeting(folder)
         }
         api.attach(memory: { MemoryMCP.Services(store: memoryStore, index: memoryStore.index) })
-        api.attach(journal: JournalAPI(store: JournalStore(database: database)))
         let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: spawner)
         reviewer.automatic = false
         reviewer.config = { config.config.tasks }
@@ -196,6 +203,7 @@ package final class HostApp {
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
         service.hostName = { name }
         server = RemoteServer(api: api, service: service, transport: HostTransport.make())
+        Self.installTerminalSpawner(on: server)
         let channels = server.toolChannels
         let paired = service
         let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { _, _, _ in false }, paired: { [paired] in
@@ -238,6 +246,9 @@ package final class HostApp {
         }
         self.firstRun = firstRun
         api.attach(onboardingHost: firstRun)
+        hostJobs = HostJobs(.init(api: api, database: database, spawner: spawner, chat: chat, memory: memoryStore, tasks: tasks, signals: signals,
+                                  sessions: sessions, bubbles: bubbleStore, automations: automations, clients: clients, meetings: meetingLibrary,
+                                  config: config, now: now))
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
         let nodeID = NodeIdentity.nodeID(in: database)
@@ -319,7 +330,9 @@ package final class HostApp {
         try writeIdentity()
         try await bind(port: port)
         startAutomationClock()
+        hostJobs.start()
         do { try await startAgentListener() } catch {
+            hostJobs.stop()
             await server.stop()
             throw error
         }
@@ -364,12 +377,13 @@ package final class HostApp {
 
     /// Starts the listener `ironpet mcp` posts to, on a free loopback port, and writes the port where the bridge looks for it.
     private func startAgentListener() async throws {
-        let listener = AgentListener(token: agentToken, transport: HostTransport.make()) { [weak self] path, body, caller, agent in
+        let listener = AgentListener(token: agentToken, transport: HostTransport.make(), events: hookEventHandler, status: hookStatusProvider) { [weak self] path, body, caller, agent in
             await self?.agentRequest(path: path, body: body, caller: caller, agent: agent) ?? ("503 Service Unavailable", Data())
         }
         let port = try await listener.start()
         agentListener = listener
         if await Self.publishPort(port, in: Paths.portFile) { publishedPort = port }
+        hooks.start(api: api, settings: settings)
     }
 
     /// Writes `port` to `file`, unless the file names a port that answers: a Mac app sharing this data folder is running there, and its
@@ -462,7 +476,9 @@ package final class HostApp {
     }
 
     package func stop() async {
+        hostJobs.stop()
         for id in api.chats.runningAgents { api.chats.session(for: id)?.persistForRelaunch() }
+        hooks.stop()
         stopSync()
         await agentListener?.stop()
         agentListener = nil

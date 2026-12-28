@@ -105,7 +105,7 @@ package final class RemoteServer {
     nonisolated static let maxSocketMessage = 16 << 10
 
     package let service: RemoteService
-    private let api: IronPetAPI
+    let api: IronPetAPI
     /// Answers `session.hello` on the event socket. Nothing else of the method table is reachable through a socket.
     private let rpc: RPCDispatcher
     private let uploads: RemoteUploads
@@ -144,8 +144,9 @@ package final class RemoteServer {
     /// What the transport keeps alive for the HTTPS listener, while it runs.
     package private(set) var tlsHandle: AnyObject?
     private let transport: RemoteTransport
-    /// Starts a terminal process for a phone's terminal socket. The host has none and answers with nil.
-    private let terminalSpawner: TerminalSpawner
+    /// Starts a terminal process for a terminal socket. The host has none and answers with nil. A Mac server sets it after the host
+    /// is built, and a socket reads it when it opens.
+    package var terminalSpawner: TerminalSpawner
 
     package init(api: IronPetAPI, service: RemoteService, transport: RemoteTransport, terminal: @escaping TerminalSpawner = { _, _, _, _ in nil }, uploads: RemoteUploads? = nil) {
         self.transport = transport
@@ -617,6 +618,7 @@ package final class RemoteServer {
         addToolRoutes(to: router)
         addSyncRoutes(to: router)
         addKeyImportRoutes(to: router)
+        addAgentFocusRoutes(to: router)
     }
 
     /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object. The caller names its node in
@@ -1454,7 +1456,7 @@ package final class RemoteServer {
     private struct Built: @unchecked Sendable { let value: [String: Any] }
 
     /// Runs `work` on the main actor and encodes what it returns after the hop, so the JSON of a reply never runs there.
-    private nonisolated static func reply(_ status: Int, _ work: @MainActor () async throws -> [String: Any]) async -> Response {
+    nonisolated static func reply(_ status: Int, _ work: @MainActor () async throws -> [String: Any]) async -> Response {
         do {
             let built = try await onMain { Built(value: try await work()) }
             return json(status, built.value)
@@ -2017,7 +2019,7 @@ package final class RemoteServer {
     private func addTerminalSocket(to router: Router) {
         let service = service
         let api = api
-        let terminalSpawner = terminalSpawner
+        let terminalSpawner: TerminalSpawner = { [self] argv, cols, rows, events in self.terminalSpawner(argv, cols, rows, events) }
         router.ws("/v1/terminal", shouldUpgrade: { request, _ in
             Self.upgradeDecision(service: service, request: request, route: "/v1/terminal", kind: RemoteService.terminalSocket)
         }) { inbound, outbound, context in

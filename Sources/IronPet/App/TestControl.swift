@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 import IronPetKit
 
 /// End-to-end test hooks, served at `/test/*` only when ironpet runs with `--test-mode`.

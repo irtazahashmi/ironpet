@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import IronPetKit
+import IronPetMacServer
 
 /// Reads the Google Meet call page in Chrome through Accessibility and hands it to `MeetRosterParser`.
 ///

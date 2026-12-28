@@ -7,6 +7,8 @@
 # IronPet-Desktop.entitlements, and the DMG is <prefix>-<version>-macos-arm64.dmg. With notary credentials too, the DMG is notarized and
 # stapled. The credentials are NOTARY_KEY_FILE (a .p8), NOTARY_KEY_ID and NOTARY_ISSUER_ID, or NOTARY_PROFILE.
 # Without an identity the app keeps its ad hoc signature and the file is <prefix>-<version>-macos-arm64-unsigned.dmg.
+# A bundle that holds IronPetHost is signed with a Developer ID only when every row of docs/release-checks/1289.md is `passed`
+# (release_checks.sh). There is no variable to skip that. An ad hoc local build is not a release and is not held back.
 # IRONPET_DEVELOPER_ID picks one identity by name. IRONPET_REQUIRE_NOTARIZED=1 turns every downgrade into an error.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +19,7 @@ SRC="${1:?usage: sign_mac.sh <app> <version> <out-dir>}"
 VERSION="${2:?version}"
 OUT="${3:?out-dir}"
 ENTITLEMENTS="${IRONPET_ENTITLEMENTS:-$here/IronPet-Desktop.entitlements}"
+root="$(cd "$here/../../.." && pwd)"
 fail() { echo "error: $*" >&2; exit 1; }
 [ -d "$SRC" ] || fail "no app at $SRC"
 
@@ -45,6 +48,11 @@ if [ "${IRONPET_REQUIRE_NOTARIZED:-}" = "1" ]; then
   [ ${#NOTARY[@]} -gt 0 ] || fail "notary credentials are missing, so the build could not be notarized"
 fi
 
+# The release guard comes before anything is signed.
+if [ -n "$IDENTITY" ] && [ -e "$SRC/Contents/MacOS/$SERVER_EXECUTABLE" ]; then
+  "$here/release_checks.sh" "$root/docs/release-checks/1289.md" || fail "the signed-build checks for the server are open, so $SRC is not signed"
+fi
+
 NAME="$APP_FILE_PREFIX-$VERSION-macos-arm64"
 if [ -z "$IDENTITY" ]; then
   NAME="$NAME-unsigned"
@@ -59,13 +67,24 @@ trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/$APP_NAME.app"
 ditto "$SRC" "$APP"
 
+# Inside out: each nested program with its own identifier, the hardened runtime and its entitlements, then the app. Never --deep to sign.
+sign_nested() { # <file name> <identifier> <entitlements>
+  local file="$APP/Contents/MacOS/$1"
+  if [ ! -e "$file" ]; then return 0; fi
+  if [ -n "$IDENTITY" ]; then
+    codesign --force --sign "$IDENTITY" --identifier "$2" --options runtime --timestamp --entitlements "$3" "$file"
+  else
+    codesign --force --sign - --identifier "$2" "$file"
+  fi
+}
+sign_nested "$SERVER_EXECUTABLE" "$SERVER_IDENTIFIER" "$here/IronPetHost.entitlements"
+sign_nested "$FRONT_EXECUTABLE" "$FRONT_IDENTIFIER" "$here/ironpet-front.entitlements"
 if [ -n "$IDENTITY" ]; then
-  # Inside out is not needed here: the bundle holds one program and no framework or helper.
   codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$ENTITLEMENTS" "$APP"
 else
   codesign --force --sign - "$APP"
 fi
-codesign --verify --strict --verbose=2 "$APP"
+codesign --verify --strict --deep --verbose=2 "$APP"
 
 if [ -n "$IDENTITY" ]; then
   # Matched in the shell, not with `codesign | grep -q`: grep exits at the first match and pipefail would then fail the check.
@@ -73,6 +92,12 @@ if [ -n "$IDENTITY" ]; then
   [[ "$details" == *flags=*runtime* ]] || fail "the app is signed without the hardened runtime, so it cannot be notarized"
   # The Keychain item of the pairing grants access to the app by this requirement. It must name the bundle id and the team, so every
   # signed build, an update included, satisfies it. An ad hoc build has a hash of its code instead and loses the item at each build.
+  for pair in "$SERVER_EXECUTABLE:$SERVER_IDENTIFIER" "$FRONT_EXECUTABLE:$FRONT_IDENTIFIER"; do
+    [ -e "$APP/Contents/MacOS/${pair%%:*}" ] || continue
+    nested=$(codesign -dv "$APP/Contents/MacOS/${pair%%:*}" 2>&1)
+    [[ "$nested" == *flags=*runtime* ]] || fail "${pair%%:*} is signed without the hardened runtime, so it cannot be notarized"
+    [[ "$nested" == *"Identifier=${pair##*:}"* ]] || fail "${pair%%:*} is not signed with the identifier ${pair##*:}: $nested"
+  done
   requirement=$(codesign -d -r- "$APP" 2>&1)
   [[ "$requirement" == *"identifier \"$APP_BUNDLE_ID\""* ]] || fail "the designated requirement does not name $APP_BUNDLE_ID: $requirement"
   [[ "$requirement" == *"certificate leaf[subject.OU]"* ]] || fail "the designated requirement does not name the team: $requirement"

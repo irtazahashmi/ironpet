@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import IronPetCore
+import IronPetMacServer
 
 /// The macOS implementation. It reads through `AXCaptureSource`, so the live tree has the same node and time budgets, the same
 /// Chromium and Electron switch and the same secure field rule as screen capture.
