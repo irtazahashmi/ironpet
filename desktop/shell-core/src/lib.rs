@@ -61,6 +61,7 @@ pub mod tls;
 pub mod timeline;
 pub mod tricks;
 pub mod transcript;
+pub mod spoken;
 pub mod turn_detector;
 pub mod transcripts;
 pub mod usage;
