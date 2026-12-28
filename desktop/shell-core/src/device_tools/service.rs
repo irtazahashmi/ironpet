@@ -150,12 +150,18 @@ static GLOBAL: OnceLock<Arc<ToolService>> = OnceLock::new();
 pub fn global() -> &'static Arc<ToolService> {
     GLOBAL.get_or_init(|| {
         let dir = crate::pairing::PairingStore::default_path().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
-        Arc::new(ToolService::new(&dir))
+        // The only place a connection's values reach the system store: the Keychain, the Secret Service or DPAPI.
+        Arc::new(ToolService::with_local(&dir, LocalStore::system(&dir)))
     })
 }
 
 impl ToolService {
+    /// A service whose local servers keep their values in a file. For tests and tools: it never reaches a system store.
     pub fn new(config_dir: &Path) -> Self {
+        Self::with_local(config_dir, LocalStore::new(config_dir))
+    }
+
+    pub fn with_local(config_dir: &Path, local: LocalStore) -> Self {
         let switches = Group::ALL
             .into_iter()
             .map(|group| (group, SwitchStore::for_group(config_dir, group)))
@@ -165,7 +171,7 @@ impl ToolService {
             Arc::new(Log::in_dir(config_dir)),
             Arc::new(Registry::new()),
         );
-        service.local = Arc::new(LocalStore::new(config_dir));
+        service.local = Arc::new(local);
         service
     }
 
@@ -462,7 +468,10 @@ impl ToolService {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let status = group.map(|g| g.status()).unwrap_or_default();
-        LocalSnapshot::build(offered, &device, on, &self.local.list(), &status)
+        let mut snapshot = LocalSnapshot::build(offered, &device, on, &self.local.list(), &status);
+        // The cached line, so building the snapshot on the UI thread never asks the store.
+        snapshot.keeping = self.local.keeping();
+        snapshot
     }
 
     /// Adds or changes a local-command server. Only the person at this computer reaches this, through the form's Save.

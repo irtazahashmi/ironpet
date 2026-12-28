@@ -1601,6 +1601,13 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         PagesCase::ConnectLocal => connections
             .with_view("", Vec::new(), true)
             .with_local(sample_local()),
+        PagesCase::ConnectLocalFile => {
+            let mut local = sample_local();
+            local.keeping = Some(
+                ironpet_shell_core::secret::TokenKeeping::File { reason: ironpet_shell_core::secret::FileReason::NoSecretService }.values_description(),
+            );
+            connections.with_view("", Vec::new(), true).with_local(local)
+        }
         PagesCase::CustomLocalCommand => {
             let mut form = CustomServerForm::new();
             form.name = "Project files".into();
@@ -1985,6 +1992,8 @@ enum PagesCase {
     CustomCommand,
     /// The connected list with the group "On this computer" below it: servers running, starting, stopped and off, with the switch on.
     ConnectLocal,
+    /// The same group on a Linux session with no Secret Service: the values are in a file, and the line under the note says so.
+    ConnectLocalFile,
     /// The form for a local command when the server is on another computer: it runs, saves and keeps its values on this computer.
     CustomLocalCommand,
     /// One category chip on, which shows every tile of it.
@@ -2038,7 +2047,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 152] = [
+const SHOTS: [Shot; 153] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2752,6 +2761,19 @@ const SHOTS: [Shot; 152] = [
         open_tools: &[],
         settings_tab: SettingsTab::Connections,
         pages: PagesCase::ConnectLocal,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-local-file",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::ConnectLocalFile,
         panel: PanelCase::None,
     },
     Shot {
@@ -4115,7 +4137,7 @@ fn open_shot(
                         view.preview_commands(snapshot);
                         view.preview_scroll(900.0);
                     }
-                    PagesCase::ConnectLocal => view.preview_scroll(750.0),
+                    PagesCase::ConnectLocal | PagesCase::ConnectLocalFile => view.preview_scroll(750.0),
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
                         view.preview_scroll(420.0);
@@ -4609,6 +4631,7 @@ fn sample_local() -> ironpet_shell_core::connections::LocalSnapshot {
         enabled,
         created: 1,
         updated: 1,
+        values_in: None,
     };
     let servers = vec![
         server(
@@ -4676,5 +4699,7 @@ fn sample_local() -> ironpet_shell_core::connections::LocalSnapshot {
         ],
         omitted: 0,
     };
-    LocalSnapshot::build(true, "OFFICE-PC", true, &servers, &status)
+    let mut snapshot = LocalSnapshot::build(true, "OFFICE-PC", true, &servers, &status);
+    snapshot.keeping = Some(ironpet_shell_core::secret::TokenKeeping::Keychain.values_description());
+    snapshot
 }

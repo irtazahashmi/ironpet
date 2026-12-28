@@ -72,6 +72,30 @@ impl TokenKeeping {
         }
     }
 
+    /// The line Settings shows under the "On this computer" servers, about their environment values. `MovePending` names no store
+    /// here, because the variant does not know it. `values_move_pending` gives the full line.
+    pub fn values_description(&self) -> String {
+        match self {
+            Self::Keychain => "Environment values are in the Keychain.".into(),
+            Self::SecretService => "Environment values are in the Secret Service.".into(),
+            Self::Dpapi => "Environment values are in a file, encrypted for your Windows account.".into(),
+            Self::File { reason: FileReason::NoSecretService } => {
+                "Environment values are in a file only your user can read, because no Secret Service is running.".into()
+            }
+            Self::File { reason: FileReason::Plain } => "Environment values are in a file only your user can read.".into(),
+            Self::MovePending => Self::values_move_pending(&Self::MovePending),
+        }
+    }
+
+    /// The line when some environment values are still in the file and `store` is available.
+    pub fn values_move_pending(store: &TokenKeeping) -> String {
+        let name = match store {
+            Self::MovePending => "secure store",
+            other => other.store_name(),
+        };
+        format!("Environment values are still in a file. Moving them to the {name} failed, and the app tries again at the next start.")
+    }
+
     /// The line Settings shows under the server rows.
     pub fn description(&self) -> String {
         match self {
@@ -145,6 +169,28 @@ pub trait SecretStore: Send + Sync {
     /// The protector for the token in the file. Only a store that keeps the token in the file has one.
     fn protector(&self) -> Option<&dyn Protector> {
         None
+    }
+}
+
+/// A store that several owners share, so a test keeps a handle on the store that a `LocalStore` or `PairingStore` owns.
+impl<T: SecretStore + ?Sized> SecretStore for std::sync::Arc<T> {
+    fn kind(&self) -> TokenKeeping {
+        (**self).kind()
+    }
+    fn put(&self, account: &str, secret: &str) -> Result<(), StoreError> {
+        (**self).put(account, secret)
+    }
+    fn get(&self, account: &str) -> Result<Option<String>, StoreError> {
+        (**self).get(account)
+    }
+    fn delete(&self, account: &str) -> Result<(), StoreError> {
+        (**self).delete(account)
+    }
+    fn in_file(&self) -> bool {
+        (**self).in_file()
+    }
+    fn protector(&self) -> Option<&dyn Protector> {
+        (**self).protector()
     }
 }
 
@@ -261,8 +307,16 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// The service name of the Keychain items and the `kind` attribute of the Secret Service items.
+/// The service name of the Keychain items and the `kind` attribute of the Secret Service items of the pairing.
 pub const SERVICE: &str = "ironpet.desktop-pairing";
+
+/// The start of the account of an environment-values item of a connection on this computer. The pairing token's account is a device id.
+pub const CONNECTION_ACCOUNT_PREFIX: &str = "device-connection:";
+
+/// The account of the environment values of the local server `id`.
+pub fn connection_account(id: &str) -> String {
+    format!("{CONNECTION_ACCOUNT_PREFIX}{id}")
+}
 
 /// The store of this platform: the Keychain on macOS, the Secret Service on Linux when one runs, DPAPI on Windows. This is the only
 /// place that reaches the default keychain or the session bus, and only app code calls it, never a test.
@@ -435,9 +489,19 @@ pub mod secret_service {
 
     use oo7::dbus::{Collection, Error as DbusError, Service, ServiceError};
 
-    use super::{secret_service_not_running, SecretStore, StoreError, TokenKeeping};
+    use super::{secret_service_not_running, SecretStore, StoreError, TokenKeeping, CONNECTION_ACCOUNT_PREFIX};
 
-    const LABEL: &str = "IronPet pairing token";
+    const PAIRING_LABEL: &str = "IronPet pairing token";
+    const CONNECTION_LABEL: &str = "IronPet connection values";
+
+    /// The label of the item of `account`.
+    pub fn label(account: &str) -> &'static str {
+        if account.starts_with(CONNECTION_ACCOUNT_PREFIX) {
+            CONNECTION_LABEL
+        } else {
+            PAIRING_LABEL
+        }
+    }
 
     /// Items of this app in the default collection of the Secret Service, over an encrypted session. The caller is synchronous, so
     /// each call runs on its own thread and gives up after `timeout`, which keeps a hung bus from freezing the start. A locked
@@ -492,8 +556,13 @@ pub mod secret_service {
         rx.recv_timeout(timeout).unwrap_or_else(|_| Err(StoreError::Unavailable("the Secret Service did not answer in time".into())))
     }
 
-    fn attributes(account: &str) -> HashMap<&str, &str> {
-        HashMap::from([("application", "ironpet"), ("kind", "desktop-pairing"), ("device_id", account)])
+    /// The pairing keeps the attributes an earlier build gave it, so its items are found. A connection's values get their own kind.
+    pub fn attributes(account: &str) -> HashMap<&str, &str> {
+        if account.starts_with(CONNECTION_ACCOUNT_PREFIX) {
+            HashMap::from([("application", "ironpet"), ("kind", "device-connection"), ("account", account)])
+        } else {
+            HashMap::from([("application", "ironpet"), ("kind", "desktop-pairing"), ("device_id", account)])
+        }
     }
 
     async fn open(unlock_timeout: Duration) -> Result<(Service, Collection), DbusError> {
@@ -519,7 +588,7 @@ pub mod secret_service {
             let (account, secret, unlock) = (account.to_string(), secret.to_string(), self.unlock_timeout);
             run(self.timeout + self.unlock_timeout, async move {
                 let (_service, collection) = open(unlock).await?;
-                collection.create_item(LABEL, &attributes(&account), secret.as_str(), true, None).await.map(|_| ())
+                collection.create_item(label(&account), &attributes(&account), secret.as_str(), true, None).await.map(|_| ())
             })
         }
 
@@ -678,6 +747,21 @@ mod tests {
         assert_eq!(TokenKeeping::SecretService.description(), "The pairing token is in the Secret Service.");
         assert!(TokenKeeping::File { reason: FileReason::NoSecretService }.description().contains("because no Secret Service is running."));
         assert!(!TokenKeeping::MovePending.description().contains('\u{2014}'));
+        assert_eq!(TokenKeeping::Keychain.values_description(), "Environment values are in the Keychain.");
+        assert_eq!(TokenKeeping::SecretService.values_description(), "Environment values are in the Secret Service.");
+        assert_eq!(TokenKeeping::Dpapi.values_description(), "Environment values are in a file, encrypted for your Windows account.");
+        assert_eq!(
+            TokenKeeping::File { reason: FileReason::NoSecretService }.values_description(),
+            "Environment values are in a file only your user can read, because no Secret Service is running."
+        );
+        assert_eq!(TokenKeeping::File { reason: FileReason::Plain }.values_description(), "Environment values are in a file only your user can read.");
+        assert_eq!(
+            TokenKeeping::values_move_pending(&TokenKeeping::Keychain),
+            "Environment values are still in a file. Moving them to the Keychain failed, and the app tries again at the next start."
+        );
+        assert!(TokenKeeping::values_move_pending(&TokenKeeping::SecretService).contains("to the Secret Service failed"));
+        assert!(!TokenKeeping::MovePending.values_description().contains("pairing file"));
+        assert_eq!(connection_account("lc-1"), "device-connection:lc-1");
         assert_eq!(sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }
@@ -755,6 +839,42 @@ mod keychain_tests {
         store.delete("dev_a").unwrap();
         assert_eq!(store.get("dev_a").unwrap(), None);
         store.delete("dev_a").unwrap();
+    }
+
+    #[test]
+    fn connection_values_in_the_keychain_are_put_read_replaced_and_deleted_next_to_a_pairing_item() {
+        use crate::device_tools::local_servers::LocalStore;
+        const VALUE: &str = "sk-test-connection-4821";
+        let kc = Throwaway::new();
+        kc.store().put("dev_kc", TOKEN).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // An older build left the value in the file. The move puts it in the keychain, and the server still reads it.
+        let draft = serde_json::json!({"name": "Notes", "command": "npx", "environment": {"API_KEY": VALUE}});
+        let old = LocalStore::new(dir.path()).save(&draft).unwrap();
+        let store = LocalStore::with_store(dir.path(), Box::new(kc.store()));
+        assert_eq!(store.migrate().moved, 1);
+        assert!(!all_bytes(dir.path()).windows(VALUE.len()).any(|w| w == VALUE.as_bytes()));
+        let account = connection_account(&old.id);
+        assert!(kc.store().get(&account).unwrap().unwrap().contains(VALUE));
+        assert_eq!(store.environment(&old.id).unwrap().get("API_KEY").map(String::as_str), Some(VALUE));
+        // A new server, then a replaced value.
+        let saved = store.save(&draft).unwrap();
+        let mut edit = serde_json::json!({"name": "Notes", "command": "npx", "environment": {"API_KEY": "other-made-up-value"}});
+        edit["id"] = serde_json::json!(saved.id);
+        store.save(&edit).unwrap();
+        assert_eq!(store.environment(&saved.id).unwrap().get("API_KEY").map(String::as_str), Some("other-made-up-value"));
+        // Removing deletes the items and leaves the pairing alone.
+        store.remove(&saved.id).unwrap();
+        store.remove(&old.id).unwrap();
+        assert_eq!(kc.store().get(&connection_account(&saved.id)).unwrap(), None);
+        assert_eq!(kc.store().get(&account).unwrap(), None);
+        assert_eq!(kc.store().get("dev_kc").unwrap().as_deref(), Some(TOKEN));
+        // A locked keychain keeps the server and its record on remove.
+        let again = store.save(&draft).unwrap();
+        kc.lock();
+        assert!(store.environment(&again.id).is_err());
+        assert!(store.remove(&again.id).unwrap_err().ends_with("The server was not removed. Try again."));
+        assert_eq!(store.list().len(), 1);
     }
 
     #[test]
