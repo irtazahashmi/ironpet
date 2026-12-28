@@ -8,7 +8,7 @@ final class HookEventRequestTests: XCTestCase {
         HTTPRequest(method: "POST", path: "/event", headers: headers, body: Data(body.utf8))
     }
 
-    func testTheHeadersBecomeTheEventAndItsOrigin() throws {
+    func testTheHeadersBecomeTheEventAndItsOrigin() async throws {
         let event = try XCTUnwrap(HookEvent(request: request([
             "x-ironpet-source": "claude", "x-ironpet-event": "PreToolUse", "x-ironpet-cwd": "/tmp/p", "x-ironpet-term-program": "iTerm.app",
             "x-ironpet-iterm-session": "w0t0p0:ABC-1", "x-ironpet-pid": "42", "x-ironpet-cmux-workspace": "w1", "x-ironpet-agent": "2"])))
@@ -22,13 +22,13 @@ final class HookEventRequestTests: XCTestCase {
         XCTAssertEqual(event.agentId, "2")
     }
 
-    func testAMissingSourceOrEventIsRefused() {
+    func testAMissingSourceOrEventIsRefused() async {
         XCTAssertNil(HookEvent(request: request(["x-ironpet-event": "Stop"])))
         XCTAssertNil(HookEvent(request: request(["x-ironpet-source": "nobody", "x-ironpet-event": "Stop"])))
         XCTAssertNil(HookEvent(request: request(["x-ironpet-source": "claude", "x-ironpet-event": ""])))
     }
 
-    func testTheCursorReplayAndTrackingOffAreDropped() throws {
+    func testTheCursorReplayAndTrackingOffAreDropped() async throws {
         let store = SessionStore()
         let replay = HookEvent(source: .claude, name: "PreToolUse", payload: ["session_id": "a", "cursor_version": "1"], origin: SessionOrigin())
         store.ingest(replay, trackAgents: true)
@@ -40,13 +40,13 @@ final class HookEventRequestTests: XCTestCase {
         XCTAssertEqual(store.sessions["claude:a"]?.status, .running)
     }
 
-    func testTheITermSessionIsSelectedByItsUUIDOnly() {
+    func testTheITermSessionIsSelectedByItsUUIDOnly() async {
         let script = SourceJumper.itermScript(#"w0t1p0:9A8B-77"; do shell script "x"#)
         XCTAssertTrue(script.contains(#"if id of s is "9A8B-77doshellscriptx" then"#), script)
         XCTAssertFalse(script.contains("do shell script"))
     }
 
-    func testTheITermTargetFocusesTheSessionAndRaisesTheApp() {
+    func testTheITermTargetFocusesTheSessionAndRaisesTheApp() async {
         var focused: [String] = [], raised = 0
         let effects = SourceJumper.Effects(openURL: { _ in false }, run: { _, _ in false }, activate: { _, _ in }, findExecutable: { _, _ in nil },
                                            focusITerm: { focused.append($0); return true }, raiseITerm: { raised += 1 })
