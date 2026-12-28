@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetMacServer
 
 final class ActionItemsTests: XCTestCase {
     private let summary = """

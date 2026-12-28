@@ -6,17 +6,17 @@ import IronPetKit
 
 /// One audio track of a meeting: starts asynchronously (ScreenCaptureKit has to look up what it can capture first)
 /// and delivers 16 kHz mono samples to `samples`, with a 0...1 loudness to `level`.
-protocol TrackSource: AnyObject {
+package protocol TrackSource: AnyObject {
     func start(level: @escaping @Sendable (Float) -> Void, samples: @escaping @Sendable ([Int16]) -> Void) async throws
     func stop()
 }
 
-enum MeetingError: LocalizedError {
+package enum MeetingError: LocalizedError {
     case appNotRunning(String)
     case noDisplay
     case captureDenied
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .appNotRunning(let name): return "\(name) is not running, or macOS does not list it for audio capture."
         case .noDisplay: return "No display is available for system audio capture."
@@ -28,21 +28,21 @@ enum MeetingError: LocalizedError {
 
 /// The microphone or a WAV file (in `--test-mode`) as a track. Setup and teardown run on a serial queue so opening a
 /// Bluetooth headset never blocks the main thread or the cooperative pool, and stopping mid-open queues behind `start`.
-final class LocalTrack: TrackSource, @unchecked Sendable { // `queue` serialises `start` and `stop` on `source`.
+package final class LocalTrack: TrackSource, @unchecked Sendable { // `queue` serialises `start` and `stop` on `source`.
     private let source: StreamingSource
     private let queue = DispatchQueue(label: "ironpet.meeting-mic", qos: .userInitiated)
 
     /// Called, from any thread, when the source dies mid-recording and could not recover.
-    var onFailure: (@Sendable (String) -> Void)? {
+    package var onFailure: (@Sendable (String) -> Void)? {
         get { source.onFailure }
         set { source.onFailure = newValue }
     }
 
-    init(_ source: StreamingSource) {
+    package init(_ source: StreamingSource) {
         self.source = source
     }
 
-    func start(level: @escaping @Sendable (Float) -> Void, samples: @escaping @Sendable ([Int16]) -> Void) async throws {
+    package func start(level: @escaping @Sendable (Float) -> Void, samples: @escaping @Sendable ([Int16]) -> Void) async throws {
         let source = source
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
@@ -57,14 +57,14 @@ final class LocalTrack: TrackSource, @unchecked Sendable { // `queue` serialises
         }
     }
 
-    func stop() {
+    package func stop() {
         let source = source
         queue.async { source.cancel() }
     }
 }
 
 /// One app's audio, or all system audio, through ScreenCaptureKit. ironpet's own audio is always left out.
-final class SystemAudioSource: NSObject, TrackSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+package final class SystemAudioSource: NSObject, TrackSource, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let choice: AudioChoice
     private let queue = DispatchQueue(label: "ironpet.system-audio")
     private var stream: SCStream?
@@ -73,13 +73,13 @@ final class SystemAudioSource: NSObject, TrackSource, SCStreamOutput, SCStreamDe
     private var level: (@Sendable (Float) -> Void)?
     private var samples: (@Sendable ([Int16]) -> Void)?
     /// Called when macOS stops the capture, for example when the app quits or permission is revoked.
-    var onStop: (@Sendable (Error) -> Void)?
+    package var onStop: (@Sendable (Error) -> Void)?
 
-    init(choice: AudioChoice) {
+    package init(choice: AudioChoice) {
         self.choice = choice
     }
 
-    func start(level: @escaping @Sendable (Float) -> Void, samples: @escaping @Sendable ([Int16]) -> Void) async throws {
+    package func start(level: @escaping @Sendable (Float) -> Void, samples: @escaping @Sendable ([Int16]) -> Void) async throws {
         self.level = level
         self.samples = samples
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -112,13 +112,13 @@ final class SystemAudioSource: NSObject, TrackSource, SCStreamOutput, SCStreamDe
         self.stream = stream
     }
 
-    func stop() {
+    package func stop() {
         let stream = self.stream
         self.stream = nil
         Task { try? await stream?.stopCapture() }
     }
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    package func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio, sampleBuffer.isValid, let buffer = Self.pcm(from: sampleBuffer) else { return }
         if converter == nil || converterFormat != buffer.format {
             converter = PCMConverter(from: buffer.format)
@@ -129,7 +129,7 @@ final class SystemAudioSource: NSObject, TrackSource, SCStreamOutput, SCStreamDe
         samples?(PCMConverter.int16(floats))
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    package func stream(_ stream: SCStream, didStopWithError error: Error) {
         onStop?(error)
     }
 

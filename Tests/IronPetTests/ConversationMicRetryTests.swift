@@ -2,6 +2,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetMacServer
 
 private final class Clock: CaptureClock, @unchecked Sendable {
     private(set) var now: TimeInterval = 0

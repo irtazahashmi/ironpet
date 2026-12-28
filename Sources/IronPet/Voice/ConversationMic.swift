@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 /// The microphone for a spoken message. One `AVAudioEngine` with voice processing on, which also removes echo and noise.
 /// Engine setup, restarts and teardown run on a serial queue so a Bluetooth headset switching profiles never freezes the main

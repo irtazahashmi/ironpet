@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// False while ironpet starts, so a start at login with the pet hidden does not open the window. True on the first switch away or 2 s after launch.
     private var launchSettled = false
     private let meetings = MeetingLibrary()
-    private let meeting = MeetingController()
+    private let meeting: MeetingController = { let c = MeetingController(); c.useAppDialogs(); return c }()
     private var meetingPanel: MeetingPanel!
     private var meetingBubbleHidden = false
     private lazy var callPrompt = CallPrompt(

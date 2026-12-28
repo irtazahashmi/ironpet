@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 /// The state machine behind voice notes: idle, opening the microphone, recording, transcribing. The chat UI, the hotkey and the test
 /// endpoints all drive this one object, so they show the same states.

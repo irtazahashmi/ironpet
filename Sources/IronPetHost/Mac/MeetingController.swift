@@ -7,8 +7,8 @@ import IronPetKit
 import IronPetMacServer
 
 /// One chunk on its way through transcription.
-struct MeetingJob: Equatable {
-    enum State: Equatable {
+package struct MeetingJob: Equatable {
+    package enum State: Equatable {
         /// Waiting for its first attempt, or for the next one after a failure.
         case waiting(attempts: Int, lastError: String?, notBefore: Date)
         case running(attempts: Int)
@@ -16,113 +16,135 @@ struct MeetingJob: Equatable {
         case failed(reason: String)
     }
 
-    var chunk: ChunkInfo
-    var state: State
+    package var chunk: ChunkInfo
+    package var state: State
+
+    package init(chunk: ChunkInfo, state: State) {
+        self.chunk = chunk
+        self.state = state
+    }
 }
 
 /// The state machine behind meeting transcripts: choosing a source, recording, transcribing what is left,
 /// summarizing, done. The panel, the menu, the hotkey and the `--test-mode` endpoints all drive this one object.
 @MainActor
-final class MeetingController: ObservableObject {
+package final class MeetingController: ObservableObject {
     /// Fires before anything the panel or the API reads changes. It follows `objectWillChange`, so `MeetingRecorder` clients
     /// need no Combine.
-    let changes = ChangeSignal()
+    package let changes = ChangeSignal()
     private var changeForwarding: AnyCancellable?
 
-    typealias Phase = MeetingPhase
+    package typealias Phase = MeetingPhase
 
     /// Minimum and maximum chunk length. Tests and `--test-mode` override them.
-    struct ChunkLengths {
-        var minSeconds: Double = Double(Chunker.defaultMin) / Double(WAV.sampleRate)
-        var maxSeconds: Double = Double(Chunker.defaultMax) / Double(WAV.sampleRate)
+    package struct ChunkLengths {
+        package init(minSeconds: Double = Double(Chunker.defaultMin) / Double(WAV.sampleRate), maxSeconds: Double = Double(Chunker.defaultMax) / Double(WAV.sampleRate)) {
+            self.minSeconds = minSeconds
+            self.maxSeconds = maxSeconds
+        }
+
+        package var minSeconds: Double
+        package var maxSeconds: Double
 
         /// A test chunk length: closes at the first silence after 60% of it, and never runs past it.
-        static func test(_ seconds: Double) -> ChunkLengths { ChunkLengths(minSeconds: seconds * 0.6, maxSeconds: seconds) }
+        package static func test(_ seconds: Double) -> ChunkLengths { ChunkLengths(minSeconds: seconds * 0.6, maxSeconds: seconds) }
     }
 
-    typealias SummaryState = MeetingSummaryState
+    package typealias SummaryState = MeetingSummaryState
 
-    @Published private(set) var phase: Phase = .idle
-    @Published private(set) var apps: [AudioApp] = []
-    @Published var choice: AudioChoice = .allSystemAudio
+    @Published package private(set) var phase: Phase = .idle
+    @Published package private(set) var apps: [AudioApp] = []
+    @Published package var choice: AudioChoice = .allSystemAudio
     /// Shown in the picker, for example when system audio could not be started.
-    @Published private(set) var notice: String?
-    @Published private(set) var lines: [MeetingLine] = []
-    @Published private(set) var jobs: [MeetingJob] = []
-    @Published private(set) var summary: SummaryState = .none
-    @Published private(set) var appName = ""
+    @Published package private(set) var notice: String?
+    @Published package private(set) var lines: [MeetingLine] = []
+    @Published package private(set) var jobs: [MeetingJob] = []
+    @Published package private(set) var summary: SummaryState = .none
+    @Published package private(set) var appName = ""
     /// The meeting records the microphone alone, so the panel shows one level row and the lines are not Me or Them.
-    @Published private(set) var isRoom = false
+    @Published package private(set) var isRoom = false
     /// The voices found in this meeting, for the "Who is this?" list.
-    @Published private(set) var speakerTable = MeetingSpeakerTable()
+    @Published package private(set) var speakerTable = MeetingSpeakerTable()
     /// Names were given after the summary was written, so it still says "Speaker 1".
-    @Published private(set) var namesChangedSinceSummary = false
+    @Published package private(set) var namesChangedSinceSummary = false
     /// A summary-only regeneration started from the naming flow is running.
-    @Published private(set) var regeneratingSummary = false
-    private(set) var startedAt: Date?
-    private(set) var folder: URL?
+    @Published package private(set) var regeneratingSummary = false
+    package private(set) var startedAt: Date?
+    package private(set) var folder: URL?
     /// Who the call app showed as speaking, while a Zoom, Teams or Meet call records. Names and times only.
     private var callTimeline = SpeakerTimeline()
     /// Each voice's speaking times in meeting seconds, to name it from `callTimeline`.
     private var callTurns: [Int: [ClosedRange<TimeInterval>]] = [:]
     private var rosterSampler: CallRosterSampler?
-    let myLevels = LevelBuffer()
-    let theirLevels = LevelBuffer()
+    package let myLevels = LevelBuffer()
+    package let theirLevels = LevelBuffer()
 
-    var isEnabled: () -> Bool = { ConfigStore.shared.config.meetings.enabled }
+    package var isEnabled: () -> Bool = { ConfigStore.shared.config.meetings.enabled }
     /// Speaker recognition is off unless the user turned it on in Settings.
-    var recogniseSpeakers: () -> Bool = { ConfigStore.shared.config.meetings.recogniseSpeakers }
+    package var recogniseSpeakers: () -> Bool = { ConfigStore.shared.config.meetings.recogniseSpeakers }
     /// True once the diarization models are on disk. A meeting never downloads them.
-    var speakerModelsReady: () -> Bool = { MainActor.assumeIsolated { SpeakerModels.shared.isReady } }
-    var diarizer: SpeakerDiarizing = FluidDiarizer()
-    var voiceStore: VoiceStore = .unwired
+    package var speakerModelsReady: () -> Bool = { MainActor.assumeIsolated { SpeakerModels.shared.isReady } }
+    package var diarizer: SpeakerDiarizing = FluidDiarizer()
+    package var voiceStore: VoiceStore = .unwired
     /// Starts the summary agent. `AppDelegate` sets the Mac one.
-    var spawner: ProcessSpawner = UnsupportedProcessSpawner()
+    package var spawner: ProcessSpawner = UnsupportedProcessSpawner()
     /// Looks up the summary agent. Tests give a scripted one.
-    var findSummaryAgent: (String) -> ACPAgent? = { AgentCatalog.agent(id: $0) }
+    package var findSummaryAgent: (String) -> ACPAgent? = { AgentCatalog.agent(id: $0) }
     /// The voice server's key, read once per meeting. `AppDelegate` sets the one the regenerator shares.
-    var keyCache = KeyCache(voiceKey: .unsupported)
+    package var keyCache = KeyCache(voiceKey: .unsupported)
     /// Where meeting folders go. Tests point it at a temporary directory.
-    var meetingsRoot: URL = Paths.meetings
-    lazy var makeTranscriber: () -> Transcriber = { [weak self] in
+    package var meetingsRoot: URL = Paths.meetings
+    package lazy var makeTranscriber: () -> Transcriber = { [weak self] in
         let voice = ConfigStore.shared.config.voice
         return Transcriber.configured(voice, apiKey: self?.keyCache.key(), usageFeature: .meetingTranscription).withVocabulary()
     }
 
-    typealias KeyCache = MeetingKeyCache
-    var meetingConfig: () -> Config.Meetings = { ConfigStore.shared.config.meetings }
-    var rememberChoice: (String) -> Void = { key in ConfigStore.shared.update { $0.meetings.lastApp = key } }
+    package typealias KeyCache = MeetingKeyCache
+    package var meetingConfig: () -> Config.Meetings = { ConfigStore.shared.config.meetings }
+    package var rememberChoice: (String) -> Void = { key in ConfigStore.shared.update { $0.meetings.lastApp = key } }
     /// Seconds to wait before retrying a chunk that failed `attempts` times. Tests shorten it.
-    var backoff: (Int) -> TimeInterval = { min(60, 5 * pow(2, Double($0 - 1))) }
+    package var backoff: (Int) -> TimeInterval = { min(60, 5 * pow(2, Double($0 - 1))) }
     /// Shows the one-time consent notice; true to go on. `--test-mode` skips it.
-    var confirmConsent: () -> Bool = { MeetingController.askConsent() }
-    var runningApps: () -> [AudioApp] = { AudioApps.running() }
+    package var confirmConsent: () -> Bool = { true }
+    /// Whether the microphone may be used, asking the first time. The Swift app and the server use the same check.
+    package var microphoneAllowed: () async -> Bool = {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        default: return false
+        }
+    }
+    /// Whether Screen & System Audio Recording is granted, asked without a prompt.
+    package var screenPermission: () -> Bool = { CGPreflightScreenCaptureAccess() }
+    /// Raises the system prompt. The Swift app also opens System Settings when the prompt does not appear.
+    package var requestScreenPermission: () -> Void = { _ = CGRequestScreenCaptureAccess() }
+    package var runningApps: () -> [AudioApp] = { AudioApps.running() }
     /// Whether this Mac transcribes and summarises the meeting it records (sync step 7e). False on a Mac that is not the job host: the
     /// recording is only kept, and the job host fetches its audio through sync and makes the text. Read when a recording starts.
-    var processesHere: () -> Bool = { true }
+    package var processesHere: () -> Bool = { true }
     private var processingHere = true
     /// The panel appears and disappears with the phase.
-    var onSummaryReady: ((URL) -> Void)?
+    package var onSummaryReady: ((URL) -> Void)?
     /// Called after the user named a speaker in this meeting, with the trimmed name and the meeting's folder.
-    var onSpeakerNamed: ((_ name: String, _ folder: URL) -> Void)?
-    var onOpenInChat: (([URL]) -> Void)?
+    package var onSpeakerNamed: ((_ name: String, _ folder: URL) -> Void)?
+    package var onOpenInChat: (([URL]) -> Void)?
     /// Opens a meeting file. Tests replace it.
-    var openFile: (URL) -> Void = { MeetingFileOpener.open($0) }
-    var onChange: (() -> Void)?
+    package var openFile: (URL) -> Void = { _ in }
+    package var onChange: (() -> Void)?
     /// Where `meetings.changed` is published for API clients.
-    weak var events: APIEventBus?
+    package weak var events: APIEventBus?
 
     private func didChange() {
         events?.publish(.meetingsChanged)
         onChange?()
     }
     /// Opens Settings → Meetings, where unnamed voices are labelled.
-    var onLabelSpeakers: (() -> Void)?
+    package var onLabelSpeakers: (() -> Void)?
     /// Rebuilds the summary of a meeting folder from its transcript. True when summary.md was replaced.
-    var regenerateSummaryOf: ((URL) async -> Bool)?
+    package var regenerateSummaryOf: ((URL) async -> Bool)?
     /// Agent and model of the last summary run, for `GET /test/meeting`.
-    private(set) var lastSummaryRequest: (agent: String, model: String?)?
-    private(set) var summaryNotified: [String] = []
+    package private(set) var lastSummaryRequest: (agent: String, model: String?)?
+    package private(set) var summaryNotified: [String] = []
 
     private var recorders: [MeetingTrack: TrackRecorder] = [:]
     private var sources: [MeetingTrack: TrackSource] = [:]
@@ -135,30 +157,30 @@ final class MeetingController: ObservableObject {
     private var summaryTask: Task<Void, Never>?
     /// Whether a start is waiting for permissions or opening the microphone. The wake phrase stays quiet meanwhile and the
     /// picker shows that the microphone is opening.
-    @Published private(set) var isStarting = false
+    @Published package private(set) var isStarting = false
     private var startAttempt = 0
     /// Bumped by `reset()`, so a request still in flight for a discarded meeting is ignored when it answers.
     private var generation = 0
     /// Failed chunks are retried by the user after the meeting; this makes one try per chunk then.
     private var finalPass = false
 
-    static let consentKey = "meetingConsentShown"
+    package static let consentKey = "meetingConsentShown"
 
-    init() {
+    package init() {
         changeForwarding = objectWillChange.sink { [weak self] _ in self?.changes.send() }
     }
 
-    nonisolated static func hotkey(in config: Config) -> String? {
+    package nonisolated static func hotkey(in config: Config) -> String? {
         guard config.meetings.enabled, !config.hotkeys.meeting.isEmpty else { return nil }
         return config.hotkeys.meeting
     }
 
-    var isRecording: Bool { phase == .recording || phase == .finishing }
-    var isBusy: Bool { phase != .idle && phase != .done }
-    var transcriptURL: URL? { folder?.appendingPathComponent("transcript.md") }
-    var summaryURL: URL? { folder?.appendingPathComponent("summary.md") }
+    package var isRecording: Bool { phase == .recording || phase == .finishing }
+    package var isBusy: Bool { phase != .idle && phase != .done }
+    package var transcriptURL: URL? { folder?.appendingPathComponent("transcript.md") }
+    package var summaryURL: URL? { folder?.appendingPathComponent("summary.md") }
 
-    var counts: (done: Int, waiting: Int, failed: Int) {
+    package var counts: (done: Int, waiting: Int, failed: Int) {
         var result = (done: 0, waiting: 0, failed: 0)
         for job in jobs {
             switch job.state {
@@ -171,12 +193,12 @@ final class MeetingController: ObservableObject {
     }
 
     /// The newest transcript lines, for the panel.
-    var recentLines: [MeetingLine] {
+    package var recentLines: [MeetingLine] {
         Array(lines.sorted { $0.start < $1.start }.suffix(4))
     }
 
     /// For the preview renderer: the bubble of a running recording, with nothing captured.
-    func loadPreviewRecording(folder: URL, appName: String, lines: [MeetingLine] = [], waiting: Bool = false) {
+    package func loadPreviewRecording(folder: URL, appName: String, lines: [MeetingLine] = [], waiting: Bool = false) {
         self.folder = folder
         self.appName = appName
         self.lines = lines
@@ -191,7 +213,7 @@ final class MeetingController: ObservableObject {
     // MARK: Start
 
     /// Opens the source picker. Nothing is recorded, and no permission is asked for, until the user starts.
-    func showPicker() {
+    package func showPicker() {
         guard isEnabled(), phase == .idle || phase == .done else { return }
         reset()
         apps = runningApps()
@@ -201,7 +223,7 @@ final class MeetingController: ObservableObject {
     }
 
     /// Closes the picker without recording.
-    func dismiss() {
+    package func dismiss() {
         guard phase == .choosing || phase == .done else { return }
         // Closing the "meeting saved" bubble must not lose the voices that still need a name: Settings → Meetings
         // lists them until the next meeting starts.
@@ -214,13 +236,13 @@ final class MeetingController: ObservableObject {
     }
 
     /// Called right before the meeting's microphone opens. The wake phrase closes its own microphone here.
-    var willOpenMicrophone: () -> Void = {}
+    package var willOpenMicrophone: () -> Void = {}
 
     /// The name the next `start()` gives the meeting. Cleared when that start reads it.
-    var pendingTitle: String?
+    package var pendingTitle: String?
 
     /// Starts recording from the picker: the microphone as Me and `choice` as Them, or with Room the microphone alone.
-    func start() {
+    package func start() {
         let title = pendingTitle
         pendingTitle = nil
         guard phase == .choosing, !isStarting else { return }
@@ -236,15 +258,15 @@ final class MeetingController: ObservableObject {
         Task {
             defer { if startAttempt == attempt { isStarting = false } }
             guard isEnabled() else { return }
-            guard await VoiceController.microphoneAllowed() else {
+            guard await microphoneAllowed() else {
                 // The user closed the picker while the permission prompt was open.
                 guard expected == generation else { return }
                 return fail("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone, then try again.")
             }
             // A room meeting listens to the microphone only, so the screen recording permission is neither checked nor asked.
             let room = picked == .room
-            if !room, !ScreenCapture.hasPermission {
-                ScreenCapture.requestPermission()
+            if !room, !screenPermission() {
+                requestScreenPermission()
                 return fail(MeetingError.captureDenied.localizedDescription)
             }
             guard expected == generation else { return }
@@ -272,7 +294,7 @@ final class MeetingController: ObservableObject {
     /// `--test-mode`: records from WAV files instead of live sources, through the same pipeline. With `them` nil,
     /// the Them track is real: all system audio through ScreenCaptureKit. With `room`, the one file is the room
     /// microphone and there is no Them track.
-    func startTest(mic: URL, them: URL?, room: Bool = false, appName: String, lengths: ChunkLengths, title: String? = nil) throws {
+    package func startTest(mic: URL, them: URL?, room: Bool = false, appName: String, lengths: ChunkLengths, title: String? = nil) throws {
         guard isEnabled(), phase == .idle || phase == .done || phase == .choosing else { return }
         reset()
         let micSource = try FileSource(url: mic)
@@ -282,7 +304,7 @@ final class MeetingController: ObservableObject {
         } else if let them {
             themTrack = LocalTrack(try FileSource(url: them))
         } else {
-            guard ScreenCapture.hasPermission else { throw MeetingError.captureDenied }
+            guard screenPermission() else { throw MeetingError.captureDenied }
             themTrack = SystemAudioSource(choice: .allSystemAudio)
         }
         setPhase(.choosing)
@@ -413,7 +435,7 @@ final class MeetingController: ObservableObject {
     // MARK: Stop
 
     /// Ends the recording, transcribes what is left, and then summarizes.
-    func stop() {
+    package func stop() {
         guard phase == .recording else { return }
         rosterSampler?.stop()
         rosterSampler = nil
@@ -442,7 +464,7 @@ final class MeetingController: ObservableObject {
     }
 
     /// Stops recording and deletes the meeting folder. No agent runs.
-    func discard() {
+    package func discard() {
         guard phase == .recording || phase == .finishing else { return }
         timer?.invalidate()
         timer = nil
@@ -466,46 +488,23 @@ final class MeetingController: ObservableObject {
         setPhase(.idle)
     }
 
+    /// Asks whether to discard. True to go on. The Swift app shows an alert, and the server, which has no window, discards at once.
+    package var askDiscard: () -> Bool = { true }
+    /// What the close button asks. The server has no window and saves.
+    package var askEnd: () -> EndChoice = { .save }
+
     /// The panel's Cancel button: asks first.
-    func confirmDiscard() {
-        let alert = NSAlert()
-        alert.messageText = "Discard this meeting?"
-        alert.informativeText = "The recording, the transcript and everything transcribed so far are deleted."
-        alert.addButton(withTitle: "Discard")
-        alert.addButton(withTitle: "Keep Recording")
-        alert.buttons.first?.hasDestructiveAction = true
-        if alert.runModal() == .alertFirstButtonReturn { discard() }
+    package func confirmDiscard() {
+        if askDiscard() { discard() }
     }
 
     /// What the close button's alert does for each button.
-    enum EndChoice: Equatable { case save, continueRecording, discard }
-
-    /// Maps an alert response to the button. Buttons are added in the order Save, Continue Recording, Discard.
-    static func endChoice(for response: NSApplication.ModalResponse) -> EndChoice {
-        switch response {
-        case .alertFirstButtonReturn: return .save
-        case .alertThirdButtonReturn: return .discard
-        default: return .continueRecording
-        }
-    }
+    package enum EndChoice: Equatable { case save, continueRecording, discard }
 
     /// The recording bubble's close button: asks whether to save, keep recording or discard.
-    func confirmEnd() {
+    package func confirmEnd() {
         guard phase == .recording else { return }
-        let alert = NSAlert()
-        alert.messageText = "End this recording?"
-        alert.informativeText = "Save keeps the transcript and notes. Discard deletes the recording and everything transcribed so far."
-        if let icon = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 40, weight: .regular)
-                .applying(.init(paletteColors: [.systemRed]))) {
-            alert.icon = icon
-        }
-        alert.addButton(withTitle: "Save")
-        let keep = alert.addButton(withTitle: "Continue Recording")
-        keep.keyEquivalent = "\u{1b}"
-        let discardButton = alert.addButton(withTitle: "Discard")
-        discardButton.hasDestructiveAction = true
-        switch Self.endChoice(for: alert.runModal()) {
+        switch askEnd() {
         case .save: stop()
         case .continueRecording: break
         case .discard: discard()
@@ -513,7 +512,7 @@ final class MeetingController: ObservableObject {
     }
 
     /// For quitting the app mid-meeting: writes the audio captured so far, and marks what was not yet transcribed.
-    func prepareForQuit() {
+    package func prepareForQuit() {
         guard phase == .recording || phase == .finishing else { return }
         timer?.invalidate()
         for source in sources.values { source.stop() }
@@ -648,7 +647,7 @@ final class MeetingController: ObservableObject {
     }
 
     /// Tries every failed chunk again, once. For the panel's Retry button.
-    func retryFailed() {
+    package func retryFailed() {
         guard phase == .done || phase == .summarizing, counts.failed > 0 else { return }
         for index in jobs.indices {
             if case .failed = jobs[index].state {
@@ -689,24 +688,24 @@ final class MeetingController: ObservableObject {
     }
 
     /// Voices to ask about, longest talker first.
-    var speakersToName: [MeetingSpeaker] {
+    package var speakersToName: [MeetingSpeaker] {
         speakerTable.speakers.filter(\.needsName).sorted { $0.seconds > $1.seconds }
     }
 
-    var hasSpeakersToName: Bool { !speakersToName.isEmpty }
+    package var hasSpeakersToName: Bool { !speakersToName.isEmpty }
 
     /// One transcript line from this voice, for the name field's autocomplete.
     /// Names in the voice store. Reads and decrypts the file, so views call it once, not on every render.
-    var storedNames: [String] { voiceStore.voices().map(\.name) }
+    package var storedNames: [String] { voiceStore.voices().map(\.name) }
 
-    func knownNames(stored: [String]) -> [String] {
+    package func knownNames(stored: [String]) -> [String] {
         var names = stored
         for speaker in speakerTable.speakers { if let name = speaker.name, !names.contains(name) { names.append(name) } }
         return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     /// One transcript line from this voice, to show beside the clip.
-    func sampleLine(for id: Int) -> String? {
+    package func sampleLine(for id: Int) -> String? {
         lines.filter { $0.speakerId == id }.max { $0.text.count < $1.text.count }?.text
     }
 
@@ -715,7 +714,7 @@ final class MeetingController: ObservableObject {
 
     /// The user named a voice. Every line of it shows the name, transcript.md is written again, and the voice goes into the
     /// store when it has enough speech and the feature is on.
-    func nameSpeaker(_ id: Int, as name: String) {
+    package func nameSpeaker(_ id: Int, as name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let speaker = speakerTable.speaker(id) else { return }
         let oldLabel = speaker.displayName
@@ -743,13 +742,13 @@ final class MeetingController: ObservableObject {
     }
 
     /// The naming flow offers "Regenerate summary" once a name was given after the summary was written (or without one).
-    var canRegenerateSummary: Bool {
+    package var canRegenerateSummary: Bool {
         // Idle covers a closed bubble: Settings still lists the voices of the last meeting then.
         namesChangedSinceSummary && (phase == .done || phase == .idle) && folder != nil && regenerateSummaryOf != nil
     }
 
     /// Summarises the transcript, which already has the new names, again. The old summary stays as `summary.prev.md`.
-    func regenerateSummary() {
+    package func regenerateSummary() {
         guard canRegenerateSummary, !regeneratingSummary, let folder, let run = regenerateSummaryOf else { return }
         regeneratingSummary = true
         Task { [weak self] in
@@ -761,7 +760,7 @@ final class MeetingController: ObservableObject {
     }
 
     /// "Ignore" and "Two people mixed": the voice stays "Speaker N" and is never stored.
-    func dismissSpeaker(_ id: Int, mixed: Bool) {
+    package func dismissSpeaker(_ id: Int, mixed: Bool) {
         speakerTable.dismiss(id, mixed: mixed)
         objectWillChange.send()
         didChange()
@@ -797,7 +796,7 @@ final class MeetingController: ObservableObject {
     }
 
     /// Runs the chosen agent on the transcript and writes its answer to `summary.md`.
-    func summarize(_ config: Config.Meetings? = nil) {
+    package func summarize(_ config: Config.Meetings? = nil) {
         guard let folder, let transcriptURL, let text = try? String(contentsOf: transcriptURL, encoding: .utf8) else { return }
         let config = config ?? meetingConfig()
         lastSummaryRequest = (config.summaryAgent, config.summaryModel)
@@ -830,9 +829,9 @@ final class MeetingController: ObservableObject {
         }
     }
 
-    static func makeSummaryRunner(_ agent: ACPAgent, spawner: ProcessSpawner) -> ACPBackend { MeetingSummary.makeRunner(agent, spawner: spawner) }
+    package static func makeSummaryRunner(_ agent: ACPAgent, spawner: ProcessSpawner) -> ACPBackend { MeetingSummary.makeRunner(agent, spawner: spawner) }
 
-    nonisolated static var summaryDecision: ApprovalDecision { MeetingSummary.decision }
+    package nonisolated static var summaryDecision: ApprovalDecision { MeetingSummary.decision }
 
     private func summaryFinished(_ answer: String, error: String?) {
         guard phase == .summarizing, let url = summaryURL else { return }
@@ -871,22 +870,22 @@ final class MeetingController: ObservableObject {
         setPhase(.done)
     }
 
-    static func summaryPrompt(transcript: String, notes: String? = nil, suggest: Bool = false) -> String {
+    package static func summaryPrompt(transcript: String, notes: String? = nil, suggest: Bool = false) -> String {
         MeetingSummary.prompt(transcript: transcript, notes: notes, suggest: suggest)
     }
 
     // MARK: After the meeting
 
-    func openTranscript() {
+    package func openTranscript() {
         if let url = transcriptURL { openFile(url) }
     }
 
-    func openSummary() {
+    package func openSummary() {
         if let url = summaryURL, FileManager.default.fileExists(atPath: url.path) { openFile(url) }
     }
 
     /// Attaches the transcript (and the summary, if there is one) to the current chat.
-    func openInChat() {
+    package func openInChat() {
         guard let transcript = transcriptURL else { return }
         var files = [transcript]
         if let summary = summaryURL, FileManager.default.fileExists(atPath: summary.path) { files.append(summary) }
@@ -948,41 +947,5 @@ final class MeetingController: ObservableObject {
         lastSummaryRequest = nil
         summaryNotified = []
         notice = nil
-    }
-
-    /// The one-time notice before the first meeting.
-    static func askConsent() -> Bool {
-        let alert = NSAlert()
-        alert.messageText = "Tell the people on the call"
-        alert.informativeText = """
-            ironpet records your microphone and the audio of the app you pick, sends it to the transcription \
-            server from Settings → Voice, and writes a transcript to ~/.ironpet/meetings. The audio files stay \
-            there too.
-
-            Recording other people without their consent is illegal in many places. Tell everyone on the call, or in \
-            the room, before you start. The meeting panel stays on screen for as long as ironpet is recording.
-            """
-        alert.addButton(withTitle: "I Will Tell Them")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        return alert.runModal() == .alertFirstButtonReturn
-    }
-}
-
-
-/// Opens meeting markdown in TextEdit, because the system default for .md may be an app that shows nothing.
-/// Falls back to revealing the file in Finder when TextEdit cannot open it.
-enum MeetingFileOpener {
-    static let textEditID = "com.apple.TextEdit"
-
-    static func open(
-        _ url: URL,
-        appURL: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
-        openWith: (URL, URL) -> Void = { file, app in
-            NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-        },
-        reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
-    ) {
-        if let app = appURL(textEditID) { openWith(url, app) } else { reveal(url) }
     }
 }
