@@ -75,6 +75,11 @@ exit 124 if $timed_out;
 exit(($st & 127) ? 128 + ($st & 127) : $st >> 8);
 FAKE
 chmod +x "$BIN/timeout"
+cat > "$BIN/python3" <<'FAKE'
+#!/usr/bin/env bash
+[ -z "${FAKE_NO_PYTHON:-}" ] || { echo "python3: command not found" >&2; exit 127; }
+echo "Python 3.12.10"
+FAKE
 cat > "$BIN/swift" <<'FAKE'
 #!/usr/bin/env bash
 case "$1" in
@@ -163,7 +168,7 @@ COMMIT=$C2 run "${FAKE_ENV[@]}" FAKE_TEST_FAIL=IronPetCoreTests.WinOnlyTests/tes
 check "a failing test fails the part" test "$(status)" = failed
 check "the failing test is named" test "$(jq -r '.failing_tests | join(",")' "$LOGD/result.json")" = "IronPetCoreTests.WinOnlyTests/testPaths"
 check "the lock is released after a failure" test ! -e "$tmp/win/lock"
-COMMIT=$C2 run "${FAKE_ENV[@]}" "FAKE_BUILD_ERROR=C:/x/src/Tests/IronPetCoreTests/RemoteShellTests.swift:42:48: error: cannot find 'kill' in scope"
+COMMIT=$C2 run "${FAKE_ENV[@]}" "FAKE_BUILD_ERROR=C:\\x\\src\\Tests\\IronPetCoreTests\\RemoteShellTests.swift:42:48: error: cannot find 'kill' in scope"
 check "a compile error fails the part" test "$(status)" = failed
 check "the compile error is named" contains "$(jq -r '.failing_tests | join("\n")' "$LOGD/result.json")" "build: Tests/IronPetCoreTests/RemoteShellTests.swift:42:48: error: cannot find 'kill' in scope"
 check "steps after a failed core build are skipped" contains "$(jq -r '[.steps[] | select(.status == "skipped") | .name] | join("|")' "$LOGD/result.json")" "Core tests (the core build failed)"
@@ -182,6 +187,13 @@ COMMIT=$C2 run "${FAKE_ENV[@]}" FAKE_DROP_ON="cargo test --workspace"
 check "a dropped connection fails the part" test "$(status)" = failed
 check "a dropped connection says so" contains "$OUT" "connection lost"
 check "the lock is released after a drop" test ! -e "$tmp/win/lock"
+
+# ---- A machine without python3 fails the Toolchain step early, and the report shows the version otherwise.
+COMMIT=$C2 run "${FAKE_ENV[@]}"
+check "the report shows the python version" test "$(jq -r '.info.python3' "$LOGD/result.json")" = "Python 3.12.10"
+COMMIT=$C2 run "${FAKE_ENV[@]}" FAKE_NO_PYTHON=1
+check "a missing python3 fails the Toolchain step" contains "$(jq -r '[.steps[] | select(.status == "failed") | .name] | join("|")' "$LOGD/result.json")" "Toolchain"
+check "the missing python3 is named" grep -rq "python3 is missing" "$LOGD"
 
 # ---- A step filter: only the matching steps run next to the setup steps, and the part is never "passed".
 COMMIT=$C2 run "${FAKE_ENV[@]}" WINDOWS_ONLY_STEPS='^Test the desktop'

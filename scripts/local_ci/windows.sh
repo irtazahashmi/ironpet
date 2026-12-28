@@ -213,6 +213,7 @@ win_info "swift" "d=\$(cygpath -u '$DIR'); [ -f \"\$d/env.sh\" ] && . \"\$d/env.
 win_info "rustc" "d=\$(cygpath -u '$DIR'); [ -f \"\$d/env.sh\" ] && . \"\$d/env.sh\"; rustc --version 2>&1 | head -1"
 win_info "cargo" "d=\$(cygpath -u '$DIR'); [ -f \"\$d/env.sh\" ] && . \"\$d/env.sh\"; cargo --version 2>&1 | head -1"
 win_info "vcpkg sqlite3" "d=\$(cygpath -u '$DIR'); [ -f \"\$d/env.sh\" ] && . \"\$d/env.sh\"; vcpkg list sqlite3 2>&1 | head -1"
+win_info "python3" "d=\$(cygpath -u '$DIR'); [ -f \"\$d/env.sh\" ] && . \"\$d/env.sh\"; python3 --version 2>&1 | head -1"
 win_info "git" "git --version"
 win_info "system" "uname -sr"
 win_info "cores" "echo \${NUMBER_OF_PROCESSORS:-?}"
@@ -246,7 +247,7 @@ $3"
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 255 ]; then kill_remote_leftovers; fi
   # Build errors of the compiler are the failure the report shows when a build step fails.
   if [ "$rc" -ne 0 ]; then
-    grep -E ': error: ' "$LC_LAST_LOG" 2> /dev/null | tr -d '\r' | sed -E 's#^.*[\\/]src[\\/](Tests|Sources|desktop)[\\/]#\1/#' | sort -u | head -5 | sed 's/^/build: /' >> "$LC_LOG/.failing"
+    grep -E ': error: ' "$LC_LAST_LOG" 2> /dev/null | tr -d '\r' | sed -E -e 's#^.*[\\/]src[\\/](Tests|Sources|desktop)[\\/]#\1/#' -e ':a' -e 's#^([^: ]*)\\#\1/#' -e 'ta' | sort -u | head -5 | sed 's/^/build: /' >> "$LC_LOG/.failing"
   fi
   return "$rc"
 }
@@ -319,7 +320,10 @@ $RERUN_SCRIPT" || true
 L=${WINDOWS_STEP_LIMIT:-1200}
 # Each body is the `run:` of the step in windows.yml. The line `swift ... ${SWIFT_J}` is the only addition, empty unless WINDOWS_JOBS is set.
 win_step "Toolchain" $L 'swift --version
-swift --version 2>&1 | head -1 | grep -q "Swift version 6.1" || { echo "the Swift toolchain on this machine is not 6.1"; exit 1; }' || true
+swift --version 2>&1 | head -1 | grep -q "Swift version 6.1" || { echo "the Swift toolchain on this machine is not 6.1"; exit 1; }
+py=$(python3 --version 2>&1) || true
+echo "$py"
+case $py in "Python 3."*) ;; *) echo "python3 is missing on this machine (windows-2022 has Python 3.12; env.sh must put it on the PATH as python3)"; exit 1 ;; esac' || true
 
 win_step "Install SQLite" $L 'vcpkg install "sqlite3[fts5,json1]:x64-windows"
 ls "$(cygpath -u "$VCPKG_SQLITE")/lib"' || true
