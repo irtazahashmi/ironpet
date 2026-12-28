@@ -83,6 +83,37 @@ Settings → Permissions lists every macOS permission ironpet can use, says what
 
 Allow shows the macOS prompt when macOS will still show it. Once you have refused, or when macOS never says "refused" (Accessibility, Screen Recording and Input Monitoring), Allow opens the matching pane in System Settings. After you change a setting there and switch back to ironpet, the row updates without a restart. Automation shows "Checked when iTerm2 is open" while iTerm2 is not running, because macOS cannot answer for an app that is closed.
 
+## Where data and keys live on each system
+
+| System | Data folder | Saved keys |
+| --- | --- | --- |
+| macOS, IronPet Mac app | `~/.ironpet` | Keychain item `ironpet`, account `secrets` |
+| macOS, IronPet Desktop | `~/.ironpet` (the same folder after the [switch](/docs/switch-from-the-mac-app/)) | The server's own Keychain item `ai.ironpet.server`, filled once from the old item |
+| Linux | `~/.ironpet` | A file readable by your user only |
+| Windows | `%LOCALAPPDATA%\IronPet` | Encrypted with DPAPI for your account |
+
+With IronPet Desktop paired to a server on another computer, the chats and notes are on that computer, and this one keeps only the pairing and the app's settings. The first-run window says which case applies.
+
+## What macOS asks for in IronPet Desktop
+
+The desktop app is another app than the IronPet Mac app, so macOS asks again for each permission, once, under the name IronPet Desktop. A grant given to the old app does not carry over.
+
+| For | Who asks | What you see |
+| --- | --- | --- |
+| Saved keys at the take-over | IronPetHost, the server inside the app | A Keychain dialog and your login password. Click Allow. One prompt, plus one for each old key item the Mac app had not yet moved |
+| Voice, wake word, dictation, meetings, desktop agent | IronPet Desktop | Microphone |
+| Meeting call audio, screen history, screen tools | IronPet Desktop | Screen & System Audio Recording, then a switch in System Settings. macOS asks again about once a month, as it does for the Mac app |
+| Dictation insertion, desktop control, screen text, reply drafts | IronPet Desktop | Accessibility, a switch in System Settings |
+| The Fn dictation key and global shortcuts | IronPet Desktop | Input Monitoring, a switch in System Settings |
+| Calendar and Reminders for agents | IronPet Desktop | Calendars and Reminders, two prompts |
+| Bubbles and alerts | IronPet Desktop | Notifications |
+| Focusing an agent's terminal | IronPet Desktop | Automation, once per terminal app |
+| Phones on your network | IronPet Desktop | Local Network. With the firewall on, a second prompt names `ironpet-front` |
+| Agent commands that read Desktop, Documents or Downloads | IronPet Desktop | A folder prompt, up to three. Full Disk Access only if you turn it on |
+| Open at login | IronPet Desktop | A "Background Items Added" notice, not a question |
+
+A feature you leave off never asks.
+
 ## Website analytics
 
 The Mac and iPhone apps send zero analytics. The `ironpet.ai` website records lightweight, cookieless usage events (page path, download and link clicks, interactive demo clicks, referrer hostname, coarse OS/device bucket, and a random per-tab session ID that clears when you close the tab) in a first-party Supabase database so we can see which pages help and how many people download the app. No cookies, IP addresses, or third-party ad trackers are used.
