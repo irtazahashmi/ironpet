@@ -20,6 +20,8 @@ pub enum Shortcut {
     Spoken,
     /// The Meetings page's Start or stop. Off until the person sets one.
     Meeting,
+    /// Records a request and lets the voice agent carry it out on the Mac. Offered only on a Mac build.
+    DesktopAgent,
 }
 
 /// Where a shortcut works. The page groups its rows by scope.
@@ -55,7 +57,12 @@ impl Scope {
 
 impl Shortcut {
     /// Every global shortcut, in the order of the page.
+    #[cfg(not(target_os = "macos"))]
     pub const ALL: [Shortcut; 5] = [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
+    /// The voice agent runs only in a Mac server, so the other platforms do not list its shortcut.
+    #[cfg(target_os = "macos")]
+    pub const ALL: [Shortcut; 6] =
+        [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting, Shortcut::DesktopAgent];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -64,6 +71,7 @@ impl Shortcut {
             Shortcut::Dictation => "Dictation",
             Shortcut::Spoken => "Spoken message",
             Shortcut::Meeting => "Start or stop a meeting",
+            Shortcut::DesktopAgent => "Desktop agent",
         }
     }
 
@@ -75,6 +83,7 @@ impl Shortcut {
             Shortcut::Dictation => "Types what you say into the focused field of any app.",
             Shortcut::Spoken => "Records one spoken message and sends it to the chat.",
             Shortcut::Meeting => "Stops the meeting that is recording.",
+            Shortcut::DesktopAgent => "Records a request and lets the desktop agent carry it out.",
         }
     }
 
@@ -91,6 +100,7 @@ impl Shortcut {
             Shortcut::Spoken => "Ctrl+Alt+M",
             // The Mac sets none, so a combination is never taken from another app until the person picks one.
             Shortcut::Meeting => "",
+            Shortcut::DesktopAgent => "Ctrl+Alt+D",
         }
     }
 
@@ -102,6 +112,7 @@ impl Shortcut {
             Shortcut::Dictation => settings.dictation_hotkey.as_deref(),
             Shortcut::Spoken => settings.spoken_hotkey.as_deref(),
             Shortcut::Meeting => settings.meeting_hotkey.as_deref(),
+            Shortcut::DesktopAgent => settings.desktop_agent_hotkey.as_deref(),
         }
     }
 
@@ -112,6 +123,7 @@ impl Shortcut {
             Shortcut::Dictation => &mut settings.dictation_hotkey,
             Shortcut::Spoken => &mut settings.spoken_hotkey,
             Shortcut::Meeting => &mut settings.meeting_hotkey,
+            Shortcut::DesktopAgent => &mut settings.desktop_agent_hotkey,
         }
     }
 
@@ -301,14 +313,23 @@ mod tests {
         let groups = groups();
         let scopes: Vec<_> = groups.iter().map(|g| g.scope.title()).collect();
         assert_eq!(scopes, ["Anywhere", "While listening", "Chat", "Text fields"]);
-        assert_eq!(titles(&groups[0]), ["Open chat", "Voice note", "Dictation", "Spoken message", "Start or stop a meeting"]);
+        let mut anywhere = vec!["Open chat", "Voice note", "Dictation", "Spoken message", "Start or stop a meeting"];
+        // The voice agent runs only in a Mac server, so only a Mac build lists its shortcut.
+        if cfg!(target_os = "macos") {
+            anywhere.push("Desktop agent");
+        }
+        assert_eq!(titles(&groups[0]), anywhere);
         assert_eq!(titles(&groups[1]), ["Cancel a voice note or spoken message"]);
         assert_eq!(titles(&groups[2]), ["Send", "Stop the reply"]);
         assert_eq!(titles(&groups[3]), ["Select all", "Copy", "Cut", "Paste"]);
 
         let settings = DesktopSettings::default();
         let shown: Vec<String> = Shortcut::ALL.iter().map(|s| s.text(&settings)).collect();
-        assert_eq!(shown, ["Ctrl+Alt+Space", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""]);
+        let mut defaults = vec!["Ctrl+Alt+Space", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""];
+        if cfg!(target_os = "macos") {
+            defaults.push("Ctrl+Alt+D");
+        }
+        assert_eq!(shown, defaults);
         let keys: Vec<String> = fixed_keys().into_iter().map(|k| k.keys).collect();
         let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         let text_keys: Vec<String> = ["A", "C", "X", "V"].iter().map(|k| format!("{modifier}+{k}")).collect();
@@ -317,6 +338,19 @@ mod tests {
         for k in fixed_keys() {
             assert!(!k.detail.is_empty(), "{} has a detail", k.title);
         }
+    }
+
+    #[test]
+    fn the_desktop_agent_shortcut_is_saved_in_its_own_field() {
+        let mut settings = DesktopSettings::default();
+        assert_eq!(Shortcut::DesktopAgent.title(), "Desktop agent");
+        assert_eq!(Shortcut::DesktopAgent.detail(), "Records a request and lets the desktop agent carry it out.");
+        assert_eq!(Shortcut::DesktopAgent.text(&settings), "Ctrl+Alt+D");
+        set(&mut settings, Shortcut::DesktopAgent, "Ctrl+Alt+J").unwrap();
+        assert_eq!(settings.desktop_agent_hotkey.as_deref(), Some("Ctrl+Alt+J"));
+        assert!(settings.hotkey.is_none() && settings.meeting_hotkey.is_none());
+        reset(&mut settings, Shortcut::DesktopAgent);
+        assert_eq!(settings.desktop_agent_hotkey, None);
     }
 
     #[test]

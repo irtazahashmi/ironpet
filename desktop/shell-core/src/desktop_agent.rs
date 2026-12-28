@@ -1,0 +1,513 @@
+//! The voice agent that controls the Mac. The server runs it and publishes a view after each change. This module reads that view and
+//! decides what the desktop app draws: the avatar, the card with its buttons, the marker where the agent acts and the label. It also
+//! has the requests the shortcut, the card and the x send. The server is a Mac with the agent on. Any other server answers 503 or 403,
+//! and the app then shows nothing.
+
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::client::{Client, ClientError};
+
+/// How the avatar looks, as the server names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Look {
+    Listening,
+    Hearing,
+    GotIt,
+    Thinking,
+    ActingClick,
+    ActingTyping,
+    Asking,
+    Done,
+    Failed,
+    Stopped,
+    /// Also what a look this app does not know draws.
+    #[default]
+    #[serde(other)]
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    Listening,
+    Working,
+    Paused,
+    Asking,
+    Finished,
+    Failed,
+    #[default]
+    #[serde(other)]
+    Idle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Companion {
+    Star,
+    Heart,
+    #[default]
+    #[serde(other)]
+    Flame,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct CardButton {
+    pub title: String,
+    /// `yes`, `no` or `settings`.
+    pub role: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Card {
+    /// `question` or `failure`.
+    #[serde(default)]
+    pub kind: String,
+    pub text: String,
+    #[serde(default)]
+    pub buttons: Vec<CardButton>,
+    #[serde(default)]
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Target {
+    /// `outline` around a frame or `ring` around a point.
+    pub shape: String,
+    #[serde(default)]
+    pub frame: Option<Rect>,
+    #[serde(default)]
+    pub point: Option<Point>,
+    #[serde(default)]
+    pub label: String,
+    /// `none`, `click`, `typing` or `drag`.
+    #[serde(default)]
+    pub effect: String,
+}
+
+/// `GET /v1/desktop-agent`.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct View {
+    #[serde(default)]
+    pub revision: i64,
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub look: Look,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub card: Option<Card>,
+    #[serde(default)]
+    pub flame: Option<Point>,
+    #[serde(default)]
+    pub target: Option<Target>,
+    #[serde(default)]
+    pub thinking: bool,
+    #[serde(default)]
+    pub can_resume: bool,
+    #[serde(default)]
+    pub companion: Companion,
+}
+
+/// What a press on the card, the x or the shortcut asks of the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Approve,
+    Deny,
+    Stop,
+    Resume,
+    /// Opens Settings in this app. The server has no route for it.
+    OpenSettings,
+}
+
+impl Action {
+    /// The route that carries the action out, or `None` when the app does it itself.
+    pub fn path(self) -> Option<&'static str> {
+        match self {
+            Action::Approve => Some("/v1/desktop-agent/approve"),
+            Action::Deny => Some("/v1/desktop-agent/deny"),
+            Action::Stop => Some("/v1/desktop-agent/stop"),
+            Action::Resume => Some("/v1/desktop-agent/resume"),
+            Action::OpenSettings => None,
+        }
+    }
+
+    /// The action of a card button's role.
+    pub fn of_role(role: &str) -> Option<Action> {
+        match role {
+            "yes" => Some(Action::Approve),
+            "no" => Some(Action::Deny),
+            "settings" => Some(Action::OpenSettings),
+            _ => None,
+        }
+    }
+}
+
+/// The colour of the avatar and the one character on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AvatarStyle {
+    /// `0xRRGGBB`.
+    pub colour: u32,
+    pub glyph: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardButtonModel {
+    pub title: String,
+    pub action: Action,
+    /// The No button is quiet. The others are filled.
+    pub quiet: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardModel {
+    pub text: String,
+    pub hint: Option<String>,
+    pub failure: bool,
+    pub buttons: Vec<CardButtonModel>,
+}
+
+/// The marker to draw: an outline around a frame or a ring around a point, in screen points.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Marker {
+    Outline { frame: Rect, label: String, effect: String },
+    Ring { point: Point, label: String, effect: String },
+}
+
+/// Holds the latest view and answers what to draw.
+#[derive(Debug, Clone, Default)]
+pub struct AgentModel {
+    view: View,
+}
+
+impl AgentModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes a view the server sent. False when it is the one already shown.
+    pub fn apply(&mut self, view: View) -> bool {
+        if view == self.view {
+            return false;
+        }
+        self.view = view;
+        true
+    }
+
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    /// The avatar shows for every look but Off.
+    pub fn avatar_visible(&self) -> bool {
+        self.view.look != Look::Off
+    }
+
+    pub fn avatar_style(&self) -> AvatarStyle {
+        style_of(self.view.look)
+    }
+
+    /// The line under the avatar: the status label, else the title.
+    pub fn label(&self) -> Option<String> {
+        self.view.label.clone().filter(|l| !l.is_empty()).or_else(|| Some(self.view.title.clone()).filter(|t| !t.is_empty()))
+    }
+
+    pub fn card(&self) -> Option<CardModel> {
+        let card = self.view.card.as_ref()?;
+        let buttons = card
+            .buttons
+            .iter()
+            .filter_map(|b| Some(CardButtonModel { title: b.title.clone(), action: Action::of_role(&b.role)?, quiet: b.role == "no" }))
+            .collect();
+        Some(CardModel { text: card.text.clone(), hint: card.hint.clone(), failure: card.kind == "failure", buttons })
+    }
+
+    pub fn marker(&self) -> Option<Marker> {
+        let target = self.view.target.as_ref()?;
+        match (target.shape.as_str(), target.frame, target.point) {
+            ("outline", Some(frame), _) => Some(Marker::Outline { frame, label: target.label.clone(), effect: target.effect.clone() }),
+            ("ring", _, Some(point)) => Some(Marker::Ring { point, label: target.label.clone(), effect: target.effect.clone() }),
+            _ => None,
+        }
+    }
+
+    /// Whether the shortcut ends a running request. While the agent works, asks or waits paused, a press is not a new request.
+    pub fn busy(&self) -> bool {
+        matches!(self.view.mode, Mode::Working | Mode::Asking | Mode::Paused)
+    }
+
+    /// What the shortcut asks when a press arrives: idle and finished states start a recording, a paused agent resumes, a running
+    /// one stops.
+    pub fn press(&self) -> Press {
+        match self.view.mode {
+            Mode::Paused if self.view.can_resume => Press::Act(Action::Resume),
+            Mode::Working | Mode::Asking | Mode::Paused => Press::Act(Action::Stop),
+            Mode::Listening => Press::Finish,
+            Mode::Idle | Mode::Finished | Mode::Failed => Press::Record,
+        }
+    }
+}
+
+/// What a press of the Desktop agent shortcut does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    /// Start recording a request.
+    Record,
+    /// End the recording and send it.
+    Finish,
+    /// A request runs: send this action.
+    Act(Action),
+}
+
+/// The avatar's colour and glyph for a look. Warm orange as the Mac's flame, yellow while it asks, green when done, red on failure.
+pub fn style_of(look: Look) -> AvatarStyle {
+    let (colour, glyph) = match look {
+        Look::Off => (0x8E8E93, ""),
+        Look::Listening | Look::Hearing => (0xFF9E33, "\u{25CF}"),
+        Look::GotIt => (0xFF9E33, "!"),
+        Look::Thinking => (0xFF9E33, "\u{2026}"),
+        Look::ActingClick => (0xFF9E33, "\u{2196}"),
+        Look::ActingTyping => (0xFF9E33, "\u{270E}"),
+        Look::Asking => (0xFFCC00, "?"),
+        Look::Done => (0x30D158, "\u{2713}"),
+        Look::Failed => (0xFF453A, "\u{2715}"),
+        Look::Stopped => (0x8E8E93, "\u{25A0}"),
+    };
+    AvatarStyle { colour, glyph }
+}
+
+impl Client {
+    /// `GET /v1/desktop-agent`: the view to draw. A server that cannot run the agent answers 503, and any other paired device 403.
+    pub fn desktop_agent(&self) -> Result<View, ClientError> {
+        self.get("/v1/desktop-agent")
+    }
+
+    /// `POST /v1/desktop-agent/listening`: the recording started.
+    pub fn desktop_agent_listening(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/desktop-agent/listening", json!({})).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/start` with the recording as a WAV. The answer comes at once, and the states follow as events.
+    pub fn desktop_agent_start_clip(&self, wav: &[u8]) -> Result<(), ClientError> {
+        self.post_bytes::<serde_json::Value>("/v1/desktop-agent/start", "audio/wav", wav).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/start` with words instead of a recording.
+    pub fn desktop_agent_start_text(&self, transcript: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/desktop-agent/start", json!({ "transcript": transcript })).map(|_| ())
+    }
+
+    /// Sends a card button, the x or the shortcut. `OpenSettings` has no route and does nothing here.
+    pub fn desktop_agent_act(&self, action: Action) -> Result<(), ClientError> {
+        match action.path() {
+            Some(path) => self.post::<serde_json::Value>(path, json!({})).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    /// `POST /v1/desktop-agent/areas`: the screen frames of the card and the avatar, so a click of the agent never lands on them.
+    pub fn desktop_agent_areas(&self, areas: &[Rect]) -> Result<(), ClientError> {
+        let list: Vec<_> = areas.iter().map(|r| json!({ "x": r.x, "y": r.y, "width": r.width, "height": r.height })).collect();
+        self.post::<serde_json::Value>("/v1/desktop-agent/areas", json!({ "areas": list })).map(|_| ())
+    }
+}
+
+/// The answer to a read of the view that is no reason to show an error: the server is not a Mac, or the agent is off.
+pub fn is_quiet_failure(error: &ClientError) -> bool {
+    matches!(error, ClientError::Api { status: 503 | 403 | 404, .. })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::fake::serve;
+
+    fn view(json: &str) -> View {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn each_state_the_server_names_gives_its_look() {
+        for (name, look) in [
+            ("off", Look::Off),
+            ("listening", Look::Listening),
+            ("hearing", Look::Hearing),
+            ("gotIt", Look::GotIt),
+            ("thinking", Look::Thinking),
+            ("actingClick", Look::ActingClick),
+            ("actingTyping", Look::ActingTyping),
+            ("asking", Look::Asking),
+            ("done", Look::Done),
+            ("failed", Look::Failed),
+            ("stopped", Look::Stopped),
+        ] {
+            let mut model = AgentModel::new();
+            model.apply(view(&format!(r#"{{"revision":1,"look":"{name}"}}"#)));
+            assert_eq!(model.view().look, look, "{name}");
+            assert_eq!(model.avatar_visible(), look != Look::Off, "{name}");
+        }
+        assert_eq!(view(r#"{"look":"somethingNew"}"#).look, Look::Off, "an unknown look draws nothing");
+    }
+
+    #[test]
+    fn a_look_has_its_own_colour_and_glyph() {
+        assert_eq!(style_of(Look::Asking).colour, 0xFFCC00);
+        assert_eq!(style_of(Look::Done).glyph, "\u{2713}");
+        assert_eq!(style_of(Look::Failed).colour, 0xFF453A);
+        assert_ne!(style_of(Look::Done), style_of(Look::Failed));
+        assert_eq!(style_of(Look::Off).glyph, "");
+    }
+
+    #[test]
+    fn the_question_card_has_buttons_that_map_to_actions() {
+        let mut model = AgentModel::new();
+        model.apply(view(
+            r#"{"revision":4,"mode":"asking","look":"asking","title":"Asking","card":{"kind":"question","text":"Send this message to Ana?","buttons":[{"title":"Yes","role":"yes"},{"title":"No","role":"no"}],"hint":"Or say yes or no."}}"#,
+        ));
+        let card = model.card().unwrap();
+        assert_eq!(card.text, "Send this message to Ana?");
+        assert!(!card.failure);
+        assert_eq!(card.hint.as_deref(), Some("Or say yes or no."));
+        assert_eq!(
+            card.buttons,
+            [
+                CardButtonModel { title: "Yes".into(), action: Action::Approve, quiet: false },
+                CardButtonModel { title: "No".into(), action: Action::Deny, quiet: true },
+            ]
+        );
+        assert!(model.busy());
+    }
+
+    #[test]
+    fn a_failure_card_offers_settings_and_the_app_opens_it() {
+        let mut model = AgentModel::new();
+        model.apply(view(
+            r#"{"revision":2,"mode":"failed","look":"failed","card":{"kind":"failure","text":"No key","buttons":[{"title":"Open Settings","role":"settings"}]}}"#,
+        ));
+        let card = model.card().unwrap();
+        assert!(card.failure);
+        assert_eq!(card.buttons[0].action, Action::OpenSettings);
+        assert_eq!(Action::OpenSettings.path(), None);
+    }
+
+    #[test]
+    fn the_marker_is_an_outline_around_a_frame_or_a_ring_around_a_point() {
+        let mut model = AgentModel::new();
+        model.apply(view(r#"{"revision":1,"target":{"shape":"outline","frame":{"x":10,"y":20,"width":100,"height":40},"label":"Send","effect":"click"}}"#));
+        assert_eq!(
+            model.marker(),
+            Some(Marker::Outline { frame: Rect { x: 10.0, y: 20.0, width: 100.0, height: 40.0 }, label: "Send".into(), effect: "click".into() })
+        );
+        model.apply(view(r#"{"revision":2,"target":{"shape":"ring","point":{"x":5,"y":6},"label":"","effect":"none"}}"#));
+        assert!(matches!(model.marker(), Some(Marker::Ring { point: Point { x: 5.0, y: 6.0 }, .. })));
+        model.apply(view(r#"{"revision":3,"target":{"shape":"ring","label":""}}"#));
+        assert_eq!(model.marker(), None, "a ring with no point cannot be drawn");
+        model.apply(view(r#"{"revision":4}"#));
+        assert_eq!(model.marker(), None);
+    }
+
+    #[test]
+    fn the_label_is_the_status_line_or_the_title() {
+        let mut model = AgentModel::new();
+        model.apply(view(r#"{"revision":1,"title":"Thinking","label":"Reading the window"}"#));
+        assert_eq!(model.label().as_deref(), Some("Reading the window"));
+        model.apply(view(r#"{"revision":2,"title":"Thinking"}"#));
+        assert_eq!(model.label().as_deref(), Some("Thinking"));
+        model.apply(view(r#"{"revision":3}"#));
+        assert_eq!(model.label(), None);
+    }
+
+    #[test]
+    fn the_same_view_twice_changes_nothing() {
+        let mut model = AgentModel::new();
+        assert!(model.apply(view(r#"{"revision":1,"look":"thinking"}"#)));
+        assert!(!model.apply(view(r#"{"revision":1,"look":"thinking"}"#)));
+    }
+
+    #[test]
+    fn the_shortcut_records_finishes_stops_or_resumes_by_mode() {
+        let press = |json: &str| {
+            let mut model = AgentModel::new();
+            model.apply(view(json));
+            model.press()
+        };
+        assert_eq!(press(r#"{"mode":"idle"}"#), Press::Record);
+        assert_eq!(press(r#"{"mode":"finished","look":"done"}"#), Press::Record);
+        assert_eq!(press(r#"{"mode":"failed"}"#), Press::Record);
+        assert_eq!(press(r#"{"mode":"listening"}"#), Press::Finish);
+        assert_eq!(press(r#"{"mode":"working"}"#), Press::Act(Action::Stop));
+        assert_eq!(press(r#"{"mode":"asking"}"#), Press::Act(Action::Stop));
+        assert_eq!(press(r#"{"mode":"paused","can_resume":true}"#), Press::Act(Action::Resume));
+        assert_eq!(press(r#"{"mode":"paused"}"#), Press::Act(Action::Stop));
+    }
+
+    #[test]
+    fn approve_deny_stop_and_resume_go_to_their_routes() {
+        let fake = serve(vec![(200, "{}"), (200, "{}"), (200, "{}"), (200, "{}")]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        for action in [Action::Approve, Action::Deny, Action::Stop, Action::Resume] {
+            client.desktop_agent_act(action).unwrap();
+        }
+        client.desktop_agent_act(Action::OpenSettings).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/desktop-agent/approve HTTP/1.1",
+                "POST /v1/desktop-agent/deny HTTP/1.1",
+                "POST /v1/desktop-agent/stop HTTP/1.1",
+                "POST /v1/desktop-agent/resume HTTP/1.1",
+            ],
+            "Open Settings sends nothing"
+        );
+    }
+
+    #[test]
+    fn the_recording_goes_to_start_as_a_wav_and_the_areas_as_json() {
+        let fake = serve(vec![(202, r#"{"started":true}"#), (202, r#"{"started":true}"#), (200, r#"{"areas":1}"#), (200, "{}")]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.desktop_agent_start_clip(b"RIFFxxxx").unwrap();
+        client.desktop_agent_start_text("open Notes").unwrap();
+        client.desktop_agent_areas(&[Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }]).unwrap();
+        client.desktop_agent_listening().unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/desktop-agent/start HTTP/1.1");
+        assert_eq!(seen[0].header("content-type"), Some("audio/wav"));
+        assert_eq!(seen[0].body, "RIFFxxxx");
+        assert_eq!(seen[1].header("content-type"), Some("application/json"));
+        assert!(seen[1].body.contains(r#""transcript":"open Notes""#));
+        assert_eq!(seen[2].line, "POST /v1/desktop-agent/areas HTTP/1.1");
+        assert!(seen[2].body.contains(r#""width":3.0"#));
+        assert_eq!(seen[3].line, "POST /v1/desktop-agent/listening HTTP/1.1");
+    }
+
+    #[test]
+    fn a_server_that_cannot_run_the_agent_fails_quietly() {
+        let fake = serve(vec![(503, r#"{"error":{"code":"unavailable","message":"no"}}"#), (403, r#"{"error":{"code":"desktop_only","message":"no"}}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert!(is_quiet_failure(&client.desktop_agent().unwrap_err()));
+        assert!(is_quiet_failure(&client.desktop_agent().unwrap_err()));
+        assert!(!is_quiet_failure(&ClientError::Transport("down".into())));
+    }
+}

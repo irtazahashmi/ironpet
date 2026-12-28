@@ -245,8 +245,8 @@ impl SettingsView {
         let machine_name = plain("This PC", cx);
         let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
         let shortcut_input = |cx: &mut Context<Self>| cx.new(|cx| TextInput::new("Off", cx));
-        let (sc_chat, sc_voice, sc_dictation, sc_spoken, sc_meeting) =
-            (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
+        let (sc_chat, sc_voice, sc_dictation, sc_spoken, sc_meeting, sc_desktop_agent) =
+            (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let voice_rename = cx.new(|cx| TextInput::new("Name", cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
@@ -285,6 +285,7 @@ impl SettingsView {
         on_enter(cx, &sc_dictation, |t, cx| t.save_shortcut(Shortcut::Dictation, cx));
         on_enter(cx, &sc_spoken, |t, cx| t.save_shortcut(Shortcut::Spoken, cx));
         on_enter(cx, &sc_meeting, |t, cx| t.save_shortcut(Shortcut::Meeting, cx));
+        on_enter(cx, &sc_desktop_agent, |t, cx| t.save_shortcut(Shortcut::DesktopAgent, cx));
         on_enter(cx, &voice_rename, |t, cx| t.commit_voice_rename(cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
@@ -342,6 +343,7 @@ impl SettingsView {
             shortcut_dictation: Synced::new(sc_dictation),
             shortcut_spoken: Synced::new(sc_spoken),
             shortcut_meeting: Synced::new(sc_meeting),
+            shortcut_desktop_agent: Synced::new(sc_desktop_agent),
             speaker_names: Default::default(),
             voice_rename,
             rule_project,
@@ -623,6 +625,7 @@ impl SettingsView {
             Shortcut::Dictation => &self.inputs.shortcut_dictation,
             Shortcut::Spoken => &self.inputs.shortcut_spoken,
             Shortcut::Meeting => &self.inputs.shortcut_meeting,
+            Shortcut::DesktopAgent => &self.inputs.shortcut_desktop_agent,
         }
     }
 
@@ -633,6 +636,7 @@ impl SettingsView {
             Shortcut::Dictation => &mut self.inputs.shortcut_dictation,
             Shortcut::Spoken => &mut self.inputs.shortcut_spoken,
             Shortcut::Meeting => &mut self.inputs.shortcut_meeting,
+            Shortcut::DesktopAgent => &mut self.inputs.shortcut_desktop_agent,
         }
     }
 

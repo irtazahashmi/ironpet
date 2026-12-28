@@ -65,6 +65,9 @@ pub struct DesktopSettings {
     /// The Meetings page's Start or stop. None and an empty text are both off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting_hotkey: Option<String>,
+    /// The Keyboard shortcuts page's Desktop agent, on a Mac. None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_agent_hotkey: Option<String>,
 }
 
 /// `IRONPET_DESKTOP_CONFIG`, a folder that holds the pairing and settings files instead of the user's app-data folder. Tests and
