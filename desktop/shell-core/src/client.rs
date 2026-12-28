@@ -2200,7 +2200,7 @@ mod tests {
         let client = Client::new(&fake.url, Some("t".into()));
         client.meeting_suggestion("m 1", "speaker", json!({ "label": "Speaker 2", "name": "Sam Lee" })).unwrap();
         // The Swift app merges two voices by naming the second one with the first one's name, so that is a plain Name action.
-        client.meeting_action(&crate::meeting_page::MeetingAction::Name { speaker: 3, name: "Sam Lee".into() }).ok();
+        client.meeting_action(&crate::meeting_page::MeetingAction::Name { speaker: 3, name: "Sam Lee".into() }).unwrap();
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/meetings/m%201/speaker HTTP/1.1");
         assert_eq!(seen[0].body, r#"{"label":"Speaker 2","name":"Sam Lee"}"#);

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    div, px, rgb, size, App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement as _, Render,
+    div, px, rgb, size, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
 };
 use ironpet_shell_core::meeting_page::{self, MeetingAction, MeetingModel, MeetingState};
@@ -77,7 +77,7 @@ impl SpeakerPrompt {
 impl Render for SpeakerPrompt {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
-        let mut list = div().flex().flex_col().gap_2().p_4().size_full().bg(rgb(p.content_bg)).text_color(rgb(p.text));
+        let mut list = div().id("speaker-list").overflow_y_scroll().flex().flex_col().gap_2().p_4().size_full().bg(rgb(p.content_bg)).text_color(rgb(p.text));
         list = list.child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Who is this?"));
         let Some(state) = self.model.state.clone() else { return list };
         for speaker in &state.speakers {

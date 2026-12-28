@@ -69,9 +69,7 @@ pub struct Model {
     pub live: LiveModel,
 }
 
-fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
+use ironpet_shell_core::inbox::now;
 
 impl Render for PanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -82,9 +80,23 @@ impl Render for PanelView {
         };
         let Some(panel) = panel else { return div() };
         div().size_full().p_1().child(card(&panel, error.as_deref(), move |_, cx| {
-            let Some(client) = crate::meeting_panel::client_of(cx) else { return };
-            let stopped = model.update(cx, |m, _| m.live.stop(client.as_ref()));
-            let _ = stopped;
+            let Some(client) = client_of(cx) else { return };
+            let mut live = model.read(cx).live.clone();
+            let task = cx.background_executor().spawn(async move {
+                live.stop(client.as_ref());
+                live
+            });
+            let model = model.clone();
+            cx.spawn(async move |cx| {
+                let fresh = task.await;
+                cx.update(|cx| {
+                    model.update(cx, |m, cx| {
+                        m.live = fresh;
+                        cx.notify();
+                    })
+                });
+            })
+            .detach();
         }))
     }
 }
