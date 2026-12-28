@@ -282,4 +282,31 @@ final class MacServerCaptureTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(rules.lastLearningRun(), first, "not due again the same day")
     }
+
+    func testTheHostsJournalMemoryAndInboxScanReadTheServersCaptures() async throws {
+        let app = try await start()
+        let service = try XCTUnwrap(capture?.service)
+        source.show(["Planning the harbour project budget"])
+        takeCapture(service)
+        XCTAssertEqual(service.store.captureCount, 1)
+
+        // The memory digest and the inbox scan get the stored screen text.
+        XCTAssertEqual(app.hostJobs.reflector.captures().count, 1, "the memory reflector reads capture")
+        XCTAssertEqual(app.hostJobs.scanner.captures().count, 1, "the inbox scan reads capture")
+
+        // The journal the host built has capture and ledger sources, so its input holds the screen text and the time.
+        let journal = app.hostJobs.journal
+        XCTAssertTrue(journal.sources.captureEnabled())
+        let day = JournalDay.key(Self.noon, calendar: .current)
+        let range = try XCTUnwrap(JournalDay.interval(day, calendar: .current))
+        XCTAssertEqual(journal.sources.captures(range).count, 1, "the journal reads the stored captures")
+        ConfigStore.shared.update { $0.review.projectRules = [Config.Review.ProjectRule(pattern: "Notes", project: "Harbour")] }
+        service.ledger.record(ActiveSpan(id: "s2", start: Self.noon.addingTimeInterval(-1_800), end: Self.noon, app: "com.example.notes",
+                                         appName: "Notes", title: "Budget"))
+        XCTAssertEqual(journal.sources.ledger(range).first?.name, "Harbour", "the journal reads the time ledger")
+        let input = try XCTUnwrap(JournalBuilder.input(day: day, sources: journal.sources))
+        XCTAssertTrue(input.screenRecorded)
+        XCTAssertFalse(input.windows.isEmpty)
+        XCTAssertFalse(input.times.isEmpty)
+    }
 }
