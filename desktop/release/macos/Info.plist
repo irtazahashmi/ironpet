@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Template: package_mac.sh replaces @NAME@, @VERSION@ and @BUILD@. No CFBundleURLTypes (the Mac app owns the ironpet:// scheme)
-     and no Sparkle keys (the desktop app does not update itself). -->
+     and its own Sparkle feed. package_mac.sh and sign_mac.sh replace @SPARKLE_KEY@ with the SUPublicEDKey entry, and @SCHEMA@ with the
+     schema of the bundled server (IronPetSchemaVersion), which the update check compares with an offered update's. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
@@ -24,6 +25,10 @@
 	<string>@VERSION@</string>
 	<key>CFBundleVersion</key>
 	<string>@BUILD@</string>
+	@SCHEMA@
+	<key>SUFeedURL</key>
+	<string>@FEED_URL@</string>
+	@SPARKLE_KEY@
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>

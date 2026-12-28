@@ -122,6 +122,8 @@ jobs:
       - name: Build the desktop app and the phone front
         env:
           GGML_NATIVE: 'OFF'
+          # The release version the app compares with the latest release, to tell the person about a newer one.
+          IRONPET_APP_VERSION: ${{ steps.version.outputs.version }}
         run: ./desktop/release/linux/build_app.sh ./IronPetHost.linux
 
       - name: Package

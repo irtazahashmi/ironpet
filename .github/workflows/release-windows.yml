@@ -133,6 +133,9 @@ jobs:
 
       - name: Build the desktop app
         shell: bash
+        env:
+          # The release version the app compares with the latest release, to tell the person about a newer one.
+          IRONPET_APP_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           cd desktop && cargo build --release -p ironpet-desktop -p ironpet-front --locked

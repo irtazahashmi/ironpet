@@ -288,6 +288,27 @@ Three jobs do it, after the Mac jobs, and no other job waits for them, so a fail
 
 `test_sign_mac.sh` runs `sign_mac.sh` with stubbed `codesign`, `xcrun`, `spctl` and `hdiutil` for the signed, unsigned and failing cases, and with the real tools and the ad hoc identity. A Developer ID is never used outside the workflow, so what only a real release shows is how Gatekeeper treats the downloaded file, that the attach step works and that an update asks nothing of the Keychain. Check those at the first release and at the first update after it.
 
+#### Updates of the desktop app
+
+The macOS desktop app updates itself with Sparkle from its own feed, and the Swift app's feed and archive are unchanged.
+
+| | Swift app | Desktop app |
+|---|---|---|
+| Bundle id | `dev.ironpet.app` | `ai.ironpet.desktop` |
+| `SUFeedURL` | `.../releases/latest/download/appcast.xml` | `.../releases/latest/download/appcast-desktop.xml` |
+| Archive | `IronPet-<version>.zip` | `IronPet-Desktop-<version>.zip` |
+| `SUPublicEDKey` | the key of the `SPARKLE_PUBLIC_ED_KEY` variable | the same key, no key of its own |
+
+No new key exists. `sign_mac.sh` writes the public key from `IRONPET_SPARKLE_PUBLIC_KEY` (the repository variable `SPARKLE_PUBLIC_ED_KEY`, read by the `desktop-mac-sign` job) into `Info.plist`, because the variable lives in the `release` environment and `release-mac-desktop.yml` has none. `package_mac.sh` copies `Sparkle.framework` from the SwiftPM artifacts without its XPC services, and `sign_mac.sh` signs `Autoupdate`, `Updater.app` and the framework from the inside out with the app's identity and the hardened runtime, before the server, the front and the app. With a Developer ID it also writes `IronPet-Desktop-<version>.zip` next to the DMG.
+
+The `desktop-mac-appcast` job holds the existing `SPARKLE_ED_PRIVATE_KEY` secret in the `release` environment and no certificate or notary key. It runs `scripts/make_appcast.sh` with `--feed-name appcast-desktop.xml --archive-name 'IronPet-Desktop-@VERSION@.zip' --title 'IronPet Desktop'`, which refuses an archive with another name, so neither app's archive can enter the other's feed. Without the secret or without a Developer ID build the job prints a notice and writes no feed. `publish-desktop-mac` uploads the zip and `appcast-desktop.xml` together, and only to the draft: `releases/latest/download` resolves to a published release, so a draft reaches nobody. The Swift step "Sign the update and write appcast.xml" is not changed.
+
+The Rust app starts `SPUStandardUpdaterController` from `desktop/app/src/updates/mac.rs`, which loads the framework from the bundle at run time. Its delegate never asks about checking, and refuses an item (`ironpet_shell_core::updates::judge`) whose archive name does not start with `IronPet-Desktop-`, whose build is not higher than the running one, or whose `ironpet:schemaVersion` is older than the bundled server's (`IronPetSchemaVersion` in `Info.plist`, the same rule as `UpdatePolicy.downgradeRefusal`). After an update replaces the bundle, the app's version check replaces a running server of the old version at the next start. Settings, General, Updates holds "Check for updates automatically" and "Download and install updates automatically" (`updates_off` and `updates_install_off` in `desktop-settings.json`), and the app menu has Check for Updates. A copy that does not run from a bundle, or has no `SUPublicEDKey`, shows why under Updates.
+
+Tests: `scripts/test_make_appcast.sh` (both feeds, with a key made by `openssl genpkey -algorithm ed25519` in a temporary folder; Sparkle's `generate_keys` and the release key are never used), `desktop/release/macos/test_update_keys.sh` and `check_updates.sh` (feeds, bundle ids, keys, framework), `test_sign_mac.sh` (signing order, the zip) and the unit tests in `desktop/shell-core/src/updates.rs`. A real update on a Mac with a Developer ID is row 8 of `docs/release-checks/1289.md` and has not run.
+
+On Windows and Linux the app installs nothing. At start and once a day a thread asks `https://api.github.com/repos/irtazahashmi/ironpet/releases/latest`, compares the tag with `IRONPET_APP_VERSION` (set to the release version by `release-windows.yml` and `release-linux.yml` while the app builds; a build without it never looks) and shows a notification and a row with the release page when the tag is higher. The switch is `updates_off`.
+
 ### Windows app
 
 The Windows app (the `IronPetHost` executable and the `desktop/` shell) has its own workflow, `.github/workflows/windows.yml`. It installs the Swift 6.1 toolchain for Windows with `compnerd/gha-setup-swift`, builds `IronPetCore` and runs `IronPetCoreTests` on `windows-2022`. It runs when a file the Windows app builds changes: `Sources/IronPetHost/**`, `Tests/IronPetHostTests/**`, `desktop/**`, `.github/workflows/windows.yml`, and the shared code it compiles (`Sources/IronPetCore/**`, `Sources/IronPetKit/**`, `Sources/CSQLite/**`, `Tests/IronPetCoreTests/**`, `Package.swift`, `Package.resolved`, `Vendor/**`). Pushes to `feat/271-*` run it too. A change that touches only the Windows-only paths starts no Mac or iOS job in `ci.yml`, and `build` still reports success.
