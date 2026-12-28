@@ -6,6 +6,7 @@ pub mod automation_editor;
 pub mod browse;
 pub mod automations;
 pub mod background;
+pub mod bundled_server;
 pub mod background_work;
 pub mod chat;
 pub mod chat_files;
