@@ -12,6 +12,8 @@ pub const MICROPHONE_URL: &str = "ms-settings:privacy-microphone";
 pub const NOTIFICATIONS_URL: &str = "ms-settings:notifications";
 pub const ACCESSIBILITY_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 pub const SCREEN_RECORDING_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+pub const CALENDARS_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars";
+pub const REMINDERS_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders";
 pub const OPEN_WINDOWS_SETTINGS: &str = "Open Windows Settings";
 /// The registry key that holds the microphone consent of the signed-in person. `Value` is the switch for packaged apps and
 /// `NonPackaged\Value` the one for desktop apps such as ironpet.
@@ -85,6 +87,14 @@ pub trait StatusSource {
     fn accessibility(&self) -> Status;
     /// Whether the system lets ironpet record the screen (macOS).
     fn screen_recording(&self) -> Status;
+    /// Whether the system lets ironpet read and change Calendar events (macOS).
+    fn calendars(&self) -> Status {
+        Status::Unknown
+    }
+    /// Whether the system lets ironpet read and change Reminders (macOS).
+    fn reminders(&self) -> Status {
+        Status::Unknown
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +123,7 @@ pub const WAYLAND_NOTE: &str = "On Wayland no program can type into another, so 
 pub const MAC_NOTE: &str = "Pasting dictated text sends Command+V, which needs ironpet under Privacy & Security, Accessibility. Without it the text stays on the clipboard.";
 pub const DESKTOP_NOTE: &str = "Desktop control for a server's agents needs ironpet under Privacy & Security, Accessibility too.";
 pub const SCREEN_NOTE: &str = "The Screen tool for a server's agents needs ironpet under Privacy & Security, Screen Recording. After you allow it, restart ironpet.";
+pub const CALENDAR_NOTE: &str = "Calendar and Reminders for a server's agents needs ironpet under Privacy & Security, Calendars and Reminders.";
 pub const NOTIFICATIONS_NOTE: &str = "Windows shows ironpet's notifications as coming from PowerShell until the installer registers the app.";
 
 /// What the Permissions page draws on `kind`, with the states read from `source`.
@@ -147,14 +158,25 @@ pub fn page(kind: Kind, source: &dyn StatusSource) -> Page {
                     status: Some(source.screen_recording()),
                     button: Some(Button { label: "Open System Settings", url: SCREEN_RECORDING_URL }),
                 },
+                Row {
+                    label: "Calendars",
+                    status: Some(source.calendars()),
+                    button: Some(Button { label: "Open System Settings", url: CALENDARS_URL }),
+                },
+                Row {
+                    label: "Reminders",
+                    status: Some(source.reminders()),
+                    button: Some(Button { label: "Open System Settings", url: REMINDERS_URL }),
+                },
             ],
-            notes: vec![MAC_NOTE, DESKTOP_NOTE, SCREEN_NOTE],
+            notes: vec![MAC_NOTE, DESKTOP_NOTE, SCREEN_NOTE, CALENDAR_NOTE],
         },
     }
 }
 
 // MARK: Tool groups
 
+use crate::device_tools::calendar::Access;
 use crate::device_tools::channel::Status as ChannelStatus;
 use crate::device_tools::groups::Group;
 use crate::device_tools::screen::ScreenPermission;
@@ -171,6 +193,8 @@ pub const CONNECTIONS_TITLE: &str = "Connections on this computer";
 pub const CONNECTIONS_HELP: &str = "With this on, agents on this server can use the tools of the connections under Settings, Connections, On this computer, with any arguments and no approval. Those programs run here as you. It is off until you turn it on here.";
 pub const DESKTOP_HELP: &str = "With this on, agents on this server can read the windows of the apps on this computer and click, type and press keys in them, at any time and with no approval. They act as you in any app, including mail, messages and the browser, and can open a terminal and type commands. ironpet's own windows are left out. It is off until you turn it on here.";
 pub const DESKTOP_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to control other apps yet. Turning this on asks macOS. Allow it in System Settings, Privacy & Security, Accessibility.";
+pub const CALENDAR_HELP: &str = "With this on, agents on this server can list and add events in Calendar, and list, add and mark done reminders in Reminders, on this computer, at any time and with no approval. They cannot edit or delete events or delete reminders. Event and reminder text is written by other people and reaches the agents as data. It is off until you turn it on here.";
+pub const CALENDAR_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to use Calendar or Reminders yet. Turning this on asks macOS. Allow each in System Settings, Privacy & Security, Calendars and Reminders. When ironpet is started from a terminal, macOS asks for that terminal app instead, and every program started from it gets the same access.";
 pub const NOTIFICATIONS_TITLE: &str = "Notifications";
 /// The help under the toggle of Notifications.
 pub const NOTIFICATIONS_HELP: &str = "With this on, agents on this server can show a notification here with any title and text, with no approval. Each one ends with a line that names the server. It is off until you turn it on here.";
@@ -260,6 +284,7 @@ fn toggle_label(group: Group, server: &str) -> String {
         Group::Screen => format!("Let agents on {server} see this computer's screen"),
         Group::Connections => format!("Let agents on {server} use the connections on this computer"),
         Group::Desktop => format!("Let agents on {server} read and operate the apps on this computer"),
+        Group::Calendar => format!("Let agents on {server} read and add to Calendar and Reminders on this computer"),
     }
 }
 
@@ -270,6 +295,7 @@ fn help_of(group: Group) -> &'static str {
         Group::Screen => SCREEN_HELP,
         Group::Connections => CONNECTIONS_HELP,
         Group::Desktop => DESKTOP_HELP,
+        Group::Calendar => CALENDAR_HELP,
     }
 }
 
@@ -280,6 +306,8 @@ pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
     let server = text::clean(&snapshot.server_label);
     let groups = Group::ALL
         .into_iter()
+        // A computer with no Calendar and Reminders for ironpet (Windows, Linux) has no block for them.
+        .filter(|group| !(*group == Group::Calendar && snapshot.calendar.unavailable.is_some()))
         .map(|group| {
             // A computer that cannot take a screen picture shows why, and no toggle that would turn on nothing.
             if let (Group::Screen, Some(reason)) = (group, &snapshot.screen.unavailable) {
@@ -291,6 +319,9 @@ pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
             let mut help = if offered { vec![help_of(group).to_string()] } else { Vec::new() };
             if offered && group == Group::Desktop && snapshot.desktop.permission == ScreenPermission::NotAllowed {
                 help.push(DESKTOP_NOT_ALLOWED_HELP.to_string());
+            }
+            if offered && group == Group::Calendar && (snapshot.calendar.calendars != Access::Allowed || snapshot.calendar.reminders != Access::Allowed) {
+                help.push(CALENDAR_NOT_ALLOWED_HELP.to_string());
             }
             if offered && group == Group::Screen && snapshot.screen.permission == ScreenPermission::NotAllowed {
                 help.push(SCREEN_NOT_ALLOWED_HELP.to_string());
@@ -342,11 +373,13 @@ pub struct Permissions<S: StatusSource> {
     microphone: Status,
     accessibility: Status,
     screen_recording: Status,
+    calendars: Status,
+    reminders: Status,
 }
 
 impl<S: StatusSource> Permissions<S> {
     pub fn new(kind: Kind, source: S) -> Self {
-        let mut me = Self { source, kind, microphone: Status::Unknown, accessibility: Status::Unknown, screen_recording: Status::Unknown };
+        let mut me = Self { source, kind, microphone: Status::Unknown, accessibility: Status::Unknown, screen_recording: Status::Unknown, calendars: Status::Unknown, reminders: Status::Unknown };
         me.refresh();
         me
     }
@@ -354,15 +387,19 @@ impl<S: StatusSource> Permissions<S> {
     /// Reads the system again. True when something changed, so the caller redraws.
     pub fn refresh(&mut self) -> bool {
         let (microphone, accessibility, screen_recording) = (self.source.microphone(), self.source.accessibility(), self.source.screen_recording());
-        let changed = (microphone, accessibility, screen_recording) != (self.microphone, self.accessibility, self.screen_recording);
+        let (calendars, reminders) = (self.source.calendars(), self.source.reminders());
+        let changed = (microphone, accessibility, screen_recording, calendars, reminders)
+            != (self.microphone, self.accessibility, self.screen_recording, self.calendars, self.reminders);
         self.microphone = microphone;
         self.accessibility = accessibility;
         self.screen_recording = screen_recording;
+        self.calendars = calendars;
+        self.reminders = reminders;
         changed
     }
 
     pub fn page(&self) -> Page {
-        page(self.kind, &Held { microphone: self.microphone, accessibility: self.accessibility, screen_recording: self.screen_recording })
+        page(self.kind, &Held { microphone: self.microphone, accessibility: self.accessibility, screen_recording: self.screen_recording, calendars: self.calendars, reminders: self.reminders })
     }
 
     pub fn voice_line(&self) -> Option<&'static str> {
@@ -380,12 +417,20 @@ impl StatusSource for Box<dyn StatusSource> {
     fn screen_recording(&self) -> Status {
         (**self).screen_recording()
     }
+    fn calendars(&self) -> Status {
+        (**self).calendars()
+    }
+    fn reminders(&self) -> Status {
+        (**self).reminders()
+    }
 }
 
 struct Held {
     microphone: Status,
     accessibility: Status,
     screen_recording: Status,
+    calendars: Status,
+    reminders: Status,
 }
 
 impl StatusSource for Held {
@@ -398,6 +443,12 @@ impl StatusSource for Held {
     fn screen_recording(&self) -> Status {
         self.screen_recording
     }
+    fn calendars(&self) -> Status {
+        self.calendars
+    }
+    fn reminders(&self) -> Status {
+        self.reminders
+    }
 }
 
 /// The real states of this computer. Linux reports nothing to read. On a Mac, Accessibility is read by the app and given to
@@ -408,6 +459,9 @@ pub struct SystemStatus {
     pub accessibility_probe: Option<fn() -> bool>,
     /// Set by the app on a Mac, from `CGPreflightScreenCaptureAccess`.
     pub screen_recording_probe: Option<fn() -> bool>,
+    /// Set by the app on a Mac, from EventKit's status for events and for reminders.
+    pub calendars_probe: Option<fn() -> Access>,
+    pub reminders_probe: Option<fn() -> Access>,
 }
 
 impl StatusSource for SystemStatus {
@@ -436,6 +490,23 @@ impl StatusSource for SystemStatus {
             Some(_) => Status::NotAllowed,
             None => Status::Unknown,
         }
+    }
+
+    fn calendars(&self) -> Status {
+        access_status(self.calendars_probe)
+    }
+
+    fn reminders(&self) -> Status {
+        access_status(self.reminders_probe)
+    }
+}
+
+/// A probe of EventKit's status as a row of the page: only a granted one is allowed.
+fn access_status(probe: Option<fn() -> Access>) -> Status {
+    match probe.map(|read| read()) {
+        Some(Access::Allowed) => Status::Allowed,
+        Some(_) => Status::NotAllowed,
+        None => Status::Unknown,
     }
 }
 
@@ -486,6 +557,8 @@ mod tests {
         microphone: Cell<Status>,
         accessibility: Status,
         screen_recording: Status,
+        calendars: Status,
+        reminders: Status,
     }
 
     impl StatusSource for Fake {
@@ -498,10 +571,16 @@ mod tests {
         fn screen_recording(&self) -> Status {
             self.screen_recording
         }
+        fn calendars(&self) -> Status {
+            self.calendars
+        }
+        fn reminders(&self) -> Status {
+            self.reminders
+        }
     }
 
     fn fake(microphone: Status) -> Fake {
-        Fake { microphone: Cell::new(microphone), accessibility: Status::NotAllowed, screen_recording: Status::NotAllowed }
+        Fake { microphone: Cell::new(microphone), accessibility: Status::NotAllowed, screen_recording: Status::NotAllowed, calendars: Status::NotAllowed, reminders: Status::Unknown }
     }
 
     #[test]
@@ -549,17 +628,52 @@ mod tests {
     #[test]
     fn the_mac_has_an_accessibility_row_and_a_screen_recording_row_with_a_button() {
         let page = page(Kind::Mac, &fake(Status::Unknown));
-        assert_eq!(page.rows.len(), 2);
+        assert_eq!(page.rows.len(), 4);
         assert_eq!(page.rows[0].label, "Accessibility");
         assert_eq!(page.rows[0].status, Some(Status::NotAllowed));
         assert_eq!(page.rows[0].button.as_ref().unwrap().url, ACCESSIBILITY_URL);
         assert_eq!((page.rows[1].label, page.rows[1].status), ("Screen Recording", Some(Status::NotAllowed)));
         let button = page.rows[1].button.as_ref().unwrap();
         assert_eq!((button.label, button.url), ("Open System Settings", SCREEN_RECORDING_URL));
-        assert_eq!(page.notes, [MAC_NOTE, DESKTOP_NOTE, SCREEN_NOTE]);
+        assert_eq!(page.notes, [MAC_NOTE, DESKTOP_NOTE, SCREEN_NOTE, CALENDAR_NOTE]);
         let mut allowed = fake(Status::Unknown);
         allowed.screen_recording = Status::Allowed;
         assert_eq!(super::page(Kind::Mac, &allowed).rows[1].status, Some(Status::Allowed));
+    }
+
+    #[test]
+    fn the_mac_has_a_calendars_row_and_a_reminders_row_with_their_state_and_a_button_to_their_pane() {
+        let mut source = fake(Status::Unknown);
+        let page = page(Kind::Mac, &source);
+        assert_eq!((page.rows[2].label, page.rows[2].status), ("Calendars", Some(Status::NotAllowed)));
+        assert_eq!((page.rows[3].label, page.rows[3].status), ("Reminders", Some(Status::Unknown)));
+        let (calendars, reminders) = (page.rows[2].button.as_ref().unwrap(), page.rows[3].button.as_ref().unwrap());
+        assert_eq!((calendars.label, calendars.url), ("Open System Settings", "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"));
+        assert_eq!((reminders.label, reminders.url), ("Open System Settings", "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"));
+        source.calendars = Status::Allowed;
+        source.reminders = Status::Allowed;
+        let page = super::page(Kind::Mac, &source);
+        assert_eq!((page.rows[2].status, page.rows[3].status), (Some(Status::Allowed), Some(Status::Allowed)));
+        for kind in [Kind::Windows, Kind::LinuxX11, Kind::LinuxWayland] {
+            assert!(super::page(kind, &source).rows.iter().all(|r| r.label != "Calendars" && r.label != "Reminders"), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_probe_reads_only_a_granted_access_as_allowed() {
+        fn granted() -> Access {
+            Access::Allowed
+        }
+        fn asked_never() -> Access {
+            Access::NotDetermined
+        }
+        fn blocked() -> Access {
+            Access::Restricted
+        }
+        let source = SystemStatus { calendars_probe: Some(granted), reminders_probe: Some(asked_never), ..SystemStatus::default() };
+        assert_eq!((source.calendars(), source.reminders()), (Status::Allowed, Status::NotAllowed));
+        assert_eq!(SystemStatus { reminders_probe: Some(blocked), ..SystemStatus::default() }.reminders(), Status::NotAllowed);
+        assert_eq!((SystemStatus::default().calendars(), SystemStatus::default().reminders()), (Status::Unknown, Status::Unknown));
     }
 
     #[test]
@@ -615,18 +729,19 @@ mod tests {
 mod commands_tests {
     use super::*;
     use crate::device_tools::log::Row;
-    use crate::device_tools::service::{DesktopState, ScreenState};
+    use crate::device_tools::service::{CalendarState, DesktopState, ScreenState};
 
     fn snapshot(availability: Availability) -> Snapshot {
         Snapshot {
             availability,
             server_label: "Studio Mac (pin aabbccdd)".into(),
-            switches: vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false)],
+            switches: vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false), (Group::Calendar, false)],
             channel: ChannelStatus::Connected,
             public_certificate: false,
             rows: Vec::new(),
             screen: ScreenState { unavailable: None, permission: ScreenPermission::Unknown, windows: true },
             desktop: DesktopState { unavailable: None, permission: ScreenPermission::Unknown },
+            calendar: CalendarState { unavailable: None, calendars: Access::Allowed, reminders: Access::Allowed },
         }
     }
 
@@ -637,7 +752,7 @@ mod commands_tests {
     #[test]
     fn a_server_on_another_computer_shows_one_block_for_each_group_with_its_toggle_and_help() {
         let section = tools_section(&snapshot(Availability::Available));
-        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen"), (Group::Connections, "Connections on this computer"), (Group::Desktop, "Desktop control")]);
+        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen"), (Group::Connections, "Connections on this computer"), (Group::Desktop, "Desktop control"), (Group::Calendar, "Calendar and Reminders")]);
         let toggle = commands(&section).toggle.clone().unwrap();
         assert_eq!(toggle.label, "Let agents on Studio Mac (pin aabbccdd) run commands and change files on this computer");
         assert!(!toggle.on);
@@ -708,21 +823,43 @@ mod commands_tests {
 
     #[test]
     fn the_mac_page_says_that_desktop_control_needs_accessibility_too() {
-        let page = page(Kind::Mac, &Held { microphone: Status::Unknown, accessibility: Status::NotAllowed, screen_recording: Status::Unknown });
+        let page = page(Kind::Mac, &Held { microphone: Status::Unknown, accessibility: Status::NotAllowed, screen_recording: Status::Unknown, calendars: Status::Unknown, reminders: Status::Unknown });
         assert!(page.notes.contains(&DESKTOP_NOTE) && DESKTOP_NOTE.contains("Accessibility"));
         assert!(page.rows.iter().any(|r| r.label == "Accessibility" && r.status == Some(Status::NotAllowed)));
+    }
+
+    #[test]
+    fn the_calendar_block_has_its_toggle_and_help_says_what_macos_has_not_allowed_and_is_left_out_where_there_is_none() {
+        let mut shown = snapshot(Availability::Available);
+        let block = tools_section(&shown).groups.pop().unwrap();
+        assert_eq!((block.group, block.title), (Group::Calendar, "Calendar and Reminders"));
+        assert_eq!(block.toggle.unwrap().label, "Let agents on Studio Mac (pin aabbccdd) read and add to Calendar and Reminders on this computer");
+        assert_eq!(block.help, [CALENDAR_HELP]);
+        assert!(CALENDAR_HELP.contains("no approval") && CALENDAR_HELP.contains("cannot edit or delete") && CALENDAR_HELP.contains("data"));
+        // One app not allowed is enough to add the steps.
+        shown.calendar.reminders = Access::Denied;
+        assert_eq!(tools_section(&shown).groups.pop().unwrap().help, [CALENDAR_HELP, CALENDAR_NOT_ALLOWED_HELP]);
+        assert!(CALENDAR_NOT_ALLOWED_HELP.contains("terminal app") && CALENDAR_NOT_ALLOWED_HELP.contains("Calendars and Reminders"));
+        // Windows and Linux have no source: no block at all.
+        shown.calendar = CalendarState { unavailable: Some("This computer has no Calendar and Reminders for ironpet to use.".into()), ..CalendarState::default() };
+        let groups: Vec<Group> = tools_section(&shown).groups.iter().map(|g| g.group).collect();
+        assert_eq!(groups, [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop]);
+        // No server: no help.
+        shown.calendar = CalendarState::default();
+        shown.availability = Availability::NoServer;
+        assert!(tools_section(&shown).groups.pop().unwrap().help.is_empty());
     }
 
     #[test]
     fn each_toggle_shows_its_own_switch() {
         let mut shown = snapshot(Availability::Available);
         let ons = |s: &ToolsSection| s.groups.iter().map(|g| g.toggle.clone().unwrap().on).collect::<Vec<_>>();
-        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, true)];
-        assert_eq!(ons(&tools_section(&shown)), [false, true, false, false, true]);
-        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true), (Group::Connections, false), (Group::Desktop, false)];
-        assert_eq!(ons(&tools_section(&shown)), [true, false, true, false, false]);
-        shown.switches = vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, true), (Group::Desktop, false)];
-        assert_eq!(ons(&tools_section(&shown)), [false, false, false, true, false]);
+        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, true), (Group::Calendar, false)];
+        assert_eq!(ons(&tools_section(&shown)), [false, true, false, false, true, false]);
+        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true), (Group::Connections, false), (Group::Desktop, false), (Group::Calendar, true)];
+        assert_eq!(ons(&tools_section(&shown)), [true, false, true, false, false, true]);
+        shown.switches = vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, true), (Group::Desktop, false), (Group::Calendar, false)];
+        assert_eq!(ons(&tools_section(&shown)), [false, false, false, true, false, false]);
     }
 
     #[test]

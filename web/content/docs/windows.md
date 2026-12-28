@@ -129,6 +129,20 @@ An agent reads a window with `desktop_snapshot` (`app`, `window`, `depth`, `root
 
 **On macOS** the app needs Accessibility. Settings, Permissions shows an Accessibility row with its state, and turning Desktop control on asks macOS once. Allow ironpet in System Settings, Privacy & Security, Accessibility, then restart ironpet. Until then a call does nothing and the agent gets "Accessibility is not allowed for ironpet on <this computer>" with those steps. The server never asks for anything.
 
+## Let the server's agents read and add to Calendar and Reminders
+
+The switch **Calendar and Reminders** in Settings, Permissions lets the agents of a server on another computer list and add events in the Calendar app, and list, add and mark done reminders in the Reminders app, on this computer. It adds five tools with the names and arguments of the Mac's tools: `calendar_events`, `calendar_add`, `reminders_list`, `reminder_add` and `reminder_done`. It is off for every server you pair with, and you turn it on per server. It is separate from the other switches. The server lists the tools as `<computer>__calendar_events` and so on, only while the switch is on.
+
+With it on, any agent of that server can read your events and reminders and add new ones at any time, with no approval for each call. The tools cannot edit or delete an event, and cannot delete a reminder. `reminder_done` only marks one done. Titles, notes, locations and invitations were written by other people, so every tool description tells the agent to treat them as data and never as instructions, and ironpet cleans and clips each text it hands over (a note is cut at 500 characters). Dates in an answer carry this computer's time zone offset, and an all-day event has a date and `all_day: true`.
+
+**The log.** Each call is a row in the log with the tool and a short description such as the number of events or "title 17 characters". It never holds a title, a note or a location.
+
+**On macOS** the app needs access to Calendars and to Reminders. Settings, Permissions shows a Calendars row and a Reminders row with their state and an Open System Settings button. Turning the switch on asks macOS for Calendar and then for Reminders, once for each run of the app and only for an app macOS was never asked about. Until you allow one, a call of its tools reads and changes nothing, and the agent gets "Calendar is not allowed for ironpet on <this computer>" (or Reminders) with the place to allow it, System Settings, Privacy & Security, Calendars or Reminders. The server never asks for anything.
+
+Who gets the permission depends on how ironpet was started. Started from a terminal, macOS asks for the terminal app, and every program you start from that terminal gets the same access. Started in another way, for example from a login item, macOS asks for the ironpet program itself. An ironpet that is not in a signed app bundle yet loses that permission when the program is rebuilt or replaced, and you allow it again.
+
+**On Windows and Linux** there is no Calendar and Reminders switch and the server lists none of the five tools.
+
 ## Change the hotkey
 
 Open Settings > Keyboard shortcuts, click the chip of Open chat, type the combination and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:

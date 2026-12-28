@@ -139,7 +139,7 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
                 };
                 match (group, state) {
                     (Some(group), "on" | "off") => Command::ToolsSwitch(group, state == "on"),
-                    _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications, screen, connections, desktop)")),
+                    _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications, screen, connections, desktop, calendar)")),
                 }
             }
             "add-local-server" => Command::AddLocalServer(json_of(rest)?),
@@ -274,6 +274,8 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         ironpet_shell_core::permissions::SystemStatus {
                             accessibility_probe: crate::paste::accessibility_probe(),
                             screen_recording_probe: crate::screen_capture::screen_recording_probe(),
+                            calendars_probe: crate::calendar::calendars_probe(),
+                            reminders_probe: crate::calendar::reminders_probe(),
                         },
                     )
                     .page();

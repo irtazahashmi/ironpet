@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use super::calendar::{Access, CalendarApp, CalendarGroup, CalendarSource, CalendarSupport};
 use super::channel::{self, real::SocketConnector, Clock, Status, SystemClock};
 use super::connections_group::ConnectionsGroup;
 use super::desktop::{refs::Refs, DesktopGroup, DesktopSource, DesktopSupport};
@@ -64,6 +65,16 @@ pub struct DesktopState {
     pub permission: ScreenPermission,
 }
 
+/// What the Calendar and Reminders block of the page needs to know about this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CalendarState {
+    /// Why this computer has no Calendar and Reminders for ironpet, or None when it has. Without them the page has no block.
+    pub unavailable: Option<String>,
+    /// What macOS says about each app.
+    pub calendars: Access,
+    pub reminders: Access,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub availability: Availability,
@@ -78,6 +89,7 @@ pub struct Snapshot {
     pub rows: Vec<Row>,
     pub screen: ScreenState,
     pub desktop: DesktopState,
+    pub calendar: CalendarState,
 }
 
 impl Snapshot {
@@ -142,6 +154,10 @@ pub struct ToolService {
     /// The refs the agents hold, for every pairing. A close, a quit and turning Desktop control off empty it.
     desktop_refs: Arc<Refs>,
     desktop_calls: Arc<super::desktop::Calls>,
+    /// How this computer reaches Calendar and Reminders, set once by the app (macOS only).
+    calendar: OnceLock<Arc<dyn CalendarSource>>,
+    /// Set once this run of the app asked macOS for Calendar and Reminders.
+    calendar_asked: Arc<AtomicBool>,
 }
 
 static GLOBAL: OnceLock<Arc<ToolService>> = OnceLock::new();
@@ -188,6 +204,8 @@ impl ToolService {
             desktop_asked: Arc::default(),
             desktop_refs: Arc::default(),
             desktop_calls: Arc::default(),
+            calendar: OnceLock::new(),
+            calendar_asked: Arc::default(),
             log,
             registry,
             ledger: Arc::new(Ledger::default()),
@@ -237,6 +255,37 @@ impl ToolService {
             if source.permission() == ScreenPermission::NotAllowed && !self.desktop_asked.swap(true, Ordering::SeqCst) {
                 source.request();
             }
+        }
+    }
+
+    /// Gives the service the way this computer reaches Calendar and Reminders. Only the macOS app calls it, once, before the first
+    /// `start`. Without it the five tools are not listed and the Permissions page has no block for them.
+    pub fn set_calendar_source(&self, source: Arc<dyn CalendarSource>) {
+        let _ = self.calendar.set(source);
+    }
+
+    /// Asks macOS for Calendar and then Reminders, once for this run of the app and only for an app whose access was never asked. The
+    /// Permissions toggle calls it when Calendar and Reminders is turned on, so macOS shows its prompts while the person is at the page.
+    /// Nothing from the server calls it.
+    pub fn request_calendar_access(&self) {
+        let Some(source) = self.calendar.get() else { return };
+        if self.calendar_asked.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for app in [CalendarApp::Calendar, CalendarApp::Reminders] {
+            if source.permission(app) == Access::NotDetermined {
+                source.request(app);
+            }
+        }
+    }
+
+    fn calendar_state(&self) -> CalendarState {
+        match self.calendar.get() {
+            None => CalendarState { unavailable: Some("This computer has no Calendar and Reminders for ironpet to use.".into()), ..CalendarState::default() },
+            Some(source) => match source.support() {
+                CalendarSupport::Unavailable(reason) => CalendarState { unavailable: Some(reason), ..CalendarState::default() },
+                CalendarSupport::Available => CalendarState { unavailable: None, calendars: source.permission(CalendarApp::Calendar), reminders: source.permission(CalendarApp::Reminders) },
+            },
         }
     }
 
@@ -329,12 +378,13 @@ impl ToolService {
         let connections = Arc::new(ConnectionsGroup::new(self.switch(Group::Connections), self.log.clone(), context.clone(), self.local.clone(), stop.clone(), channel_up));
         connections.start();
         *self.connections.lock().unwrap_or_else(|e| e.into_inner()) = Some(connections.clone());
+        let calendar = CalendarGroup::new(self.switch(Group::Calendar), self.log.clone(), context.clone(), self.calendar.get().cloned()).with_retired(stop.clone());
         let desktop = DesktopGroup::new(self.switch(Group::Desktop), self.log.clone(), context, Platform::current(), self.desktop.get().cloned())
             .with_retired(stop.clone())
             .with_asked(self.desktop_asked.clone())
             .with_refs(self.desktop_refs.clone())
             .with_calls(self.desktop_calls.clone());
-        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen), connections, Arc::new(desktop)]));
+        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen), connections, Arc::new(desktop), Arc::new(calendar)]));
         let shared = self.state.clone();
         let (thread_stop, pairing) = (stop.clone(), pairing.clone());
         let thread = std::thread::Builder::new()
@@ -443,6 +493,7 @@ impl ToolService {
             rows: self.log.recent(rows),
             screen: self.screen_state(),
             desktop: self.desktop_state(Platform::current()),
+            calendar: self.calendar_state(),
         }
     }
 
@@ -592,6 +643,7 @@ fn serve(pairing: &Pairing, trust: ServerTrust, handler: Arc<dyn Handler>, stop:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::calendar::{Access, CalendarApp, CalendarSource, CalendarSupport};
     use super::super::desktop::DesktopSource;
 
     fn pairing(id: Option<&str>, url: &str, pin: Option<&str>, name: Option<&str>) -> Pairing {
@@ -709,7 +761,7 @@ mod tests {
         std::fs::write(dir.path().join("device-tools.json"), format!("{{\n  \"key\": \"{key}\",\n  \"on\": true\n}}")).unwrap();
         service.start(&pairing);
         let snapshot = service.snapshot(1);
-        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false)]);
+        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false), (Group::Calendar, false)]);
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         service.close();
     }
@@ -729,7 +781,7 @@ mod tests {
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         // A new pairing reads off for both.
         service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
-        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false)]);
+        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false), (Group::Calendar, false)]);
         service.close();
     }
 
@@ -1153,5 +1205,103 @@ mod tests {
             assert_eq!(*source.released.lock().unwrap(), [41], "{how}");
             service.close();
         }
+    }
+
+    /// A calendar source with an access that tests change and a record of the system's prompts.
+    struct FakeCalendar {
+        access: Mutex<(Access, Access)>,
+        support: CalendarSupport,
+        requests: Mutex<Vec<CalendarApp>>,
+    }
+
+    impl CalendarSource for FakeCalendar {
+        fn support(&self) -> CalendarSupport {
+            self.support.clone()
+        }
+        fn permission(&self, app: CalendarApp) -> Access {
+            let held = *self.access.lock().unwrap();
+            if app == CalendarApp::Calendar { held.0 } else { held.1 }
+        }
+        fn request(&self, app: CalendarApp) {
+            self.requests.lock().unwrap().push(app);
+        }
+        fn time_zone_name(&self) -> String {
+            "UTC".into()
+        }
+        fn events(&self, _: i64, _: i64) -> Result<Vec<super::super::calendar::Event>, String> {
+            Ok(Vec::new())
+        }
+        fn calendars(&self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+        fn add_event(&self, _: &super::super::calendar::EventDraft) -> Result<super::super::calendar::Event, String> {
+            Err("no".into())
+        }
+        fn reminder_lists(&self) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+        fn reminders(&self, _: bool, _: Option<&str>) -> Result<Vec<super::super::calendar::Reminder>, String> {
+            Ok(Vec::new())
+        }
+        fn add_reminder(&self, _: &super::super::calendar::ReminderDraft) -> Result<super::super::calendar::Reminder, String> {
+            Err("no".into())
+        }
+        fn complete_reminder(&self, _: &str) -> Result<super::super::calendar::Reminder, String> {
+            Err("no".into())
+        }
+    }
+
+    fn calendar_source(calendars: Access, reminders: Access, support: CalendarSupport) -> Arc<FakeCalendar> {
+        Arc::new(FakeCalendar { access: Mutex::new((calendars, reminders)), support, requests: Mutex::default() })
+    }
+
+    #[test]
+    fn the_calendar_switch_has_its_own_file_and_is_off_for_a_new_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        service.set_switch(Group::Calendar, true).unwrap();
+        assert!(service.snapshot(1).is_on(Group::Calendar) && !service.snapshot(1).is_on(Group::Desktop) && !service.snapshot(1).is_on(Group::Commands));
+        assert!(dir.path().join("device-calendar.json").exists() && !dir.path().join("device-tools.json").exists());
+        service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
+        assert!(!service.snapshot(1).is_on(Group::Calendar), "a new pairing starts with it off");
+        service.close();
+    }
+
+    #[test]
+    fn a_service_with_no_calendar_source_says_so_and_the_state_follows_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        assert!(service.snapshot(1).calendar.unavailable.unwrap().contains("no Calendar and Reminders"));
+        service.set_calendar_source(calendar_source(Access::Allowed, Access::Denied, CalendarSupport::Available));
+        let state = service.snapshot(1).calendar;
+        assert_eq!((state.unavailable, state.calendars, state.reminders), (None, Access::Allowed, Access::Denied));
+        let other = ToolService::new(dir.path());
+        other.set_calendar_source(calendar_source(Access::Allowed, Access::Allowed, CalendarSupport::Unavailable("nope".into())));
+        assert_eq!(other.snapshot(1).calendar.unavailable.as_deref(), Some("nope"));
+    }
+
+    #[test]
+    fn turning_calendar_on_asks_macos_once_and_only_for_an_app_never_asked_and_set_switch_never_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let source = calendar_source(Access::NotDetermined, Access::NotDetermined, CalendarSupport::Available);
+        service.set_calendar_source(source.clone());
+        service.request_calendar_access();
+        service.request_calendar_access();
+        assert_eq!(*source.requests.lock().unwrap(), [CalendarApp::Calendar, CalendarApp::Reminders], "Calendar first, then Reminders, once");
+        // An app that was answered (allowed or refused) is not asked again.
+        let service2 = ToolService::new(dir.path());
+        let answered = calendar_source(Access::Denied, Access::NotDetermined, CalendarSupport::Available);
+        service2.set_calendar_source(answered.clone());
+        service2.request_calendar_access();
+        assert_eq!(*answered.requests.lock().unwrap(), [CalendarApp::Reminders]);
+        let service3 = ToolService::new(dir.path());
+        let fresh = calendar_source(Access::NotDetermined, Access::NotDetermined, CalendarSupport::Available);
+        service3.set_calendar_source(fresh.clone());
+        service3.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        service3.set_switch(Group::Calendar, true).unwrap();
+        assert!(fresh.requests.lock().unwrap().is_empty(), "only the toggle asks, not the switch");
+        service3.close();
     }
 }
