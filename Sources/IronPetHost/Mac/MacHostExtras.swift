@@ -31,6 +31,7 @@ package enum MacHostExtras {
             MacServerTerminal.extensionItem,
             MacServerCapture.hostExtension(),
             .init(name: "wispr", startup: { MacServerWispr.attach(to: $0) }),
+            MacServerReplyDraft.hostExtension(),
         ]
     }
 
