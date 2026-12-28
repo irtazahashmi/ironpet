@@ -1,17 +1,18 @@
 //! Shows a `NotificationRequest` with the operating system's notifications. What a notification says is decided in shell-core.
 
-use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use ironpet_shell_core::device_tools::notify::Notify;
 use ironpet_shell_core::notify::{Click, NotificationRequest};
+
+use crate::signal::Tx;
 
 /// Shows a notification. A click on it sends the window to open into the channel the notifier was built with, where the app's
 /// loop opens the window. Callable from any thread.
 pub type Notifier = Arc<dyn Fn(NotificationRequest) + Send + Sync>;
 
 #[cfg(windows)]
-pub fn system_notifier(clicks: Sender<Click>) -> Notifier {
+pub fn system_notifier(clicks: Tx<Click>) -> Notifier {
     use tauri_winrt_notification::Toast;
     Arc::new(move |request: NotificationRequest| {
         let click = request.click();
@@ -57,7 +58,7 @@ fn name_the_sender() {
 
 /// The macOS notification centre. It shows the notification but does not report a click, so `clicks` is unused there.
 #[cfg(target_os = "macos")]
-pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
+pub fn system_notifier(_clicks: Tx<Click>) -> Notifier {
     Arc::new(|request: NotificationRequest| {
         name_the_sender();
         let shown = notify_rust::Notification::new()
@@ -73,7 +74,7 @@ pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
 
 /// A platform with no toast API wired in: the notification goes to the log.
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
+pub fn system_notifier(_clicks: Tx<Click>) -> Notifier {
     Arc::new(|request: NotificationRequest| {
         eprintln!("ironpet: notification: {} {}", request.title, request.body);
     })
@@ -87,7 +88,7 @@ pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
 /// - Windows: reads `ToastNotifier.Setting` for the toast's app id and refuses when it is not `Enabled`. A click opens the main chat.
 /// - macOS: hands it to the notification centre, which does not say whether it showed it.
 /// - Linux: sends it over the session D-Bus, and refuses with the D-Bus error when no notification service answers.
-pub fn tool_notifier(clicks: Sender<Click>) -> Arc<dyn Notify> {
+pub fn tool_notifier(clicks: Tx<Click>) -> Arc<dyn Notify> {
     let notifier: Arc<dyn Notify> = Arc::new(ToolNotifier { clicks });
     #[cfg(feature = "e2e-hooks")]
     let notifier: Arc<dyn Notify> = Arc::new(Recording(notifier));
@@ -115,7 +116,7 @@ impl Notify for Recording {
 
 struct ToolNotifier {
     #[cfg_attr(not(windows), allow(dead_code))]
-    clicks: Sender<Click>,
+    clicks: Tx<Click>,
 }
 
 #[cfg(windows)]
@@ -223,7 +224,7 @@ mod tests {
             }
             Err(error) => {
                 println!("ToastNotifier.Setting could not be read: {error}");
-                let (tx, _rx) = std::sync::mpsc::channel();
+                let (tx, _rx) = crate::signal::wake_channel();
                 let outcome = tool_notifier(tx).show("ironpet test", "nothing should show");
                 assert!(matches!(&outcome, NotifyOutcome::Refused(text) if text.contains("would not say whether notifications are on") && text.contains(&error)), "{outcome:?}");
             }
@@ -247,7 +248,7 @@ mod mac_tests {
     #[ignore = "needs a graphical session and shows a notification"]
     fn the_notification_centre_takes_a_notification_in_a_graphical_session() {
         use ironpet_shell_core::device_tools::notify::{macos_handed, NotifyOutcome};
-        let (tx, _rx) = std::sync::mpsc::channel();
+        let (tx, _rx) = crate::signal::wake_channel();
         let started = std::time::Instant::now();
         let outcome = tool_notifier(tx).show("ironpet test", "Shown by the notifier test.\n\nFrom an agent on Test Server (pin 00000000).");
         println!("outcome {outcome:?} after {:?}", started.elapsed());

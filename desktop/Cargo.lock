@@ -3318,6 +3318,7 @@ dependencies = [
  "core-foundation",
  "core-graphics",
  "cpal",
+ "futures",
  "futures-util",
  "global-hotkey",
  "gpui",
