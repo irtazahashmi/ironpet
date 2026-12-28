@@ -869,6 +869,9 @@ impl SettingsView {
         let tab = self.tab;
         self.run_pages(cx, move |pages, client| {
             pages.load_tab(tab, client);
+            if tab == SettingsTab::Meetings {
+                pages.live.refresh(client);
+            }
             Effect::None
         });
     }

@@ -524,6 +524,8 @@ pub struct PagesModel {
     pub telegram: crate::telegram::TelegramModel,
     /// The Meetings tab's speakers, stored voices and Keep recordings.
     pub meetings: crate::meeting_page::MeetingModel,
+    /// The recorder's state, for the Start buttons of the Meetings tab.
+    pub live: crate::meeting_live::LiveModel,
     pub voice: crate::voice_page::VoiceModel,
     pub models: crate::speech_models::ModelsModel,
     /// The capture status of the Screen tab, or the host's refusal.

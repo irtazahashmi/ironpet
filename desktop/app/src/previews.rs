@@ -1088,6 +1088,21 @@ impl Render for PillPreview {
     }
 }
 
+/// The recording panel in one state, on the desktop colour the pill previews use.
+struct MeetingPanelPreview {
+    light: bool,
+    panel: ironpet_shell_core::meeting_live::Panel,
+}
+
+impl Render for MeetingPanelPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).child(
+            div().w(px(crate::meeting_panel::WIDTH)).child(crate::meeting_panel::card(&self.panel, None, |_, _| {})),
+        )
+    }
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
@@ -4571,6 +4586,41 @@ pub fn run(dir: PathBuf) {
                 .into_iter()
                 .map(|(name, bar)| (name, cx.open_window(options(crate::pill::WIDTH + 40.0, crate::pill::HEIGHT + 24.0, false), move |_, cx| cx.new(|_| PillPreview { bar }))))
                 .collect();
+            let meeting_cases = [
+                (
+                    "meeting-panel-recording",
+                    ironpet_shell_core::meeting_live::Panel::Recording {
+                        title: "Zoom".into(),
+                        elapsed: "03:05".into(),
+                        speaker: Some("Sam Lee".into()),
+                        levels: vec![0.4, 0.9],
+                    },
+                ),
+                ("meeting-panel-working", ironpet_shell_core::meeting_live::Panel::Working { text: "Summarizing\u{2026}" }),
+            ];
+            let meeting_panels: Vec<_> = meeting_cases
+                .into_iter()
+                .map(|(name, panel)| {
+                    (name, cx.open_window(options(crate::meeting_panel::WIDTH + 40.0, crate::meeting_panel::HEIGHT + 40.0, false), move |_, cx| cx.new(|_| MeetingPanelPreview { light: theme == ThemeChoice::Light, panel })))
+                })
+                .collect();
+            let prompt_state: ironpet_shell_core::meeting_page::MeetingState = serde_json::from_value(serde_json::json!({
+                "recording_supported": true, "names": ["Sam Lee", "Samira"],
+                "speakers": [
+                    {"id": 1, "name": "Speaker 1", "seconds": 185.0, "line": "Can we move the review to Thursday?", "suggestion": "Sam Lee", "has_clip": true},
+                    {"id": 2, "name": "Speaker 2", "seconds": 42.0, "line": "I will send the notes today.", "has_clip": true}
+                ]
+            }))
+            .expect("the sample state parses");
+            let prompt_light = theme == ThemeChoice::Light;
+            let speaker_prompt = cx.open_window(options(420.0, 340.0, false), move |_, cx| {
+                crate::ui::set_mode(if prompt_light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+                cx.new(|cx| {
+                    let mut prompt = crate::speaker_prompt::SpeakerPrompt::new(prompt_state);
+                    prompt.sync_inputs(cx);
+                    prompt
+                })
+            });
             // The small window an app with no pairing opens.
             let connect_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
             let connect_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
@@ -4645,6 +4695,22 @@ pub fn run(dir: PathBuf) {
                     ("tray-menu".into(), shoot(cx, menu)),
                     ("notifications".into(), shoot(cx, toast)),
                 ];
+                match speaker_prompt.await {
+                    Ok(handle) => images.push(("speaker-prompt".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the speaker prompt window did not open: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                for (name, task) in meeting_panels {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
                 for (name, task) in pills {
                     match task.await {
                         Ok(handle) => images.push((name.into(), shoot(cx, handle))),
