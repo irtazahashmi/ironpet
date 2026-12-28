@@ -67,15 +67,25 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
+    # The desktop tools: whether a program runs as administrator (the token), and the window under a point.
+    "Win32_Security",
 ] }
 tauri-winrt-notification = "=0.8.1"
 # Reads `ToastNotifier.Setting`, which says whether Windows lets the toast show. The version tauri-winrt-notification uses.
-windows = { version = "0.62", default-features = false, features = ["UI_Notifications"] }
+windows = { version = "0.62", default-features = false, features = [
+    "UI_Notifications",
+    # The desktop tools: UI Automation, on a thread of its own that starts COM.
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 notify-rust = { version = "=4.19.0", default-features = false }
 # The screen tool takes pictures with CoreGraphics. Both are already in the lock through GPUI, so no new package.
-core-graphics = "0.24"
+core-graphics = { version = "0.24", features = ["highsierra"] }
 core-foundation = "0.10"
 objc2 = "0.6"
 raw-window-handle = "0.6"

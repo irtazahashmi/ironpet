@@ -9,7 +9,7 @@
 //!   longest side of 640 px.
 //! - The log row has the tool and "display 1" or "window <app>: <title>", never the picture.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +19,7 @@ use image::imageops::{self, FilterType};
 use image::{ExtendedColorType, ImageEncoder, RgbImage, RgbaImage};
 use serde_json::{json, Map, Value};
 
+use super::bounded::{Bounded, Unfinished};
 use super::groups::Group;
 use super::host::{os_name, Answer, Context, Handler};
 use super::log::{Log, Row};
@@ -304,19 +305,17 @@ pub struct ScreenGroup {
     retired: Arc<AtomicBool>,
     /// Set once this run of the app asked the system for the permission, so it asks once.
     asked: Arc<AtomicBool>,
-    timeout: Duration,
-    /// How many captures have not returned.
-    stuck: Arc<AtomicUsize>,
+    bounded: Bounded,
 }
 
 impl ScreenGroup {
     pub fn new(switch: SwitchStore, log: Arc<Log>, context: Context, platform: Platform, source: Option<Arc<dyn ScreenSource>>) -> Self {
-        Self { switch, log, context, platform, source, retired: Arc::default(), asked: Arc::default(), timeout: CAPTURE_TIMEOUT, stuck: Arc::default() }
+        Self { switch, log, context, platform, source, retired: Arc::default(), asked: Arc::default(), bounded: Bounded::new(CAPTURE_TIMEOUT, MAX_STUCK) }
     }
 
     /// A shorter wait for the system, for tests.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.bounded = Bounded::new(timeout, MAX_STUCK);
         self
     }
 
@@ -355,32 +354,13 @@ impl ScreenGroup {
         Self::error(text)
     }
 
-    /// Runs `work` on its own thread and waits at most `timeout`. A system that hangs gives a clear error, the call returns, and the
+    /// Runs `work` on its own thread and waits at most the timeout. A system that hangs gives a clear error, the call returns, and the
     /// channel is not held up by it.
     fn in_time<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-        let hung = || format!("The system did not give a picture within {} seconds. Nobody may be logged in at this computer's screen, or a dialog is waiting for someone to answer it.", self.timeout.as_secs().max(1));
-        if self.stuck.load(Ordering::SeqCst) >= MAX_STUCK {
-            return Err(hung());
-        }
-        self.stuck.fetch_add(1, Ordering::SeqCst);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let stuck = self.stuck.clone();
-        let spawned = std::thread::Builder::new().name("ironpet.screen".into()).spawn(move || {
-            // Counts the thread out even when `work` panics.
-            struct Release(Arc<AtomicUsize>);
-            impl Drop for Release {
-                fn drop(&mut self) {
-                    self.0.fetch_sub(1, Ordering::SeqCst);
-                }
-            }
-            let _release = Release(stuck);
-            let _ = tx.send(work());
-        });
-        if spawned.is_err() {
-            self.stuck.fetch_sub(1, Ordering::SeqCst);
-            return Err("ironpet could not start a thread to take the picture.".into());
-        }
-        rx.recv_timeout(self.timeout).map_err(|_| hung())
+        self.bounded.run("ironpet.screen", work).map_err(|why| match why {
+            Unfinished::Hung => format!("The system did not give a picture within {} seconds. Nobody may be logged in at this computer's screen, or a dialog is waiting for someone to answer it.", self.bounded.timeout().as_secs().max(1)),
+            Unfinished::NoThread => "ironpet could not start a thread to take the picture.".into(),
+        })
     }
 
     fn not_allowed_text(&self) -> String {
@@ -511,6 +491,7 @@ pub fn definitions(platform: Platform, device_name: &str, windows: bool) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::Mutex;
 
     /// A source with made-up displays and windows. It records what it was asked.
@@ -991,7 +972,7 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(2), "call {n} took {:?}", started.elapsed());
             assert!(is_error && text.starts_with("The system did not give a picture within"), "{text}");
         }
-        assert_eq!(group.stuck.load(Ordering::SeqCst), MAX_STUCK);
+        assert_eq!(group.bounded.stuck(), MAX_STUCK);
         assert_eq!(Log::in_dir(dir.path()).recent(10).len(), 4);
     }
 }

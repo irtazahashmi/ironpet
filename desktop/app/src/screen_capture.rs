@@ -17,6 +17,9 @@ use ironpet_shell_core::device_tools::screen::ScreenSource;
 mod macos;
 #[cfg(windows)]
 mod windows;
+/// The window list helpers the desktop tools share with the screen tool (Windows).
+#[cfg(windows)]
+pub(crate) use windows::{app_name, aware, cloaked};
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;
 
@@ -34,6 +37,12 @@ pub fn system_source() -> Arc<dyn ScreenSource> {
     {
         Arc::new(linux::LinuxScreen::new())
     }
+}
+
+/// The windows of the system list with their process, layer and bounds, for the desktop tools (macOS).
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_window_records() -> Result<Vec<macos::WindowRecord>, String> {
+    macos::window_records()
 }
 
 /// Reads whether this program may record the screen, for the Permissions page. Only a Mac asks for that.

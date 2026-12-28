@@ -596,6 +596,10 @@ impl SettingsView {
             // Turning Screen on without the permission asks macOS now, while the person is at this page. Once for a run of the app.
             service.request_screen_access();
         }
+        if group == Group::Desktop && !on {
+            // The same for Accessibility: Desktop control turned on without it asks macOS now, once for a run of the app.
+            service.request_desktop_access();
+        }
         self.local_error = service.set_switch(group, !on).err().map(|e| format!("Could not change the switch: {e}"));
         self.commands.borrow_mut().refresh(true);
         cx.notify();

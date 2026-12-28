@@ -12,6 +12,8 @@
 //!   and is logged with the title only.
 //! - Screen: with a fake `ScreenSource`, the agent's `screen_capture` call gets a text block and an image block that is the one the
 //!   client sent, byte for byte, and follows its own switch.
+//! - Desktop control: with a fake `DesktopSource`, the agent lists the nine tools only while the switch is on, reads a window, presses an
+//!   element by its ref on the client, and the client's log never holds a typed text.
 //! - S7: the connection drops during a call, the command keeps running, and `shell_output` reads it after the reconnect.
 //! - Connections on this computer: a local-command MCP server (the fixture in `tests/fixtures/`) is listed as `<device>__<slug>_<tool>`
 //!   with "Runs on <device>.", its tools run with the arguments unchanged and its image and `isError` come back, a closed channel
@@ -26,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use ironpet_front::{lan_address, phone_link, Front, FrontConfig, Identity};
 use ironpet_shell_core::device_tools::channel::Status;
+use ironpet_shell_core::device_tools::desktop::{Budget, DesktopSource, DesktopSupport, DesktopWindow, MouseKind, Node, Point, Rect, Root, SourceError, TypeMethod, Typed};
 use ironpet_shell_core::device_tools::groups::Group;
 use ironpet_shell_core::device_tools::notify::{Notify, NotifyOutcome};
 use ironpet_shell_core::device_tools::screen::{self, DisplayInfo, ScreenPermission, ScreenSource, Support, WindowInfo};
@@ -181,7 +184,9 @@ impl Rig {
         let shown = Arc::new(Recorder::default());
         service.set_notifier(shown.clone());
         service.set_screen_source(Arc::new(FakeScreen));
-        Client { service, pairing, config, shown }
+        let desktop = Arc::new(FakeDesktop::default());
+        service.set_desktop_source(desktop.clone());
+        Client { service, pairing, config, shown, desktop }
     }
 
     /// What `ironpet mcp` does: one JSON-RPC message to the host's agent listener with the local token.
@@ -240,6 +245,66 @@ impl Notify for Recorder {
 }
 
 /// Two made-up displays. The first one is a 5120x2880 picture with a pattern, so the encoder has to scale it.
+/// One made-up window of a made-up app, and a record of what the client was asked to do.
+#[derive(Default)]
+struct FakeDesktop {
+    calls: Mutex<Vec<String>>,
+}
+
+impl DesktopSource for FakeDesktop {
+    fn support(&self) -> DesktopSupport {
+        DesktopSupport::Available
+    }
+    fn permission(&self) -> ScreenPermission {
+        ScreenPermission::Unknown
+    }
+    fn request(&self) {}
+    fn own_pid(&self) -> u32 {
+        1
+    }
+    fn windows(&self) -> Result<Vec<DesktopWindow>, SourceError> {
+        Ok(vec![DesktopWindow { app: "Notes".into(), title: "Shopping list".into(), id: 7, pid: 50, focused: true, frame: Rect::new(0.0, 0.0, 800.0, 600.0) }])
+    }
+    fn frontmost_pid(&self) -> Option<u32> {
+        Some(50)
+    }
+    fn window_at(&self, _: Point) -> Option<u32> {
+        Some(50)
+    }
+    fn tree(&self, _: &Root, _: usize, _: &Budget) -> Result<Node, SourceError> {
+        let button = Node { handle: 12, role: "AXButton".into(), name: Some("Add".into()), enabled: true, ..Node::default() };
+        Ok(Node { handle: 11, role: "AXWindow".into(), name: Some("Shopping list".into()), enabled: true, children: vec![button], child_count: 1, ..Node::default() })
+    }
+    fn frame(&self, _: u64) -> Result<Rect, SourceError> {
+        Ok(Rect::new(10.0, 10.0, 20.0, 20.0))
+    }
+    fn press(&self, handle: u64, _: &ironpet_shell_core::device_tools::desktop::Cancel) -> Result<String, SourceError> {
+        self.calls.lock().unwrap().push(format!("press {handle}"));
+        Ok("AXPress".into())
+    }
+    fn set_value(&self, handle: u64, text: &str, _: &ironpet_shell_core::device_tools::desktop::Cancel) -> Result<(), SourceError> {
+        self.calls.lock().unwrap().push(format!("set_value {handle} {text}"));
+        Ok(())
+    }
+    fn type_text(&self, handle: u64, text: &str, _: &ironpet_shell_core::device_tools::desktop::Cancel) -> Result<Typed, SourceError> {
+        self.calls.lock().unwrap().push(format!("type {handle} {text}"));
+        Ok(Typed { method: TypeMethod::Caret, before: Some(String::new()), after: Some(text.to_string()) })
+    }
+    fn focus(&self, _: u64, _: &ironpet_shell_core::device_tools::desktop::Cancel) -> Result<String, SourceError> {
+        Ok("Focused".into())
+    }
+    fn bring_to_front(&self, _: &DesktopWindow) -> Result<(), SourceError> {
+        Ok(())
+    }
+    fn send_key(&self, _: &ironpet_shell_core::device_tools::desktop::keys::KeyStroke, _: &ironpet_shell_core::device_tools::desktop::Cancel) -> Result<String, SourceError> {
+        Ok(String::new())
+    }
+    fn send_mouse(&self, _: Point, _: &MouseKind, _: &ironpet_shell_core::device_tools::desktop::Cancel) -> Result<String, SourceError> {
+        Ok(String::new())
+    }
+    fn release(&self, _: &[u64]) {}
+}
+
 struct FakeScreen;
 
 fn made_up_display() -> image::RgbaImage {
@@ -270,6 +335,7 @@ impl ScreenSource for FakeScreen {
 
 struct Client {
     shown: Arc<Recorder>,
+    desktop: Arc<FakeDesktop>,
     service: ToolService,
     pairing: Pairing,
     config: PathBuf,
@@ -624,5 +690,54 @@ fn a_local_mcp_server_is_offered_to_the_agent_as_a_tool_of_the_client_and_follow
     wait_until("every local server to stop", 10, || {
         pids.iter().all(|pid| !process_alive(*pid))
     });
+}
+
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+fn the_agent_reads_a_window_and_presses_an_element_by_its_ref_and_desktop_control_follows_its_own_switch() {
+    let rig = Rig::start();
+    let client = rig.client("Test PC");
+    client.open();
+
+    // Off: no desktop tool is listed. The real host answers "has no tool" for an unlisted name, so the client's own refusal text is
+    // checked in the group's unit tests.
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")), "{:?}", rig.tool_names());
+    let (text, is_error) = rig.call("test_pc", "desktop_snapshot", json!({"app": "Notes"}));
+    assert!(is_error && text.contains("no tool"), "{text}");
+    assert!(client.desktop.calls.lock().unwrap().is_empty());
+
+    // On: the nine tools, with the device prefix.
+    client.service.set_switch(Group::Desktop, true).unwrap();
+    let names: Vec<_> = rig.tool_names().into_iter().filter(|n| n.starts_with("test_pc__")).collect();
+    let wanted: Vec<String> = ironpet_shell_core::device_tools::desktop::TOOL_NAMES.iter().map(|n| format!("test_pc__{n}")).collect();
+    assert_eq!(names, wanted);
+
+    // A snapshot has the outline and refs, and a press by ref reaches the client's source.
+    let (outline, is_error) = rig.call("test_pc", "desktop_snapshot", json!({"app": "Notes"}));
+    assert!(!is_error, "{outline}");
+    assert!(outline.contains("Notes has 1 window:") && outline.contains("window \"Shopping list\" #") && outline.contains("\n  button \"Add\" #"), "{outline}");
+    let reference = outline.lines().find(|l| l.contains("button \"Add\"")).unwrap().rsplit(' ').next().unwrap().to_string();
+    let (text, is_error) = rig.call("test_pc", "desktop_press", json!({"ref": reference}));
+    assert!(!is_error && text == "Pressed button \"Add\" in Notes (AXPress).", "{text}");
+    assert_eq!(*client.desktop.calls.lock().unwrap(), ["press 12"]);
+
+    // A typed text reaches the source and never the log.
+    let (text, is_error) = rig.call("test_pc", "desktop_type", json!({"ref": reference, "text": "needle-4711"}));
+    assert!(!is_error && text.contains("Typed 11 characters"), "{text}");
+    assert_eq!(client.desktop.calls.lock().unwrap()[1], "type 12 needle-4711");
+    assert!(!text_of(client.service.log().path()).contains("needle-4711"));
+    let rows = client.service.snapshot(10).rows;
+    assert_eq!((rows[0].tool.as_str(), rows[0].detail.as_deref(), rows[0].ok), ("desktop_type", Some("button \"Add\" in Notes, 11 characters"), true));
+    assert_eq!(rows[1].tool, "desktop_press");
+
+    // Off again: nothing is listed, and the ref from before no longer works once it is on again.
+    client.service.set_switch(Group::Desktop, false).unwrap();
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")));
+    let (_, is_error) = rig.call("test_pc", "desktop_press", json!({"ref": reference}));
+    assert!(is_error);
+    client.service.set_switch(Group::Desktop, true).unwrap();
+    let (text, is_error) = rig.call("test_pc", "desktop_press", json!({"ref": reference}));
+    assert!(is_error && text.contains("is stale"), "{text}");
+    assert_eq!(client.desktop.calls.lock().unwrap().len(), 2, "nothing ran after the switch went off");
     drop(client.config);
 }
