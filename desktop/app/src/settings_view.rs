@@ -183,6 +183,8 @@ pub struct SettingsView {
     /// The stored voice whose name is being typed, and whether Forget all voices was pressed once.
     voice_renaming: Option<String>,
     voices_confirm: bool,
+    /// A Start button was pressed before the one-time notice was confirmed: the app it will start.
+    meeting_consent: Option<Option<&'static str>>,
     /// The speaker of the last meeting whose clip plays or was asked for.
     clip_speaker: Option<i64>,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
@@ -374,6 +376,7 @@ impl SettingsView {
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
+            meeting_consent: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
@@ -441,6 +444,7 @@ impl SettingsView {
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
+            meeting_consent: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,

@@ -65,6 +65,9 @@ pub struct DesktopSettings {
     /// The Meetings page's Start or stop. None and an empty text are both off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting_hotkey: Option<String>,
+    /// The one-time "Tell the people on the call" notice was confirmed on this computer, as the Mac's `meetingConsentShown`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub meeting_consent_shown: bool,
     /// "Check for updates automatically" is off. On macOS Sparkle then asks the feed only when the person chooses Check for Updates. On
     /// Windows and Linux the app does not look for a newer release. Stored as "off" so the default, on, needs no field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

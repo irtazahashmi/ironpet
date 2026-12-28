@@ -9,6 +9,7 @@ use gpui::{div, prelude::*, px, relative, rgb, Context, Div, Entity, SharedStrin
 use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
 use ironpet_shell_core::devices::{NO_DEVICES, SCREEN_TEXT_HELP};
 use ironpet_shell_core::host_parts::Control;
+use ironpet_shell_core::meeting_live;
 use ironpet_shell_core::meeting_page::{self, MeetingAction};
 use ironpet_shell_core::pages::PagesHost;
 use ironpet_shell_core::prompts::PromptState;
@@ -3824,6 +3825,33 @@ impl SettingsView {
     }
 
     /// Names a speaker of the last meeting with what was typed in its field.
+    /// A Start button. The first one on this computer shows the notice and sends nothing.
+    fn press_start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        let shown = self.state.read(cx).setup.as_ref().is_some_and(|s| s.settings.load().meeting_consent_shown);
+        if shown {
+            self.start_meeting(app, cx);
+        } else {
+            self.meeting_consent = Some(app);
+            cx.notify();
+        }
+    }
+
+    fn confirm_meeting_consent(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        if let Some(setup) = self.state.read(cx).setup.clone() {
+            setup.settings.update(|s| s.meeting_consent_shown = true);
+        }
+        self.meeting_consent = None;
+        self.start_meeting(app, cx);
+    }
+
+    fn start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.live.start(client, app);
+            pages.live.refresh(client);
+            Effect::None
+        });
+    }
+
     fn name_speaker(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(input) = self.inputs.speaker_names.get(&id) else { return };
         let name = input.read(cx).text().trim().to_string();
@@ -4126,13 +4154,33 @@ impl SettingsView {
             start_rows.push(
                 div().py_2().flex().items_center().child(
                     button(SharedString::from(format!("start-meeting-{ix}")), entry.label, ui::palette().text).on_click(cx.listener(move |this, _, _, cx| {
-                        this.run_pages(cx, move |pages, client| {
-                            pages.live.start(client, app);
-                            pages.live.refresh(client);
-                            Effect::None
-                        });
+                        this.press_start_meeting(app, cx);
                     })),
                 ),
+            );
+        }
+        if let Some(app) = self.meeting_consent {
+            let p = ui::palette();
+            start_rows.push(
+                div()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_live::CONSENT_TITLE))
+                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(meeting_live::CONSENT_BODY))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("meeting-consent-yes", meeting_live::CONSENT_CONFIRM, p.text).on_click(cx.listener(move |this, _, _, cx| {
+                                this.confirm_meeting_consent(app, cx);
+                            })))
+                            .child(button("meeting-consent-no", meeting_live::CONSENT_CANCEL, p.muted).on_click(cx.listener(|this, _, _, cx| {
+                                this.meeting_consent = None;
+                                cx.notify();
+                            }))),
+                    ),
             );
         }
         if let Some(error) = &self.pages.live.error {
