@@ -22,6 +22,7 @@ mod connect_apps;
 pub(super) use connect_apps::ConnectInputs;
 mod server;
 pub(super) use server::ServerPanel;
+mod updates;
 
 use super::{AddScope, Effect, Field, OpenMemory, OpenScreen, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
@@ -2076,6 +2077,7 @@ impl SettingsView {
             ],
             Some(self.welcome_back_note()),
         ));
+        sections.push(self.updates_group(cx));
         sections.push(
             div().flex().justify_end().child(
                 button("open-config", "Open config.json", p.text)

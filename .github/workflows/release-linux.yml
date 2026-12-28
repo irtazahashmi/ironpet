@@ -95,6 +95,8 @@ jobs:
         working-directory: desktop
         env:
           GGML_NATIVE: 'OFF'
+          # The release version the app compares with the latest release, to tell the person about a newer one.
+          IRONPET_APP_VERSION: ${{ steps.version.outputs.version }}
         run: cargo build --release -p ironpet-desktop --locked
 
       - name: Package
