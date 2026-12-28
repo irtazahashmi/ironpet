@@ -51,7 +51,7 @@ def refusal(environ, ports, home=None):
     home = os.path.realpath(home or os.path.expanduser("~"))
     real = os.path.join(home, ".ironpet")
     resolved = os.path.realpath(root)
-    if resolved == real or resolved.startswith(real + os.sep):
+    if resolved.lower() == real.lower() or resolved.lower().startswith(real.lower() + os.sep):
         return f"IRONPET_ROOT resolves to {real}, the real data folder"
     if os.path.isdir(resolved) and os.listdir(resolved):
         return f"{resolved} is not empty; the check seeds the folder and deletes it afterwards, so it needs a new one"
@@ -194,7 +194,7 @@ def matching_processes(ps_output, markers, skip_pid):
     found = []
     for line in ps_output.splitlines():
         parts = line.split(None, 1)
-        if len(parts) == 2 and parts[0] != str(skip_pid) and any(m in parts[1] for m in markers):
+        if len(parts) == 2 and parts[0] != str(skip_pid) and any(parts[1] == m or parts[1].startswith(m + " ") for m in markers):
             found.append(parts[0])
     return found
 
@@ -236,8 +236,13 @@ class Check:
         self.port = port
         self.procs = []
         self.phone = {}  # base_url, pin, token of the fake phone
-        self.exe = {}
+        self.exe = {
+            "server": os.path.join(REPO, ".build", "debug", "IronPetHost"),
+            "front": os.path.join(REPO, "desktop", "target", "debug", "ironpet-front"),
+            "desktop": os.path.join(REPO, "desktop", "target", "debug", "ironpet"),
+        }
         self.backup = None
+        self.baseline = set(test_processes_left(self.exe_markers()))  # the user's own processes from these paths
 
     # --- helpers
     def env(self, **extra):
@@ -315,6 +320,9 @@ class Check:
     def exe_markers(self):
         return [os.path.join(REPO, ".build", "debug", "IronPet"), *self.exe.values()]
 
+    def leftover(self):
+        return [pid for pid in test_processes_left(self.exe_markers()) if pid not in self.baseline]
+
     # --- steps
     def step_build(self):
         os.environ.update(IRONPET_BUNDLE_ID=BUNDLE_ID, IRONPET_APP_NAME=APP_NAME)
@@ -322,11 +330,6 @@ class Check:
         self.build("swift", "build", "--product", "IronPetHost")
         self.build("swift", "build", "--product", "IronPetStubAgent")
         self.build("cargo", "build", "--manifest-path", os.path.join(REPO, "desktop", "Cargo.toml"))
-        self.exe = {
-            "server": os.path.join(REPO, ".build", "debug", "IronPetHost"),
-            "front": os.path.join(REPO, "desktop", "target", "debug", "ironpet-front"),
-            "desktop": os.path.join(REPO, "desktop", "target", "debug", "ironpet"),
-        }
         for name, path in self.exe.items():
             expect(os.path.exists(path), f"the {name} executable is missing: {path}")
         return f"{BUNDLE_ID}, {APP_NAME}"
@@ -372,7 +375,8 @@ class Check:
         os.makedirs(f"{self.root}/pets/switch-pet", exist_ok=True)
         open(f"{self.root}/pets/switch-pet/sheet.png", "wb").write(bytes.fromhex(
             "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf00000301010018dd8db00000000049454e44ae426082"))
-        self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs]
+        self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs
+                             if f not in ("port", "token", "instance.lock")]  # files of the running app, not data
         self.before = self.snapshot()
         json.dump(self.before, open(f"{self.art}/before.json", "w"), indent=2, sort_keys=True)
         expect(len(self.before["chat_threads"].get("threads", [])) >= 2, "fewer than two chat threads were seeded")
@@ -385,7 +389,7 @@ class Check:
 
     def step_close_old_app(self):
         self.quit_swift(self.swift)
-        expect(not test_processes_left(self.exe_markers()), f"test processes are still running: {test_processes_left(self.exe_markers())}")
+        expect(not self.leftover(), f"test processes are still running: {self.leftover()}")
 
     def step_lock_rule(self):
         second = self.start_swift("swift-2")
@@ -400,7 +404,7 @@ class Check:
         self.desktop_proc = self.spawn("desktop-1", [self.exe["desktop"]], **env)
         expect(wait(lambda: os.path.exists(f"{self.root}/server-opened.json"), 120), "no server-opened.json after the take-over")
         backups = [d for d in set(os.listdir(os.path.dirname(self.root))) - before_dirs if d.startswith(os.path.basename(self.root) + "-backup")
-                   or d.startswith(".ironpet-backup") or "backup" in d]
+                   or d.startswith(".ironpet-backup")]
         expect(len(backups) == 1, f"expected one backup folder next to {self.root}, found {backups}")
         backup = self.backup = os.path.join(os.path.dirname(self.root), backups[0])
         missing = [f for f in self.before_files if not os.path.exists(os.path.join(backup, f))]
@@ -434,7 +438,7 @@ class Check:
         expect(wait(lambda: again.alive(), 10), "the desktop app did not start again")
         code = subprocess.run([self.exe["desktop"], "--e2e-quit-and-stop-server"], env=self.env(**env), capture_output=True, text=True, timeout=60)
         expect(code.returncode == 0, f"the quit and stop hook exited with {code.returncode}")
-        expect(wait(lambda: not test_processes_left(self.exe_markers()), 20), f"processes left: {test_processes_left(self.exe_markers())}")
+        expect(wait(lambda: not self.leftover(), 20), f"processes left: {self.leftover()}")
 
     def step_back_to_swift(self):
         self.swift = self.start_swift("swift-3")
@@ -461,11 +465,12 @@ class Check:
         finally:  # also on Ctrl-C: no child process outlives the run
             for proc in reversed(self.procs):
                 proc.stop()
-            for pid in test_processes_left(self.exe_markers()):  # the server the desktop app started
+            for pid in self.leftover():  # the server the desktop app started
                 try:
                     os.kill(int(pid), signal.SIGTERM)
                 except OSError:
                     pass
+        subprocess.run(["security", "delete-keychain", self.keychain], capture_output=True)
         print(f"artefacts: {self.art}")
         if code == 0 and not self.args.keep:
             shutil.rmtree(self.tmp, ignore_errors=True)

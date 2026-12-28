@@ -78,7 +78,9 @@ class DiffTests(unittest.TestCase):
 class ProcessTests(unittest.TestCase):
     def test_matching_processes(self):
         ps = "  10 /x/.build/debug/IronPetHost --port 1\n  11 /bin/zsh\n  12 python3 switch_check.py /x/.build/debug/IronPet\n"
-        self.assertEqual(sc.matching_processes(ps, ["/x/.build/debug/IronPet"], 12), ["10"])
+        self.assertEqual(sc.matching_processes(ps, ["/x/.build/debug/IronPetHost"], 12), ["10"])
+        # IronPet is not IronPetHost
+        self.assertEqual(sc.matching_processes(ps, ["/x/.build/debug/IronPet"], 12), [])
 
     def test_wait_survives_a_refused_connection(self):
         calls = []
