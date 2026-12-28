@@ -7,6 +7,8 @@ order: 7
 
 You can talk to your pet instead of typing, and it can answer out loud. Wispr Flow works with no setup. Voice notes, dictation in other apps and talking to the chat are off until you turn on voice notes. They run on models that ironpet downloads to your Mac, or on a transcription server you choose. The choice is made in **Settings → Voice**, and the on-device models are downloaded in **Settings → Models**. Replies are read aloud only while voice mode is on, so no reply text goes to a speech server until you start voice mode or press a reply's speaker button.
 
+**Systems.** macOS has all of it. The server on a Mac runs the on-device models for voice notes, dictation, spoken messages and spoken replies, and reads Wispr Flow's history. On Linux and Windows the wake word, the dictation shortcut, the voice pill and the spoken conversation work in the desktop app, but the server has no on-device models, so transcription goes to a voice key from Settings, API keys and the server cannot read a reply aloud. Esc from another app ends a spoken conversation on macOS and Windows, and not on Linux.
+
 ## Wispr Flow
 
 Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is open. The dictation is sent automatically.

@@ -7,6 +7,8 @@ order: 10.5
 
 A dashboard is a small app inside ironpet. Ask your pet for one in the chat, such as "a board of my agents grouped by state" or "my inbox count", and your pet writes it, plus the automation that feeds it when it needs fresh data. It appears as a row in the sidebar of the ironpet window. ironpet ships no example dashboards.
 
+**Systems.** Dashboards work on macOS, Linux and Windows. The terminal component runs on macOS and Linux, where the server starts the process in a pseudo-terminal. On Windows the server has no terminal yet, so the component says "Not available on Windows".
+
 ## What a dashboard can show
 
 Dashboards are drawn with native components, not web pages: columns and rows, cards, text, stats, lists, tables, charts and buttons. A button can open a link, a file or the chat, change the dashboard's data, run what the dashboard is allowed to run, or send your pet a message.

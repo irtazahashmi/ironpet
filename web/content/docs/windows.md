@@ -5,12 +5,12 @@ section: Features
 order: 14.5
 ---
 
-The Windows app shows your pet on the desktop and opens a main window with the chat, your tasks, your automations and the settings. It does not run the agent itself. It talks to the ironpet host on the same PC, the program that runs the agents and keeps your data.
+The Windows app shows your pet on the desktop and opens a main window with the chat, your tasks, your automations and the settings. The app does not run the agents itself. It starts [the ironpet server](/docs/windows-host/) on the same PC, the program that runs the agents and keeps your data, and talks to it.
 
 ## What you see
 
 - **The pet.** A transparent window without a border that stays above other windows. It plays the idle animation of your pet's sprite sheet. Drag it to move it. Click it to open the chat. The window has no frame or shadow, so only the pet is visible.
-- **The tray icon.** Right-click it for Chat, Tasks, Automations, Show pet or Hide pet, and Quit. Quit closes the pet, every window and the tray icon.
+- **The tray icon.** Right-click it for Chat, Tasks, Automations, Waiting for you, Show pet or Hide pet, Quit, and Quit and stop the server. Quit closes the pet, every window and the tray icon, and leaves the server running.
 - **The main window.** One window with a sidebar on the left: Chat, Tasks and Automations, and Settings at the bottom. Click the pet, an entry of the tray menu, a notification or the hotkey and the window opens on the matching item, or switches to it when it is already open. Drag the sidebar's right edge to change its width, and drag it under about 117 points to fold it to a rail of icons, where Inbox shows its count as a badge. On a Mac, View, Toggle Sidebar (Ctrl+Cmd+S) folds and opens it too. Right-click the sidebar to hide or show a section, and drag a row to reorder the sections or the dashboards under them. Chat cannot be hidden. The app remembers the width, the order, the hidden sections and the folded state.
 - **Chat widgets and dashboard components.** When an agent attaches a widget to a reply, the chat draws it as a card with its title, using the same native components as the Dashboards page. A click, a toggle or a typed character goes to the Mac, and the card shows the widget the Mac answers. A link a widget opens goes to your default browser, for http and https only. If the app cannot read a widget, the reply shows its text. The rows of the `chat_widget_show` and `chat_widget_guide` tools are not shown. Dashboards and widgets also draw `Tabs`, `More`, `Range` and a `Row` that scrolls sideways. Picking a tab and pressing Show more or Show less happen in the app and send nothing to the Mac.
 - **Chat.** Click the message field and type. A blinking caret shows where the text goes, and the field takes the arrow keys, Home and End, selection with Shift, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V and input methods. The new-task and hotkey fields work the same way. Drag over the text of a message to select it, double-click a word, triple-click a paragraph, a list item, a table cell or a line of code, and Shift-click to extend the selection. Ctrl+C copies the selection as plain text and Ctrl+A selects the whole message that has the selection. Right-click a message for Reply, Ask about selection and Copy. "Ask about this" beside a selection and Reply put a quote above the field, and the next message you send answers it. Each code block has a Copy button. Press Enter to send. Chat starts the agent CLI you picked (`claude`, `codex` or `pi`) through an adapter that comes in the zip. The adapter runs on Node 22 or later when it is on your PATH, and otherwise on Node.js, which ironpet downloads for you. The host tries every `node` on the PATH in order and uses the first that is Node 22 or newer. When none is, the chat (and the sign-in step of the first start) says so and shows an Install Node.js button with the download size, 38 MB (94 MB once unpacked). Press it and the host downloads `node-v24.22.1-win-x64.zip` from nodejs.org, checks it against the published SHA-256, keeps only `node.exe` in its runtime folder, and sends your waiting message again. When the host asks the app to slow down, the status line says so and the app retries after the wait the host named. The reply appears as the agent writes it. Escape stops the running turn. While the chat's agent runs background agents, shells, monitors, workflows or ironpet jobs, a capsule above the message field says how many run, wait for approval or failed. Click it to open the Background work list, where a click on a row shows its details, Stop ends a shell, workflow or job that can be stopped, and Clear finished removes the finished rows.
@@ -26,21 +26,21 @@ The pet's sprite sheet comes from the host, so the pet you chose on your Mac or 
 
 ## Download and start it
 
-A release that changes the Windows app has a file named `IronPet-<version>-windows-x64-unsigned.zip` on its GitHub Releases page. Unzip it anywhere and double-click `IronPet.cmd`. It starts `IronPetHost.exe` in the background and then the app, so you do not start the host yourself. The first start also pairs the app with the host. The host's output goes to `%LOCALAPPDATA%\IronPet\host.log`.
+A release that changes the Windows app has a file named `IronPet-<version>-windows-x64-unsigned.zip` on its GitHub Releases page. Unzip it anywhere and double-click `IronPet.cmd`. The launcher only starts the app. The app starts `IronPetHost.exe`, which is in the zip, and pairs with it on the first start, so you do not start the server yourself. The server's output goes to `%LOCALAPPDATA%\IronPet\host.log`. The server keeps running when you close the app, and the app starts it again if it stops.
 
 The zip holds everything the two programs need, so it runs on a PC with no Swift or Visual C++ install. It is not signed, so Windows SmartScreen warns about it. Choose More info, then Run anyway. A release that changes only the Mac app has no Windows file, so the newest Windows download can be older than the newest Mac one.
 
-To stop ironpet, choose Quit in the tray menu, then end `IronPetHost.exe` in Task Manager.
+To stop ironpet, choose Quit and stop the server in the tray menu. Quit closes the app and leaves the server running, so agents and automations keep going.
 
 ## Pair it once
 
-The first start needs the pairing link the host shows. Start the app with it:
+With the server on this PC you pair nothing by hand. The first start starts the server and pairs with it on the loopback address, with no link. A link is for a server that is already running, or one on another computer. Start the app with it:
 
 ```
 ironpet.exe --pair "ironpet://pair?u=http://127.0.0.1:PORT&c=CODE"
 ```
 
-You can set `IRONPET_PAIR_LINK` instead of the flag. The host asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. Windows encrypts the token in that file for your account, so the file does not work on another account or another PC. If the host forgets the device, the next start asks for a link again.
+You can set `IRONPET_PAIR_LINK` instead of the flag. The server asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. Windows encrypts the token in that file for your account, so the file does not work on another account or another PC. If the host forgets the device, the next start asks for a link again.
 
 A link with `http` works only for a host on the same PC (`127.0.0.1`, `[::1]` or `localhost`). A host on another computer needs an `https` link, which the next section explains.
 
@@ -161,19 +161,19 @@ If the text does not parse, the app says why on its error output and uses `Ctrl+
 
 ## On a Mac
 
-The same desktop app comes as a Mac app, `IronPet Desktop.app`, for Apple Silicon Macs with macOS 14 or later. It is a second app next to the ironpet Mac app, and it needs a server: the Mac app on this Mac or on another computer, or a Windows or Linux host.
+The same desktop app comes as a Mac app, `IronPet Desktop.app`, for Apple Silicon Macs with macOS 14 or later. It carries the server, `IronPetHost`, and the phone front inside the app, and starts them the way the Windows app does. You can use it without the ironpet Mac app, or switch an existing Mac setup over to it: [Switch from the Mac app](/docs/switch-from-the-mac-app/) has the steps, the backup and the key import.
 
 **Which file to download.** A release page lists the files by name.
 
-- `IronPet-<version>.dmg` is the ironpet Mac app. It runs the agents and keeps your data, and it has its own windows. Pick it for a Mac that runs the agents.
-- `IronPet-Desktop-<version>-macos-arm64.dmg` is IronPet Desktop. It shows the pet and the windows and has no server of its own, so it needs a server to pair with. Pick it for a Mac that uses a server on another computer.
-- The Windows zip and the Linux package are the same desktop app for those systems.
+- `IronPet-<version>.dmg` is the ironpet Mac app, written in Swift. It runs the agents and keeps your data, and it has its own windows.
+- `IronPet-Desktop-<version>-macos-arm64.dmg` is IronPet Desktop. It draws the pet and the windows, and carries its own server. Pick it for a new Mac setup, for a switch, or for a Mac that uses a server on another computer.
+- The Windows zip and the Linux package are the same desktop app for those systems, each with its own server.
 
 A release carries the desktop file only when its build and signing succeeded. A file ending in `-unsigned.dmg` is not signed with a Developer ID, so macOS blocks its first start until you allow it under System Settings, Privacy & Security, Open Anyway.
 
 **Install.** Open the DMG and drag IronPet Desktop to Applications. A signed and notarized file opens with no Gatekeeper warning. Start it from Applications and not from a terminal, because macOS asks for the microphone, the screen and the notifications for the program that started the app, and a terminal would take them. There is no Intel build.
 
-**Both apps on one Mac.** The desktop app starts no server and listens on no port the ironpet Mac app uses. To use the Mac app's server, open the Mac app's Settings, Devices, turn on the remote API, copy the pairing link and paste it in IronPet Desktop's Connect window, like a link from another computer. The two apps keep their files apart: the desktop app writes in `~/Library/Application Support/ai.ironpet.desktop` and, for the wake word model, in `~/.ironpet/speech-models/whisper`, and it never changes the Mac app's folders. The pairing link opens the Mac app: only the Mac app handles `ironpet://` links.
+**Both apps on one Mac.** Run one at a time. Both use `~/.ironpet`, and they share a lock on it, so the second one to start finds the lock held. The server exits with "Close the old app first" and the Swift app exits without a window. The first start of IronPet Desktop on a Mac with data in `~/.ironpet` makes a backup first, as the switch page describes. To go back to the Swift app, see "Go back to the Mac app" on that page. The desktop app keeps its own files, the pairing and its settings, in `~/Library/Application Support/ai.ironpet.desktop`.
 
 **Permissions show under the desktop app's name.** The Microphone, Screen Recording, Accessibility, Calendars, Reminders and Notifications lists in System Settings name IronPet Desktop, a separate row from the Mac app's. Allow each one for the app you use.
 
