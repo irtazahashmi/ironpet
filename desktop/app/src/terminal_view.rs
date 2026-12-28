@@ -20,7 +20,7 @@ use gpui::{
 };
 use ironpet_shell_core::theme::Mode;
 use ironpet_shell_core::tls::ServerTrust;
-use ironpet_shell_core::terminal::{self, Incoming, Key, Phase, Session, Step, TerminalLink};
+use ironpet_shell_core::terminal::{self, Key, Phase, Session, Step, TerminalLink};
 
 use crate::chat_view::MONO;
 use crate::ui;
@@ -106,7 +106,7 @@ impl TerminalView {
     #[cfg(feature = "previews")]
     pub fn preview(output: &[u8], cols: usize, rows: usize, height: f32, cx: &mut Context<Self>) -> Self {
         let mut view = Self::bare(None, height, cols, rows, cx);
-        view.session.on(Incoming::Message(terminal::ServerMessage::Opened));
+        view.session.on(terminal::Incoming::Message(terminal::ServerMessage::Opened));
         view.feed(output);
         view
     }
