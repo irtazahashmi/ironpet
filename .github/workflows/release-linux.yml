@@ -1,6 +1,6 @@
 name: Release Linux
 
-# Builds the Linux package, IronPet-<version>-linux-amd64.deb, with its SHA-256 file, checks it in a fresh ubuntu:24.04 container and
+# Builds the Linux package, IronPet-<version>-linux-amd64.deb (the app, IronPetHost and ironpet-front), with its SHA-256 file, checks it in a fresh ubuntu:24.04 container and
 # uploads both as the workflow artifact `linux-dist`. It publishes nothing. release.yml calls it on every release, and its
 # publish-linux job attaches the files to the draft release. See CONTRIBUTING.md > Releasing the Linux app.
 #
@@ -24,6 +24,7 @@ on:
   pull_request:
     paths:
       - 'desktop/release/linux/**'
+      - 'desktop/release/check_schema.sh'
       - '.github/workflows/release-linux.yml'
 
 permissions:
@@ -88,18 +89,36 @@ jobs:
             fi
           done
 
+      # The server is built first in swift:6.1-noble, the image ci.yml builds IronPetCore in, and links the Swift runtime statically. Its
+      # schema number goes to the app's build (IRONPET_SCHEMA), which build_app.sh checks before it runs cargo.
+      - name: Build the server
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD":/src -w /src swift:6.1-noble bash -c '
+            set -euo pipefail
+            apt-get update -qq && apt-get install -y -qq libsqlite3-dev pkg-config
+            swift build -c release --product IronPetHost --static-swift-stdlib
+            cp "$(swift build -c release --show-bin-path)/IronPetHost" /src/IronPetHost.linux
+          '
+          sudo chown -R "$USER" .build IronPetHost.linux
+          chmod +x IronPetHost.linux
+          ls -l IronPetHost.linux
+          echo "IRONPET_SCHEMA=$(./desktop/release/check_schema.sh --print ./IronPetHost.linux)" >> "$GITHUB_ENV"
+
       # whisper.cpp (ggml) builds for the build machine's own CPU by default, which may have AVX-512 and then crashes with an illegal
       # instruction on a CPU without it. GGML_NATIVE=OFF keeps AVX2, FMA and F16C and leaves AVX-512 out. check_deb.sh counts zmm
       # registers in the binary.
-      - name: Build the desktop app
-        working-directory: desktop
+      # Stops before cargo when IRONPET_SCHEMA is unset, not a number, or not the server's. Builds ironpet-front too.
+      - name: Build the desktop app and the phone front
         env:
           GGML_NATIVE: 'OFF'
-        run: cargo build --release -p ironpet-desktop --locked
+        run: ./desktop/release/linux/build_app.sh ./IronPetHost.linux
 
       - name: Package
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          HOST_BINARY: IronPetHost.linux
+          FRONT_BINARY: desktop/target/release/ironpet-front
         run: ./desktop/release/linux/package_deb.sh desktop/target/release/ironpet "$VERSION" dist
 
       - name: Check the package in a fresh ubuntu:24.04 container

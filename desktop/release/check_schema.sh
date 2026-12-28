@@ -11,6 +11,7 @@ print_only=0
 if [ "${1:-}" = "--print" ]; then print_only=1; shift; fi
 host="${1:?usage: check_schema.sh [--print] <IronPetHost>}"
 
+case "$host" in */*) ;; *) host="./$host" ;; esac
 test -x "$host" || { echo "error: $host is not an executable file" >&2; exit 1; }
 bundled="$("$host" --schema-version | tr -d '[:space:]')" || { echo "error: $host --schema-version failed" >&2; exit 1; }
 if ! [[ $bundled =~ ^[1-9][0-9]*$ ]]; then

@@ -5,7 +5,9 @@
 # Environment:
 #   HOST_EXE     IronPetHost.exe
 #   DESKTOP_EXE  ironpet.exe
-#   FRONT_EXE    ironpet-front.exe, the phone front the app starts (optional; a zip without it has no phone pairing)
+#   FRONT_EXE    ironpet-front.exe, the phone front the app starts
+#   IRONPET_SCHEMA  the schema ironpet.exe was built for. It has to be what `HOST_EXE --schema-version` prints (check_schema.sh), or
+#                the script stops.
 #   PETS_DIR     folder of pet sprite sheets (ghost.png, ...), copied to <stage>/pets, which the host reads beside its executable
 #   ACP_DIR      folder with the built chat adapters claude.mjs, codex.mjs and pi.mjs (sidecar/out), copied to <stage>/acp, which the
 #                host reads beside its executable (ACPRuntime.adapterFile). A missing or empty adapter stops the script, because chat
@@ -18,10 +20,11 @@
 set -euo pipefail
 
 stage="${1:?usage: package.sh <stage-dir>}"
-: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${PETS_DIR:?}" "${ACP_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
+: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${FRONT_EXE:?}" "${PETS_DIR:?}" "${ACP_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
 OBJDUMP="${OBJDUMP:-llvm-objdump}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
+"$here/check_schema.sh" "$HOST_EXE" >&2
 for adapter in claude codex pi; do
   if [ ! -s "$ACP_DIR/$adapter.mjs" ]; then
     echo "error: $ACP_DIR/$adapter.mjs is missing or empty; build the adapters first (cd sidecar && npm ci && bun build)" >&2
@@ -40,7 +43,7 @@ rm -rf "$stage"
 mkdir -p "$stage/pets" "$stage/acp"
 cp "$HOST_EXE" "$stage/IronPetHost.exe"
 cp "$DESKTOP_EXE" "$stage/ironpet.exe"
-if [ -n "${FRONT_EXE:-}" ]; then cp "$FRONT_EXE" "$stage/ironpet-front.exe"; fi
+cp "$FRONT_EXE" "$stage/ironpet-front.exe"
 cp "$PETS_DIR"/*.png "$stage/pets/"
 cp "$ACP_DIR/claude.mjs" "$ACP_DIR/codex.mjs" "$ACP_DIR/pi.mjs" "$stage/acp/"
 cp "$here/IronPet.cmd" "$here/IronPet.ps1" "$here/README.txt" "$stage/"
@@ -56,8 +59,7 @@ find_dll() {
   done
 }
 
-queue=("$stage/IronPetHost.exe" "$stage/ironpet.exe")
-if [ -f "$stage/ironpet-front.exe" ]; then queue+=("$stage/ironpet-front.exe"); fi
+queue=("$stage/IronPetHost.exe" "$stage/ironpet.exe" "$stage/ironpet-front.exe")
 missing=()
 i=0
 while [ "$i" -lt "${#queue[@]}" ]; do
