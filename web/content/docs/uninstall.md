@@ -28,6 +28,10 @@ How you remove ironpet depends on how you installed it. Each way removes only ir
 
 5. Delete the preferences with `defaults delete dev.ironpet.app`, and delete `~/.ironpet` if you don't want to keep your settings, chats and notes.
 
+## IronPet Desktop after a switch
+
+If you moved from the Mac app to IronPet Desktop, choose **Quit and stop the server** first, so no server or agent process keeps running. The take-over also left a backup folder, `~/.ironpet-backup-<date>-<time>`, next to `~/.ironpet`. Delete it when you no longer need it. See [Switch from the Mac app](/docs/switch-from-the-mac-app/).
+
 ## Built from source
 
 ```bash

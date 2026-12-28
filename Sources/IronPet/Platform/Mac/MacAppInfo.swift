@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IronPetCore
+import IronPetMacServer
 
 /// Finds the app that started an agent by walking its parent processes with `sysctl` and `proc_pidpath`.
 struct MacAppInfo: AppInfo {

@@ -3,6 +3,7 @@ import AppKit
 import Combine
 import IronPetCore
 import SwiftUI
+import IronPetMacServer
 
 /// The first-launch window: a short conversation with the pet, one step at a time, ending on a ready screen. Nothing outside
 /// `~/.ironpet` changes until a step asks the user to confirm.

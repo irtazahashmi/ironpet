@@ -117,6 +117,8 @@ package final class RemoteServer {
     package var itemInterval: Duration = .milliseconds(100)
     /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
     package var secrets: (any SecretStore)?
+    /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. `IronPetHost` sets the real one on macOS. Until then the list is empty.
+    package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
     /// The one-time move of the Swift Mac app's saved keys. Set by the Mac host only. Nil answers `404`.
     package var keyImporter: (any KeyImporting)?
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
@@ -386,7 +388,7 @@ package final class RemoteServer {
             await self.desktopHost(context) { host in
                 guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
                 let me = context.device?.id
-                return ["devices": self.service.store.devices().map { device -> [String: Any] in
+                var list: [String: Any] = ["devices": self.service.store.devices().map { device -> [String: Any] in
                     var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
                                               "full_control": device.has(RemoteScope.desktop), "this_device": device.id == me]
                     if let seen = device.lastSeen { row["last_seen"] = ISO8601Formats.string(from: seen) }
@@ -394,6 +396,20 @@ package final class RemoteServer {
                     if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
                     return row
                 }]
+                // The Macs this one syncs with, and why that waits when the secret store needs the user (no dialog opens here).
+                if let clients = self.api.syncClients {
+                    list["keychain_access_needed"] = clients.keychainAccessNeeded
+                    list["peers"] = clients.peers.all().filter { $0.direction == .outbound }.map { peer -> [String: Any] in
+                        var row: [String: Any] = ["node": peer.nodeID, "name": peer.name, "kind": peer.kind.rawValue,
+                                                  "syncing": clients.loop(for: peer.nodeID) != nil]
+                        if let seen = peer.lastSuccess { row["last_sync"] = ISO8601Formats.string(from: seen) }
+                        if clients.loop(for: peer.nodeID) == nil, clients.keychainAccessNeeded {
+                            row["paused"] = "Waiting for access to this computer's secret store. Syncing with this Mac starts when access is allowed."
+                        }
+                        return row
+                    }
+                }
+                return list
             }
         }
         // A new single-use pairing code as a loopback link; the desktop app turns it into the link a phone scans.
@@ -590,6 +606,7 @@ package final class RemoteServer {
             return try await self.call(context) { try $0.reject(id, body) }
         }
         addResourceRoutes(to: router)
+        addServerControlRoutes(to: router)
         addChatRoutes(to: router)
         addAutomationRoutes(to: router)
         addDashboardRoutes(to: router)
@@ -795,6 +812,21 @@ package final class RemoteServer {
         router.post("/v1/automations/:id/resume") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
+        }
+        // The Mac's Approve and Reject buttons, for the desktop app on the server's own computer only.
+        router.post("/v1/automations/:id/approve") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                try host.requireSameMachine("approving what an automation runs is the decision of the person at this computer.")
+                return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).approve(id))
+            }
+        }
+        router.post("/v1/automations/:id/reject") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                try host.requireSameMachine("rejecting what an automation runs is the decision of the person at this computer.")
+                return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).reject(id))
+            }
         }
         router.post("/v1/automations/:id/run-now") { [self] _, context in
             let id = Self.parameter(context, "id")
@@ -1029,6 +1061,13 @@ package final class RemoteServer {
             }
         }
         addDesktopHostRoutes(to: router)
+        // The server process's own folder permissions, for the desktop app on the server's own computer.
+        router.get("/v1/settings/permissions") { [self] _, context in
+            await self.desktopHost(context) { host in
+                try host.requireSameMachine("these are the permissions of the server process on this computer.")
+                return ServerPermissions.list(probe: self.permissionProbe)
+            }
+        }
         router.get("/v1/settings/pets") { [self] _, context in await self.phoneFour(context) { api, _ in await RemotePhoneSettings(api: api).pets() } }
         router.post("/v1/settings/pet") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -1312,6 +1351,25 @@ package final class RemoteServer {
         router.delete("/v1/connections/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.connectionsCall(context) { try await $0.remove(id) }
+        }
+    }
+
+    /// What the desktop app that started this server may ask of it (`RemoteServerControl`). Nil outside `IronPetHost`.
+    package var serverControl: RemoteServerControl.Hooks?
+
+    private func addServerControlRoutes(to router: Router) {
+        router.get("/v1/server") { [self] _, context in
+            await self.serverControlCall(context, status: 200) { try await $0.info() }
+        }
+        router.post("/v1/server/quit") { [self] _, context in
+            await self.serverControlCall(context, status: 202) { try $0.quit() }
+        }
+    }
+
+    private nonisolated func serverControlCall(_ context: RemoteContext, status: Int, _ body: @MainActor (RemoteServerControl) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        return await Self.reply(status) {
+            try await body(RemoteServerControl(hooks: self.serverControl, sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)))
         }
     }
 

@@ -5,9 +5,41 @@ section: Features
 order: 14.6
 ---
 
-The Linux app is the same desktop shell as the [Windows app](/docs/windows/), built for Linux. It does not run the agent itself. It talks to the ironpet host.
+The Linux app is the same desktop shell as the [Windows app](/docs/windows/), built for Linux. It does not run the agent itself. It talks to an ironpet server on another computer.
 
-Nobody has run the Linux app on a real desktop yet. KDE, GNOME with the AppIndicator extension, and X11 and Wayland sessions are all untested. The app builds and its tests pass on a Linux server in CI, and that is all that has been checked.
+## What was tested
+
+The x86_64 package was only installed and started headless (in a container, on a virtual X server), not on a real desktop. The runs on a real desktop used an arm64 build of the same package in a virtual machine with Ubuntu 24.04 and GNOME, once in an X11 (Xorg) session and once in a Wayland session. KDE and other desktops are untested.
+
+In the virtual machine, in both the X11 and the Wayland session, the app started from the application menu (Activities search) with its name and icon, paired with a server on another computer, and chatted with it. After a restart of the app it opened with the saved pairing and did not ask for a link again. After a restart of the virtual machine this was run in the X11 session only. In both sessions the pairing token was in the Secret Service and not in `desktop-pairing.json`. The global shortcuts, dictation and the screen tool were not tried.
+
+## Download and install
+
+The package is for Ubuntu 24.04 or newer on an x86_64 computer with a CPU that has AVX2. Each release has two files on its GitHub Releases page: `IronPet-<version>-linux-amd64.deb` and `IronPet-<version>-linux-amd64.deb.sha256`. Download both into one folder, then check the file, install it and start the app:
+
+```
+sha256sum -c IronPet-<version>-linux-amd64.deb.sha256
+sudo apt install ./IronPet-<version>-linux-amd64.deb
+```
+
+`sha256sum` prints `OK` when the file is complete. `apt` installs the libraries the app needs, including the Vulkan driver, and puts IronPet in the application menu. Open Activities, type IronPet and press Enter. The app has no pairing yet, so it opens the Connect window.
+
+The package is not signed. Check it against the `.sha256` file from the same release page.
+
+**Connect to a server.** The app talks to an ironpet server on another computer. [Use a server on another computer](/docs/windows/#use-a-server-on-another-computer) explains how to make the pairing link and how to allow the app on the server. Paste the link in the Connect window. The app keeps the pairing, so later starts open without a link. The token is kept in the Secret Service of your desktop (GNOME Keyring), and `desktop-pairing.json` in `~/.config/IronPet` holds only a reference to it. If your session has no Secret Service, the app tells you so in Settings, Devices, Server.
+
+**Uninstall.** `sudo apt remove ironpet` removes the app. Your pairing and settings stay in `~/.config/IronPet` until you delete that folder.
+
+**Why a .deb.** Ubuntu 24.04 does not install `libfuse2`, which every AppImage needs, so an AppImage would not start on a clean desktop without an extra package. A `.deb` installed with `apt` pulls in the libraries it declares, and the Vulkan driver the app draws with has to come from the system either way. The package also puts the menu entry and the icon where the desktop looks for them.
+
+## What does not work on Linux yet
+
+- **No server in the package.** The package holds the desktop app only. It cannot run the server on the same computer. Pair it with a server on another computer.
+- **No system notifications from the app itself.** The app has no Linux notifier yet, so the notifications it would raise on its own go to the log, which is the terminal output of `ironpet`. The notifications that agents of a server ask for with the switch **Notifications** (below) are shown through the desktop's notification service.
+- **No updates.** The app does not update itself. Install the newer `.deb` over the old one.
+- **Only x86_64.** There is no arm64 package.
+- **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
+- **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the five shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
 
 ## Permissions
 
@@ -25,6 +57,10 @@ The switch **Screen** lets the agents of a server on another computer take a pic
 
 The switch **Connections on this computer** lets the agents of a server on another computer use the local-command MCP servers you added under Settings, Connections, On this computer. It is off until you turn it on for that server, and it is separate from the other two. With it on, the app starts each enabled server as your user in its own process group, and the agents call its tools with any arguments and no approval. Turning the switch off, unpairing and quitting stop the group with everything it started. A program that starts a new session (`setsid`) leaves the group. The program is found on the `PATH` of your login shell (`$SHELL -lc`), read once, since an app started from the desktop has a short one. The [Windows app page](/docs/windows/) has the rest.
 The switch **Desktop control**, which lets the agents of a server read and operate the apps on this computer, is not available on Linux yet. Settings, Permissions says so and shows no switch, and the server lists no desktop tool for this computer. The [Windows app page](/docs/windows/) describes it.
+
+## Files in a chat
+
+The app opens a file that comes with a message with the system's program only when its type is a known data type: pictures, PDF, text, Word, Excel, PowerPoint and OpenDocument files, audio and video. Any other file is shown selected in its folder. Linux has no Mark of the Web, so the file carries none. The [Windows app page](/docs/windows/) has the rest.
 
 ## Tray
 

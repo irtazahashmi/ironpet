@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetMacServer
 
 /// A clock and idle signal the tests move by hand.
 final class AutomationTestClock {
