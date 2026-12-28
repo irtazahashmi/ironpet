@@ -282,6 +282,42 @@ impl ToolService {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn notifications_group(&self, context: &Context, stop: &Arc<AtomicBool>) -> NotifyGroup {
+        NotifyGroup::new(self.switch(Group::Notifications), self.log.clone(), context.clone(), Platform::current(), self.notifier.get().cloned()).with_retired(stop.clone())
+    }
+
+    fn screen_group(&self, context: &Context, stop: &Arc<AtomicBool>) -> ScreenGroup {
+        ScreenGroup::new(self.switch(Group::Screen), self.log.clone(), context.clone(), Platform::current(), self.screen.get().cloned())
+            .with_retired(stop.clone())
+            .with_asked(self.screen_asked.clone())
+    }
+
+    fn desktop_group(&self, context: &Context, stop: &Arc<AtomicBool>) -> DesktopGroup {
+        DesktopGroup::new(self.switch(Group::Desktop), self.log.clone(), context.clone(), Platform::current(), self.desktop.get().cloned())
+            .with_retired(stop.clone())
+            .with_asked(self.desktop_asked.clone())
+            .with_refs(self.desktop_refs.clone())
+            .with_calls(self.desktop_calls.clone())
+    }
+
+    /// The tools the app runs for a server on this computer: `Group::same_computer`. A call to `shell_run` or a files tool finds no owner.
+    pub(crate) fn same_computer_handler(&self, context: &Context, stop: &Arc<AtomicBool>) -> Arc<dyn Handler> {
+        self.same_computer_handler_for(Platform::current(), context, stop)
+    }
+
+    pub(crate) fn same_computer_handler_for(&self, platform: Platform, context: &Context, stop: &Arc<AtomicBool>) -> Arc<dyn Handler> {
+        let mut parts: Vec<Arc<dyn Handler>> = Vec::new();
+        for group in Group::same_computer(platform) {
+            match group {
+                Group::Notifications => parts.push(Arc::new(self.notifications_group(context, stop))),
+                Group::Screen => parts.push(Arc::new(self.screen_group(context, stop))),
+                Group::Desktop => parts.push(Arc::new(self.desktop_group(context, stop))),
+                Group::Commands | Group::Connections => {}
+            }
+        }
+        Arc::new(Tools::new(parts))
+    }
+
     /// Opens the channel for `pairing`, after closing the one that was open. A server on this computer, or a trust that does not allow
     /// tools, opens none. Whether the server is on this computer is asked from the server itself, off the caller's thread.
     pub fn start(&self, pairing: &Pairing) {
@@ -297,49 +333,50 @@ impl ToolService {
             state.availability = Availability::NoServer;
             return;
         };
-        match decide(&trust, pairing.is_same_computer(), false) {
+        let same = match decide(&trust, pairing.is_same_computer(), false) {
             Decision::SameComputer => {
+                // The server runs the commands and files of this computer itself. Only what the app alone can do goes over the channel.
                 state.availability = Availability::SameComputer;
-                return;
+                true
             }
             Decision::NotAllowed => {
                 state.availability = Availability::NotAllowed;
                 return;
             }
-            Decision::Open => state.availability = Availability::Checking,
-        }
+            Decision::Open => {
+                state.availability = Availability::Checking;
+                false
+            }
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let context = Context { key: key.clone(), server_label: state.server_label.clone(), device_name: crate::server::this_device_name() };
-        let commands = ToolHost::new(
-            self.switch(Group::Commands),
-            self.log.clone(),
-            self.registry.clone(),
-            self.ledger.clone(),
-            context.clone(),
-            Platform::current(),
-        )
-        .with_retired(stop.clone());
-        let notifications = NotifyGroup::new(self.switch(Group::Notifications), self.log.clone(), context.clone(), Platform::current(), self.notifier.get().cloned())
+        let handler: Arc<dyn Handler> = if same {
+            self.same_computer_handler(&context, &stop)
+        } else {
+            let notifications = self.notifications_group(&context, &stop);
+            let screen = self.screen_group(&context, &stop);
+            let desktop = self.desktop_group(&context, &stop);
+            let commands = ToolHost::new(
+                self.switch(Group::Commands),
+                self.log.clone(),
+                self.registry.clone(),
+                self.ledger.clone(),
+                context.clone(),
+                Platform::current(),
+            )
             .with_retired(stop.clone());
-        let screen = ScreenGroup::new(self.switch(Group::Screen), self.log.clone(), context.clone(), Platform::current(), self.screen.get().cloned())
-            .with_retired(stop.clone())
-            .with_asked(self.screen_asked.clone());
-        let channel_state = self.state.clone();
-        let channel_up: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || channel_state.lock().unwrap_or_else(|e| e.into_inner()).channel == Status::Connected);
-        let connections = Arc::new(ConnectionsGroup::new(self.switch(Group::Connections), self.log.clone(), context.clone(), self.local.clone(), stop.clone(), channel_up));
-        connections.start();
-        *self.connections.lock().unwrap_or_else(|e| e.into_inner()) = Some(connections.clone());
-        let desktop = DesktopGroup::new(self.switch(Group::Desktop), self.log.clone(), context, Platform::current(), self.desktop.get().cloned())
-            .with_retired(stop.clone())
-            .with_asked(self.desktop_asked.clone())
-            .with_refs(self.desktop_refs.clone())
-            .with_calls(self.desktop_calls.clone());
-        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen), connections, Arc::new(desktop)]));
+            let channel_state = self.state.clone();
+            let channel_up: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || channel_state.lock().unwrap_or_else(|e| e.into_inner()).channel == Status::Connected);
+            let connections = Arc::new(ConnectionsGroup::new(self.switch(Group::Connections), self.log.clone(), context, self.local.clone(), stop.clone(), channel_up));
+            connections.start();
+            *self.connections.lock().unwrap_or_else(|e| e.into_inner()) = Some(connections.clone());
+            Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen), connections, Arc::new(desktop)]))
+        };
         let shared = self.state.clone();
         let (thread_stop, pairing) = (stop.clone(), pairing.clone());
         let thread = std::thread::Builder::new()
             .name("ironpet.device-tools".into())
-            .spawn(move || serve(&pairing, trust, handler, &thread_stop, &shared))
+            .spawn(move || serve(&pairing, trust, same, handler, &thread_stop, &shared))
             .ok();
         state.current = Some(Current { key, stop, thread });
     }
@@ -546,7 +583,7 @@ impl ToolService {
 }
 
 /// The channel thread: finds out whether the server is on this computer, then keeps the channel open.
-fn serve(pairing: &Pairing, trust: ServerTrust, handler: Arc<dyn Handler>, stop: &AtomicBool, state: &Mutex<State>) {
+fn serve(pairing: &Pairing, trust: ServerTrust, restricted: bool, handler: Arc<dyn Handler>, stop: &AtomicBool, state: &Mutex<State>) {
     let clock = SystemClock::default();
     let client = Client::for_pairing(pairing);
     let set = |f: &dyn Fn(&mut State)| f(&mut state.lock().unwrap_or_else(|e| e.into_inner()));
@@ -557,11 +594,15 @@ fn serve(pairing: &Pairing, trust: ServerTrust, handler: Arc<dyn Handler>, stop:
         }
         match client.device_me() {
             Ok(me) => {
-                match decide(&trust, false, me.same_machine) {
+                let decision = if restricted { Decision::SameComputer } else { decide(&trust, false, me.same_machine) };
+                match decision {
                     Decision::Open => set(&|s| s.availability = Availability::Available),
                     Decision::SameComputer => {
                         set(&|s| s.availability = Availability::SameComputer);
-                        return;
+                        // A server on this computer reached by another address has the full handler, which must not run commands.
+                        if !restricted {
+                            return;
+                        }
                     }
                     Decision::NotAllowed => {
                         set(&|s| s.availability = Availability::NotAllowed);
@@ -616,13 +657,32 @@ mod tests {
     }
 
     #[test]
-    fn a_server_on_this_computer_opens_no_channel_and_the_page_says_so() {
+    fn a_server_on_this_computer_opens_a_channel_with_the_apps_own_groups_only() {
         let dir = tempfile::tempdir().unwrap();
         let service = ToolService::new(dir.path());
         service.start(&pairing(Some("p1"), "http://127.0.0.1:47800", None, Some("This PC")));
         let snapshot = service.snapshot(20);
         assert_eq!(snapshot.availability, Availability::SameComputer);
-        assert!(service.state().current.is_none());
+        assert!(service.state().current.is_some(), "the channel opens");
+        assert!(service.connections.lock().unwrap().is_none(), "no local MCP servers: the server runs those");
+        service.close();
+    }
+
+    #[test]
+    fn the_channel_of_a_server_on_this_computer_lists_no_command_or_file_tool_and_refuses_shell_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let context = Context { key: "p1:dev:-".into(), server_label: "This PC".into(), device_name: "pc".into() };
+        let handler = service.same_computer_handler(&context, &Arc::new(AtomicBool::new(false)));
+        assert!(!handler.owns("shell_run") && !handler.owns("files_read"));
+        let call = handler.call("shell_run", &serde_json::Map::new(), None);
+        assert!(matches!(call, super::super::host::Answer::Unknown(_)), "{call:?}");
+        assert!(handler.owns("notify") || handler.owns("screen_capture"), "the app's own tools stay");
+        // On a Mac the server offers desktop control and the screen, so the app opens notifications only.
+        let mac = service.same_computer_handler_for(Platform::Mac, &context, &Arc::new(AtomicBool::new(false)));
+        assert!(mac.owns("notify") && !mac.owns("screen_capture") && !mac.owns("desktop_snapshot") && !mac.owns("shell_run"));
+        let linux = service.same_computer_handler_for(Platform::Linux, &context, &Arc::new(AtomicBool::new(false)));
+        assert!(linux.owns("notify") && linux.owns("screen_capture") && linux.owns("desktop_snapshot"));
     }
 
     #[test]

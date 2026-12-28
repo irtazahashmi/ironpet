@@ -271,3 +271,17 @@ fn the_front_is_listed_on_the_network_while_it_listens_and_gone_after_it_stops()
     assert!(started.elapsed() < Duration::from_secs(5));
     let _ = browser.shutdown();
 }
+
+/// S7: a front given one address binds only that address. With a LAN address it does not answer on 127.0.0.1 at that port, so the
+/// server's own loopback port (the same number on a Mac) is never taken over.
+#[test]
+fn a_front_binds_only_the_address_it_is_given() {
+    let Some(lan) = ironpet_front::lan_address() else { return };
+    let port = TcpListener::bind((lan, 0)).unwrap().local_addr().unwrap().port();
+    let front = Front::start(FrontConfig { listen: (lan, port).into(), upstream: fake_host(), identity: identity() }).unwrap();
+    assert_eq!(front.local_addr(), SocketAddr::from((lan, port)));
+    assert!(TcpStream::connect((lan, port)).is_ok());
+    assert_eq!(TcpStream::connect(("127.0.0.1", port)).unwrap_err().kind(), std::io::ErrorKind::ConnectionRefused);
+    // The server's loopback listener on the same port still binds.
+    front.stop();
+}

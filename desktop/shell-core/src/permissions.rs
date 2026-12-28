@@ -176,7 +176,7 @@ pub const NOTIFICATIONS_TITLE: &str = "Notifications";
 pub const NOTIFICATIONS_HELP: &str = "With this on, agents on this server can show a notification here with any title and text, with no approval. Each one ends with a line that names the server. It is off until you turn it on here.";
 /// Shown under the groups for a pairing that is not pinned.
 pub const PUBLIC_CERTIFICATE_SENTENCE: &str = "This computer reaches the server by its web address, so someone who later gets a valid certificate for that address could use every group turned on above, including running commands here.";
-pub const SAME_COMPUTER_NOTE: &str = "The server is on this computer, so its agents already reach it. ironpet opens no separate channel and there is nothing to turn on here.";
+pub const SAME_COMPUTER_NOTE: &str = "The server is on this computer, so it runs commands and files itself. ironpet gives its agents only what this app does: desktop control, the screen and notifications.";
 pub const NO_SERVER_NOTE: &str = "Connect to a server to let its agents use this computer.";
 pub const CHECKING_NOTE: &str = "Checking whether the server runs on this computer\u{2026}";
 pub const NOT_ALLOWED_NOTE: &str = "This connection to the server cannot offer commands, files or notifications.";
@@ -276,11 +276,14 @@ fn help_of(group: Group) -> &'static str {
 /// What the tool groups on the Permissions page show. Everything from the server went through `text::clean` once when it was logged
 /// and goes through it again here.
 pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
-    let offered = matches!(snapshot.availability, Availability::Checking | Availability::Available);
+    let offered_to_server = matches!(snapshot.availability, Availability::Checking | Availability::Available);
+    let same_computer = snapshot.availability == Availability::SameComputer;
     let server = text::clean(&snapshot.server_label);
     let groups = Group::ALL
         .into_iter()
         .map(|group| {
+            // A server on this computer runs commands and local servers itself, so those two blocks have no switch.
+            let offered = offered_to_server || (same_computer && group.runs_for_same_computer(crate::setup::Platform::current()));
             // A computer that cannot take a screen picture shows why, and no toggle that would turn on nothing.
             if let (Group::Screen, Some(reason)) = (group, &snapshot.screen.unavailable) {
                 return GroupBlock { group, title: group.title(), toggle: None, help: if offered { vec![text::clean_to(reason, 400)] } else { Vec::new() } };
@@ -738,7 +741,6 @@ mod commands_tests {
     #[test]
     fn without_a_channel_to_offer_no_toggle_shows_and_the_channel_block_says_why() {
         for (availability, note) in [
-            (Availability::SameComputer, SAME_COMPUTER_NOTE),
             (Availability::NoServer, NO_SERVER_NOTE),
             (Availability::NotAllowed, NOT_ALLOWED_NOTE),
         ] {
@@ -750,6 +752,15 @@ mod commands_tests {
         let checking = tools_section(&snapshot(Availability::Checking));
         assert!(checking.groups.iter().all(|g| g.toggle.is_some()));
         assert_eq!(checking.channel.notes, [CHECKING_NOTE]);
+    }
+
+    #[test]
+    fn a_server_on_this_computer_shows_switches_for_the_groups_the_app_runs_only() {
+        let section = tools_section(&snapshot(Availability::SameComputer));
+        let shown: Vec<_> = section.groups.iter().filter(|g| g.toggle.is_some()).map(|g| g.group).collect();
+        assert_eq!(shown, Group::same_computer(crate::setup::Platform::current()));
+        assert!(section.groups.iter().filter(|g| g.toggle.is_none()).all(|g| g.help.is_empty()));
+        assert_eq!(section.channel.notes, [SAME_COMPUTER_NOTE]);
     }
 
     #[test]
