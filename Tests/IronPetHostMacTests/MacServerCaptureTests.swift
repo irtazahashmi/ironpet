@@ -264,4 +264,22 @@ final class MacServerCaptureTests: XCTestCase {
         }
         XCTAssertFalse(app.api.review.captureEnabled())
     }
+
+    func testTheWritingStyleLearningRunsOnceADayAndOnlyWithCaptureOn() async throws {
+        let app = try await start(enabled: false)
+        let service = try XCTUnwrap(capture?.service)
+        let rules = WritingStyleStore.shared
+        try rules.setLastLearningRun(.distantPast)
+        capture?.runWritingStyleLearningIfDue(app, service)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(rules.lastLearningRun(), .distantPast, "capture is off, so nothing is read and no run is recorded")
+
+        ConfigStore.shared.update { $0.screenCapture.enabled = true }
+        capture?.runWritingStyleLearningIfDue(app, service)
+        try await waitUntil("the run is recorded") { rules.lastLearningRun() != .distantPast }
+        let first = rules.lastLearningRun()
+        capture?.runWritingStyleLearningIfDue(app, service)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(rules.lastLearningRun(), first, "not due again the same day")
+    }
 }
