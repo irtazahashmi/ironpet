@@ -3,22 +3,22 @@ import ApplicationServices
 import IronPetCore
 
 /// When each process last came to the front, so "open X" with two processes of X can pick the one used last.
-final class DesktopAppActivity: @unchecked Sendable { // safe: `last` is only read and written under `lock`
-    static let shared = DesktopAppActivity()
+package final class DesktopAppActivity: @unchecked Sendable { // safe: `last` is only read and written under `lock`
+    package static let shared = DesktopAppActivity()
 
     private let lock = NSLock()
     private var last: [Int32: Date] = [:]
 
-    func noteActivated(_ pid: Int32) {
+    package func noteActivated(_ pid: Int32) {
         lock.lock(); last[pid] = Date(); lock.unlock()
     }
 
-    func lastActivated(_ pid: Int32) -> Date? {
+    package func lastActivated(_ pid: Int32) -> Date? {
         lock.lock(); defer { lock.unlock() }
         return last[pid]
     }
 
-    static func info(for app: NSRunningApplication, front: Int32?) -> DesktopProcessInfo {
+    package static func info(for app: NSRunningApplication, front: Int32?) -> DesktopProcessInfo {
         DesktopProcessInfo(pid: app.processIdentifier, regular: app.activationPolicy == .regular, hidden: app.isHidden,
                            frontmost: app.processIdentifier == front, lastActivated: shared.lastActivated(app.processIdentifier))
     }
@@ -27,7 +27,8 @@ final class DesktopAppActivity: @unchecked Sendable { // safe: `last` is only re
 /// The Mac side of opening an app: NSWorkspace for what runs and what is installed, Accessibility for windows, an Apple event for the
 /// Dock click.
 @MainActor
-final class LiveDesktopAppSystem: DesktopAppSystem {
+package final class LiveDesktopAppSystem: DesktopAppSystem {
+    package init() {}
     private static let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
                                   NSHomeDirectory() + "/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"]
 
@@ -36,7 +37,7 @@ final class LiveDesktopAppSystem: DesktopAppSystem {
     private var installed: (at: Date, list: [DesktopAppCandidate])?
     private static let installedLife: TimeInterval = 30
 
-    func candidates() -> [DesktopAppCandidate] {
+    package func candidates() -> [DesktopAppCandidate] {
         var list: [DesktopAppCandidate] = []
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for running in NSWorkspace.shared.runningApplications {
@@ -86,36 +87,36 @@ final class LiveDesktopAppSystem: DesktopAppSystem {
         return (value as? Bool) == true
     }
 
-    func state(of pid: Int32) -> DesktopRunningState {
+    package func state(of pid: Int32) -> DesktopRunningState {
         let app = NSRunningApplication(processIdentifier: pid)
         let windows = windows(of: pid)
         return DesktopRunningState(hidden: app?.isHidden ?? false, regular: app?.activationPolicy == .regular,
                                    windows: windows?.count, minimised: windows?.filter(isMinimised).count)
     }
 
-    func unhide(_ pid: Int32) { NSRunningApplication(processIdentifier: pid)?.unhide() }
+    package func unhide(_ pid: Int32) { NSRunningApplication(processIdentifier: pid)?.unhide() }
 
-    func restoreMinimised(_ pid: Int32) {
+    package func restoreMinimised(_ pid: Int32) {
         guard let first = windows(of: pid)?.first(where: isMinimised) else { return }
         AXUIElementSetAttributeValue(first, "AXMinimized" as CFString, kCFBooleanFalse)
     }
 
-    func activate(_ pid: Int32) { NSRunningApplication(processIdentifier: pid)?.activate() }
+    package func activate(_ pid: Int32) { NSRunningApplication(processIdentifier: pid)?.activate() }
 
-    func reopen(_ pid: Int32) {
+    package func reopen(_ pid: Int32) {
         let event = NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
                                                       targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
                                                       returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
         _ = try? event.sendEvent(options: [.noReply], timeout: 2)
     }
 
-    func launch(_ path: String) async -> Int32? {
+    package func launch(_ path: String) async -> Int32? {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         return (try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: configuration))?.processIdentifier
     }
 
-    func openRunning(_ pid: Int32) async {
+    package func openRunning(_ pid: Int32) async {
         guard let running = NSRunningApplication(processIdentifier: pid), let url = running.bundleURL else { activate(pid); return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -125,13 +126,13 @@ final class LiveDesktopAppSystem: DesktopAppSystem {
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { running.activate() }
     }
 
-    func raise(_ pid: Int32) {
+    package func raise(_ pid: Int32) {
         guard let root = axApp(pid) else { return }
         AXUIElementSetAttributeValue(root, "AXFrontmost" as CFString, kCFBooleanTrue)
         if let window = windows(of: pid)?.first(where: { !isMinimised($0) }) { AXUIElementPerformAction(window, "AXRaise" as CFString) }
     }
 
-    func hiddenReason(_ pid: Int32) -> String? {
+    package func hiddenReason(_ pid: Int32) -> String? {
         guard let windows = windows(of: pid) else { return nil }
         if windows.isEmpty { return "running with no window on this Space" }
         for window in windows {
@@ -141,7 +142,7 @@ final class LiveDesktopAppSystem: DesktopAppSystem {
         return nil
     }
 
-    func waitForFront(_ pid: Int32, within seconds: Double) async -> Bool {
+    package func waitForFront(_ pid: Int32, within seconds: Double) async -> Bool {
         let tries = max(1, Int(seconds / 0.05))
         for _ in 0..<tries {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
@@ -150,7 +151,7 @@ final class LiveDesktopAppSystem: DesktopAppSystem {
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
 
-    func waitForFront(_ pid: Int32) async -> Bool {
+    package func waitForFront(_ pid: Int32) async -> Bool {
         for _ in 0..<40 {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
             try? await Task.sleep(nanoseconds: 50_000_000)
@@ -158,25 +159,26 @@ final class LiveDesktopAppSystem: DesktopAppSystem {
         return false
     }
 
-    func settle() async { try? await Task.sleep(nanoseconds: 300_000_000) }
+    package func settle() async { try? await Task.sleep(nanoseconds: 300_000_000) }
 }
 
 /// Finds an app by name among the running and the installed ones and opens it. The choices live in `DesktopAppOpener`.
 @MainActor
-final class LiveDesktopAppLauncher: DesktopAppLauncher {
+package final class LiveDesktopAppLauncher: DesktopAppLauncher {
+    package init() {}
     private let opener = DesktopAppOpener(system: LiveDesktopAppSystem())
 
-    func exists(_ name: String) -> Bool { opener.exists(name) }
-    func nameContinues(_ name: String) -> Bool { opener.nameContinues(name) }
+    package func exists(_ name: String) -> Bool { opener.exists(name) }
+    package func nameContinues(_ name: String) -> Bool { opener.nameContinues(name) }
 
-    func openResult(_ name: String) async -> DesktopAppOpen { await opener.open(name) }
+    package func openResult(_ name: String) async -> DesktopAppOpen { await opener.open(name) }
 
-    func open(_ name: String) async -> String? {
+    package func open(_ name: String) async -> String? {
         if case .opened(let opened) = await opener.open(name) { return opened }
         return nil
     }
 
-    func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen { await opener.bringToFront(pid: pid, name: name) }
+    package func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen { await opener.bringToFront(pid: pid, name: name) }
 
-    func openFolder(_ url: URL) async -> Bool { NSWorkspace.shared.open(url) }
+    package func openFolder(_ url: URL) async -> Bool { NSWorkspace.shared.open(url) }
 }

@@ -1,18 +1,17 @@
 import AppKit
 import ApplicationServices
 import IronPetCore
-import IronPetMacServer
 
 /// The macOS implementation. It reads through `AXCaptureSource`, so the live tree has the same node and time budgets, the same
 /// Chromium and Electron switch and the same secure field rule as screen capture.
-final class LiveDesktopAX: DesktopAX {
+package final class LiveDesktopAX: DesktopAX {
     private final class Box { let element: AXUIElement; init(_ element: AXUIElement) { self.element = element } }
 
     private let source = AXCaptureSource()
     private let targets = DesktopTargetApp()
     private var activationObserver: NSObjectProtocol?
 
-    init() {
+    package init() {
         remember(NSWorkspace.shared.frontmostApplication)
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
@@ -32,8 +31,8 @@ final class LiveDesktopAX: DesktopAX {
         if let app, !own { DesktopAppActivity.shared.noteActivated(app.processIdentifier) }
     }
 
-    var isTrusted: Bool { AXIsProcessTrusted() }
-    var screenRecordingGranted: Bool { CGPreflightScreenCaptureAccess() }
+    package var isTrusted: Bool { AXIsProcessTrusted() }
+    package var screenRecordingGranted: Bool { CGPreflightScreenCaptureAccess() }
 
     private static func policy(_ app: NSRunningApplication) -> DesktopAppPolicy {
         switch app.activationPolicy {
@@ -44,14 +43,14 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     /// The running regular and accessory apps. A menu bar app (accessory) can be in front, so it counts, but the login window never does.
-    func runningApps() -> [CaptureApp] {
+    package func runningApps() -> [CaptureApp] {
         NSWorkspace.shared.runningApplications.compactMap { app in
             guard let bundleId = app.bundleIdentifier, DesktopAppFilter.accepts(bundleId: bundleId, policy: Self.policy(app)) else { return nil }
             return CaptureApp(bundleId: bundleId, name: app.localizedName ?? bundleId, pid: app.processIdentifier)
         }
     }
 
-    func runningApp(matching query: String) -> CaptureApp? {
+    package func runningApp(matching query: String) -> CaptureApp? {
         let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty else { return nil }
         let apps = runningApps()
@@ -63,9 +62,9 @@ final class LiveDesktopAX: DesktopAX {
         }
     }
 
-    var ownAppInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier }
+    package var ownAppInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier }
 
-    func frontmostApp() -> CaptureApp? {
+    package func frontmostApp() -> CaptureApp? {
         let own = ProcessInfo.processInfo.processIdentifier
         let frontApp = NSWorkspace.shared.frontmostApplication
         // An app in front that cannot be controlled (no bundle id) is not a reason to work on an older one.
@@ -77,7 +76,7 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     /// Policy, hidden state, whether it is in front and when it was last in front, for choosing among several processes of one app.
-    func processInfos() -> [DesktopProcessInfo] {
+    package func processInfos() -> [DesktopProcessInfo] {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         return NSWorkspace.shared.runningApplications.compactMap { app in
             guard let bundleId = app.bundleIdentifier, DesktopAppFilter.accepts(bundleId: bundleId, policy: Self.policy(app)) else { return nil }
@@ -85,12 +84,12 @@ final class LiveDesktopAX: DesktopAX {
         }
     }
 
-    var keyPoster: DesktopKeyPoster? { LiveKeyPoster.shared }
-    var volumeReader: DesktopVolumeReader? { LiveOutputVolume.shared }
+    package var keyPoster: DesktopKeyPoster? { LiveKeyPoster.shared }
+    package var volumeReader: DesktopVolumeReader? { LiveOutputVolume.shared }
 
-    var lastScreenshotProblem: String? { ScreenOCR.lastProblem }
+    package var lastScreenshotProblem: String? { ScreenOCR.lastProblem }
 
-    func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
+    package func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
         guard isTrusted else { return [] }
         let root = source.appElement(for: app)
         let focused = AXCaptureSource.element(root, "AXFocusedWindow") ?? AXCaptureSource.element(root, "AXMainWindow")
@@ -102,7 +101,7 @@ final class LiveDesktopAX: DesktopAX {
         }
     }
 
-    func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? {
+    package func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? {
         guard let element = ax(window.element) else { return nil }
         let tracker = AXCaptureSource.Budget(budget, keepElements: true)
         guard let root = AXCaptureSource.convert(element, depth: 0, budget: tracker) else { return nil }
@@ -111,7 +110,7 @@ final class LiveDesktopAX: DesktopAX {
 
     /// Walks the window for secure text fields without building the tree: only the role, the subrole and the children of each element are
     /// asked for, and no text of any element is read. Nil when the budget ran out before the walk ended, or a field has no frame.
-    func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? {
+    package func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? {
         guard let root = ax(window.element) else { return nil }
         let tracker = AXCaptureSource.Budget(budget)
         var frames: [DesktopRect] = []
@@ -143,7 +142,7 @@ final class LiveDesktopAX: DesktopAX {
         return complete ? frames : nil
     }
 
-    func attributes(of element: DesktopElement) -> AXNode? {
+    package func attributes(of element: DesktopElement) -> AXNode? {
         guard let el = ax(element) else { return nil }
         var head: CFArray?
         let names = ["AXRole", "AXSubrole", "AXTitle", "AXValue", "AXDescription"]
@@ -165,35 +164,35 @@ final class LiveDesktopAX: DesktopAX {
         return node
     }
 
-    func help(of element: DesktopElement) -> String? {
+    package func help(of element: DesktopElement) -> String? {
         guard let el = ax(element) else { return nil }
         return AXCaptureSource.string(el, "AXHelp")
     }
 
-    func actions(of element: DesktopElement) -> [String] {
+    package func actions(of element: DesktopElement) -> [String] {
         guard let el = ax(element) else { return [] }
         var names: CFArray?
         guard AXUIElementCopyActionNames(el, &names) == .success else { return [] }
         return (names as? [String]) ?? []
     }
 
-    func perform(_ action: String, on element: DesktopElement) -> Bool {
+    package func perform(_ action: String, on element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         return AXUIElementPerformAction(el, action as CFString) == .success
     }
 
-    func isSettable(_ attribute: String, on element: DesktopElement) -> Bool {
+    package func isSettable(_ attribute: String, on element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         var settable: DarwinBoolean = false
         return AXUIElementIsAttributeSettable(el, attribute as CFString, &settable) == .success && settable.boolValue
     }
 
-    func set(_ attribute: String, to text: String, on element: DesktopElement) -> Bool {
+    package func set(_ attribute: String, to text: String, on element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         return AXUIElementSetAttributeValue(el, attribute as CFString, text as CFString) == .success
     }
 
-    func dateValue(of element: DesktopElement) -> Date? {
+    package func dateValue(of element: DesktopElement) -> Date? {
         guard let el = ax(element) else { return nil }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, "AXValue" as CFString, &value) == .success, let value,
@@ -201,12 +200,12 @@ final class LiveDesktopAX: DesktopAX {
         return value as? Date
     }
 
-    func setDate(_ date: Date, on element: DesktopElement) -> Bool {
+    package func setDate(_ date: Date, on element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         return AXUIElementSetAttributeValue(el, "AXValue" as CFString, date as CFDate) == .success
     }
 
-    func focus(_ element: DesktopElement) -> Bool {
+    package func focus(_ element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         var role: CFTypeRef?
         AXUIElementCopyAttributeValue(el, "AXRole" as CFString, &role)
@@ -218,22 +217,22 @@ final class LiveDesktopAX: DesktopAX {
         return AXUIElementSetAttributeValue(el, "AXFocused" as CFString, kCFBooleanTrue) == .success
     }
 
-    func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? {
+    package func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? {
         screenshot(of: window, app: app, longEdge: DesktopImageLimits.claudeStandard.maxLongEdge)
     }
 
-    func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data? {
+    package func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data? {
         guard let id = window.windowID, let image = ScreenOCR.screenshot(ofWindow: id, ownedBy: app.pid) else { return nil }
         return NSBitmapImageRep(cgImage: Self.scaled(image, longEdge: longEdge)).representation(using: .png, properties: [:])
     }
 
-    func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? {
+    package func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? {
         guard let id = window.windowID, let image = ScreenOCR.screenshot(ofWindow: id, ownedBy: app.pid) else { return nil }
         return Self.pixelGrid(from: image)
     }
 
     /// The image drawn into `size` x `size` grey cells, top row first. A bitmap context's memory starts at the top row of the picture.
-    static func pixelGrid(from image: CGImage, size: Int = DesktopWaitWatch.gridSize) -> DesktopPixelPrint {
+    package static func pixelGrid(from image: CGImage, size: Int = DesktopWaitWatch.gridSize) -> DesktopPixelPrint {
         var cells = [UInt8](repeating: 0, count: size * size)
         cells.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(data: buffer.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
@@ -245,7 +244,7 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     /// The image, smaller when its long edge is over `longEdge`, so a window picture stays a size an agent can take in.
-    static func scaled(_ image: CGImage, longEdge: Int) -> CGImage {
+    package static func scaled(_ image: CGImage, longEdge: Int) -> CGImage {
         let long = max(image.width, image.height)
         guard long > longEdge else { return image }
         let factor = Double(longEdge) / Double(long)
@@ -257,14 +256,14 @@ final class LiveDesktopAX: DesktopAX {
         return context.makeImage() ?? image
     }
 
-    func children(of element: DesktopElement) -> [DesktopElement] {
+    package func children(of element: DesktopElement) -> [DesktopElement] {
         guard let el = ax(element) else { return [] }
         var list = AXCaptureSource.elements(el, "AXChildren")
         if list.isEmpty { list = AXCaptureSource.elements(el, "AXContents") }
         return list.map { Box($0) }
     }
 
-    func boolean(_ attribute: String, of element: DesktopElement) -> Bool? {
+    package func boolean(_ attribute: String, of element: DesktopElement) -> Bool? {
         guard let el = ax(element) else { return nil }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, attribute as CFString, &value) == .success, let value else { return nil }
@@ -272,7 +271,7 @@ final class LiveDesktopAX: DesktopAX {
         return (value as? NSNumber)?.boolValue
     }
 
-    func scrollPosition(of element: DesktopElement) -> Double? {
+    package func scrollPosition(of element: DesktopElement) -> Double? {
         guard let el = ax(element) else { return nil }
         var bar: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, "AXVerticalScrollBar" as CFString, &bar) == .success, let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
@@ -281,14 +280,14 @@ final class LiveDesktopAX: DesktopAX {
         return (value as? NSNumber)?.doubleValue
     }
 
-    func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool {
+    package func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         return AXUIElementSetAttributeValue(el, attribute as CFString, (value ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef) == .success
     }
 
-    func isFrontmost(_ app: CaptureApp) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == app.pid }
+    package func isFrontmost(_ app: CaptureApp) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == app.pid }
 
-    func activate(_ app: CaptureApp) {
+    package func activate(_ app: CaptureApp) {
         let running = NSRunningApplication(processIdentifier: app.pid)
         if running?.isHidden == true { running?.unhide() }
         // `activate()` from a background app is honoured only some of the time. Opening the running copy's own bundle with activation
@@ -317,22 +316,22 @@ final class LiveDesktopAX: DesktopAX {
         Thread.sleep(forTimeInterval: 0.2)
     }
 
-    func focusedElement(of app: CaptureApp) -> DesktopElement? {
+    package func focusedElement(of app: CaptureApp) -> DesktopElement? {
         AXCaptureSource.element(source.appElement(for: app), "AXFocusedUIElement").map { Box($0) }
     }
 
-    func window(containing element: DesktopElement) -> DesktopElement? {
+    package func window(containing element: DesktopElement) -> DesktopElement? {
         guard let el = ax(element) else { return nil }
         return AXCaptureSource.element(el, "AXWindow").map { Box($0) }
     }
 
-    func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool {
+    package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool {
         if a === b { return true }
         guard let a, let b, let left = ax(a), let right = ax(b) else { return false }
         return CFEqual(left, right)
     }
 
-    func frame(of element: DesktopElement) -> DesktopRect? {
+    package func frame(of element: DesktopElement) -> DesktopRect? {
         guard let el = ax(element) else { return nil }
         var position: CFTypeRef?, size: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, "AXPosition" as CFString, &position) == .success, let position,
@@ -343,13 +342,13 @@ final class LiveDesktopAX: DesktopAX {
         return DesktopRect(x: origin.x, y: origin.y, width: extent.width, height: extent.height)
     }
 
-    func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? {
+    package func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(source.appElement(for: app), Float(point.x), Float(point.y), &hit) == .success, let hit else { return nil }
         return Box(hit)
     }
 
-    func topWindowOwner(at point: DesktopPoint) -> Int32? {
+    package func topWindowOwner(at point: DesktopPoint) -> Int32? {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit else { return nil }
         var pid: pid_t = 0
@@ -357,13 +356,13 @@ final class LiveDesktopAX: DesktopAX {
         return pid
     }
 
-    var pointerDriver: DesktopPointerDriver? { LiveSystemPointer.shared }
+    package var pointerDriver: DesktopPointerDriver? { LiveSystemPointer.shared }
 
-    func pointerDriver(source: DesktopDragVariant.Source) -> DesktopPointerDriver? {
+    package func pointerDriver(source: DesktopDragVariant.Source) -> DesktopPointerDriver? {
         source == .combinedSession ? LiveSystemPointer.combined : LiveSystemPointer.shared
     }
 
-    func displays() -> [DesktopDisplay] {
+    package func displays() -> [DesktopDisplay] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [] }
@@ -379,7 +378,7 @@ final class LiveDesktopAX: DesktopAX {
         }
     }
 
-    func allWindows() -> [DesktopWindowRef] {
+    package func allWindows() -> [DesktopWindowRef] {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let known = Dictionary(uniqueKeysWithValues: runningApps().map { ($0.pid, $0) })
@@ -409,7 +408,7 @@ final class LiveDesktopAX: DesktopAX {
 
     /// Every window of every app that has a bundle id, on any layer, so a password manager's popover or panel is found too. Used only to
     /// paint over what the privacy rules refuse in a picture of a display.
-    func screenWindows() -> [DesktopWindowRef] {
+    package func screenWindows() -> [DesktopWindowRef] {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
         var apps: [pid_t: CaptureApp?] = [:]
         var list: [DesktopWindowRef] = []
@@ -442,7 +441,7 @@ final class LiveDesktopAX: DesktopAX {
         return AXCaptureSource.elements(extras, "AXChildren").map { DesktopMenuBarItem(app: app, title: menuTitle($0), kind: .status, element: Box($0)) }
     }
 
-    func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem] {
+    package func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem] {
         guard isTrusted else { return [] }
         return statusItems(in: menuBarRoot(app), of: app)
     }
@@ -452,7 +451,7 @@ final class LiveDesktopAX: DesktopAX {
 
     /// Status items (AXExtrasMenuBar) of every regular and accessory app, and the menus (AXMenuBar) of the front app. Called on demand
     /// only, because it asks every app. A slow app answers within the messaging timeout or is skipped.
-    func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
+    package func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
         guard isTrusted else { return [] }
         var items: [DesktopMenuBarItem] = []
         // The front app's menus come first, and the scan of the other apps stops after a time budget: each app that does not answer costs
@@ -474,7 +473,7 @@ final class LiveDesktopAX: DesktopAX {
 
     /// AXPress on a menu bar item can block while its menu is open, so it runs with a short messaging timeout and a timeout counts as
     /// open. The menu is the item's AXMenu child.
-    func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? {
+    package func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? {
         guard let element = ax(item.element) else { return nil }
         AXUIElementSetMessagingTimeout(element, 0.5)
         _ = AXUIElementPerformAction(element, "AXPress" as CFString)
@@ -485,11 +484,11 @@ final class LiveDesktopAX: DesktopAX {
         return nil
     }
 
-    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? {
+    package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? {
         screenshot(ofDisplay: id, blanking: blanking, longEdge: DesktopImageLimits.claudeStandard.maxLongEdge)
     }
 
-    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data? {
+    package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data? {
         guard let image = ScreenOCR.screenshot(ofDisplay: id) else { return nil }
         let bounds = CGDisplayBounds(id)
         let scale = bounds.width > 0 ? Double(image.width) / bounds.width : 1
@@ -506,24 +505,24 @@ final class LiveDesktopAX: DesktopAX {
         return NSBitmapImageRep(cgImage: Self.scaled(blanked, longEdge: longEdge)).representation(using: .png, properties: [:])
     }
 
-    func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
+    package func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
 }
 
 /// The real pointer. Events go to the HID tap, so the window server and the apps see a user's mouse: drag tracking in many apps follows the real
 /// pointer and the button state, and ignores events posted to one process. Every event carries `DesktopInputGuard.ownEventMarker`.
-final class LiveSystemPointer: DesktopPointerDriver {
-    static let shared = LiveSystemPointer()
+package final class LiveSystemPointer: DesktopPointerDriver {
+    package static let shared = LiveSystemPointer()
 
     /// A private state, so the events are the app's alone and do not merge with the user's buttons or keys, and no suppression interval,
     /// so the window server does not hold back the local mouse after an event.
-    static func makeSource() -> CGEventSource? {
+    package static func makeSource() -> CGEventSource? {
         let source = CGEventSource(stateID: .privateState)
         source?.localEventsSuppressionInterval = 0
         return source
     }
 
     /// The source of one drag variant: the private one above, or the combined session state with the system's own suppression interval.
-    static func makeSource(_ kind: DesktopDragVariant.Source) -> CGEventSource? {
+    package static func makeSource(_ kind: DesktopDragVariant.Source) -> CGEventSource? {
         switch kind {
         case .privateState: return makeSource()
         case .combinedSession: return CGEventSource(stateID: .combinedSessionState)
@@ -531,16 +530,16 @@ final class LiveSystemPointer: DesktopPointerDriver {
     }
 
     /// The same pointer with the events of the combined session, only for the drag experiment (variants 2, 11 and 12).
-    static let combined = LiveSystemPointer(source: .combinedSession)
+    package static let combined = LiveSystemPointer(source: .combinedSession)
 
     private let source: CGEventSource?
 
-    init(source kind: DesktopDragVariant.Source = .privateState) { source = Self.makeSource(kind) }
+    package init(source kind: DesktopDragVariant.Source = .privateState) { source = Self.makeSource(kind) }
 
-    func location() -> DesktopPoint? { CGEvent(source: nil).map { DesktopPoint(x: $0.location.x, y: $0.location.y) } }
+    package func location() -> DesktopPoint? { CGEvent(source: nil).map { DesktopPoint(x: $0.location.x, y: $0.location.y) } }
 
     /// Builds one mouse event, and posts nothing.
-    static func cgEvent(for event: DesktopMouseEvent, source: CGEventSource?) -> CGEvent? {
+    package static func cgEvent(for event: DesktopMouseEvent, source: CGEventSource?) -> CGEvent? {
         let type: CGEventType
         switch (event.phase, event.button) {
         case (.move, _): type = .mouseMoved
@@ -564,7 +563,7 @@ final class LiveSystemPointer: DesktopPointerDriver {
     }
 
     /// Builds one scroll event, and posts nothing. Wheel 1 is vertical and positive scrolls up. Wheel 2 is horizontal and positive scrolls left.
-    static func cgEvent(for event: DesktopScrollEvent, source: CGEventSource?) -> CGEvent? {
+    package static func cgEvent(for event: DesktopScrollEvent, source: CGEventSource?) -> CGEvent? {
         let units: CGScrollEventUnit = event.unit == .line ? .line : .pixel
         guard let cg = CGEvent(scrollWheelEvent2Source: source, units: units, wheelCount: 2, wheel1: Int32(event.vertical),
                                wheel2: Int32(event.horizontal), wheel3: 0) else { return nil }
@@ -574,7 +573,7 @@ final class LiveSystemPointer: DesktopPointerDriver {
         return cg
     }
 
-    func post(_ event: DesktopMouseEvent) -> Bool {
+    package func post(_ event: DesktopMouseEvent) -> Bool {
         guard let cg = Self.cgEvent(for: event, source: source) else { return false }
         DesktopOwnInput.shared.beginPointer()
         defer { DesktopOwnInput.shared.endPointer() }
@@ -582,7 +581,7 @@ final class LiveSystemPointer: DesktopPointerDriver {
         return true
     }
 
-    func scroll(_ event: DesktopScrollEvent) -> Bool {
+    package func scroll(_ event: DesktopScrollEvent) -> Bool {
         guard let cg = Self.cgEvent(for: event, source: source) else { return false }
         DesktopOwnInput.shared.beginPointer()
         defer { DesktopOwnInput.shared.endPointer() }
@@ -590,16 +589,16 @@ final class LiveSystemPointer: DesktopPointerDriver {
         return true
     }
 
-    func warp(to point: DesktopPoint) {
+    package func warp(to point: DesktopPoint) {
         DesktopOwnInput.shared.beginPointer()
         defer { DesktopOwnInput.shared.endPointer() }
         CGWarpMouseCursorPosition(CGPoint(x: point.x, y: point.y))
         CGAssociateMouseAndMouseCursorPosition(1)
     }
 
-    func pause(_ seconds: TimeInterval) { if seconds > 0 { Thread.sleep(forTimeInterval: seconds) } }
+    package func pause(_ seconds: TimeInterval) { if seconds > 0 { Thread.sleep(forTimeInterval: seconds) } }
 
-    func display(at point: DesktopPoint) -> DesktopDisplay? {
+    package func display(at point: DesktopPoint) -> DesktopDisplay? {
         var id: CGDirectDisplayID = 0
         var count: UInt32 = 0
         guard CGGetDisplaysWithPoint(CGPoint(x: point.x, y: point.y), 1, &id, &count) == .success, count > 0 else { return nil }
@@ -613,14 +612,15 @@ final class LiveSystemPointer: DesktopPointerDriver {
 /// system's own shortcuts see what a keyboard makes. Every event carries `DesktopInputGuard.ownEventMarker`, so the input guard does not
 /// take it for the user, and the key codes are recorded in `DesktopOwnInput` before they are posted, so ironpet's own hot keys do not
 /// take them for the user either.
-final class LiveKeyPoster: DesktopKeyPoster {
-    static let shared = LiveKeyPoster()
+package final class LiveKeyPoster: DesktopKeyPoster {
+    package init() {}
+    package static let shared = LiveKeyPoster()
 
     private let source = CGEventSource(stateID: .combinedSessionState)
 
     /// Builds one event, and posts nothing. A media key is an `NSSystemDefined` event of subtype 8 whose `data1` holds the NX key code
     /// and the down or up state. The flags are set on every event, so a modifier the user holds does not merge in.
-    static func cgEvent(for event: DesktopKeyEvent, source: CGEventSource?) -> CGEvent? {
+    package static func cgEvent(for event: DesktopKeyEvent, source: CGEventSource?) -> CGEvent? {
         let cg: CGEvent?
         switch event.kind {
         case .media:
@@ -638,7 +638,7 @@ final class LiveKeyPoster: DesktopKeyPoster {
     }
 
     /// One typed chunk: a down and an up event of key code 0 that carry the characters.
-    static func typedEvents(_ chunk: String, source: CGEventSource?) -> [CGEvent]? {
+    package static func typedEvents(_ chunk: String, source: CGEventSource?) -> [CGEvent]? {
         let units = Array(chunk.utf16)
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return nil }
@@ -650,7 +650,7 @@ final class LiveKeyPoster: DesktopKeyPoster {
         return [down, up]
     }
 
-    func post(_ events: [DesktopKeyEvent]) -> Bool {
+    package func post(_ events: [DesktopKeyEvent]) -> Bool {
         DesktopOwnInput.shared.recordKeys(events.filter { $0.kind != .media }.map(\.keyCode))
         for event in events {
             guard let cg = Self.cgEvent(for: event, source: source) else { return false }
@@ -666,7 +666,7 @@ final class LiveKeyPoster: DesktopKeyPoster {
         return true
     }
 
-    func type(_ text: String) -> Bool {
+    package func type(_ text: String) -> Bool {
         for chunk in DesktopKeySequence.chunks(of: text) {
             guard let events = Self.typedEvents(chunk, source: source) else { return false }
             for cg in events {
@@ -678,12 +678,13 @@ final class LiveKeyPoster: DesktopKeyPoster {
     }
 }
 
-final class LiveDesktopOpener: DesktopOpener {
-    func frontmostBrowser() -> String? {
+package final class LiveDesktopOpener: DesktopOpener {
+    package init() {}
+    package func frontmostBrowser() -> String? {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier.flatMap { CaptureFloor.isBrowser($0) ? $0 : nil }
     }
 
-    func browser(matching query: String) -> (bundleId: String, name: String)? {
+    package func browser(matching query: String) -> (bundleId: String, name: String)? {
         let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty else { return nil }
         func name(_ bundleId: String, _ url: URL?) -> String {
@@ -702,12 +703,12 @@ final class LiveDesktopOpener: DesktopOpener {
             ?? running.first(where: { $0.1.lowercased().contains(wanted) }) ?? installed.first(where: { $0.1.lowercased().contains(wanted) })
     }
 
-    func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? {
+    package func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? {
         guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, CaptureFloor.isBrowser(id) else { return nil }
         return (id, app.processIdentifier)
     }
 
-    func processes(ofBundle bundleId: String) -> [Int32] {
+    package func processes(ofBundle bundleId: String) -> [Int32] {
         // A background-only process (a headless automation browser) is not a second browser the user could mean.
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
             .filter { !$0.isTerminated && $0.activationPolicy != .prohibited }.map(\.processIdentifier)
@@ -766,7 +767,7 @@ final class LiveDesktopOpener: DesktopOpener {
 
     /// Sends "set URL of <tab> of window 1 to <address>" straight to the process id, as an Apple event, so the other process of the same
     /// bundle never gets it. A script by application name or bundle id cannot tell two processes apart. The first use asks for Automation access.
-    func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+    package func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
         guard Self.isProcess(pid, bundleId) else { return false }
         // Some browsers call the front tab "active tab", others "current tab".
         for tabProperty in ["acTa", "cTab"] {
@@ -782,7 +783,7 @@ final class LiveDesktopOpener: DesktopOpener {
     }
 
     /// Sends "make new tab at end of tabs of window 1 with properties {URL: <address>}" to the process id.
-    func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+    package func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
         guard Self.isProcess(pid, bundleId) else { return false }
         for tabClass in Self.tabClassCodes {
             guard let window = Self.frontWindow(),
@@ -803,7 +804,7 @@ final class LiveDesktopOpener: DesktopOpener {
 
     /// Like `open -na <browser> --args ...`: a Chromium browser that is already running passes the arguments to the running process, which opens the
     /// address in the profile they name.
-    func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool {
+    package func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return false }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = arguments
@@ -817,7 +818,7 @@ final class LiveDesktopOpener: DesktopOpener {
         return done.wait(timeout: .now() + 5) == .success && opened
     }
 
-    func open(_ url: URL, inBrowser bundleId: String?) -> Bool {
+    package func open(_ url: URL, inBrowser bundleId: String?) -> Bool {
         guard let bundleId else { return NSWorkspace.shared.open(url) }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return false }
         let done = DispatchSemaphore(value: 0)

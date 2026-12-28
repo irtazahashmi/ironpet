@@ -1088,6 +1088,83 @@ impl Render for PillPreview {
     }
 }
 
+/// One state of the voice agent over a flat desktop colour: the avatar and the card at the bottom right, the marker over the display.
+struct AgentPreview {
+    model: ironpet_shell_core::desktop_agent::AgentModel,
+    light: bool,
+}
+
+impl Render for AgentPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::desktop_agent::views::{avatar, card, marker, AVATAR_H, AVATAR_W};
+        crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        let mut root = div().size_full().relative().bg(rgb(0x5b6b7a));
+        if let Some(shown) = self.model.marker() {
+            root = root.child(marker(&shown));
+        }
+        if self.model.avatar_visible() {
+            root = root.child(
+                div().absolute().right(px(24.0)).bottom(px(24.0)).w(px(AVATAR_W)).h(px(AVATAR_H)).child(avatar(
+                    self.model.avatar_style(),
+                    self.model.label(),
+                    |_, _| {},
+                )),
+            );
+        }
+        if let Some(shown) = self.model.card() {
+            root = root.child(div().absolute().right(px(24.0)).bottom(px(24.0 + AVATAR_H + 12.0)).child(card(
+                &shown,
+                !crate::ui::is_light(),
+                std::rc::Rc::new(|_, _, _| {}),
+            )));
+        }
+        root
+    }
+}
+
+/// The views the Mac server publishes for each state of the voice agent, with made-up text.
+fn sample_agent_views() -> Vec<(&'static str, ironpet_shell_core::desktop_agent::AgentModel)> {
+    let cases = [
+        ("listening", r#"{"revision":1,"mode":"listening","look":"listening","title":"Listening"}"#),
+        ("got-it", r#"{"revision":2,"mode":"working","look":"gotIt","title":"Got it","label":"Got it"}"#),
+        ("thinking", r#"{"revision":3,"mode":"working","look":"thinking","title":"Thinking","label":"Reading the Mail window","thinking":true}"#),
+        (
+            "acting-click",
+            r#"{"revision":4,"mode":"working","look":"actingClick","label":"Click Send","target":{"shape":"ring","point":{"x":300,"y":140},"label":"Send","effect":"click"}}"#,
+        ),
+        (
+            "acting-typing",
+            r#"{"revision":5,"mode":"working","look":"actingTyping","label":"Type the reply","target":{"shape":"outline","frame":{"x":60,"y":90,"width":280,"height":70},"label":"Message","effect":"typing"}}"#,
+        ),
+        (
+            "asking",
+            r#"{"revision":6,"mode":"asking","look":"asking","label":"Waiting for you","card":{"kind":"question","text":"Send this message to Ana in Slack?","buttons":[{"title":"Yes","role":"yes"},{"title":"No","role":"no"}],"hint":"Or say yes or no."}}"#,
+        ),
+        ("done", r#"{"revision":7,"mode":"finished","look":"done","label":"Done"}"#),
+        (
+            "failed",
+            r#"{"revision":8,"mode":"failed","look":"failed","label":"Stopped","card":{"kind":"failure","text":"Accessibility is off for IronPet. Turn it on in Privacy & Security.","buttons":[{"title":"Open Settings","role":"settings"}]}}"#,
+        ),
+        ("stopped", r#"{"revision":9,"mode":"idle","look":"stopped","label":"Stopped"}"#),
+        (
+            "marker-outline",
+            r#"{"revision":10,"mode":"working","target":{"shape":"outline","frame":{"x":80,"y":70,"width":240,"height":90},"label":"Compose","effect":"none"}}"#,
+        ),
+        (
+            "marker-ring",
+            r#"{"revision":11,"mode":"working","target":{"shape":"ring","point":{"x":200,"y":120},"label":"Archive","effect":"none"}}"#,
+        ),
+    ];
+    cases
+        .into_iter()
+        .map(|(name, json)| {
+            let mut model = ironpet_shell_core::desktop_agent::AgentModel::new();
+            model.apply(serde_json::from_str(json).expect("a sample view"));
+            (name, model)
+        })
+        .collect()
+}
+
 /// The recording panel in one state, on the desktop colour the pill previews use.
 struct MeetingPanelPreview {
     light: bool,
@@ -4667,6 +4744,10 @@ pub fn run(dir: PathBuf) {
                 .into_iter()
                 .map(|(name, bar)| (name, cx.open_window(options(crate::pill::WIDTH + 40.0, crate::pill::HEIGHT + 24.0, false), move |_, cx| cx.new(|_| PillPreview { bar }))))
                 .collect();
+            let agent_windows: Vec<_> = sample_agent_views()
+                .into_iter()
+                .map(|(name, model)| (format!("desktop-agent-{name}"), cx.open_window(options(560.0, 380.0, false), move |_, cx| cx.new(|_| AgentPreview { model, light: theme == ThemeChoice::Light }))))
+                .collect();
             let meeting_cases = [
                 (
                     "meeting-panel-recording",
@@ -4795,6 +4876,15 @@ pub fn run(dir: PathBuf) {
                 for (name, task) in pills {
                     match task.await {
                         Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                for (name, task) in agent_windows {
+                    match task.await {
+                        Ok(handle) => images.push((name, shoot(cx, handle))),
                         Err(e) => {
                             eprintln!("ironpet: the {name} window did not open: {e}");
                             std::process::exit(1);

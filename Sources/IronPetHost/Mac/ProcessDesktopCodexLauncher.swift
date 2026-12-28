@@ -2,8 +2,10 @@ import Foundation
 import IronPetCore
 
 /// Starts the Codex CLI as a child process. The environment is cut to what Codex needs, and ironpet never opens Codex's own files.
-struct ProcessDesktopCodexLauncher: DesktopCodexLauncher {
-    func findCodex() -> String? {
+package struct ProcessDesktopCodexLauncher: DesktopCodexLauncher {
+    package init() {}
+
+    package func findCodex() -> String? {
         let home = NSHomeDirectory()
         for directory in ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.npm-global/bin", "\(home)/.bun/bin"] {
             let path = directory + "/codex"
@@ -12,7 +14,7 @@ struct ProcessDesktopCodexLauncher: DesktopCodexLauncher {
         return nil
     }
 
-    func run(_ arguments: [String]) async -> (status: Int32, output: String) {
+    package func run(_ arguments: [String]) async -> (status: Int32, output: String) {
         guard let codex = findCodex() else { return (-1, "") }
         let environment = Self.environment(codex: codex)
         return await Task.detached {
@@ -30,7 +32,7 @@ struct ProcessDesktopCodexLauncher: DesktopCodexLauncher {
         }.value
     }
 
-    func launch(arguments: [String]) throws -> DesktopCodexProcess {
+    package func launch(arguments: [String]) throws -> DesktopCodexProcess {
         guard let codex = findCodex() else { throw DesktopProviderError(DesktopProviders.missingCodex) }
         return try ProcessDesktopCodex(codex: codex, arguments: arguments, environment: Self.environment(codex: codex), workdir: workdir)
     }
@@ -45,7 +47,7 @@ struct ProcessDesktopCodexLauncher: DesktopCodexLauncher {
         return environment
     }
 
-    var workdir: String {
+    package var workdir: String {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ironpet/desktop-codex")
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         return base.path
@@ -53,13 +55,13 @@ struct ProcessDesktopCodexLauncher: DesktopCodexLauncher {
 }
 
 /// A running `codex app-server`. Unchecked because `send` holds `lock` for its writes, and `buffer` is touched only by the stdout readability handler, which runs one call at a time.
-final class ProcessDesktopCodex: DesktopCodexProcess, @unchecked Sendable {
-    let lines: AsyncStream<String>
+package final class ProcessDesktopCodex: DesktopCodexProcess, @unchecked Sendable {
+    package let lines: AsyncStream<String>
     private let process = Process()
     private let input = Pipe()
     private let lock = NSLock()
 
-    init(codex: String, arguments: [String], environment: [String: String], workdir: String) throws {
+    package init(codex: String, arguments: [String], environment: [String: String], workdir: String) throws {
         let (stream, continuation) = AsyncStream<String>.makeStream()
         lines = stream
         process.executableURL = URL(fileURLWithPath: codex)
@@ -89,13 +91,13 @@ final class ProcessDesktopCodex: DesktopCodexProcess, @unchecked Sendable {
         try process.run()
     }
 
-    func send(_ line: String) throws {
+    package func send(_ line: String) throws {
         lock.lock()
         defer { lock.unlock() }
         try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
     }
 
-    func terminate() {
+    package func terminate() {
         if process.isRunning { process.terminate() }
     }
 }

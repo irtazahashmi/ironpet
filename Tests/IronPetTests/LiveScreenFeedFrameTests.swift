@@ -1,6 +1,7 @@
 import CoreImage
 import CoreVideo
 import ImageIO
+import IronPetMacServer
 import XCTest
 @testable import IronPet
 @testable import IronPetCore

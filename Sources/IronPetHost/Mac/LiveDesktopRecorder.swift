@@ -7,7 +7,7 @@ import ScreenCaptureKit
 /// Records the video of the `capture` tool: a ScreenCaptureKit stream written through `AVAssetWriter` as H.264, 30 frames a second, no sound
 /// and no pointer. A window is its own stream, so another window on top never shows. A display leaves out ironpet's own windows
 /// (`DesktopOverlayWindows.excluded`) and the windows the service refused.
-final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+package final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let sampleQueue = DispatchQueue(label: "ironpet.recording.samples", qos: .userInitiated)
     private var stream: SCStream?
@@ -22,7 +22,7 @@ final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCSt
     /// Bumped by every start and cancel, so a start that outlived its 6 s wait sees it was abandoned and stops its own stream.
     private var generation = 0
 
-    func start(_ job: DesktopRecordingJob) -> Bool {
+    package func start(_ job: DesktopRecordingJob) -> Bool {
         guard CGPreflightScreenCaptureAccess() else { return false }
         let done = DispatchSemaphore(value: 0)
         let box = StartBox()
@@ -114,11 +114,11 @@ final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCSt
     }
 
     /// The window ids a display recording leaves out. ironpet's own windows come from `DesktopOverlayWindows.excluded`.
-    static func excludedWindowIDs(_ windows: [(id: UInt32, pid: Int32)], ownPid: Int32, refused: [UInt32]) -> [UInt32] {
+    package static func excludedWindowIDs(_ windows: [(id: UInt32, pid: Int32)], ownPid: Int32, refused: [UInt32]) -> [UInt32] {
         DesktopRecordingGeometry.excludedWindows(all: windows, ownPid: ownPid, refused: refused)
     }
 
-    func stop() -> DesktopCapturedImage? {
+    package func stop() -> DesktopCapturedImage? {
         lock.lock()
         guard let writer, let input, !finishing else { lock.unlock(); return nil }
         finishing = true
@@ -143,7 +143,7 @@ final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCSt
         return ok ? first : nil
     }
 
-    func cancel() {
+    package func cancel() {
         lock.lock()
         generation += 1
         finishing = true
@@ -173,7 +173,7 @@ final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCSt
 
     // MARK: SCStreamOutput
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    package func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sampleBuffer.isValid, Self.isComplete(sampleBuffer) else { return }
         lock.lock()
         defer { lock.unlock() }
@@ -187,7 +187,7 @@ final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCSt
         if input.isReadyForMoreMediaData { input.append(sampleBuffer) }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    package func stream(_ stream: SCStream, didStopWithError error: Error) {
         lock.lock()
         failed = true
         lock.unlock()

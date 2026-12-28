@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 import IronPetCore
+import IronPetMacServer
 
 /// What has keyboard focus in the frontmost app when a transcript is ready.
 enum DictationFocus {
@@ -200,27 +201,6 @@ private final class DeliveryQueue {
 
     func leave() {
         if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }
-    }
-}
-
-/// Everything on a pasteboard, so it can be put back byte for byte.
-struct PasteboardSnapshot {
-    private let items: [[(NSPasteboard.PasteboardType, Data)]]
-
-    init(_ board: NSPasteboard) {
-        items = (board.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-        }
-    }
-
-    func restore(to board: NSPasteboard) {
-        board.clearContents()
-        let restored = items.map { entries -> NSPasteboardItem in
-            let item = NSPasteboardItem()
-            for (type, data) in entries { item.setData(data, forType: type) }
-            return item
-        }
-        if !restored.isEmpty { board.writeObjects(restored) }
     }
 }
 

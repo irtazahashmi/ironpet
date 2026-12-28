@@ -66,6 +66,8 @@ pub struct AppState {
     pub chrome: Chrome,
     /// The counts the sidebar shows beside Agents and Alerts. Inbox is counted from the task list.
     pub counts: Badges,
+    /// The voice agent's avatar, card and marker, from the Mac server.
+    pub desktop_agent: ironpet_shell_core::desktop_agent::AgentModel,
     /// What waits for the person on this computer: bubbles with buttons and automations waiting for Approve.
     pub waiting: Waiting,
     commands: Sender<Command>,
@@ -93,6 +95,7 @@ impl AppState {
             theme: ThemeChoice::System,
             chrome: Chrome::default(),
             counts: Badges::default(),
+            desktop_agent: Default::default(),
             waiting: Waiting::default(),
             commands,
         }
@@ -113,6 +116,11 @@ impl AppState {
             Open::Fetch(_) | Open::Browser(_) => {}
         }
         cx.notify();
+    }
+
+    /// The person pressed Yes, No, Stop or Resume of the voice agent.
+    pub fn desktop_agent_act(&self, action: ironpet_shell_core::desktop_agent::Action) {
+        let _ = self.commands.send(Command::DesktopAgentAct(action));
     }
 
     /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
@@ -149,6 +157,9 @@ impl AppState {
             Update::Unpaired => self.unpaired = true,
             Update::Tasks(outcome) => self.tasks.apply(outcome),
             Update::Automations(outcome) => self.automations.apply(outcome),
+            Update::DesktopAgent(view) => {
+                self.desktop_agent.apply(view);
+            }
             Update::Waiting(waiting) => self.waiting = waiting,
         }
         cx.notify();

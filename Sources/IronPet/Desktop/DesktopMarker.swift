@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 
 /// The outline and the label of the "Lantern" look. The flame itself is the avatar panel (`DesktopFlamePosition`), so this overlay draws none.
 /// One borderless panel over all displays draws them: it ignores the mouse, never takes focus, is left out of screenshots and capture,

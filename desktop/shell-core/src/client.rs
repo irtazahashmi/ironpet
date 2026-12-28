@@ -247,6 +247,12 @@ impl Client {
         Self::decode(self.finish(self.request("POST", path).send_json(body))?)
     }
 
+    /// A `POST` whose body is raw bytes, such as a recording.
+    pub(crate) fn post_bytes<T: DeserializeOwned>(&self, path: &str, content_type: &str, bytes: &[u8]) -> Result<T, ClientError> {
+        let request = self.request("POST", path).set("Content-Type", content_type).timeout(Duration::from_secs(60));
+        Self::decode(self.finish(request.send_bytes(bytes))?)
+    }
+
     pub(crate) fn patch<T: DeserializeOwned>(
         &self,
         path: &str,
