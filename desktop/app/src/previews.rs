@@ -4410,6 +4410,31 @@ pub fn run(dir: PathBuf) {
             let connect_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
                 cx.new(|cx| crate::connect::ConnectView::new(connect_state, Box::new(|_| {}), cx))
             });
+            // The windows about the server the app starts: the take-over (its three steps), "Close the old app first" and a notice.
+            let server_windows: Vec<_> = {
+                use ironpet_shell_core::bundled_server::Screen;
+                use ironpet_shell_core::server_screens::{ScreenModel, Step};
+                let mut keys = ScreenModel::for_screen(&Screen::TakeOver);
+                keys.step = Step::Keys { prompts: 2 };
+                keys.backup = Some("/Users/sam/.ironpet-backup-20261228-101500".into());
+                let mut done = keys.clone();
+                done.step = Step::Done;
+                done.lines = vec!["7 saved keys are now in ironpet.".into(), "removed the old app's login item".into(), "removed the old app's agent hooks".into()];
+                let failed = ScreenModel::for_screen(&Screen::BackupFailed { reason: "Not enough free space on the disk.".into(), folder: "/Users/sam/.ironpet".into() });
+                vec![
+                    ("take-over-intro", ScreenModel::for_screen(&Screen::TakeOver), 420.0),
+                    ("take-over-keys", keys, 280.0),
+                    ("take-over-done", done, 320.0),
+                    ("close-old-app", ScreenModel::for_screen(&Screen::CloseOldApp), 220.0),
+                    ("backup-failed", failed, 260.0),
+                ]
+                .into_iter()
+                .map(|(name, model, height)| {
+                    let own = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+                    (name, cx.open_window(options(520.0, height, false), move |_, cx| cx.new(|_| crate::server_boot::ScreenView::preview(own, model))))
+                })
+                .collect()
+            };
             // The same window when the Keychain is locked.
             let locked_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
             let locked_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
@@ -4472,6 +4497,15 @@ pub fn run(dir: PathBuf) {
                     Err(e) => {
                         eprintln!("ironpet: the locked connect window did not open: {e}");
                         std::process::exit(1);
+                    }
+                }
+                for (name, task) in server_windows {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 match connect_window.await {

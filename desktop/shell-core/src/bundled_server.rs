@@ -410,6 +410,7 @@ pub struct FrontPlan {
 /// With the server's `phone` answer enabled, the front takes the address and port it names, so phones paired with the Swift app
 /// find the same address, port and certificate. Otherwise the switch of this app turns it on: on Linux and Windows on all addresses
 /// at `front_port`, on macOS on the address found on this computer, never on all addresses.
+#[allow(clippy::too_many_arguments)]
 pub fn front_plan(
     phone: Option<&PhoneInfo>,
     remote_switch: bool,

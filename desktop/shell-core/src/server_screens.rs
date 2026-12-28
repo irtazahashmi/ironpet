@@ -1,8 +1,6 @@
 //! What the windows about the bundled server say: "Close the old app first", the take-over on macOS, and the notices (backup failed,
 //! newer data, the server would not start, a backup was made). The text and the steps are data, so a test checks them without a window.
 
-use std::path::PathBuf;
-
 use crate::bundled_server::{self as bs, Screen};
 
 /// Where the person is in a window.
@@ -84,7 +82,7 @@ impl ScreenModel {
     }
 
     /// The server stopped five times in five minutes.
-    pub fn gave_up(log: &PathBuf) -> Self {
+    pub fn gave_up(log: &std::path::Path) -> Self {
         Self::new(
             Step::Notice,
             "The server keeps stopping",

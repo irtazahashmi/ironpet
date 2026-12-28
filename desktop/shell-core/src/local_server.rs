@@ -156,7 +156,7 @@ impl Local {
                             return;
                         }
                         Boot::Running { .. } | Boot::NotLocal => {
-                            let _ = this.apply_front(SettingsStore::new(&paths.config_dir.join("desktop-settings.json")).load().remote_enabled);
+                            let _ = this.apply_front(SettingsStore::new(paths.config_dir.join("desktop-settings.json")).load().remote_enabled);
                         }
                     },
                     Tick::GiveUp => {
