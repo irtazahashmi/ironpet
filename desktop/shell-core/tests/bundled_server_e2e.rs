@@ -334,7 +334,7 @@ fn s5_quit_and_stop_leaves_no_server_front_or_agent_process() {
         std::fs::copy(fixtures.join(name), tls.join(name)).unwrap();
     }
     let listen = ([127, 0, 0, 1], free_port()).into();
-    let plan = bs::FrontPlan { tls_folder: tls, listen, upstream: port + 1 };
+    let plan = bs::FrontPlan { tls_folder: tls, listen, upstream: port + 1, name: None, node_id: None };
     let front = FrontFile::new(&rig.dir.path().join("config"));
     front.ensure(&env_path("IRONPET_FRONT_EXE"), &plan, &rig.dir.path().join("config").join("front.log")).unwrap();
     wait_until("the front to listen", 10, || TcpStream::connect(listen).is_ok());

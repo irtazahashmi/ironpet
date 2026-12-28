@@ -116,6 +116,12 @@ pub struct ServerInfo {
     pub pid: Option<u32>,
     #[serde(default)]
     pub phone: Option<PhoneInfo>,
+    /// `remote.machineName`, the name a phone lists under "Pair a computer". Empty or absent means the computer's name.
+    #[serde(default, rename = "machineName")]
+    pub machine_name: Option<String>,
+    /// The server's node id, sent in the local network announcement so a phone can tell which paired Mac it found.
+    #[serde(default, rename = "nodeId", alias = "nodeID")]
+    pub node_id: Option<String>,
 }
 
 /// The address and port the Swift app's phone listener would bind. `enabled` is false when remote access is off.
@@ -403,6 +409,10 @@ pub struct FrontPlan {
     pub tls_folder: PathBuf,
     pub listen: SocketAddr,
     pub upstream: u16,
+    /// The service name of the `_ironpet._tcp` announcement. `None` announces the computer's name.
+    pub name: Option<String>,
+    /// The TXT key `node` of the announcement.
+    pub node_id: Option<String>,
 }
 
 /// Where the front listens, or `None` when it should not run.
@@ -424,7 +434,7 @@ pub fn front_plan(
     if let Some(PhoneInfo { enabled: true, address: Some(address), port: Some(port) }) = phone {
         if let Ok(ip) = address.parse::<std::net::IpAddr>() {
             if !ip.is_unspecified() {
-                return Some(FrontPlan { tls_folder, listen: SocketAddr::new(ip, *port), upstream });
+                return Some(FrontPlan { tls_folder, listen: SocketAddr::new(ip, *port), upstream, name: None, node_id: None });
             }
         }
     }
@@ -432,12 +442,12 @@ pub fn front_plan(
         return None;
     }
     let ip = if mac { detected? } else { std::net::IpAddr::from([0, 0, 0, 0]) };
-    Some(FrontPlan { tls_folder, listen: SocketAddr::new(ip, front_port), upstream })
+    Some(FrontPlan { tls_folder, listen: SocketAddr::new(ip, front_port), upstream, name: None, node_id: None })
 }
 
 /// `ironpet-front serve --tls <folder> --listen <addr:port> --upstream <port>`
 pub fn front_args(plan: &FrontPlan) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "serve".into(),
         "--tls".into(),
         plan.tls_folder.display().to_string(),
@@ -445,7 +455,14 @@ pub fn front_args(plan: &FrontPlan) -> Vec<String> {
         plan.listen.to_string(),
         "--upstream".into(),
         plan.upstream.to_string(),
-    ]
+    ];
+    if let Some(name) = plan.name.as_deref().filter(|n| !n.trim().is_empty()) {
+        args.extend(["--name".into(), name.to_string()]);
+    }
+    if let Some(node) = plan.node_id.as_deref().filter(|n| !n.is_empty()) {
+        args.extend(["--node-id".into(), node.to_string()]);
+    }
+    args
 }
 
 // MARK: Take-over on macOS
@@ -878,7 +895,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     fn info(version: &str, schema: Option<u64>) -> ServerInfo {
-        ServerInfo { version: version.into(), build: None, schema, pid: Some(1), phone: None }
+        ServerInfo { version: version.into(), build: None, schema, pid: Some(1), phone: None, machine_name: None, node_id: None }
     }
 
     #[test]
@@ -1167,6 +1184,12 @@ mod tests {
         assert_eq!(
             front_args(&plan),
             ["serve", "--tls", "/d/tls", "--listen", "192.168.1.20:47380", "--upstream", "47381"]
+        );
+        let named = FrontPlan { name: Some("Studio PC".into()), node_id: Some("node_1".into()), ..plan.clone() };
+        assert_eq!(
+            front_args(&named)[7..],
+            ["--name", "Studio PC", "--node-id", "node_1"],
+            "the announcement carries the machine name and the node id"
         );
         let off = PhoneInfo { enabled: false, address: Some("192.168.1.20".into()), port: Some(47380) };
         assert_eq!(front_plan(Some(&off), false, true, None, 47380, 47382, tls.clone()), None);
