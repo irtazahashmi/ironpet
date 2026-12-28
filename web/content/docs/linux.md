@@ -5,9 +5,41 @@ section: Features
 order: 14.6
 ---
 
-The Linux app is the same desktop shell as the [Windows app](/docs/windows/), built for Linux. It does not run the agent itself. It talks to the ironpet host.
+The Linux app is the same desktop shell as the [Windows app](/docs/windows/), built for Linux. It does not run the agent itself. It talks to an ironpet server on another computer.
 
-Nobody has run the Linux app on a real desktop yet. KDE, GNOME with the AppIndicator extension, and X11 and Wayland sessions are all untested. The app builds and its tests pass on a Linux server in CI, and that is all that has been checked.
+## What was tested
+
+The x86_64 package was only installed and started headless (in a container, on a virtual X server), not on a real desktop. The runs on a real desktop used an arm64 build of the same package in a virtual machine with Ubuntu 24.04 and GNOME, once in an X11 (Xorg) session and once in a Wayland session. KDE and other desktops are untested.
+
+In the virtual machine, in the X11 session, the app started from the application menu with its name and icon, paired with a server on another computer, and chatted with it. After a restart of the app, and after a restart of the virtual machine, it opened with the saved pairing and did not ask for a link again. On Wayland the app started from its menu entry (launched with `gtk-launch`, which runs the same entry) and opened its Connect window, with its icon in the dash, but pairing and chat were run in the X11 session only. The global shortcuts, dictation and the screen tool were not tried.
+
+## Download and install
+
+The package is for Ubuntu 24.04 or newer on an x86_64 computer with a CPU that has AVX2. Each release has two files on its GitHub Releases page: `IronPet-<version>-linux-amd64.deb` and `IronPet-<version>-linux-amd64.deb.sha256`. Download both into one folder, then check the file, install it and start the app:
+
+```
+sha256sum -c IronPet-<version>-linux-amd64.deb.sha256
+sudo apt install ./IronPet-<version>-linux-amd64.deb
+```
+
+`sha256sum` prints `OK` when the file is complete. `apt` installs the libraries the app needs, including the Vulkan driver, and puts IronPet in the application menu. Open Activities, type IronPet and press Enter. The app has no pairing yet, so it opens the Connect window.
+
+The package is not signed. Check it against the `.sha256` file from the same release page.
+
+**Connect to a server.** The app talks to an ironpet server on another computer. [Use a server on another computer](/docs/windows/#use-a-server-on-another-computer) explains how to make the pairing link and how to allow the app on the server. Paste the link in the Connect window. The app keeps the pairing, so later starts open without a link. The token is kept in the Secret Service of your desktop (GNOME Keyring), and `desktop-pairing.json` in `~/.config/IronPet` holds only a reference to it. If your session has no Secret Service, the app tells you so in Settings, Devices, Server.
+
+**Uninstall.** `sudo apt remove ironpet` removes the app. Your pairing and settings stay in `~/.config/IronPet` until you delete that folder.
+
+**Why a .deb.** Ubuntu 24.04 does not install `libfuse2`, which every AppImage needs, so an AppImage would not start on a clean desktop without an extra package. A `.deb` installed with `apt` pulls in the libraries it declares, and the Vulkan driver the app draws with has to come from the system either way. The package also puts the menu entry and the icon where the desktop looks for them.
+
+## What does not work on Linux yet
+
+- **No server in the package.** The package holds the desktop app only. It cannot run the server on the same computer. Pair it with a server on another computer.
+- **No system notifications from the app itself.** The app has no Linux notifier yet, so the notifications it would raise on its own go to the log, which is the terminal output of `ironpet`. The notifications that agents of a server ask for with the switch **Notifications** (below) are shown through the desktop's notification service.
+- **No updates.** The app does not update itself. Install the newer `.deb` over the old one.
+- **Only x86_64.** There is no arm64 package.
+- **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
+- **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the five shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
 
 ## Permissions
 
