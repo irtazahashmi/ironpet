@@ -5,7 +5,8 @@ import IronPetKit
 @testable import IronPetMacServer
 
 /// The Mac server's on-device speech (S1, S2 of the speech task). The first test is cheap. The second downloads the real models,
-/// so it runs only with `IRONPET_REAL_MODELS=1` and an `IRONPET_ROOT` that names a made-up folder, never the real data folder.
+/// so it runs only with `IRONPET_REAL_MODELS=1`, on a Mac without the models. FluidAudio keeps them in its own cache folder, which
+/// `IRONPET_ROOT` does not move, so the test skips when models are already there and never removes someone's models.
 @MainActor
 final class MacServerSpeechTests: XCTestCase {
     func testTheSpeechAttachmentIsRegisteredWithTheMacExtras() async throws {
@@ -37,10 +38,9 @@ final class MacServerSpeechTests: XCTestCase {
     func testRealModelsTranscribeASpokenSentenceAndSpeakAReply() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["IRONPET_REAL_MODELS"] == "1" else { throw XCTSkip("Set IRONPET_REAL_MODELS=1 to download the models.") }
-        guard let root = environment["IRONPET_ROOT"], !root.isEmpty else { throw XCTSkip("Set IRONPET_ROOT to a made-up folder, so the models do not go to ~/.ironpet.") }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ironpet.test.macserverspeech.real.\(UUID().uuidString)"))
         let models = OnDeviceVoiceModels(defaults: defaults, engine: FluidSpeechEngine())
-        XCTAssertEqual(models.totalBytesOnDisk, 0, "start from a folder without the models")
+        guard models.totalBytesOnDisk == 0 else { throw XCTSkip("The models are already on this Mac, and the test removes them at the end.") }
         models.downloadAll()
         await models.waitForDownloads()
         XCTAssertTrue(models.isReady)
