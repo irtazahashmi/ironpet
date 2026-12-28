@@ -1768,12 +1768,7 @@ package final class RemoteServer {
         let interval = itemInterval
         router.ws("/v1/events", shouldUpgrade: { request, _ in
             // The same checks as REST, without counting a failure: a refused upgrade falls through to the REST router, which counts it once.
-            let header = request.headers[.authorization]
-            guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
-                  service.socketCount(device: device.id) < RemoteService.socketsPerDevice,
-                  case .device = service.authenticate(authorization: header, origin: request.headers[.xForwardedFor]) else { return .dontUpgrade }
-            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: "/v1/events", status: 101, bytes: 0, durationMs: 0))
-            return .upgrade([:])
+            Self.upgradeDecision(service: service, request: request, route: "/v1/events", kind: nil)
         }) { inbound, outbound, context in
             let request = context.request
             guard case .device(let device) = service.authenticate(authorization: request.headers[.authorization], origin: nil, count: false) else { return }
@@ -1913,12 +1908,7 @@ package final class RemoteServer {
         let service = service
         let api = api
         router.ws("/v1/voice", shouldUpgrade: { request, _ in
-            let header = request.headers[.authorization]
-            guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
-                  service.socketCount(device: device.id, kind: RemoteService.voiceSocket) < RemoteService.socketsPerDevice,
-                  case .device = service.authenticate(authorization: header, origin: request.headers[.xForwardedFor]) else { return .dontUpgrade }
-            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: "/v1/voice", status: 101, bytes: 0, durationMs: 0))
-            return .upgrade([:])
+            Self.upgradeDecision(service: service, request: request, route: "/v1/voice", kind: RemoteService.voiceSocket)
         }) { inbound, outbound, context in
             guard case .device(let device) = service.authenticate(authorization: context.request.headers[.authorization], origin: nil, count: false) else { return }
             let (frames, send) = AsyncStream<RemoteVoice.Output>.makeStream(bufferingPolicy: .unbounded)
@@ -1968,12 +1958,7 @@ package final class RemoteServer {
         let api = api
         let terminalSpawner = terminalSpawner
         router.ws("/v1/terminal", shouldUpgrade: { request, _ in
-            let header = request.headers[.authorization]
-            guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
-                  service.socketCount(device: device.id, kind: RemoteService.terminalSocket) < RemoteService.socketsPerDevice,
-                  case .device = service.authenticate(authorization: header, origin: request.headers[.xForwardedFor]) else { return .dontUpgrade }
-            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: "/v1/terminal", status: 101, bytes: 0, durationMs: 0))
-            return .upgrade([:])
+            Self.upgradeDecision(service: service, request: request, route: "/v1/terminal", kind: RemoteService.terminalSocket)
         }) { inbound, outbound, context in
             guard case .device(let device) = service.authenticate(authorization: context.request.headers[.authorization], origin: nil, count: false) else { return }
             let (frames, send) = AsyncStream<RemoteTerminal.Output>.makeStream(bufferingPolicy: .unbounded)
@@ -2038,12 +2023,7 @@ package final class RemoteServer {
         let service = service
         let channels = toolChannels
         router.ws("/v1/phone-tools", shouldUpgrade: { request, _ in
-            let header = request.headers[.authorization]
-            guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false),
-                  service.socketCount(device: device.id, kind: RemoteService.toolSocket) < RemoteService.socketsPerDevice,
-                  case .device = service.authenticate(authorization: header, origin: request.headers[.xForwardedFor]) else { return .dontUpgrade }
-            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: "/v1/phone-tools", status: 101, bytes: 0, durationMs: 0))
-            return .upgrade([:])
+            Self.upgradeDecision(service: service, request: request, route: "/v1/phone-tools", kind: RemoteService.toolSocket)
         }) { inbound, outbound, context in
             guard case .device(let device) = service.authenticate(authorization: context.request.headers[.authorization], origin: nil, count: false) else { return }
             let (frames, send) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingOldest(Self.maxToolBacklog))
@@ -2122,6 +2102,33 @@ package final class RemoteServer {
 
     nonisolated static func error(_ status: Int, _ code: String, _ message: String) -> Response {
         json(status, ["error": ["code": code, "message": message]])
+    }
+
+    /// What a socket route answers to an upgrade request, decided once. A device that is not known goes on to the router, which answers 401
+    /// and counts the failure. A known device that is over its socket limit or its rate limit gets 429 from here, and the listener does not ask
+    /// the router again, because the router would read the same limits a moment later and could answer 426 when a socket closed meanwhile.
+    nonisolated static func upgradeDecision(service: RemoteService, request: Request, route: String, kind: String?) -> ShouldUpgrade {
+        let header = request.headers[.authorization]
+        guard case .device(let device) = service.authenticate(authorization: header, origin: nil, count: false) else { return .dontUpgrade }
+        func refuse(_ seconds: Int) -> ShouldUpgrade {
+            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: route, status: 429, bytes: 0, durationMs: 0))
+            var response = limited(seconds)
+            // The router's gate adds this to every answer, and a refusal skips the gate.
+            response.headers[.cacheControl] = "no-store"
+            return .refuse(response)
+        }
+        // The counted check comes first, so every request counts against the rate limit once, whether it is upgraded or refused.
+        switch service.authenticate(authorization: header, origin: request.headers[.xForwardedFor]) {
+        case .device:
+            let open = kind.map { service.socketCount(device: device.id, kind: $0) } ?? service.socketCount(device: device.id)
+            if open >= RemoteService.socketsPerDevice { return refuse(5) }
+            service.log(RemoteAccessRow(at: Date(), deviceID: device.id, method: "GET", route: route, status: 101, bytes: 0, durationMs: 0))
+            return .upgrade([:])
+        case .limited(let seconds):
+            return refuse(seconds)
+        default:
+            return .dontUpgrade
+        }
     }
 
     nonisolated static func limited(_ seconds: Int) -> Response {
