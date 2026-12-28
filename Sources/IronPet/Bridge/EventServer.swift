@@ -85,24 +85,8 @@ final class EventServer {
             return
         }
         guard request.method == "POST", request.path == "/event" else { return respond(connection, status: "404 Not Found") }
-        guard let source = request.header("x-ironpet-source").flatMap(AgentSource.init(rawValue:)),
-              let name = request.header("x-ironpet-event"), !name.isEmpty else {
-            return respond(connection, status: "400 Bad Request")
-        }
-        let payload = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any] ?? [:]
-        var origin = SessionOrigin(
-            workspace: request.header("x-ironpet-cwd").flatMap { $0.isEmpty ? nil : $0 },
-            termProgram: request.header("x-ironpet-term-program"),
-            itermSessionID: request.header("x-ironpet-iterm-session"),
-            pid: request.header("x-ironpet-pid").flatMap { Int32($0) }
-        )
-        origin.cmuxWorkspaceID = AppIDs.clean(request.header("x-ironpet-cmux-workspace"))
-        origin.cmuxSurfaceID = AppIDs.clean(request.header("x-ironpet-cmux-surface"))
-        origin.t3ThreadID = AppIDs.clean(request.header("x-ironpet-t3-thread"))
-        origin.herdrTerminalID = AppIDs.clean(request.header("x-ironpet-herdr-terminal"))
-        origin.orcaTerminalHandle = AppIDs.clean(request.header("x-ironpet-orca-terminal"))
-        // The agent that launched the session, when the caller says so. No header is agent 1.
-        onEvent(HookEvent(source: source, name: name, payload: payload, origin: origin, agentId: AppIDs.clean(request.header("x-ironpet-agent"))))
+        guard let event = HookEvent(request: request) else { return respond(connection, status: "400 Bad Request") }
+        onEvent(event)
         respond(connection, status: "204 No Content")
     }
 
