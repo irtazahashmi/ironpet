@@ -84,7 +84,9 @@ pub fn apply(enabled: bool) -> Status {
     };
     let listen = ([0, 0, 0, 0], front_port()).into();
     match Front::start(FrontConfig { listen, upstream, identity }) {
-        Ok(front) => {
+        Ok(mut front) => {
+            // Lists this computer under "Pair a computer" on a phone. A network without multicast still has the pairing link.
+            let _ = front.advertise(&ironpet_front::Advertisement { name: ironpet_front::computer_name(), node_id: None });
             let address = detected_address().unwrap_or_else(|| "127.0.0.1".into());
             state.status = Status::Listening { address, port: front.local_addr().port() };
             state.front = Some(front);

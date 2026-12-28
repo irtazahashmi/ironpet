@@ -222,3 +222,52 @@ fn a_taken_port_and_a_wrong_key_are_errors_at_start() {
     let config = FrontConfig { listen: "127.0.0.1:0".parse().unwrap(), upstream: fake_host(), identity: broken };
     assert!(Front::start(config).is_err());
 }
+
+/// Browses `_ironpet._tcp` with the crate's own browser until `done` accepts an event, or `limit` passes.
+fn browse_until(daemon: &mdns_sd::ServiceDaemon, limit: std::time::Duration, mut done: impl FnMut(&mdns_sd::ServiceEvent) -> bool) -> bool {
+    let events = daemon.browse(ironpet_front::SERVICE_TYPE).unwrap();
+    let end = std::time::Instant::now() + limit;
+    while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+        match events.recv_timeout(left) {
+            Ok(event) if done(&event) => return true,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    false
+}
+
+#[test]
+fn the_front_is_listed_on_the_network_while_it_listens_and_gone_after_it_stops() {
+    use mdns_sd::{ServiceDaemon, ServiceEvent};
+    use std::time::Duration;
+    let host = fake_host();
+    let mut front =
+        Front::start(FrontConfig { listen: "127.0.0.1:0".parse().unwrap(), upstream: host, identity: identity() }).unwrap();
+    let port = front.local_addr().port();
+    let name = format!("IronPet Test {port}");
+    front
+        .advertise(&ironpet_front::Advertisement { name: name.clone(), node_id: Some("node-abc".into()) })
+        .unwrap();
+
+    let browser = ServiceDaemon::new().unwrap();
+    let mut seen = None;
+    let found = browse_until(&browser, Duration::from_secs(10), |event| match event {
+        ServiceEvent::ServiceResolved(info) if info.get_fullname().starts_with(&name) => {
+            seen = Some((info.get_port(), info.get_property_val_str("v").map(String::from), info.get_property_val_str("node").map(String::from)));
+            true
+        }
+        _ => false,
+    });
+    assert!(found, "the front was not listed within 10 s");
+    assert_eq!(seen, Some((port, Some("1".into()), Some("node-abc".into()))));
+
+    let started = std::time::Instant::now();
+    front.stop();
+    let removed = browse_until(&browser, Duration::from_secs(5), |event| {
+        matches!(event, ServiceEvent::ServiceRemoved(_, full) if full.starts_with(&name))
+    });
+    assert!(removed, "the front was still listed 5 s after it stopped");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let _ = browser.shutdown();
+}
