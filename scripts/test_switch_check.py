@@ -2,6 +2,7 @@
 """Tests for the pure parts of scripts/switch_check.py: the refusal rules, the snapshot comparison and the step runner."""
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -22,6 +23,20 @@ class RefusalTests(unittest.TestCase):
 
     def test_made_up_folder_and_port_pass(self):
         self.assertIsNone(sc.refusal({"IRONPET_ROOT": "/tmp/made-up/ironpet"}, [47391], home="/Users/someone"))
+
+    def test_non_empty_root_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(sc.refusal({"IRONPET_ROOT": d}, [47391], home="/Users/someone"))
+            open(os.path.join(d, "file"), "w").close()
+            self.assertIn("not empty", sc.refusal({"IRONPET_ROOT": d}, [47391], home="/Users/someone"))
+
+    def test_lock_is_free_reads_instance_lock(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(sc.lock_is_free(d))
+            import fcntl
+            with open(os.path.join(d, "instance.lock"), "w") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                self.assertFalse(sc.lock_is_free(d))
 
     def test_main_refuses_before_starting_anything(self):
         old = os.environ.pop("IRONPET_ROOT", None)

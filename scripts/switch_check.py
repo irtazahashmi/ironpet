@@ -14,7 +14,6 @@ import argparse
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -53,6 +52,8 @@ def refusal(environ, ports, home=None):
     resolved = os.path.realpath(root)
     if resolved == real or resolved.startswith(real + os.sep):
         return f"IRONPET_ROOT resolves to {real}, the real data folder"
+    if os.path.isdir(resolved) and os.listdir(resolved):
+        return f"{resolved} is not empty; the check seeds the folder and deletes it afterwards, so it needs a new one"
     if REAL_PORT in [int(p) for p in ports if p is not None]:
         return f"port {REAL_PORT} belongs to the installed app"
     return None
@@ -191,9 +192,9 @@ def test_processes_left(markers):
 
 
 def lock_is_free(root):
-    """The folder's lock is a flock on `<root>/.lock`; free when a non-blocking exclusive lock succeeds."""
+    """The folder's lock is a flock on `<root>/instance.lock` (main.swift); free when a non-blocking exclusive lock succeeds."""
     import fcntl
-    path = os.path.join(root, ".lock")
+    path = os.path.join(root, "instance.lock")
     if not os.path.exists(path):
         return True
     with open(path, "a+") as f:
@@ -208,7 +209,7 @@ def lock_is_free(root):
 # ---------------------------------------------------------------- the check
 
 class Check:
-    def __init__(self, args):
+    def __init__(self, args, port):
         self.args = args
         self.tmp = tempfile.mkdtemp(prefix="ironpet-switch-")
         self.root = os.environ["IRONPET_ROOT"]
@@ -217,7 +218,7 @@ class Check:
         self.art = args.artifacts or os.path.join(self.tmp, "artifacts")
         os.makedirs(self.art, exist_ok=True)
         os.makedirs(self.desktop_config, exist_ok=True)
-        self.port = free_port()
+        self.port = port
         self.procs = []
         self.phone = {}  # base_url, pin, token of the fake phone
         self.exe = {}
@@ -297,7 +298,6 @@ class Check:
 
     # --- steps
     def step_build(self):
-        env_note = f"{BUNDLE_ID}, {APP_NAME}"
         os.environ.update(IRONPET_BUNDLE_ID=BUNDLE_ID, IRONPET_APP_NAME=APP_NAME)
         self.build("swift", "build", "--product", "IronPet")
         self.build("swift", "build", "--product", "IronPetHost")
@@ -306,11 +306,11 @@ class Check:
         self.exe = {
             "server": os.path.join(REPO, ".build", "debug", "IronPetHost"),
             "front": os.path.join(REPO, "desktop", "target", "debug", "ironpet-front"),
-            "desktop": os.path.join(REPO, "desktop", "target", "debug", "ironpet-desktop"),
+            "desktop": os.path.join(REPO, "desktop", "target", "debug", "ironpet"),
         }
         for name, path in self.exe.items():
             expect(os.path.exists(path), f"the {name} executable is missing: {path}")
-        return env_note
+        return f"{BUNDLE_ID}, {APP_NAME}"
 
     def step_seed_old_app(self):
         subprocess.run(["security", "create-keychain", "-p", "", self.keychain], check=True, capture_output=True)
@@ -333,7 +333,7 @@ class Check:
         self.control("POST", "/test/chat/stub", {"answer": "Hello from the stub agent."})
         for text in ("first thread", "second thread"):
             self.api("POST", "/v1/chat/new", {})
-            status, sent = self.api("POST", "/v1/chat/current/messages", {"text": text})
+            status = self.api("POST", "/v1/chat/current/messages", {"text": text})[0]
             expect(status == 200, f"a chat message answered {status}")
             expect(wait(lambda: any(i["kind"] == "assistant" for i in self.api("GET", "/v1/chat/current")[1].get("items", []))), "no stub answer")
         # Inbox: three items.
@@ -345,7 +345,7 @@ class Check:
                           "action": {"type": "bubble", "title": name, "body": f"{name} time"}}
             expect(self.api("POST", "/v1/automations", definition)[0] == 201, f"automation {name} was refused")
         expect(self.api("POST", "/v1/automations/water/pause", {})[0] == 200, "pausing the second automation failed")
-        # Memory, a dashboard, a changed setting. These go through the desktop client's routes (see SEED_NOTES in the hand-over).
+        # Memory, a dashboard, a changed setting. These go through the desktop client's routes.
         self.desktop("POST", "/v1/memory/facts", {"page": "Switch check", "text": "The switch check keeps this fact."})
         self.desktop("POST", "/test/dashboards", {"id": "switch-check", "title": "Switch check", "html": "<p>kept</p>"})
         self.api("PATCH", "/v1/settings", {"pet": {"name": "Switch Pet"}})
@@ -353,6 +353,7 @@ class Check:
         os.makedirs(f"{self.root}/pets/switch-pet", exist_ok=True)
         open(f"{self.root}/pets/switch-pet/sheet.png", "wb").write(bytes.fromhex(
             "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf00000301010018dd8db00000000049454e44ae426082"))
+        self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs]
         self.before = self.snapshot()
         json.dump(self.before, open(f"{self.art}/before.json", "w"), indent=2, sort_keys=True)
         expect(len(self.before["chat_threads"].get("threads", [])) >= 2, "fewer than two chat threads were seeded")
@@ -396,7 +397,7 @@ class Check:
         expect(not changed, f"after.json differs from before.json at {changed[:8]}")
         expect(UNKNOWN_KEY in json.load(open(f"{self.root}/config.json")), "the unknown config key is gone")
         # Continue: a chat turn, the phone's inbox, one automation run.
-        status, sent = self.api("POST", "/v1/chat/current/messages", {"text": "after the switch"})
+        status = self.api("POST", "/v1/chat/current/messages", {"text": "after the switch"})[0]
         expect(status == 200, f"a chat turn answered {status}")
         expect(wait(lambda: any("after the switch" in json.dumps(i) for i in self.api("GET", "/v1/chat/current")[1].get("items", []))), "the new turn is not in the chat")
         expect(self.api("GET", "/v1/suggestions")[0] == 200, "the phone cannot read its inbox")
@@ -426,11 +427,6 @@ class Check:
         self.quit_swift(self.swift)
 
     def run(self):
-        refused = refusal(os.environ, [self.port])
-        if refused:
-            print(f"REFUSED {refused}")
-            return 2
-        self.before_files = []
         steps = [
             ("1 build", self.step_build),
             ("2 old app, seeded", self.step_seed_old_app),
@@ -440,18 +436,12 @@ class Check:
             ("6 quit two ways", self.step_quit_two_ways),
             ("7 back to the Swift app", self.step_back_to_swift),
         ]
-        wrapped = []
-        for name, fn in steps:
-            def go(fn=fn, name=name):
-                if name.startswith("2"):
-                    result = fn()
-                    self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs]
-                    return result
-                return fn()
-            wrapped.append((name, go))
-        code, _, failed = run_steps(wrapped)
-        for proc in reversed(self.procs):
-            proc.stop()
+        code, failed = 1, None
+        try:
+            code, _, failed = run_steps(steps)
+        finally:  # also on Ctrl-C: no child process outlives the run
+            for proc in reversed(self.procs):
+                proc.stop()
         print(f"artefacts: {self.art}")
         if code == 0 and not self.args.keep:
             shutil.rmtree(self.tmp, ignore_errors=True)
@@ -466,13 +456,13 @@ def main(argv=None):
     parser.add_argument("--keep", action="store_true", help="keep the temporary folders when every step passes")
     parser.add_argument("--artifacts", help="folder for before.json, after.json and the logs")
     args = parser.parse_args(argv)
-    refused = refusal(os.environ, [])
+    port = free_port()
+    refused = refusal(os.environ, [port])
     if refused:
         print(f"REFUSED {refused}")
         return 2
-    return Check(args).run()
+    return Check(args, port).run()
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGINT, signal.default_int_handler)
     sys.exit(main())
