@@ -476,6 +476,17 @@ pub fn walk<'a>(node: &'a Node, path: &str, visit: &mut impl FnMut(&str, &'a Nod
     }
 }
 
+/// The `terminal` nodes the host approved, with their paths. Each one runs its command on the host while the dashboard is open.
+pub fn terminals(root: &Node) -> Vec<(String, &Node)> {
+    let mut found = Vec::new();
+    walk(root, "0", &mut |path, node| {
+        if node.kind == "terminal" && node.approved == Some(true) && node.command.first().is_some_and(|c| !c.is_empty()) {
+            found.push((path.to_string(), node));
+        }
+    });
+    found
+}
+
 /// The first open sheet of the tree, with its path. Only one is drawn.
 pub fn first_sheet(root: &Node) -> Option<(String, &Node)> {
     let mut found = None;
