@@ -162,6 +162,50 @@ impl MacCalendar {
     }
 }
 
+impl MacCalendar {
+    /// Dev check only: deletes the events and reminders whose title is exactly `title` (events from a year back to two years ahead) and
+    /// returns how many of each it removed. An app that is not allowed is skipped.
+    pub fn delete_titled(&self, title: &str) -> (usize, usize, Vec<String>) {
+        let (mut events, mut reminders, mut notes) = (0, 0, Vec::new());
+        // SAFETY: a new store, reads, and removal of objects this store returned.
+        unsafe {
+            if self.require(CalendarApp::Calendar).is_ok() {
+                let store = EKEventStore::new();
+                let now = seconds(&NSDate::date());
+                let predicate = store.predicateForEventsWithStartDate_endDate_calendars(&date(now - 366 * 86_400), &date(now + 731 * 86_400), None);
+                for event in store.eventsMatchingPredicate(&predicate).iter() {
+                    if event.title().to_string() == title {
+                        match store.removeEvent_span_error(&event, EKSpan::ThisEvent) {
+                            Ok(()) => events += 1,
+                            Err(e) => notes.push(format!("event: {}", error_text(&e))),
+                        }
+                    }
+                }
+            }
+            if self.require(CalendarApp::Reminders).is_ok() {
+                let store = EKEventStore::new();
+                let predicate = store.predicateForRemindersInCalendars(None);
+                let (tx, rx) = mpsc::channel::<Vec<Retained<EKReminder>>>();
+                let block = RcBlock::new(move |found: *mut NSArray<EKReminder>| {
+                    let _ = tx.send(found.as_ref().map(|all| all.iter().collect()).unwrap_or_default());
+                });
+                store.fetchRemindersMatchingPredicate_completion(&predicate, &block);
+                if let Ok(all) = rx.recv_timeout(FETCH_WAIT) {
+                    for reminder in all {
+                        if reminder.title().to_string() == title {
+                            match store.removeReminder_commit_error(&reminder, true) {
+                                Ok(()) => reminders += 1,
+                                Err(e) => notes.push(format!("reminder: {}", error_text(&e))),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (events, reminders, notes)
+    }
+}
+
 impl Default for MacCalendar {
     fn default() -> Self {
         Self::new()

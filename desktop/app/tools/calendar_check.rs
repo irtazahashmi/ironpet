@@ -8,6 +8,7 @@
 //! - `status` prints what macOS says about Calendar events and Reminders.
 //! - `request calendar|reminders [seconds]` asks macOS and waits for the person's answer.
 //! - `call <tool> <json>` runs one tool and prints the answer.
+//! - `cleanup <title>` deletes the events and reminders with exactly that title, which the check added.
 //!
 //! Start it with a parent that is not a terminal (`launchctl submit`), or macOS asks for the terminal app and not for this binary.
 
@@ -45,6 +46,11 @@ fn main() {
             }
             println!("status after events={} reminders={}", show(source.permission(CalendarApp::Calendar)), show(source.permission(CalendarApp::Reminders)));
         }
+        Some("cleanup") => {
+            let Some(title) = args.get(1) else { return println!("cleanup takes a title") };
+            let (events, reminders, notes) = source.delete_titled(title);
+            println!("deleted events={events} reminders={reminders} problems={notes:?}");
+        }
         Some("call") => {
             let (Some(tool), Some(json)) = (args.get(1), args.get(2)) else { return println!("call takes a tool and a JSON object") };
             let arguments = match serde_json::from_str::<serde_json::Value>(json) {
@@ -63,7 +69,7 @@ fn main() {
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
-        _ => println!("usage: status | request calendar|reminders [seconds] | call <tool> <json>"),
+        _ => println!("usage: status | request calendar|reminders [seconds] | call <tool> <json> | cleanup <title>"),
     }
 }
 
