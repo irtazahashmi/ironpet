@@ -40,6 +40,7 @@ package final class MacServerCapture {
         self.service = service
         host.api.attach(capture: service)
         attachJournal(host, service)
+        attachJobs(host, service)
         attachReview(host, service)
         applied = config.config
         token = config.changes.observe { [weak self] in
@@ -88,6 +89,13 @@ package final class MacServerCapture {
         var sources = journal.sources
         Self.journalSources(service, into: &sources)
         journal.sources = sources
+    }
+
+    /// The memory digest and the inbox scan read the latest screen text, as `AppDelegate.setUpMemory` and `setUpInboxScan` give them.
+    /// `HostApp.init` builds both before any extension starts.
+    private func attachJobs(_ host: HostApp, _ service: CaptureService) {
+        host.hostJobs.reflector.captures = { [weak service] in service?.store.recent(limit: 200) ?? [] }
+        host.hostJobs.scanner.captures = { [weak service] in service?.store.recent(limit: 200) ?? [] }
     }
 
     // MARK: Weekly review
