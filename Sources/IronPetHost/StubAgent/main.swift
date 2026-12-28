@@ -6,6 +6,8 @@ import Foundation
 // When `IRONPET_STUB_ANSWER_FILE` names a readable file, the reply is that file's text instead, so a test can give a background job
 // (memory learning, the inbox scan, the journal) an answer it can parse. When `IRONPET_STUB_PROMPT_LOG` names a file, each prompt is
 // appended to it, followed by a line that holds only `<<<end>>>`, so a test can count what an agent was asked.
+// A prompt that says "ask permission" makes the stub send `session/request_permission` (tool "Bash", detail "ls", options allow and
+// reject) and wait for the answer. The reply then says "permission: <option id>".
 
 func send(_ object: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else { return }
@@ -54,6 +56,25 @@ while let line = readLine() {
             let envp: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
             if posix_spawn(&pid, "/bin/sleep", nil, nil, argv, envp) == 0 { lingering = pid }
             #endif
+        }
+        if text.contains("ask permission") {
+            send(["jsonrpc": "2.0", "id": 9001, "method": "session/request_permission",
+                  "params": ["sessionId": session,
+                             "toolCall": ["toolCallId": "stub-tool", "title": "Run ls", "kind": "execute", "status": "pending", "rawInput": ["command": "ls"]],
+                             "options": [["optionId": "allow-once", "name": "Allow", "kind": "allow_once"],
+                                         ["optionId": "reject-once", "name": "Deny", "kind": "reject_once"]]]])
+            // The answer is the next line that carries the request's id and no method.
+            var chosen = "none"
+            while let reply = readLine() {
+                guard let object = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any], object["method"] == nil,
+                      (object["id"] as? Int) == 9001 else { continue }
+                let outcome = (object["result"] as? [String: Any])?["outcome"] as? [String: Any]
+                chosen = outcome?["optionId"] as? String ?? outcome?["outcome"] as? String ?? "none"
+                break
+            }
+            chunk(session, "permission: \(chosen)")
+            respond(id, ["stopReason": "end_turn"])
+            continue
         }
         if let path = ProcessInfo.processInfo.environment["IRONPET_STUB_ANSWER_FILE"], let answer = try? String(contentsOfFile: path, encoding: .utf8) {
             chunk(session, answer)

@@ -15,6 +15,7 @@ use ironpet_shell_core::models::Pet;
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
 use ironpet_shell_core::theme::ThemeChoice;
+use ironpet_shell_core::waiting::Waiting;
 
 use crate::backend::{Command, Sheet, Update};
 
@@ -65,6 +66,8 @@ pub struct AppState {
     pub chrome: Chrome,
     /// The counts the sidebar shows beside Agents and Alerts. Inbox is counted from the task list.
     pub counts: Badges,
+    /// What waits for the person on this computer: bubbles with buttons and automations waiting for Approve.
+    pub waiting: Waiting,
     commands: Sender<Command>,
 }
 
@@ -90,6 +93,7 @@ impl AppState {
             theme: ThemeChoice::System,
             chrome: Chrome::default(),
             counts: Badges::default(),
+            waiting: Waiting::default(),
             commands,
         }
     }
@@ -109,6 +113,11 @@ impl AppState {
             Open::Fetch(_) | Open::Browser(_) => {}
         }
         cx.notify();
+    }
+
+    /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
+    pub fn press(&self, press: ironpet_shell_core::notify::Press) {
+        let _ = self.commands.send(Command::Press(press));
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -140,6 +149,7 @@ impl AppState {
             Update::Unpaired => self.unpaired = true,
             Update::Tasks(outcome) => self.tasks.apply(outcome),
             Update::Automations(outcome) => self.automations.apply(outcome),
+            Update::Waiting(waiting) => self.waiting = waiting,
         }
         cx.notify();
     }

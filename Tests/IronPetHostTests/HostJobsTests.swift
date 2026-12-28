@@ -233,8 +233,9 @@ final class HostJobsTests: XCTestCase {
         XCTAssertTrue(bubbles.text.contains("digest:brief"), bubbles.text)
 
         // The today log writes the brief for a paired phone, and the route answers.
+        // The tests stopped the timers, so the pass runs now.
+        app.hostJobs.todayLog.flush()
         let node = try XCTUnwrap(NodeIdentity.nodeID(in: app.database))
-        await wait { ((try? app.database.read { try SyncLog.todayList($0, node: node, kind: "brief") }) ?? nil) != nil }
         XCTAssertNotNil(try app.database.read { try SyncLog.todayList($0, node: node, kind: "brief") })
         let today = try await get(app, paired.token, "/v1/today?kind=brief")
         XCTAssertEqual(today.status, 200, today.text)
