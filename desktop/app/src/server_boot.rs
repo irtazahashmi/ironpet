@@ -183,6 +183,31 @@ impl ScreenView {
         .detach();
     }
 
+    /// `IRONPET_E2E_TAKEOVER=1` (an `e2e-hooks` build only): presses the take-over screen's button for each step, with the answer
+    /// "do not stop the old login item", so no old app is ever uninstalled. `scripts/switch_check.py` uses it, because nobody is there
+    /// to click. It goes through `press`, the method a click calls.
+    #[cfg(feature = "e2e-hooks")]
+    fn e2e_press(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::env::var_os("IRONPET_E2E_TAKEOVER").is_none_or(|v| v.is_empty()) || self.model.busy {
+            return;
+        }
+        if matches!(self.model.step, Step::Intro | Step::Keys { .. } | Step::Done) {
+            self.model.stop_login_item = false;
+            let handle = window.window_handle();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |view, window, cx| {
+                    if let Ok(view) = view.downcast::<ScreenView>() {
+                        view.update(cx, |this, cx| {
+                            if !this.model.busy {
+                                this.press(window, cx);
+                            }
+                        });
+                    }
+                });
+            });
+        }
+    }
+
     /// The import of the old app's keys, then the old app's `--uninstall` once when the person asked for it.
     fn import(&mut self, cx: &mut Context<Self>) {
         let Some(pairing) = self.pairing.clone() else { return };
@@ -230,6 +255,8 @@ impl Render for ScreenView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let system_is_light = matches!(window.appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight);
         ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
+        #[cfg(feature = "e2e-hooks")]
+        self.e2e_press(window, cx);
         let p = ui::palette();
         let Content { title, paragraphs, lines, question, button: label, busy } = self.model.content();
         let mut column = div()

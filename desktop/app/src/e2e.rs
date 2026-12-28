@@ -18,7 +18,7 @@
 //! - `add-local-server <json>` adds a local-command server under Connections, On this computer, through the function the form's Save
 //!   calls (the person's own action, for the check on two computers). The JSON is the form's draft: `name`, `command`, `arguments`,
 //!   `environment`.
-//! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`.
+//! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`, `quit-and-stop`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
 
@@ -60,6 +60,8 @@ pub enum Command {
     Dump(Option<String>),
     /// Tells the server to forget this app, then deletes the stored pairing and its token item, as Settings, Unpair does.
     Unpair,
+    /// "Quit and stop the server", as the app menu item does: the server and the front stop, then the app quits.
+    QuitAndStop,
     Quit,
 }
 
@@ -150,6 +152,7 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
             "dump" if !rest.contains(['/', '\\']) && !rest.contains(char::is_whitespace) => Command::Dump((!rest.is_empty()).then(|| rest.to_string())),
             "unpair" if rest.is_empty() => Command::Unpair,
             "quit" if rest.is_empty() => Command::Quit,
+            "quit-and-stop" if rest.is_empty() => Command::QuitAndStop,
             _ => return Err(at(&format!("cannot read {line:?}"))),
         };
         commands.push(command);
@@ -413,6 +416,10 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         .await;
                     calls.push(answer);
                 }
+                Command::QuitAndStop => {
+                    let _ = cx.update(|cx| crate::server_boot::quit_and_stop(cx));
+                    return;
+                }
                 Command::Quit => {
                     let _ = cx.update(|cx| cx.quit());
                     return;
@@ -429,7 +436,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -456,6 +463,7 @@ mod tests {
                 Command::Dump(None),
                 Command::Dump(Some("named-dump".into())),
                 Command::Unpair,
+                Command::QuitAndStop,
                 Command::Quit,
             ]
         );

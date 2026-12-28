@@ -76,6 +76,13 @@ This works with no loss when the two apps are the same version. If the desktop a
 
 To restore the backup, quit both apps, move `~/.ironpet` aside (do not delete it yet), and rename `~/.ironpet-backup-<date>-<time>` to `~/.ironpet`. The backup does not hold `instance.lock`, `port` or `token`, which the apps write again at their next start.
 
+## Going back to the Swift app
+
+Two things to know before you open the old app again.
+
+- The old app drops config keys it does not know when it writes `config.json`. Settings that only IronPet Desktop has are lost on the way back. The backup next to `~/.ironpet` still has them, so copy a setting from there if you need it.
+- After the server stops, the old app's listener cannot use port 47380 for up to 30 seconds, and the old app then shows its phone connection as failed. Wait half a minute after **Quit and stop the server** before you open the old app.
+
 ## What the backup holds
 
 Every file of `~/.ironpet` except the three that belong to a running instance (`instance.lock`, `port`, `token`) and socket files: the databases, `config.json`, `automations.json`, prompts, dashboards, pets, meeting audio, screenshots and the phone certificate. It does not hold the Keychain items, which are not files in that folder. The old Keychain item stays as it is, so going back needs no key restore.
