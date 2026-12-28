@@ -7,8 +7,11 @@
 #   2. on x86_64, checks that the binary has no zmm register (an AVX-512 build crashes on a CPU without it)
 #   3. starts the app under Xvfb with the lavapipe Vulkan driver and checks that it still runs 15 seconds later with no "panicked"
 #      and that a window with WM_CLASS ai.ironpet.desktop exists (an app with no display backend runs on with no window)
+#      the same start must also run the server: IronPetHost is a running process and the app wrote its pairing file
 #   4. does the same under weston --backend=headless (the window is the app_id in the Wayland trace), when weston can start there. If it cannot, the script says why and goes on.
-# The app has no pairing in the container, so it opens the Connect window and stays running.
+# The app has no pairing in the container, so it starts the server it bundles, pairs with it and opens its window.
+# The package check also covers /usr/lib/ironpet/IronPetHost and ironpet-front: both run (--help), `ldd` lists only libraries of a
+# clean ubuntu:24.04 or of the Depends line, and the server is at most 80 MB.
 set -euo pipefail
 
 if [ "${1:-}" = "--inside" ]; then
@@ -26,7 +29,7 @@ if [ "${1:-}" = "--inside" ]; then
   dpkg-deb --contents "$deb"
 
   note "files"
-  for f in /usr/bin/ironpet /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
     /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
     if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
   done
@@ -35,8 +38,43 @@ if [ "${1:-}" = "--inside" ]; then
   ldd /usr/bin/ironpet
   if grep -q "not found" <<< "$(ldd /usr/bin/ironpet)"; then bad "ldd reports a library that is not found"; fi
 
+  note "sizes"
+  echo "package: $(stat -c %s "$deb") bytes"
+  server_bytes="$(stat -c %s /usr/lib/ironpet/IronPetHost)"
+  echo "IronPetHost: $server_bytes bytes"
+  if [ "$server_bytes" -gt 83886080 ]; then bad "IronPetHost is over 80 MB"; fi
+
+  # A library of ldd is fine when its package is on a clean ubuntu:24.04 (libc6, libgcc-s1, libstdc++6, zlib1g) or in the Depends line.
+  note "ldd of the server and the front"
+  # Depends and what those packages need in turn (libcurl4t64 brings libnghttp2, libssl and more). apt installs all of them.
+  declared="$(dpkg-query -W -f='${Depends}' ironpet | sed 's/([^)]*)//g; s/|/,/g' | tr ',' '\n' | awk 'NF {print $1}')"
+  depends="$( { echo "$declared"; apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $declared 2>/dev/null | grep -E '^[a-z0-9]' ; } | sort -u | tr '\n' ',' | sed 's/,/, /g')"
+  for exe in /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do
+    echo "-- $exe"
+    ldd "$exe"
+    if grep -q "not found" <<< "$(ldd "$exe")"; then bad "$exe: ldd reports a library that is not found"; fi
+    while read -r path; do
+      [ -n "$path" ] || continue
+      pkg="$(dpkg -S "$(readlink -f "$path")" 2>/dev/null | head -1 | cut -d: -f1)"
+      case "$pkg" in
+        libc6|libgcc-s1|libstdc++6|zlib1g) ;;
+        "") bad "$exe: no package owns $path" ;;
+        *) if ! grep -qE "(^|, )$pkg(,|\$)" <<< "$depends"; then bad "$exe: $path is from $pkg, which is neither on a clean ubuntu:24.04 nor in Depends or what Depends needs"; fi ;;
+      esac
+    done < <(ldd "$exe" | awk '$2 == "=>" && $3 ~ /^\// {print $3}')
+  done
+
+  # --help is not a flag of either program, so each prints its usage and exits 2. What counts is that it starts: a loader error is
+  # 127, a crash is 128 or more, and the usage line has to be there.
+  note "the server and the front start"
+  for exe in /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do
+    set +e; "$exe" --help > /tmp/help.out 2>&1; code=$?; set -e
+    echo "$exe --help: exit $code"; head -3 /tmp/help.out
+    if [ "$code" -ge 126 ] || ! grep -qi usage /tmp/help.out; then bad "$exe --help did not print its usage"; fi
+  done
+
   # The tools come after the package install and the ldd check. They are installed without recommended packages.
-  apt-get install -y -qq --no-install-recommends desktop-file-utils binutils xvfb xauth x11-utils weston psmisc >/dev/null
+  apt-get install -y -qq --no-install-recommends desktop-file-utils binutils xvfb xauth x11-utils weston psmisc procps >/dev/null
 
   note "desktop-file-validate"
   if desktop-file-validate /usr/share/applications/ai.ironpet.desktop.desktop; then echo ok; else bad "desktop-file-validate failed"; fi
@@ -64,6 +102,9 @@ if [ "${1:-}" = "--inside" ]; then
       "$@" sh -c 'ironpet 2> "$0" & pid=$!; sleep 15
         if kill -0 "$pid" 2>/dev/null; then echo "still running after 15 s"; else echo "EXITED"; fi
         xwininfo -root -tree > /tmp/tree.txt
+        if pgrep -x IronPetHost > /dev/null; then echo "server running"; else echo "SERVER NOT RUNNING"; fi
+        if [ -s "$XDG_CONFIG_HOME/IronPet/desktop-pairing.json" ]; then echo "pairing written"; else echo "NO PAIRING"; fi
+        killall IronPetHost ironpet-front 2>/dev/null; sleep 1
         killall ironpet 2>/dev/null; wait "$pid" 2>/dev/null; true' "$log" > /tmp/run.out
     else
       "$@" sh -c 'WAYLAND_DEBUG=1 ironpet 2> "$0" & pid=$!; sleep 15
@@ -82,6 +123,8 @@ if [ "${1:-}" = "--inside" ]; then
     if grep -q EXITED /tmp/run.out; then bad "$label: the app exited before 15 s"; ok=1; fi
     if grep -q panicked "$log"; then bad "$label: stderr has \"panicked\""; ok=1; fi
     if [ "$kind" = x11 ]; then
+      if grep -q "SERVER NOT RUNNING" /tmp/run.out; then bad "$label: the app did not start IronPetHost"; ok=1; fi
+      if grep -q "NO PAIRING" /tmp/run.out; then bad "$label: the app did not pair with its server (no desktop-pairing.json)"; ok=1; fi
       if grep -q '"ai.ironpet.desktop"' /tmp/tree.txt; then echo "$label: a window with WM_CLASS ai.ironpet.desktop is open"; else
         bad "$label: no window with WM_CLASS ai.ironpet.desktop under the X server"; cat /tmp/tree.txt; ok=1
       fi
