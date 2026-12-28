@@ -258,19 +258,19 @@ impl AgentModel {
 
     /// What the shortcut asks when a press arrives: idle and finished states start a recording, a paused agent resumes, a running
     /// one stops.
-    pub fn press(&self) -> Press {
+    pub fn on_press(&self) -> OnPress {
         match self.view.mode {
-            Mode::Paused if self.view.can_resume => Press::Act(Action::Resume),
-            Mode::Working | Mode::Asking | Mode::Paused => Press::Act(Action::Stop),
-            Mode::Listening => Press::Finish,
-            Mode::Idle | Mode::Finished | Mode::Failed => Press::Record,
+            Mode::Paused if self.view.can_resume => OnPress::Act(Action::Resume),
+            Mode::Working | Mode::Asking | Mode::Paused => OnPress::Act(Action::Stop),
+            Mode::Listening => OnPress::Finish,
+            Mode::Idle | Mode::Finished | Mode::Failed => OnPress::Record,
         }
     }
 }
 
 /// What a press of the Desktop agent shortcut does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Press {
+pub enum OnPress {
     /// Start recording a request.
     Record,
     /// End the recording and send it.
@@ -330,6 +330,29 @@ impl Client {
         let list: Vec<_> = areas.iter().map(|r| json!({ "x": r.x, "y": r.y, "width": r.width, "height": r.height })).collect();
         self.post::<serde_json::Value>("/v1/desktop-agent/areas", json!({ "areas": list })).map(|_| ())
     }
+}
+
+/// A recording as a WAV file: 16 kHz, mono, 16-bit samples, which is what `start` takes.
+pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
+    let rate = crate::voice::SAMPLE_RATE;
+    let data = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    for sample in samples {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    out
 }
 
 /// The answer to a read of the view that is no reason to show an error: the server is not a Mac, or the agent is off.
@@ -449,16 +472,16 @@ mod tests {
         let press = |json: &str| {
             let mut model = AgentModel::new();
             model.apply(view(json));
-            model.press()
+            model.on_press()
         };
-        assert_eq!(press(r#"{"mode":"idle"}"#), Press::Record);
-        assert_eq!(press(r#"{"mode":"finished","look":"done"}"#), Press::Record);
-        assert_eq!(press(r#"{"mode":"failed"}"#), Press::Record);
-        assert_eq!(press(r#"{"mode":"listening"}"#), Press::Finish);
-        assert_eq!(press(r#"{"mode":"working"}"#), Press::Act(Action::Stop));
-        assert_eq!(press(r#"{"mode":"asking"}"#), Press::Act(Action::Stop));
-        assert_eq!(press(r#"{"mode":"paused","can_resume":true}"#), Press::Act(Action::Resume));
-        assert_eq!(press(r#"{"mode":"paused"}"#), Press::Act(Action::Stop));
+        assert_eq!(press(r#"{"mode":"idle"}"#), OnPress::Record);
+        assert_eq!(press(r#"{"mode":"finished","look":"done"}"#), OnPress::Record);
+        assert_eq!(press(r#"{"mode":"failed"}"#), OnPress::Record);
+        assert_eq!(press(r#"{"mode":"listening"}"#), OnPress::Finish);
+        assert_eq!(press(r#"{"mode":"working"}"#), OnPress::Act(Action::Stop));
+        assert_eq!(press(r#"{"mode":"asking"}"#), OnPress::Act(Action::Stop));
+        assert_eq!(press(r#"{"mode":"paused","can_resume":true}"#), OnPress::Act(Action::Resume));
+        assert_eq!(press(r#"{"mode":"paused"}"#), OnPress::Act(Action::Stop));
     }
 
     #[test]
@@ -500,6 +523,16 @@ mod tests {
         assert_eq!(seen[2].line, "POST /v1/desktop-agent/areas HTTP/1.1");
         assert!(seen[2].body.contains(r#""width":3.0"#));
         assert_eq!(seen[3].line, "POST /v1/desktop-agent/listening HTTP/1.1");
+    }
+
+    #[test]
+    fn a_recording_becomes_a_16_khz_mono_wav_the_reader_accepts() {
+        let wav = wav_bytes(&[0, 1000, -1000, 32767]);
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(wav.len(), 44 + 8);
+        let parsed = crate::voice::parse_wav(&wav).expect("the voice reader parses it");
+        assert_eq!(parsed.rate, 16_000);
+        assert_eq!(parsed.channels, 1);
     }
 
     #[test]

@@ -76,6 +76,10 @@ pub enum Command {
     Announce(Announcement),
     /// The person pressed a button of a notification: send the press, then read the lists the press changes.
     Press(Press),
+    /// A `desktop_agent.changed` event arrived: read the voice agent's view. Only a Mac server has one.
+    RefreshDesktopAgent,
+    /// The person pressed Yes, No, Stop or Resume of the voice agent. The view that follows arrives as an event.
+    DesktopAgentAct(ironpet_shell_core::desktop_agent::Action),
 }
 
 impl Command {
@@ -87,6 +91,7 @@ impl Command {
             Command::Tasks(TaskCommand::Refresh) => Some(2),
             Command::Automations(AutomationCommand::Refresh) => Some(3),
             Command::RefreshPets => Some(4),
+            Command::RefreshDesktopAgent => Some(5),
             _ => None,
         }
     }
@@ -100,7 +105,7 @@ impl Command {
 /// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
 /// dozens of identical requests, enough to pass the host's limit of 5 requests a second per device.
 pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
-    let mut seen = [false; 5];
+    let mut seen = [false; 6];
     // A read of every chat covers the read of one pet's.
     let all = commands.iter().any(|c| matches!(c, Command::RefreshChat));
     let mut of: Vec<Option<String>> = Vec::new();
@@ -185,6 +190,8 @@ pub enum Update {
     Unpaired,
     Tasks(TasksOutcome),
     Automations(AutomationsOutcome),
+    /// The voice agent's view, as the Mac server published it.
+    DesktopAgent(ironpet_shell_core::desktop_agent::View),
 }
 
 /// The frames of every animation row of the sheet, ready to draw.
@@ -353,6 +360,8 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                             } else if kind == "automations.changed" {
                                 let _ =
                                     commands.send(Command::Automations(AutomationCommand::Refresh));
+                            } else if kind == "desktop_agent.changed" {
+                                let _ = commands.send(Command::RefreshDesktopAgent);
                             }
                             if let Some(announcement) = announcement_for_event(&kind, id.as_deref())
                             {
@@ -535,6 +544,17 @@ fn run_worker(
                 Command::ResyncChat => {
                     chats.cursors.clear();
                     chats.refresh_all(&client, &updates, &mut report, &mut blocked_until);
+                }
+                Command::RefreshDesktopAgent => {
+                    // A server that is not a Mac, or has the agent off, answers 503 or 403. That shows nothing.
+                    if cfg!(target_os = "macos") {
+                        if let Ok(view) = client.desktop_agent() {
+                            let _ = updates.send(Update::DesktopAgent(view));
+                        }
+                    }
+                }
+                Command::DesktopAgentAct(action) => {
+                    let _ = client.desktop_agent_act(action);
                 }
                 Command::RefreshPets => {
                     chats.refresh_pets(&client, &updates, &mut report, &mut blocked_until)

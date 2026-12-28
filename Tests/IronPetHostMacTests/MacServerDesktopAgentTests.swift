@@ -1,0 +1,153 @@
+import Foundation
+import XCTest
+import IronPetKit
+@testable import IronPetCore
+@testable import IronPetHostKit
+@testable import IronPetMacServer
+
+/// The voice agent on the Mac server (S2, S4): the real wiring with idle adapters, no permission prompt and no model.
+@MainActor
+final class MacServerDesktopAgentTests: XCTestCase {
+    private static let root: URL = {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-host-agent-\(UUID().uuidString)")
+        // `Paths.root` reads this once, so a test never touches the real folder.
+        if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setenv("IRONPET_ROOT", root.appendingPathComponent("data").path, 1) }
+        return root
+    }()
+
+    private var host: HostApp?
+
+    override func setUp() async throws {
+        _ = Self.root
+        ConfigStore.shared.update { $0.desktopControl = Config.DesktopControl(enabled: true) }
+    }
+
+    override func tearDown() async throws {
+        await host?.stop()
+        host = nil
+        AgentRegistry.live = nil
+        ConfigStore.shared.update { $0.desktopControl = Config.DesktopControl() }
+    }
+
+    private func start() async throws -> HostApp {
+        let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Agent host", autoAllowPairing: true))
+        var deps = MacServerDesktopAgent.Dependencies()
+        deps.ax = IdleDesktopAX()
+        deps.opener = IdleDesktopOpener()
+        deps.capturer = IdleDesktopCapturer()
+        deps.clipboard = IdleDesktopClipboard()
+        deps.recorder = IdleDesktopRecorder()
+        deps.feed = nil
+        deps.watchInput = false
+        deps.locked = { false }
+        deps.transcribe = { clip, _ in String(decoding: clip, as: UTF8.self) }
+        app.add(MacServerDesktopAgent.hostExtension(capture: MacServerCapture(), dependencies: deps))
+        try await app.start()
+        host = app
+        return app
+    }
+
+    private func token(_ app: HostApp, kind: SyncPeerKind = .windows) async throws -> String {
+        try await PairingFlow(link: try XCTUnwrap(app.pairingLink()), deviceName: "A device", nodeID: nil, kind: kind,
+                              pollInterval: .milliseconds(50)).run().token
+    }
+
+    private func call(_ app: HostApp, _ token: String?, _ method: String, _ path: String, body: Data? = nil, type: String? = nil) async throws -> (status: Int, json: [String: Any]) {
+        let port = try XCTUnwrap(app.server.port)
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)\(path)")))
+        request.httpMethod = method
+        request.httpBody = body
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let type { request.setValue(type, forHTTPHeaderField: "Content-Type") }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+    }
+
+    // MARK: S2
+
+    func testOnlyTheDesktopAppOnThisComputerReachesTheVoiceAgent() async throws {
+        let app = try await start()
+        let none = try await call(app, nil, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(none.status, 401)
+        let phone = try await token(app, kind: .phone)
+        for (method, path) in [("GET", "/v1/desktop-agent"), ("POST", "/v1/desktop-agent/approve"), ("POST", "/v1/desktop-agent/stop")] {
+            let reply = try await call(app, phone, method, path)
+            XCTAssertEqual(reply.status, 403, "\(method) \(path) for a phone")
+        }
+        let desktop = try await token(app)
+        let state = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(state.status, 200, "\(state.json)")
+        XCTAssertEqual(state.json["mode"] as? String, "idle")
+        XCTAssertEqual(state.json["look"] as? String, "off")
+    }
+
+    func testARequestPublishesEventsAndReadsBackAsAView() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        var revisions: [Int] = []
+        let subscription = app.api.events.subscribe { event in
+            if event.kind == .desktopAgentChanged, let id = event.id.flatMap(Int.init) { revisions.append(id) }
+        }
+        defer { subscription.cancel() }
+        let listening = try await call(app, desktop, "POST", "/v1/desktop-agent/listening")
+        XCTAssertEqual(listening.status, 200)
+        XCTAssertEqual((try await call(app, desktop, "GET", "/v1/desktop-agent")).json["mode"] as? String, "listening")
+
+        let started = try await call(app, desktop, "POST", "/v1/desktop-agent/start", body: Data("open the notes app".utf8), type: "audio/wav")
+        XCTAssertEqual(started.status, 202, "\(started.json)")
+        let run = try XCTUnwrap(app.api.desktopAgent?.currentRun)
+        await run.value
+        // Accessibility is off for the idle adapter, so the request ends on a failure card, and the helper hides after its hold.
+        let looks = app.api.desktopAgent?.runner.history.map(\.look) ?? []
+        XCTAssertEqual(looks.first, .listening)
+        XCTAssertTrue(looks.contains(.gotIt), "\(looks)")
+        XCTAssertTrue(looks.contains(.failed), "\(looks)")
+        XCTAssertGreaterThan(revisions.count, 3)
+        XCTAssertEqual(revisions, revisions.sorted(), "the events carry growing revisions")
+        let view = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(view.json["revision"] as? Int, revisions.last)
+    }
+
+    func testAStartWhileDesktopControlIsOffIsUnavailable() async throws {
+        ConfigStore.shared.update { $0.desktopControl.enabled = false }
+        let app = try await start()
+        let desktop = try await token(app)
+        let reply = try await call(app, desktop, "POST", "/v1/desktop-agent/start", body: Data("{\"transcript\":\"scroll down\"}".utf8), type: "application/json")
+        XCTAssertEqual(reply.status, 503, "\(reply.json)")
+    }
+
+    func testAnEmptyStartIsRefused() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let reply = try await call(app, desktop, "POST", "/v1/desktop-agent/start", body: Data("{\"transcript\":\"  \"}".utf8), type: "application/json")
+        XCTAssertEqual(reply.status, 400, "\(reply.json)")
+    }
+
+    // MARK: S4
+
+    func testTheServersAgentsGetTheDesktopToolsUnderTheSwiftAppsNames() async throws {
+        _ = try await start()
+        let token = try String(contentsOf: Paths.tokenFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let port = try XCTUnwrap(Int(try String(contentsOf: Paths.portFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        func post(_ message: [String: Any]) async throws -> [String: Any] {
+            var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/mcp")))
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: message)
+            request.setValue(token, forHTTPHeaderField: "x-ironpet-token")
+            let (data, _) = try await URLSession.shared.data(for: request)
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        }
+        let list = try await post(["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
+        let names = ((list["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        for expected in ["desktop_do", "desktop_snapshot", "desktop_find", "desktop_press", "desktop_type", "desktop_key", "desktop_activity", "desktop_helper_stop"] {
+            XCTAssertTrue(names.contains(expected), "\(expected) in \(names.filter { $0.hasPrefix("desktop") })")
+        }
+        XCTAssertFalse(names.contains { $0.contains("__desktop_") }, "no device prefix on the Mac server's own tools")
+        // The tool is wired to the service, not only listed: the activity read answers from the agent's log.
+        let reply = try await post(["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "desktop_activity", "arguments": [String: Any]()]])
+        let result = try XCTUnwrap(reply["result"] as? [String: Any], "\(reply)")
+        let text = ((result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertEqual(result["isError"] as? Bool, false, text)
+        XCTAssertTrue(text.contains("has not run a request"), text)
+    }
+}
