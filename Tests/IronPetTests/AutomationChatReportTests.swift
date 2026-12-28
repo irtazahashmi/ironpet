@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetMacServer
 
 /// Shell and script automations that report to the main chat, and automations that delete themselves (`until`, `done`).
 @MainActor

@@ -6,27 +6,27 @@ import IronPetKit
 /// The diarization models (about 21 MB once compiled). They download only when the Settings toggle is first turned on,
 /// never when a meeting starts, and a meeting that finds them missing runs as it did before.
 @MainActor
-final class SpeakerModels: ObservableObject {
-    enum State: Equatable {
+package final class SpeakerModels: ObservableObject {
+    package enum State: Equatable {
         case notDownloaded
         case downloading(fraction: Double)
         case ready
         case failed(String)
     }
 
-    static let shared = SpeakerModels()
-    static let readyKey = "speakerModelsReady"
+    package static let shared = SpeakerModels()
+    package static let readyKey = "speakerModelsReady"
 
-    @Published private(set) var state: State
+    @Published package private(set) var state: State
     /// Downloads and compiles the models, reporting progress from 0 to 1. Tests replace it.
-    var download: (@escaping @Sendable (Double) -> Void) async throws -> Void
+    package var download: (@escaping @Sendable (Double) -> Void) async throws -> Void
     /// True when the model files are on disk. Tests replace it.
-    var cachePresent: () -> Bool
+    package var cachePresent: () -> Bool
     private let defaults: UserDefaults
     private var task: Task<Void, Never>?
-    private(set) var downloadCount = 0
+    package private(set) var downloadCount = 0
 
-    init(defaults: UserDefaults = .standard,
+    package init(defaults: UserDefaults = .standard,
          cachePresent: @escaping () -> Bool = SpeakerModels.defaultCachePresent,
          download: @escaping (@escaping @Sendable (Double) -> Void) async throws -> Void = SpeakerModels.fluidDownload) {
         self.defaults = defaults
@@ -36,10 +36,10 @@ final class SpeakerModels: ObservableObject {
     }
 
     /// Whether a meeting may diarize right now. Cheap, so it can run per chunk.
-    var isReady: Bool { state == .ready && cachePresent() }
+    package var isReady: Bool { state == .ready && cachePresent() }
 
     /// Starts the download unless the models are ready or already downloading.
-    func prepare() {
+    package func prepare() {
         switch state {
         case .ready, .downloading: return
         case .notDownloaded, .failed: break
@@ -65,11 +65,11 @@ final class SpeakerModels: ObservableObject {
     }
 
     /// Stops a running download. The next one starts again.
-    func cancel() { task?.cancel() }
+    package func cancel() { task?.cancel() }
 
     /// Deletes the model files and clears the ready flag, so a meeting runs without speaker labels until the models download again.
     /// A running download stops first.
-    func remove() async {
+    package func remove() async {
         task?.cancel()
         await task?.value
         defaults.set(false, forKey: Self.readyKey)
@@ -82,22 +82,22 @@ final class SpeakerModels: ObservableObject {
     }
 
     /// Deletes the diarizer's model folder. Tests replace it.
-    var removeFiles: () throws -> Void = SpeakerModels.defaultRemove
+    package var removeFiles: () throws -> Void = SpeakerModels.defaultRemove
 
     /// Waits for a running download. For tests.
-    func waitUntilSettled() async { await task?.value }
+    package func waitUntilSettled() async { await task?.value }
 
-    nonisolated static func fluidDownload(progress: @escaping @Sendable (Double) -> Void) async throws {
+    package nonisolated static func fluidDownload(progress: @escaping @Sendable (Double) -> Void) async throws {
         _ = try await OfflineDiarizerModels.load(progressHandler: { progress($0.fractionCompleted) })
     }
 
-    nonisolated static func defaultRemove() throws {
+    package nonisolated static func defaultRemove() throws {
         let repo = OfflineDiarizerModels.defaultModelsDirectory().appendingPathComponent(Repo.diarizer.folderName)
         if FileManager.default.fileExists(atPath: repo.path) { try FileManager.default.removeItem(at: repo) }
     }
 
     /// FluidAudio keeps each model repo in `Application Support/FluidAudio/Models/<repo folder>`.
-    nonisolated static func defaultCachePresent() -> Bool {
+    package nonisolated static func defaultCachePresent() -> Bool {
         let repo = OfflineDiarizerModels.defaultModelsDirectory().appendingPathComponent(Repo.diarizer.folderName)
         return ModelNames.OfflineDiarizer.requiredModels.allSatisfy {
             FileManager.default.fileExists(atPath: repo.appendingPathComponent($0).path)

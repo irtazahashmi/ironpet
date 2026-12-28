@@ -4,6 +4,7 @@ import Security
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetMacServer
 
 final class RemoteTestClock: @unchecked Sendable {
     private let lock = NSLock()

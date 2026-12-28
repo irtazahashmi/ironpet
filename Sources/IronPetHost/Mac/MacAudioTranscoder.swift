@@ -4,10 +4,10 @@ import IronPetKit
 
 /// The Mac adapter for `AudioTranscoder`. AVFoundation decodes WAV, MP3, M4A and MP4 audio. On macOS it does not read OGG/Opus,
 /// which is what Telegram voice messages are, so those return nil and go to the server as they are.
-struct MacAudioTranscoder: AudioTranscoder {
-    init() {}
+package struct MacAudioTranscoder: AudioTranscoder {
+    package init() {}
 
-    func wav(from file: URL, maxSeconds: Double) throws -> Data? {
+    package func wav(from file: URL, maxSeconds: Double) throws -> Data? {
         guard let input = try? AVAudioFile(forReading: file), input.length > 0 else { return nil }
         let format = input.processingFormat
         guard Double(input.length) / format.sampleRate <= maxSeconds,
@@ -32,13 +32,13 @@ struct MacAudioTranscoder: AudioTranscoder {
         return WAV.encode(Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength))))
     }
 
-    func duration(of file: URL) -> Double? {
+    package func duration(of file: URL) -> Double? {
         guard let input = try? AVAudioFile(forReading: file), input.length > 0 else { return nil }
         return Double(input.length) / input.processingFormat.sampleRate
     }
 
     /// Reads and converts about 30 seconds at a time, so a four-hour file needs a few megabytes, not the whole decoded file.
-    func stream(from file: URL, body: ([Int16]) throws -> Void) throws -> Bool {
+    package func stream(from file: URL, body: ([Int16]) throws -> Void) throws -> Bool {
         guard let input = try? AVAudioFile(forReading: file), input.length > 0,
               let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(WAV.sampleRate), channels: 1, interleaved: true),
               let converter = AVAudioConverter(from: input.processingFormat, to: target),

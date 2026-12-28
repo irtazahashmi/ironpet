@@ -6,6 +6,7 @@ import SwiftUI
 import Carbon
 import Combine
 import OSLog
+import IronPetMacServer
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -372,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         wirePlatform()
         // Creating the models object registers the on-device engine when both models are on disk. Without this, voice
         // would report "not set up" after a restart until Settings, Voice was opened.
-        _ = OnDeviceVoiceModels.shared
+        OnDeviceVoiceModels.shared.engineReady = { WakeWordController.shared.speechModelReady() }
         warmOnDeviceVoice()
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }
