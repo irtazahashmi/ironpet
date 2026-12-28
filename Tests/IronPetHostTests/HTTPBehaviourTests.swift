@@ -27,12 +27,28 @@ final class HTTPBehaviourTests: XCTestCase {
                                            pollInterval: .milliseconds(50)).run()
         token = paired.token
         deviceID = paired.deviceID
+        await settleEventLoops()
     }
 
     override func tearDown() async throws {
         await host?.stop()
         host = nil
         AgentRegistry.live = nil
+        await settleEventLoops()
+    }
+
+    /// Runs a task on every event loop, twice, so each loop gets a chance to poll again. SwiftNIO 2.105 on Windows removes the poll entry
+    /// of a closed socket only at the next poll that returns events, and that cleanup deletes the registration of any socket that got the
+    /// same handle number in between. The pairing in `setUp` and the previous test close connections, and the next test's socket can then
+    /// lose its events part way through a request. This fits the lost close frame in the 1009 test, which stopped failing on the Windows VM
+    /// with this settle. The 413 chunked test still fails there now and then, so the cause of that one is not this. The sleeps give the
+    /// loops time to poll, so raise them if the 1009 flake returns.
+    /// Upstream: https://github.com/apple/swift-nio/issues/3832, fixes proposed in #3835 and #3706.
+    private func settleEventLoops() async {
+        for _ in 0..<2 {
+            for loop in MultiThreadedEventLoopGroup.singleton.makeIterator() { try? await loop.submit {}.get() }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     // MARK: Connections
