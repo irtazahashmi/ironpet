@@ -6,6 +6,8 @@ public enum SyncPeerKind: String, Codable, Sendable, CaseIterable {
     case phone
     case windows
     case watch
+    /// The Swift Mac app as a client of the server on the same computer. It is not a sync peer Mac: no sync rows, not a job host.
+    case desktop
 }
 
 /// Which side of the pair runs the sync. The device that paired (scanned or pasted the link) connects out and runs the loop; the other

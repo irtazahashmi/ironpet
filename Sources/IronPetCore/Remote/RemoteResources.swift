@@ -50,16 +50,21 @@ package struct RemoteResources {
     /// A bubble with a Mac-only decision keeps its text but loses its buttons, and says so, so the phone shows "Answer on the Mac".
     /// The desktop app on the server's own computer (`RemoteDesktopHost.isSameMachineDesktop`) also answers a Telegram pairing request, since it is
     /// where the Mac's own window would be. A desktop app with Full control does not: that decision gives a person access to the server.
-    private static func answerable(_ bubble: BubbleInfo, desktop: Bool) -> Bool {
-        !bubble.macOnly || (desktop && bubble.id.hasPrefix("telegram:"))
+    /// The Swift Mac app on the server's own computer (`macApp`, `RemoteDesktopHost.isSameMachineMacApp`) answers every Mac-only bubble,
+    /// since it draws the windows the Mac's own buttons were in: chat tool approval, desktop control approval, an automation's Approve and
+    /// Reject, a pairing request and Telegram.
+    private static func answerable(_ bubble: BubbleInfo, desktop: Bool, macApp: Bool) -> Bool {
+        !bubble.macOnly || macApp || (desktop && bubble.id.hasPrefix("telegram:"))
     }
 
-    package func bubbles(desktop: Bool = false) -> [String: Any] { RemoteWire.object(BubbleListResponse(bubbles: bubbleDTOs(desktop: desktop))) }
+    package func bubbles(desktop: Bool = false, macApp: Bool = false) -> [String: Any] {
+        RemoteWire.object(BubbleListResponse(bubbles: bubbleDTOs(desktop: desktop, macApp: macApp)))
+    }
 
     /// The bubbles beside the pet as the phone draws them. The Pet sync logs the same list (`PetStateLog`).
-    package func bubbleDTOs(desktop: Bool = false) -> [RemoteBubble] {
+    package func bubbleDTOs(desktop: Bool = false, macApp: Bool = false) -> [RemoteBubble] {
         api.bubbles.list().map { bubble in
-            let answerable = Self.answerable(bubble, desktop: desktop)
+            let answerable = Self.answerable(bubble, desktop: desktop, macApp: macApp)
             return RemoteBubble(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
                                 lines: bubble.lines.map(\.text),
                                 actions: answerable ? bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) } : [],
@@ -70,8 +75,8 @@ package struct RemoteResources {
 
     /// Presses a button. The action id is the one `bubbles()` listed, so an id that is unknown, belongs to a bubble that is gone or to a
     /// Mac-only bubble is a 404. Pressing runs the button's closure once and closes the bubble, as a click on the Mac does.
-    package func press(bubble: String, action: String, desktop: Bool = false) throws -> [String: Any] {
-        guard let info = api.bubbles.list().first(where: { $0.id == bubble }), Self.answerable(info, desktop: desktop) else {
+    package func press(bubble: String, action: String, desktop: Bool = false, macApp: Bool = false) throws -> [String: Any] {
+        guard let info = api.bubbles.list().first(where: { $0.id == bubble }), Self.answerable(info, desktop: desktop, macApp: macApp) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "no bubble with id \"\(bubble)\"")
         }
         try api.bubbles.press(PressBubbleRequest(bubble: bubble, action: action, line: nil))

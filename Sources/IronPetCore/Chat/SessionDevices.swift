@@ -79,7 +79,7 @@ package struct SessionDevices: Equatable, Sendable {
             case .inbound(let device): (node, kind) = (device.nodeID, device.kind)
             case .outbound(let peer): (node, kind) = (peer.nodeID, peer.kind)
             }
-            guard let node, node != thisNode else { continue }
+            guard let node, node != thisNode, kind != .desktop else { continue }
             let mapped: SessionDevice.Kind = kind == .mac ? .mac : .phone
             found[node] = SessionDevice(node: node, name: row.name, kind: mapped, isPaired: true, state: row.state,
                                         hasToken: mapped == .mac && tokens.contains(node))

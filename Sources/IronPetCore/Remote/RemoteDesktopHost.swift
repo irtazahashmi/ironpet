@@ -34,6 +34,14 @@ package struct RemoteDesktopHost {
         return RemoteChat.mayApproveRuntime(kind: device.kind.rawValue) && device.localPairing && local
     }
 
+    /// The Swift Mac app as a client of this server: `isSameMachineDesktop` and kind `desktop`. It answers every Mac-only bubble, approves
+    /// and rejects automations as the user, and reads and changes the whole settings, the saved API keys and the server's folder permissions.
+    /// The Rust desktop app (kind `windows`) never passes, even on this computer: its rights stay as they were.
+    package nonisolated static func isSameMachineMacApp(_ device: RemoteDevice?, local: Bool) -> Bool {
+        guard let device else { return false }
+        return device.kind == .desktop && isSameMachineDesktop(device, local: local)
+    }
+
     /// The one rule for every desktop-only route, including the runtime download of `POST /v1/chat/runtime`: the desktop app on the same
     /// computer (`isSameMachineDesktop`), or a device of kind `windows` that holds Full control. Nothing the client sends sets the
     /// scope: only the user, on the server's computer. The caller reads the device from the store on every request, so taking the grant

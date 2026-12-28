@@ -282,7 +282,7 @@ package final class RemoteService: @unchecked Sendable {
         guard !code.isEmpty, code.count <= 128 else { return .unauthorized }
         guard !name.isEmpty else { return .invalid("device_name is required") }
         if let nodeID, !SyncPeerStore.isValidNodeID(nodeID) { return .invalid("node_id must be a node id") }
-        guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone, deviceKind != .watch else { return .invalid("device_kind must be phone, mac or windows") }
+        guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone, deviceKind != .watch else { return .invalid("device_kind must be phone, mac, windows or desktop") }
         if let peer, !(peer.isValid && deviceKind == .mac && nodeID != nil) { return .invalid("peer must be a token of a Mac that names its node") }
         // This Mac's own link pasted into itself: refused before a device and a peer row for this Mac's own node are made.
         if let nodeID, nodeID == store.nodeID { return .invalid("That is this Mac's own pairing link. Copy the link from the other Mac.") }
@@ -760,9 +760,10 @@ package final class RemoteService: @unchecked Sendable {
         }
     }
 
-    /// A device as an inbound peer, once its node id is known.
+    /// A device as an inbound peer, once its node id is known. The Swift Mac app (kind `desktop`) is a client of this server, not a peer
+    /// Mac, so it never gets a row, whatever node id it claims.
     private static func peerRecord(_ device: RemoteDevice) -> SyncPeerRecord? {
-        guard let node = device.nodeID else { return nil }
+        guard device.kind != .desktop, let node = device.nodeID else { return nil }
         return SyncPeerRecord(nodeID: node, name: device.name, kind: device.kind, direction: .inbound, deviceID: device.id)
     }
 

@@ -7,14 +7,16 @@ package enum ClientKind: String, Codable, CaseIterable, Sendable {
     case ios
     case cli
     case windows
+    /// The Swift Mac app when it runs as a client of the server on the same computer. Kind `mac` stays the sync peer Mac.
+    case desktop
 
     /// A client with a screen and a keyboard of its own. "My screen" and desktop actions go to one of these.
-    package var isDesktop: Bool { self == .mac || self == .windows }
+    package var isDesktop: Bool { self == .mac || self == .windows || self == .desktop }
 
     /// The name `CapabilityError.unsupported` reports for a client of this kind.
     package var platformName: String {
         switch self {
-        case .mac: return "macOS"
+        case .mac, .desktop: return "macOS"
         case .ios: return "iOS"
         case .cli: return "the command line"
         case .windows: return "Windows"
