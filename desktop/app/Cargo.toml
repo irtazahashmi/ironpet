@@ -31,7 +31,9 @@ required-features = ["calendar-check"]
 ironpet-shell-core = { path = "../shell-core" }
 ironpet-front = { path = "../front" }
 gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+# gpui_platform depends on gpui_platform_linux with default features off. Without "wayland" and "x11" the Linux build has no display
+# backend: it starts headless, opens no window, and keeps running. Both features only add Linux crates.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 unicode-segmentation = "1"
 serde_json = "1"
 # The local time zone, for the clock under each chat message.

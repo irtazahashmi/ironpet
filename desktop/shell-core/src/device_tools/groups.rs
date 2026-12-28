@@ -19,6 +19,21 @@ pub enum Group {
 }
 
 impl Group {
+    /// The groups the app runs when the server is on this computer. The server runs commands, files and the local MCP servers itself.
+    /// On a Mac it also offers desktop control and the screen under the Swift app's tool names, so the app opens notifications and Calendar and Reminders
+    /// (the Mac's Swift app has no such tools of its own). On Linux and Windows the app runs desktop control and the screen as well.
+    pub fn same_computer(platform: crate::setup::Platform) -> &'static [Group] {
+        match platform {
+            crate::setup::Platform::Mac => &[Group::Notifications, Group::Calendar],
+            _ => &[Group::Notifications, Group::Screen, Group::Desktop],
+        }
+    }
+
+    /// Whether the app offers this group to a server on this computer.
+    pub fn runs_for_same_computer(self, platform: crate::setup::Platform) -> bool {
+        Self::same_computer(platform).contains(&self)
+    }
+
     /// Every group, in the order the Permissions page draws them.
     pub const ALL: [Group; 6] = [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop, Group::Calendar];
 
@@ -83,6 +98,18 @@ mod tests {
         assert_eq!((Group::Calendar.id(), Group::Calendar.switch_file(), Group::Calendar.title()), ("calendar", "device-calendar.json", "Calendar and Reminders"));
         assert_eq!(Group::from_id("calendar"), Some(Group::Calendar));
         assert_eq!(Group::from_id("microphone"), None);
+    }
+
+    #[test]
+    fn a_server_on_this_computer_gets_only_the_groups_the_app_must_run() {
+        use crate::setup::Platform;
+        assert_eq!(Group::same_computer(Platform::Mac), [Group::Notifications, Group::Calendar]);
+        assert_eq!(Group::same_computer(Platform::Linux), [Group::Notifications, Group::Screen, Group::Desktop]);
+        assert_eq!(Group::same_computer(Platform::Windows), [Group::Notifications, Group::Screen, Group::Desktop]);
+        for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+            assert!(!Group::Commands.runs_for_same_computer(platform) && !Group::Connections.runs_for_same_computer(platform));
+        }
+        assert!(!Group::Screen.runs_for_same_computer(Platform::Mac) && !Group::Desktop.runs_for_same_computer(Platform::Mac));
     }
 
     #[test]

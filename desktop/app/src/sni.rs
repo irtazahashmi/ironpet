@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn a_click_yields_the_action_windows_yields() {
-        let actions: Vec<_> = (0..6).map(|i| activation(true, i)).collect();
+        let actions: Vec<_> = (0..7).map(|i| activation(true, i)).collect();
         assert_eq!(
             actions,
             vec![
@@ -182,9 +182,10 @@ mod tests {
                 Some(MenuAction::TogglePet),
                 None,
                 Some(MenuAction::Quit),
+                Some(MenuAction::QuitAndStop),
             ]
         );
-        assert_eq!(activation(true, 6), None);
+        assert_eq!(activation(true, 7), None);
     }
 
     #[test]

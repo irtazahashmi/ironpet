@@ -9,6 +9,8 @@ pub enum MenuAction {
     Automations,
     TogglePet,
     Quit,
+    /// Quits the app, the server it started and the phone front.
+    QuitAndStop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +46,10 @@ pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
             action: MenuAction::Quit,
             label: "Quit",
         },
+        MenuEntry::Item {
+            action: MenuAction::QuitAndStop,
+            label: "Quit and stop the server",
+        },
     ]
 }
 
@@ -54,7 +60,7 @@ impl MenuAction {
             Self::Chat => Some(Target::Chat),
             Self::Tasks => Some(Target::Tasks),
             Self::Automations => Some(Target::Automations),
-            Self::TogglePet | Self::Quit => None,
+            Self::TogglePet | Self::Quit | Self::QuitAndStop => None,
         }
     }
 }
@@ -88,23 +94,24 @@ mod tests {
     fn offers_the_windows_the_pet_toggle_and_quit() {
         assert_eq!(
             labels(true),
-            ["Chat", "Tasks", "Automations", "Hide pet", "Quit"]
+            ["Chat", "Tasks", "Automations", "Hide pet", "Quit", "Quit and stop the server"]
         );
         assert_eq!(
             labels(false),
-            ["Chat", "Tasks", "Automations", "Show pet", "Quit"]
+            ["Chat", "Tasks", "Automations", "Show pet", "Quit", "Quit and stop the server"]
         );
     }
 
     #[test]
-    fn quit_is_last_after_a_separator() {
+    fn quit_and_stop_follow_a_separator() {
         let menu = tray_menu(true);
-        assert_eq!(menu[menu.len() - 2], MenuEntry::Separator);
+        assert_eq!(menu[menu.len() - 3], MenuEntry::Separator);
+        assert_eq!(menu[menu.len() - 2], MenuEntry::Item { action: MenuAction::Quit, label: "Quit" });
         assert_eq!(
             menu.last(),
             Some(&MenuEntry::Item {
-                action: MenuAction::Quit,
-                label: "Quit"
+                action: MenuAction::QuitAndStop,
+                label: "Quit and stop the server"
             })
         );
     }
@@ -120,6 +127,7 @@ mod tests {
         assert_eq!(action_for_label("Show pet"), Some(MenuAction::TogglePet));
         assert_eq!(action_for_label("Hide pet"), Some(MenuAction::TogglePet));
         assert_eq!(action_for_label("Quit"), Some(MenuAction::Quit));
+        assert_eq!(action_for_label("Quit and stop the server"), Some(MenuAction::QuitAndStop));
         assert_eq!(action_for_label("Nope"), None);
     }
 
@@ -130,5 +138,6 @@ mod tests {
         assert_eq!(MenuAction::Automations.target(), Some(Target::Automations));
         assert_eq!(MenuAction::TogglePet.target(), None);
         assert_eq!(MenuAction::Quit.target(), None);
+        assert_eq!(MenuAction::QuitAndStop.target(), None);
     }
 }

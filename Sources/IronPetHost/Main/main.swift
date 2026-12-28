@@ -33,8 +33,21 @@ struct IronPetHostMain {
         // Only the executable does this: `prepare` caches the PATH for the whole process, which would freeze it across host tests.
         LoginShell.prepare(spawner: HostApp.defaultSpawner)
         #endif
+        // Before anything opens the folder: refuse newer data, and back up an existing folder the server has not opened before.
         do {
+            if let backup = try HostTakeover.prepare(root: Paths.root) { print("backup \(backup.path)"); fflush(stdout) }
+        } catch let failure as HostTakeover.Failure {
+            FileHandle.standardError.write(Data("ironpet host: \(failure.message)\n".utf8))
+            exit(failure.status)
+        } catch {
+            FileHandle.standardError.write(Data("ironpet host: \(error.localizedDescription)\n".utf8))
+            exit(HostTakeover.backupFailedStatus)
+        }
+        do {
+            // A setting a newer app wrote stays in `config.json` when the server saves.
+            ConfigStore.shared.keepsUnknownKeys = true
             let host = try HostApp(settings: settings)
+            HostTakeover.markOpened(root: Paths.root)
             let listening = try await host.start()
             // The front listener is on the port after this one. Without it phones cannot pair, so the reason comes first.
             if let failure = host.server.frontFailure { print("ironpet host: \(failure)") }
