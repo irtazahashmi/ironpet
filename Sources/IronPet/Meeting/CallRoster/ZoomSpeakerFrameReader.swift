@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import IronPetKit
+import IronPetMacServer
 
 /// Whether Screen Recording is on, asked without a prompt.
 struct SystemScreenRecordingPermission: ScreenRecordingPermission {

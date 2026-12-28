@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import IronPetKit
+import IronPetMacServer
 
 /// Reads the Zoom desktop app's windows through Accessibility and hands them to `ZoomRosterParser`. Teams and Meet get their own
 /// reader next to this one, each with its own parser in IronPetKit.

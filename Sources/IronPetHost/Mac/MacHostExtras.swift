@@ -28,6 +28,8 @@ package enum MacHostExtras {
     /// Runs in `HostApp.start` after the listeners are up, and stops in `HostApp.stop`. One line each.
     package static var extensions: [HostApp.Extension] {
         [
+            MacServerTerminal.extensionItem,
+            MacServerCapture.hostExtension(),
             .init(name: "wispr", startup: { MacServerWispr.attach(to: $0) }),
         ]
     }
