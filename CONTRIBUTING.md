@@ -96,6 +96,36 @@ Measured on 2026-12-27 on this Mac (4 simulator slots, shared with other agents)
 
 Other agents caused the load and I could not control it, so the rows are not like for like. With 3 shards the run at the lowest load took 946 s, 39% of the single shard time, and in the run at load 133 one shard waited and took 1407 s. No test failed only at a higher shard count. The default stays 2, which leaves two slots for other agents. Set `IOS_UI_SHARDS=3` when the Mac is quiet.
 
+#### Windows machine for the Windows part
+
+The `windows` part runs the steps of `windows.yml` on a Windows machine that you reach over SSH. Nothing about the machine is in the repo. Two lines of `~/.config/ironpet-local-ci/config` name it, and an alias in `~/.ssh/config` holds its address, user and key:
+
+```sh
+WINDOWS_SSH_HOST=<alias from ~/.ssh/config>
+WINDOWS_DIR=C:/<your folder on the machine>    # forward slashes, no spaces
+```
+
+Optional keys: `WINDOWS_BASH` (the path of Git Bash when `bash` on the SSH path is not it, for example WSL's), `WINDOWS_JOBS` (a job limit for `swift build`, `swift test` and cargo on a machine with little memory), `WINDOWS_LOCK_LIMIT` (seconds after which a held lock is stale, 5400), `WINDOWS_STEP_LIMIT` (the time limit of every step in seconds, 1200), `WINDOWS_ONLY_STEPS` (an extended regex on the step names, see below), `WINDOWS_BUSY_PATTERN` (an extended regex of process and scheduled task names of another project that uses the same machine; the run waits while one runs), `WINDOWS_SSH_OPTS` and `WINDOWS_SSH`. Without the two main keys, or when the machine does not answer an SSH connection within 10 seconds, the part is "not run" with that reason, the report starts with "not green" and the exit code is 2.
+
+Set the machine up once, with everything in your own folder:
+
+- OpenSSH server, with a key login for your user. Git for Windows, whose `bash` and `cygpath` the steps use.
+- Swift 6.1-RELEASE for Windows (what `compnerd/gha-setup-swift` installs in CI), with the Visual Studio 2022 Build Tools and the Windows SDK it needs.
+- vcpkg in `<WINDOWS_DIR>/vcpkg` with `vcpkg install "sqlite3[fts5,json1]:x64-windows"`. The part sets `VCPKG_SQLITE` to `<WINDOWS_DIR>\vcpkg\installed\x64-windows`.
+- Rust through rustup at the version of the `windows-2022` image, which was 1.100.1 in image 20261213.394.1 (the "Included Software" link in the job log lists it), with the `rustfmt` component. `RUSTUP_HOME` and `CARGO_HOME` point into your folder.
+- CMake and a `libclang.dll`, which the desktop build of whisper-rs needs (the `windows-2022` image has both). Unpack the portable CMake zip into your folder. The Swift toolchain ships a `libclang.dll`, so set `LIBCLANG_PATH` to its `usr\bin` folder.
+- `<WINDOWS_DIR>/env.sh`, a bash file that every step sources first. It puts the toolchains on `PATH` and sets the variables the Swift installer and the Build Tools need.
+
+Every run copies the exact commit into a git clone at `<WINDOWS_DIR>/src` (an incremental bundle over SSH, `core.autocrlf` off in that clone, so the golden files keep their LF line endings). `git clean` removes everything untracked except `.build` and `desktop/target`, which stay between runs. Then it runs the steps of `windows.yml` in order through `bash -l -s` with `CI=true` and `GITHUB_ACTIONS=true`: toolchain check, vcpkg SQLite, core build, host build, core tests, desktop build, desktop tests, host smoke test and the phone pairing test. Each step stops after 20 minutes (1.5 times its time in CI, and not less than 20 minutes), so a hang fails its own step and the later steps still run. A failed core build skips the host build and the core tests, a failed desktop build skips the desktop tests, and the other steps still run. A `swift test` on Windows writes nothing until it ends when its output is a pipe, so a step cut by its limit has an empty log. The part then runs each host test alone with a 100 second limit and names the one that gets no result as `(hung: no result within its limit)` in the failing tests. The report lists each step with its time, the failing tests, the compiler errors of a failed build, and the Swift, Rust, cargo, vcpkg SQLite and Git versions of the machine. The alias, the folder and the user name are replaced by `<windows>`, `<dir>` and `<user>` in every log.
+
+Two runs never use the machine at once. A run takes the folder `<WINDOWS_DIR>/lock`, which holds the run id, the commit and the start time. A second run prints that line and polls every 10 seconds. A lock older than `WINDOWS_LOCK_LIMIT` is taken over. The lock is removed when the run ends and on Ctrl-C. A dropped SSH connection (`ServerAliveInterval` 30 seconds) fails the step with "connection lost".
+
+`scripts/test_local_ci_windows.sh` checks all of this with a fake `ssh` and runs in the "Check scripts" steps of `ci.yml`.
+
+What differs from `windows-2022`: CI has 4 cores and 16 GB, the machine has fewer, so a link of `IronPetCoreTests` or the desktop build can run out of memory (set `WINDOWS_JOBS`). CI is Windows Server 2022 with Visual Studio 2022 Enterprise, the machine is Windows 11 with the Build Tools, so MSVC and SDK minor versions can differ. CI runs the steps in an interactive runner session, the part runs them in a non-interactive SSH session, so a test that needs a desktop session behaves differently. CI uses the global git config, the part uses the clone's own. The machine runs Windows Defender real-time protection, which `windows-2022` does not, so a build in a clean folder is slower than in CI, and raising `WINDOWS_STEP_LIMIT` is needed for the first build after a toolchain change. Measured on the first runs of `main`: warm builds took about 1 minute each, the desktop build 1 minute and the desktop tests 1.5 minutes. `HTTPBehaviourTests.testASocketRefusedByTheRateLimitIsAnsweredWith429` never ends on this machine and passes in CI, and the two 413 tests of the same class failed once under load, so a run here can fail a test that CI passes. CI restores caches, the part keeps `.build` and `desktop/target` on disk, so a run after a toolchain change should delete them.
+
+To run one step while you work on it, set `WINDOWS_ONLY_STEPS` to an extended regex on the step names, for example `WINDOWS_ONLY_STEPS='^Test the desktop' scripts/local_ci.sh --parts windows`. Only the matching steps run, next to Toolchain and Install SQLite, and the others show as skipped. A partial run is never green: the part is "not run" with the reason "partial run: steps matching ... only" when the steps pass (the run exits with 2), and "failed" when one fails. Leave the variable out of the local config, and set it for a single command.
+
 ### Website
 
 `web/` is the ironpet.ai site: Next.js with a static export, docs and blog posts as Markdown in `web/content/`, and the FAQ in `web/content/faq.json`. It needs Node 22 or newer.
