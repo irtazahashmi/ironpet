@@ -318,7 +318,8 @@ package final class DesktopAgentRunner {
         case .notice: kind = "notice"
         case .task: kind = "task"
         }
-        return .init(kind: kind, text: card.text, buttons: card.buttons.map { ["title": $0.title, "role": $0.role.rawValue] }, hint: card.hint)
+        // The Swift app also listens for a spoken yes or no, so its card says "Or say yes or no." The server hears nothing, so the hint goes.
+        return .init(kind: kind, text: card.text, buttons: card.buttons.map { ["title": $0.title, "role": $0.role.rawValue] }, hint: nil)
     }
 
     // MARK: Questions
