@@ -80,23 +80,83 @@ public struct RemoteToolList: Codable, Equatable, Sendable {
     }
 }
 
-/// What a tool returned: the text parts joined, and whether the Mac reports an error. A refusal is a result with `isError` set, as for the Mac's own agent.
+/// One picture a device returned as an MCP image block: base64 data and its type. Only blocks that pass `RemoteToolResult.check` become one.
+public struct RemoteToolImage: Equatable, Sendable {
+    public var data: String
+    public var mimeType: String
+
+    public init(data: String, mimeType: String) { self.data = data; self.mimeType = mimeType }
+}
+
+/// What a tool returned: the text parts joined, the pictures that passed the checks, and whether the Mac reports an error. A refusal is a result with `isError` set, as for the Mac's own agent.
 public struct RemoteToolResult: Codable, Equatable, Sendable {
     public var text: String
     public var isError: Bool
+    /// Image blocks of a desktop app's tool, in order. A phone or another Mac sends none. A block that failed a check is not here, and `text` says it was left out.
+    public var images: [RemoteToolImage]
 
-    public init(text: String, isError: Bool) { self.text = text; self.isError = isError }
+    public init(text: String, isError: Bool, images: [RemoteToolImage] = []) { self.text = text; self.isError = isError; self.images = images }
 
-    struct Content: Codable { var type: String?; var text: String? }
+    /// The types an image block may have, and the most bytes its data may decode to.
+    public static let imageTypes: Set<String> = ["image/jpeg", "image/png"]
+    public static let maxImageBytes = 1 << 20
+
+    struct Content: Codable {
+        var type: String?; var text: String?; var data: String?; var mimeType: String?
+
+        init(type: String? = nil, text: String? = nil, data: String? = nil, mimeType: String? = nil) {
+            self.type = type; self.text = text; self.data = data; self.mimeType = mimeType
+        }
+
+        /// A field of the wrong JSON type reads as missing, so one malformed block cannot fail the whole result.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            type = try? c.decodeIfPresent(String.self, forKey: .type)
+            text = try? c.decodeIfPresent(String.self, forKey: .text)
+            data = try? c.decodeIfPresent(String.self, forKey: .data)
+            mimeType = try? c.decodeIfPresent(String.self, forKey: .mimeType)
+        }
+
+        enum Keys: String, CodingKey { case type, text, data, mimeType }
+    }
+    /// The most pictures one result passes on. More are left out with a text line.
+    public static let maxImages = 4
     enum CodingKeys: String, CodingKey { case content, isError }
+
+    /// Why an image block cannot go to the agent, or nil when it can.
+    static func check(_ part: Content) -> String? {
+        guard let mime = part.mimeType, imageTypes.contains(mime) else { return "its type is not image/jpeg or image/png" }
+        guard let data = part.data, !data.isEmpty else { return "it has no data" }
+        // Base64 grows 3 bytes to 4, so a longer string cannot decode to 1 MiB or less. This stops a huge string before it is decoded.
+        guard data.utf8.count <= (maxImageBytes + 2) / 3 * 4 else { return "it is larger than 1 MiB" }
+        guard let decoded = Data(base64Encoded: data) else { return "its data is not valid base64" }
+        return decoded.count > maxImageBytes ? "it is larger than 1 MiB" : nil
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let parts = try c.decodeIfPresent([Content].self, forKey: .content) ?? []
-        text = parts.compactMap(\.text).joined(separator: "\n")
+        var lines: [String] = []
+        var found: [RemoteToolImage] = []
+        for part in parts {
+            if part.type == "image" {
+                if found.count >= Self.maxImages {
+                    lines.append("[an image was left out: a result carries at most \(Self.maxImages) images]")
+                } else if let reason = Self.check(part) {
+                    lines.append("[an image was left out: \(reason)]")
+                } else if let data = part.data, let mime = part.mimeType {
+                    found.append(RemoteToolImage(data: data, mimeType: mime))
+                }
+            } else if let text = part.text {
+                lines.append(text)
+            }
+        }
+        text = lines.joined(separator: "\n")
+        images = found
         isError = try c.decodeIfPresent(Bool.self, forKey: .isError) ?? false
     }
 
+    /// The Mac-to-Mac route and the phone carry text only: the encoded form has no images.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode([Content(type: "text", text: text)], forKey: .content)

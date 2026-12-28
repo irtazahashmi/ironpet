@@ -269,19 +269,28 @@ impl StatusSource for NoStatus {
     fn accessibility(&self) -> Status {
         Status::Unknown
     }
+    fn screen_recording(&self) -> Status {
+        Status::Unknown
+    }
 }
 
 /// Previews only: fixed permission states on a chosen system.
 #[cfg(feature = "previews")]
-struct FixedStatus(Status);
+struct FixedStatus {
+    status: Status,
+    screen_recording: Status,
+}
 
 #[cfg(feature = "previews")]
 impl StatusSource for FixedStatus {
     fn microphone(&self) -> Status {
-        self.0
+        self.status
     }
     fn accessibility(&self) -> Status {
-        self.0
+        self.status
+    }
+    fn screen_recording(&self) -> Status {
+        self.screen_recording
     }
 }
 
@@ -289,7 +298,13 @@ impl SettingsView {
     /// Previews only: shows Settings as on `kind` with the microphone and Accessibility in `status`.
     #[cfg(feature = "previews")]
     pub fn preview_permissions(&mut self, kind: Kind, status: Status) {
-        self.permissions = Permissions::new(kind, Box::new(FixedStatus(status)));
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording: status }));
+    }
+
+    /// Previews only: shows Settings as on `kind` with Screen Recording in its own state.
+    #[cfg(feature = "previews")]
+    pub fn preview_screen_recording(&mut self, kind: Kind, status: Status, screen_recording: Status) {
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording }));
     }
 
     /// Previews only: shows the tool groups from made-up state.
@@ -545,7 +560,10 @@ impl SettingsView {
         let source: Box<dyn StatusSource> = if cfg!(any(test, feature = "previews")) {
             Box::new(NoStatus)
         } else {
-            Box::new(SystemStatus { accessibility_probe: crate::paste::accessibility_probe() })
+            Box::new(SystemStatus {
+                accessibility_probe: crate::paste::accessibility_probe(),
+                screen_recording_probe: crate::screen_capture::screen_recording_probe(),
+            })
         };
         Permissions::new(kind, source)
     }
@@ -567,8 +585,13 @@ impl SettingsView {
 
     /// The Permissions toggle of a tool group. It calls the one function that writes a switch.
     pub(super) fn toggle_group(&mut self, group: ironpet_shell_core::device_tools::groups::Group, cx: &mut Context<Self>) {
+        use ironpet_shell_core::device_tools::groups::Group;
         let service = ironpet_shell_core::device_tools::service::global();
         let on = service.snapshot(0).is_on(group);
+        if group == Group::Screen && !on {
+            // Turning Screen on without the permission asks macOS now, while the person is at this page. Once for a run of the app.
+            service.request_screen_access();
+        }
         self.local_error = service.set_switch(group, !on).err().map(|e| format!("Could not change the switch: {e}"));
         self.commands.borrow_mut().refresh(true);
         cx.notify();

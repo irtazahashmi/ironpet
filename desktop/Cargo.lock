@@ -234,6 +234,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "serde",
+ "serde_repr",
  "zbus 6.6.0",
 ]
 
@@ -3131,6 +3132,8 @@ version = "0.1.0"
 dependencies = [
  "ashpd",
  "chrono",
+ "core-foundation",
+ "core-graphics",
  "cpal",
  "futures-util",
  "global-hotkey",
@@ -3153,6 +3156,7 @@ dependencies = [
  "whisper-rs",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]
@@ -3177,6 +3181,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-lite",
  "getrandom 0.2.17",
+ "image",
  "imagesize 0.13.0",
  "ironpet-front",
  "libc",

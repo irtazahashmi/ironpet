@@ -10,6 +10,8 @@
 //! - S5: with the switch off the host lists no tool of the client.
 //! - Notifications: with a fake `Notify`, the agent's `notify` call shows a notification with the From line, follows its own switch
 //!   and is logged with the title only.
+//! - Screen: with a fake `ScreenSource`, the agent's `screen_capture` call gets a text block and an image block that is the one the
+//!   client sent, byte for byte, and follows its own switch.
 //! - S7: the connection drops during a call, the command keeps running, and `shell_output` reads it after the reconnect.
 
 use std::io::{BufRead, BufReader};
@@ -23,6 +25,7 @@ use ironpet_front::{lan_address, phone_link, Front, FrontConfig, Identity};
 use ironpet_shell_core::device_tools::channel::Status;
 use ironpet_shell_core::device_tools::groups::Group;
 use ironpet_shell_core::device_tools::notify::{Notify, NotifyOutcome};
+use ironpet_shell_core::device_tools::screen::{self, DisplayInfo, ScreenPermission, ScreenSource, Support, WindowInfo};
 use ironpet_shell_core::device_tools::service::{Availability, ToolService};
 use ironpet_shell_core::secret::MemoryStore;
 use ironpet_shell_core::pairing::{pair, Pairing, PairingLink, PairingStore};
@@ -174,6 +177,7 @@ impl Rig {
         let service = ToolService::new(&config);
         let shown = Arc::new(Recorder::default());
         service.set_notifier(shown.clone());
+        service.set_screen_source(Arc::new(FakeScreen));
         Client { service, pairing, config, shown }
     }
 
@@ -195,6 +199,11 @@ impl Rig {
         self.mcp("tools/list", json!({}))["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
     }
 
+    /// Calls `<prefix>__<tool>` and returns the whole `result` of the agent's answer.
+    fn call_result(&self, prefix: &str, tool: &str, arguments: Value) -> Value {
+        self.mcp("tools/call", json!({"name": format!("{prefix}__{tool}"), "arguments": arguments}))["result"].clone()
+    }
+
     /// Calls `<prefix>__<tool>` and returns its text and whether it is an error.
     fn call(&self, prefix: &str, tool: &str, arguments: Value) -> (String, bool) {
         let answer = self.mcp("tools/call", json!({"name": format!("{prefix}__{tool}"), "arguments": arguments}));
@@ -212,6 +221,35 @@ impl Notify for Recorder {
     fn show(&self, title: &str, body: &str) -> NotifyOutcome {
         self.0.lock().unwrap().push((title.into(), body.into()));
         NotifyOutcome::Shown
+    }
+}
+
+/// Two made-up displays. The first one is a 5120x2880 picture with a pattern, so the encoder has to scale it.
+struct FakeScreen;
+
+fn made_up_display() -> image::RgbaImage {
+    image::RgbaImage::from_fn(5120, 2880, |x, y| image::Rgba([(x / 20) as u8, (y / 12) as u8, ((x ^ y) / 7) as u8, 255]))
+}
+
+impl ScreenSource for FakeScreen {
+    fn support(&self) -> Support {
+        Support::Full
+    }
+    fn permission(&self) -> ScreenPermission {
+        ScreenPermission::Unknown
+    }
+    fn request(&self) {}
+    fn displays(&self) -> Result<Vec<DisplayInfo>, String> {
+        Ok(vec![DisplayInfo { width: 5120, height: 2880 }, DisplayInfo { width: 1280, height: 720 }])
+    }
+    fn windows(&self) -> Result<Vec<WindowInfo>, String> {
+        Ok(vec![WindowInfo { app: "Notes".into(), title: "Shopping list".into(), id: 1 }])
+    }
+    fn capture_display(&self, index: usize) -> Result<image::RgbaImage, String> {
+        Ok(if index == 0 { made_up_display() } else { image::RgbaImage::from_pixel(1280, 720, image::Rgba([9, 9, 9, 255])) })
+    }
+    fn capture_window(&self, _: &WindowInfo) -> Result<image::RgbaImage, String> {
+        Ok(image::RgbaImage::from_pixel(800, 600, image::Rgba([200, 100, 50, 255])))
     }
 }
 
@@ -378,5 +416,49 @@ fn a_notification_shows_on_the_client_with_the_from_line_and_follows_its_own_swi
     let (_, is_error) = rig.call("test_pc", "notify", json!({"title": "Again"}));
     assert!(is_error);
     assert_eq!(client.shown.0.lock().unwrap().len(), 1);
+    drop(client.config);
+}
+
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+fn the_agent_gets_the_picture_the_client_sent_as_an_image_block_and_screen_follows_its_own_switch() {
+    use base64::Engine;
+    let rig = Rig::start();
+    let client = rig.client("Test PC");
+    client.open();
+
+    // Off: not listed, and a call by name captures nothing.
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")), "{:?}", rig.tool_names());
+    let result = rig.call_result("test_pc", "screen_capture", json!({}));
+    assert_eq!(result["isError"], true);
+    assert!(client.service.snapshot(10).rows.is_empty());
+
+    // On: listed alone, and the call returns a text block and the client's JPEG.
+    client.service.set_switch(Group::Screen, true).unwrap();
+    let names: Vec<_> = rig.tool_names().into_iter().filter(|n| n.starts_with("test_pc__")).collect();
+    assert_eq!(names, ["test_pc__screen_capture"]);
+    let expected = screen::encode(&made_up_display()).unwrap();
+    let expected_data = base64::engine::general_purpose::STANDARD.encode(&expected.jpeg);
+    let result = rig.call_result("test_pc", "screen_capture", json!({}));
+    assert_eq!(result["isError"], false, "{result}");
+    let content = result["content"].as_array().unwrap();
+    assert_eq!(content.len(), 2, "{result}");
+    let text = content[0]["text"].as_str().unwrap();
+    assert!(text.starts_with("Display 1 of 2, 5120x2880, scaled to 1920x1080, JPEG ") && text.ends_with(" KB."), "{text}");
+    assert_eq!((content[1]["type"].as_str(), content[1]["mimeType"].as_str()), (Some("image"), Some("image/jpeg")));
+    assert_eq!(content[1]["data"].as_str().unwrap(), expected_data, "the agent's image is the client's, byte for byte");
+    assert!(expected.jpeg.len() <= screen::MAX_JPEG_BYTES);
+
+    // A window, and the log rows of the client: the tool and the detail, never the picture.
+    let window = rig.call_result("test_pc", "screen_capture", json!({"app": "Notes"}));
+    assert!(window["content"][0]["text"].as_str().unwrap().starts_with("Window \"Notes: Shopping list\", 800x600, JPEG "), "{window}");
+    let rows = client.service.snapshot(10).rows;
+    assert_eq!((rows[0].tool.as_str(), rows[0].detail.as_deref()), ("screen_capture", Some("window Notes: Shopping list")));
+    assert_eq!(rows[1].detail.as_deref(), Some("display 1"));
+    assert!(!std::fs::read_to_string(client.service.log().path()).unwrap().contains(&expected_data[..100]));
+
+    // Off again.
+    client.service.set_switch(Group::Screen, false).unwrap();
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")));
     drop(client.config);
 }

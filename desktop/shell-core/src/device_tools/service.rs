@@ -16,6 +16,7 @@ use super::groups::Group;
 use super::host::{Context, Handler, ToolHost, Tools};
 use super::log::{Log, Row};
 use super::notify::{Notify, NotifyGroup};
+use super::screen::{ScreenGroup, ScreenPermission, ScreenSource, Support};
 use super::shell::Registry;
 use super::switch::{pairing_key, SwitchStore};
 use super::text;
@@ -39,6 +40,17 @@ pub enum Availability {
     Available,
 }
 
+/// What the Screen block of the page needs to know about this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ScreenState {
+    /// Why this computer cannot take a screen picture, or None when it can. The block shows the reason and no toggle.
+    pub unavailable: Option<String>,
+    /// Whether the system lets ironpet capture. Only macOS knows.
+    pub permission: ScreenPermission,
+    /// A window can be picked (not on Wayland).
+    pub windows: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub availability: Availability,
@@ -51,6 +63,7 @@ pub struct Snapshot {
     pub public_certificate: bool,
     /// The newest rows first.
     pub rows: Vec<Row>,
+    pub screen: ScreenState,
 }
 
 impl Snapshot {
@@ -100,6 +113,10 @@ pub struct ToolService {
     state: Arc<Mutex<State>>,
     /// How this computer shows a notification, set once by the app.
     notifier: OnceLock<Arc<dyn Notify>>,
+    /// How this computer takes a screen picture, set once by the app.
+    screen: OnceLock<Arc<dyn ScreenSource>>,
+    /// Set once this run of the app asked the system for the Screen Recording permission.
+    screen_asked: Arc<AtomicBool>,
 }
 
 static GLOBAL: OnceLock<Arc<ToolService>> = OnceLock::new();
@@ -122,6 +139,8 @@ impl ToolService {
         Self {
             switches,
             notifier: OnceLock::new(),
+            screen: OnceLock::new(),
+            screen_asked: Arc::default(),
             log,
             registry,
             ledger: Arc::new(Ledger::default()),
@@ -140,6 +159,32 @@ impl ToolService {
     /// notification tool is not listed.
     pub fn set_notifier(&self, notifier: Arc<dyn Notify>) {
         let _ = self.notifier.set(notifier);
+    }
+
+    /// Gives the service the way this computer takes a screen picture. The app calls it once, before the first `start`. Without it the
+    /// screen tool is not listed and the Screen block says this computer cannot take one.
+    pub fn set_screen_source(&self, source: Arc<dyn ScreenSource>) {
+        let _ = self.screen.set(source);
+    }
+
+    /// Asks the system for Screen Recording, once for this run of the app and only while it is not allowed. The Permissions toggle
+    /// calls it when Screen is turned on, so the system's dialog shows while the person is at the page. Nothing from the server calls it.
+    pub fn request_screen_access(&self) {
+        if let Some(source) = self.screen.get() {
+            if source.permission() == ScreenPermission::NotAllowed && !self.screen_asked.swap(true, Ordering::SeqCst) {
+                source.request();
+            }
+        }
+    }
+
+    fn screen_state(&self) -> ScreenState {
+        match self.screen.get() {
+            None => ScreenState { unavailable: Some("This computer cannot take screen pictures.".into()), ..ScreenState::default() },
+            Some(source) => match source.support() {
+                Support::Unavailable(reason) => ScreenState { unavailable: Some(reason), ..ScreenState::default() },
+                support => ScreenState { unavailable: None, permission: source.permission(), windows: support == Support::Full },
+            },
+        }
     }
 
     fn switch(&self, group: Group) -> SwitchStore {
@@ -188,9 +233,12 @@ impl ToolService {
             Platform::current(),
         )
         .with_retired(stop.clone());
-        let notifications = NotifyGroup::new(self.switch(Group::Notifications), self.log.clone(), context, Platform::current(), self.notifier.get().cloned())
+        let notifications = NotifyGroup::new(self.switch(Group::Notifications), self.log.clone(), context.clone(), Platform::current(), self.notifier.get().cloned())
             .with_retired(stop.clone());
-        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications)]));
+        let screen = ScreenGroup::new(self.switch(Group::Screen), self.log.clone(), context, Platform::current(), self.screen.get().cloned())
+            .with_retired(stop.clone())
+            .with_asked(self.screen_asked.clone());
+        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen)]));
         let shared = self.state.clone();
         let (thread_stop, pairing) = (stop.clone(), pairing.clone());
         let thread = std::thread::Builder::new()
@@ -257,6 +305,7 @@ impl ToolService {
             channel: state.channel.clone(),
             public_certificate: state.public_certificate,
             rows: self.log.recent(rows),
+            screen: self.screen_state(),
         }
     }
 
@@ -436,7 +485,7 @@ mod tests {
         std::fs::write(dir.path().join("device-tools.json"), format!("{{\n  \"key\": \"{key}\",\n  \"on\": true\n}}")).unwrap();
         service.start(&pairing);
         let snapshot = service.snapshot(1);
-        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false)]);
+        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false), (Group::Screen, false)]);
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         service.close();
     }
@@ -456,7 +505,7 @@ mod tests {
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         // A new pairing reads off for both.
         service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
-        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false)]);
+        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false)]);
         service.close();
     }
 
@@ -472,5 +521,100 @@ mod tests {
         service.set_switch(Group::Commands, false).unwrap();
         assert!(service.registry.generation() > before);
         service.close();
+    }
+
+    /// A screen source with a permission that tests change, and a count of the system's dialogs.
+    struct FakeScreen {
+        permission: Mutex<super::super::screen::ScreenPermission>,
+        support: Support,
+        requests: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ScreenSource for FakeScreen {
+        fn support(&self) -> Support {
+            self.support.clone()
+        }
+        fn permission(&self) -> ScreenPermission {
+            *self.permission.lock().unwrap()
+        }
+        fn request(&self) {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+        }
+        fn displays(&self) -> Result<Vec<super::super::screen::DisplayInfo>, String> {
+            Ok(Vec::new())
+        }
+        fn windows(&self) -> Result<Vec<super::super::screen::WindowInfo>, String> {
+            Ok(Vec::new())
+        }
+        fn capture_display(&self, _: usize) -> Result<image::RgbaImage, String> {
+            Err("no".into())
+        }
+        fn capture_window(&self, _: &super::super::screen::WindowInfo) -> Result<image::RgbaImage, String> {
+            Err("no".into())
+        }
+    }
+
+    fn screen_source(permission: ScreenPermission, support: Support) -> Arc<FakeScreen> {
+        Arc::new(FakeScreen { permission: Mutex::new(permission), support, requests: Default::default() })
+    }
+
+    #[test]
+    fn the_screen_switch_has_its_own_file_is_off_for_a_new_pairing_and_turning_it_off_stops_no_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        let before = service.registry.generation();
+        service.set_switch(Group::Screen, true).unwrap();
+        assert!(service.snapshot(1).is_on(Group::Screen) && !service.snapshot(1).is_on(Group::Commands));
+        assert!(dir.path().join("device-screen.json").exists() && !dir.path().join("device-tools.json").exists());
+        service.set_switch(Group::Screen, false).unwrap();
+        assert_eq!(service.registry.generation(), before);
+        service.set_switch(Group::Screen, true).unwrap();
+        service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
+        assert!(!service.snapshot(1).is_on(Group::Screen), "a new pairing starts with it off");
+        service.close();
+    }
+
+    #[test]
+    fn the_snapshot_says_whether_this_computer_can_take_a_picture_and_whether_the_system_allows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let none = service.snapshot(1).screen;
+        assert_eq!((none.unavailable.as_deref(), none.permission), (Some("This computer cannot take screen pictures."), ScreenPermission::Unknown));
+        service.set_screen_source(screen_source(ScreenPermission::NotAllowed, Support::DisplayOnly));
+        let state = service.snapshot(1).screen;
+        assert_eq!((state.unavailable, state.permission, state.windows), (None, ScreenPermission::NotAllowed, false));
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        service.set_screen_source(screen_source(ScreenPermission::Unknown, super::super::screen::linux_support(true, false)));
+        assert!(service.snapshot(1).screen.unavailable.unwrap().contains("no desktop portal answered"));
+    }
+
+    #[test]
+    fn turning_screen_on_asks_the_system_once_and_only_while_it_is_not_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let source = screen_source(ScreenPermission::NotAllowed, Support::Full);
+        service.set_screen_source(source.clone());
+        service.request_screen_access();
+        service.request_screen_access();
+        assert_eq!(source.requests.load(Ordering::SeqCst), 1);
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let allowed = screen_source(ScreenPermission::Allowed, Support::Full);
+        service.set_screen_source(allowed.clone());
+        service.request_screen_access();
+        assert_eq!(allowed.requests.load(Ordering::SeqCst), 0);
+        // `set_switch` itself never asks: only the page's toggle calls `request_screen_access`.
+        service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        let denied = screen_source(ScreenPermission::NotAllowed, Support::Full);
+        let dir2 = tempfile::tempdir().unwrap();
+        let service2 = ToolService::new(dir2.path());
+        service2.set_screen_source(denied.clone());
+        service2.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        service2.set_switch(Group::Screen, true).unwrap();
+        assert_eq!(denied.requests.load(Ordering::SeqCst), 0);
+        service.close();
+        service2.close();
     }
 }

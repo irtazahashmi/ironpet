@@ -4,13 +4,14 @@
 //!
 //! - Windows: Microphone (ConsentStore) and Notifications (no status, the toast API does not report one).
 //! - Linux: nothing is asked of ironpet. On Wayland the page adds that dictated text cannot be pasted into other apps.
-//! - macOS (a dev build of the shell): Accessibility, which pasting dictated text needs.
+//! - macOS (a dev build of the shell): Accessibility, which pasting dictated text needs, and Screen Recording, which the screen tool needs.
 
 use crate::setup::Platform;
 
 pub const MICROPHONE_URL: &str = "ms-settings:privacy-microphone";
 pub const NOTIFICATIONS_URL: &str = "ms-settings:notifications";
 pub const ACCESSIBILITY_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+pub const SCREEN_RECORDING_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 pub const OPEN_WINDOWS_SETTINGS: &str = "Open Windows Settings";
 /// The registry key that holds the microphone consent of the signed-in person. `Value` is the switch for packaged apps and
 /// `NonPackaged\Value` the one for desktop apps such as ironpet.
@@ -82,6 +83,8 @@ pub fn microphone_from_registry(general: Option<&str>, non_packaged: Option<&str
 pub trait StatusSource {
     fn microphone(&self) -> Status;
     fn accessibility(&self) -> Status;
+    /// Whether the system lets ironpet record the screen (macOS).
+    fn screen_recording(&self) -> Status;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +111,7 @@ pub struct Page {
 pub const LINUX_NOTE: &str = "Linux asks ironpet for no permissions.";
 pub const WAYLAND_NOTE: &str = "On Wayland no program can type into another, so dictated text cannot be pasted into other apps. It stays on the clipboard for you to paste.";
 pub const MAC_NOTE: &str = "Pasting dictated text sends Command+V, which needs ironpet under Privacy & Security, Accessibility. Without it the text stays on the clipboard.";
+pub const SCREEN_NOTE: &str = "The Screen tool for a server's agents needs ironpet under Privacy & Security, Screen Recording. After you allow it, restart ironpet.";
 pub const NOTIFICATIONS_NOTE: &str = "Windows shows ironpet's notifications as coming from PowerShell until the installer registers the app.";
 
 /// What the Permissions page draws on `kind`, with the states read from `source`.
@@ -131,12 +135,19 @@ pub fn page(kind: Kind, source: &dyn StatusSource) -> Page {
         Kind::LinuxX11 => Page { rows: Vec::new(), notes: vec![LINUX_NOTE] },
         Kind::LinuxWayland => Page { rows: Vec::new(), notes: vec![LINUX_NOTE, WAYLAND_NOTE] },
         Kind::Mac => Page {
-            rows: vec![Row {
-                label: "Accessibility",
-                status: Some(source.accessibility()),
-                button: Some(Button { label: "Open System Settings", url: ACCESSIBILITY_URL }),
-            }],
-            notes: vec![MAC_NOTE],
+            rows: vec![
+                Row {
+                    label: "Accessibility",
+                    status: Some(source.accessibility()),
+                    button: Some(Button { label: "Open System Settings", url: ACCESSIBILITY_URL }),
+                },
+                Row {
+                    label: "Screen Recording",
+                    status: Some(source.screen_recording()),
+                    button: Some(Button { label: "Open System Settings", url: SCREEN_RECORDING_URL }),
+                },
+            ],
+            notes: vec![MAC_NOTE, SCREEN_NOTE],
         },
     }
 }
@@ -145,12 +156,15 @@ pub fn page(kind: Kind, source: &dyn StatusSource) -> Page {
 
 use crate::device_tools::channel::Status as ChannelStatus;
 use crate::device_tools::groups::Group;
+use crate::device_tools::screen::ScreenPermission;
 use crate::device_tools::service::{Availability, Snapshot};
 use crate::device_tools::text;
 
 pub const COMMANDS_TITLE: &str = "Commands and files";
 /// The help under the toggle of Commands and files.
 pub const COMMANDS_HELP: &str = "Off until you turn it on here. With it on, agents on the server can run any command and read or change any file this user account can, with no approval for each one and no limits from ironpet. Anyone who can make those agents act (chat, automations, Telegram) can use it. They can also change the log below, so it records what ran but cannot prove it.";
+pub const SCREEN_HELP: &str = "With this on, agents on this server can take a picture of this computer's screen at any time, with no approval. The picture shows whatever is open, including passwords and messages. It is off until you turn it on here.";
+pub const SCREEN_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to record the screen yet. Turning this on asks macOS. Allow it in System Settings, Privacy & Security, Screen Recording, then restart ironpet.";
 pub const NOTIFICATIONS_TITLE: &str = "Notifications";
 /// The help under the toggle of Notifications.
 pub const NOTIFICATIONS_HELP: &str = "With this on, agents on this server can show a notification here with any title and text, with no approval. Each one ends with a line that names the server. It is off until you turn it on here.";
@@ -237,6 +251,7 @@ fn toggle_label(group: Group, server: &str) -> String {
     match group {
         Group::Commands => format!("Let agents on {server} run commands and change files on this computer"),
         Group::Notifications => format!("Let agents on {server} show notifications on this computer"),
+        Group::Screen => format!("Let agents on {server} see this computer's screen"),
     }
 }
 
@@ -244,6 +259,7 @@ fn help_of(group: Group) -> &'static str {
     match group {
         Group::Commands => COMMANDS_HELP,
         Group::Notifications => NOTIFICATIONS_HELP,
+        Group::Screen => SCREEN_HELP,
     }
 }
 
@@ -254,11 +270,16 @@ pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
     let server = text::clean(&snapshot.server_label);
     let groups = Group::ALL
         .into_iter()
-        .map(|group| GroupBlock {
-            group,
-            title: group.title(),
-            toggle: offered.then(|| Toggle { label: toggle_label(group, &server), on: snapshot.is_on(group) }),
-            help: if offered { vec![help_of(group).to_string()] } else { Vec::new() },
+        .map(|group| {
+            // A computer that cannot take a screen picture shows why, and no toggle that would turn on nothing.
+            if let (Group::Screen, Some(reason)) = (group, &snapshot.screen.unavailable) {
+                return GroupBlock { group, title: group.title(), toggle: None, help: if offered { vec![text::clean_to(reason, 400)] } else { Vec::new() } };
+            }
+            let mut help = if offered { vec![help_of(group).to_string()] } else { Vec::new() };
+            if offered && group == Group::Screen && snapshot.screen.permission == ScreenPermission::NotAllowed {
+                help.push(SCREEN_NOT_ALLOWED_HELP.to_string());
+            }
+            GroupBlock { group, title: group.title(), toggle: offered.then(|| Toggle { label: toggle_label(group, &server), on: snapshot.is_on(group) }), help }
         })
         .collect();
     let mut channel = ChannelBlock { notes: Vec::new(), public_certificate: None, log: Vec::new() };
@@ -304,26 +325,28 @@ pub struct Permissions<S: StatusSource> {
     kind: Kind,
     microphone: Status,
     accessibility: Status,
+    screen_recording: Status,
 }
 
 impl<S: StatusSource> Permissions<S> {
     pub fn new(kind: Kind, source: S) -> Self {
-        let mut me = Self { source, kind, microphone: Status::Unknown, accessibility: Status::Unknown };
+        let mut me = Self { source, kind, microphone: Status::Unknown, accessibility: Status::Unknown, screen_recording: Status::Unknown };
         me.refresh();
         me
     }
 
     /// Reads the system again. True when something changed, so the caller redraws.
     pub fn refresh(&mut self) -> bool {
-        let (microphone, accessibility) = (self.source.microphone(), self.source.accessibility());
-        let changed = (microphone, accessibility) != (self.microphone, self.accessibility);
+        let (microphone, accessibility, screen_recording) = (self.source.microphone(), self.source.accessibility(), self.source.screen_recording());
+        let changed = (microphone, accessibility, screen_recording) != (self.microphone, self.accessibility, self.screen_recording);
         self.microphone = microphone;
         self.accessibility = accessibility;
+        self.screen_recording = screen_recording;
         changed
     }
 
     pub fn page(&self) -> Page {
-        page(self.kind, &Held { microphone: self.microphone, accessibility: self.accessibility })
+        page(self.kind, &Held { microphone: self.microphone, accessibility: self.accessibility, screen_recording: self.screen_recording })
     }
 
     pub fn voice_line(&self) -> Option<&'static str> {
@@ -338,11 +361,15 @@ impl StatusSource for Box<dyn StatusSource> {
     fn accessibility(&self) -> Status {
         (**self).accessibility()
     }
+    fn screen_recording(&self) -> Status {
+        (**self).screen_recording()
+    }
 }
 
 struct Held {
     microphone: Status,
     accessibility: Status,
+    screen_recording: Status,
 }
 
 impl StatusSource for Held {
@@ -352,6 +379,9 @@ impl StatusSource for Held {
     fn accessibility(&self) -> Status {
         self.accessibility
     }
+    fn screen_recording(&self) -> Status {
+        self.screen_recording
+    }
 }
 
 /// The real states of this computer. Linux reports nothing to read. On a Mac, Accessibility is read by the app and given to
@@ -360,6 +390,8 @@ impl StatusSource for Held {
 pub struct SystemStatus {
     /// Set by the app on a Mac, from `AXIsProcessTrusted`.
     pub accessibility_probe: Option<fn() -> bool>,
+    /// Set by the app on a Mac, from `CGPreflightScreenCaptureAccess`.
+    pub screen_recording_probe: Option<fn() -> bool>,
 }
 
 impl StatusSource for SystemStatus {
@@ -376,6 +408,14 @@ impl StatusSource for SystemStatus {
 
     fn accessibility(&self) -> Status {
         match self.accessibility_probe {
+            Some(probe) if probe() => Status::Allowed,
+            Some(_) => Status::NotAllowed,
+            None => Status::Unknown,
+        }
+    }
+
+    fn screen_recording(&self) -> Status {
+        match self.screen_recording_probe {
             Some(probe) if probe() => Status::Allowed,
             Some(_) => Status::NotAllowed,
             None => Status::Unknown,
@@ -429,6 +469,7 @@ mod tests {
     struct Fake {
         microphone: Cell<Status>,
         accessibility: Status,
+        screen_recording: Status,
     }
 
     impl StatusSource for Fake {
@@ -438,10 +479,13 @@ mod tests {
         fn accessibility(&self) -> Status {
             self.accessibility
         }
+        fn screen_recording(&self) -> Status {
+            self.screen_recording
+        }
     }
 
     fn fake(microphone: Status) -> Fake {
-        Fake { microphone: Cell::new(microphone), accessibility: Status::NotAllowed }
+        Fake { microphone: Cell::new(microphone), accessibility: Status::NotAllowed, screen_recording: Status::NotAllowed }
     }
 
     #[test]
@@ -487,12 +531,39 @@ mod tests {
     }
 
     #[test]
-    fn the_mac_dev_build_has_one_accessibility_row() {
+    fn the_mac_has_an_accessibility_row_and_a_screen_recording_row_with_a_button() {
         let page = page(Kind::Mac, &fake(Status::Unknown));
-        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows.len(), 2);
         assert_eq!(page.rows[0].label, "Accessibility");
         assert_eq!(page.rows[0].status, Some(Status::NotAllowed));
         assert_eq!(page.rows[0].button.as_ref().unwrap().url, ACCESSIBILITY_URL);
+        assert_eq!((page.rows[1].label, page.rows[1].status), ("Screen Recording", Some(Status::NotAllowed)));
+        let button = page.rows[1].button.as_ref().unwrap();
+        assert_eq!((button.label, button.url), ("Open System Settings", SCREEN_RECORDING_URL));
+        assert_eq!(page.notes, [MAC_NOTE, SCREEN_NOTE]);
+        let mut allowed = fake(Status::Unknown);
+        allowed.screen_recording = Status::Allowed;
+        assert_eq!(super::page(Kind::Mac, &allowed).rows[1].status, Some(Status::Allowed));
+    }
+
+    #[test]
+    fn only_the_mac_has_a_screen_recording_row() {
+        for kind in [Kind::Windows, Kind::LinuxX11, Kind::LinuxWayland] {
+            assert!(page(kind, &fake(Status::Unknown)).rows.iter().all(|r| r.label != "Screen Recording"), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn the_system_status_reads_the_screen_recording_probe() {
+        fn yes() -> bool {
+            true
+        }
+        fn no() -> bool {
+            false
+        }
+        assert_eq!(SystemStatus::default().screen_recording(), Status::Unknown);
+        assert_eq!(SystemStatus { screen_recording_probe: Some(yes), ..SystemStatus::default() }.screen_recording(), Status::Allowed);
+        assert_eq!(SystemStatus { screen_recording_probe: Some(no), ..SystemStatus::default() }.screen_recording(), Status::NotAllowed);
     }
 
     #[test]
@@ -528,15 +599,17 @@ mod tests {
 mod commands_tests {
     use super::*;
     use crate::device_tools::log::Row;
+    use crate::device_tools::service::ScreenState;
 
     fn snapshot(availability: Availability) -> Snapshot {
         Snapshot {
             availability,
             server_label: "Studio Mac (pin aabbccdd)".into(),
-            switches: vec![(Group::Commands, false), (Group::Notifications, false)],
+            switches: vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false)],
             channel: ChannelStatus::Connected,
             public_certificate: false,
             rows: Vec::new(),
+            screen: ScreenState { unavailable: None, permission: ScreenPermission::Unknown, windows: true },
         }
     }
 
@@ -547,7 +620,7 @@ mod commands_tests {
     #[test]
     fn a_server_on_another_computer_shows_one_block_for_each_group_with_its_toggle_and_help() {
         let section = tools_section(&snapshot(Availability::Available));
-        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications")]);
+        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen")]);
         let toggle = commands(&section).toggle.clone().unwrap();
         assert_eq!(toggle.label, "Let agents on Studio Mac (pin aabbccdd) run commands and change files on this computer");
         assert!(!toggle.on);
@@ -556,19 +629,40 @@ mod commands_tests {
         let notifications = &section.groups[1];
         assert_eq!(notifications.toggle.clone().unwrap().label, "Let agents on Studio Mac (pin aabbccdd) show notifications on this computer");
         assert_eq!(notifications.help, ["With this on, agents on this server can show a notification here with any title and text, with no approval. Each one ends with a line that names the server. It is off until you turn it on here."]);
+        let screen = &section.groups[2];
+        assert_eq!(screen.toggle.clone().unwrap().label, "Let agents on Studio Mac (pin aabbccdd) see this computer's screen");
+        assert_eq!(screen.help, [SCREEN_HELP]);
+        assert!(SCREEN_HELP.contains("at any time, with no approval") && SCREEN_HELP.contains("passwords and messages") && SCREEN_HELP.contains("off until you turn it on here"));
         assert_eq!(section.channel.public_certificate, None);
         assert_eq!(section.channel.notes, ["Connected to Studio Mac (pin aabbccdd)."]);
     }
 
     #[test]
+    fn the_screen_block_says_when_macos_has_not_allowed_it_and_why_a_computer_cannot_take_a_picture() {
+        let mut shown = snapshot(Availability::Available);
+        shown.screen.permission = ScreenPermission::NotAllowed;
+        let block = &tools_section(&shown).groups[2];
+        assert!(block.toggle.is_some());
+        assert_eq!(block.help, [SCREEN_HELP, SCREEN_NOT_ALLOWED_HELP]);
+        // No portal: the block shows the reason and has no toggle.
+        shown.screen = ScreenState { unavailable: Some("This computer runs Wayland and no desktop portal answered.\u{202E}".into()), permission: ScreenPermission::Unknown, windows: false };
+        let block = &tools_section(&shown).groups[2];
+        assert_eq!((block.toggle.clone(), block.help.clone()), (None, vec!["This computer runs Wayland and no desktop portal answered.".to_string()]));
+        // The other blocks keep their toggles.
+        assert!(tools_section(&shown).groups[0].toggle.is_some());
+        // No server: no help at all.
+        shown.availability = Availability::NoServer;
+        assert!(tools_section(&shown).groups[2].help.is_empty());
+    }
+
+    #[test]
     fn each_toggle_shows_its_own_switch() {
         let mut shown = snapshot(Availability::Available);
-        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true)];
-        let section = tools_section(&shown);
-        assert_eq!((section.groups[0].toggle.clone().unwrap().on, section.groups[1].toggle.clone().unwrap().on), (false, true));
-        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false)];
-        let section = tools_section(&shown);
-        assert_eq!((section.groups[0].toggle.clone().unwrap().on, section.groups[1].toggle.clone().unwrap().on), (true, false));
+        let ons = |s: &ToolsSection| s.groups.iter().map(|g| g.toggle.clone().unwrap().on).collect::<Vec<_>>();
+        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false)];
+        assert_eq!(ons(&tools_section(&shown)), [false, true, false]);
+        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true)];
+        assert_eq!(ons(&tools_section(&shown)), [true, false, true]);
     }
 
     #[test]
@@ -590,7 +684,7 @@ mod commands_tests {
         ] {
             let section = tools_section(&snapshot(availability));
             assert!(section.groups.iter().all(|g| g.toggle.is_none() && g.help.is_empty()));
-            assert_eq!(section.groups.len(), 2, "the blocks stay, with their titles");
+            assert_eq!(section.groups.len(), Group::ALL.len(), "the blocks stay, with their titles");
             assert_eq!(section.channel.notes, [note]);
         }
         let checking = tools_section(&snapshot(Availability::Checking));

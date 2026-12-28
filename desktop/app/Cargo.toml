@@ -47,21 +47,36 @@ ksni = { version = "=0.3.9", features = ["blocking"] }
 # The XDG GlobalShortcuts portal, for Wayland. It talks D-Bus in pure Rust and needs no system library. GPUI already enables the
 # async-io feature of ashpd, and ashpd refuses both runtimes at once, so this uses async-io too. zbus runs its own reactor thread, and
 # the tokio runtime below only drives the portal thread's futures.
-ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
+ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts", "screenshot"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "macros"] }
 futures-util = { version = "0.3", default-features = false }
 # The notification tool shows a notification over D-Bus (zbus 6, already in the lock for the portal and the tray), with no system library.
 notify-rust = { version = "=4.19.0", default-features = false, features = ["z"] }
+# The screen tool on X11 reads the root window with GetImage. Pure Rust, already in the lock through GPUI. RandR lists the monitors.
+x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 
 [target.'cfg(windows)'.dependencies]
 # Sends Ctrl+V to the app that has the cursor, for dictation into any app.
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_UI_Input_KeyboardAndMouse",
+    # The screen tool: GDI for a display, PrintWindow for a window, the window list, and the name of a window's program.
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Storage_Xps",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
 tauri-winrt-notification = "=0.8.1"
 # Reads `ToastNotifier.Setting`, which says whether Windows lets the toast show. The version tauri-winrt-notification uses.
 windows = { version = "0.62", default-features = false, features = ["UI_Notifications"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 notify-rust = { version = "=4.19.0", default-features = false }
+# The screen tool takes pictures with CoreGraphics. Both are already in the lock through GPUI, so no new package.
+core-graphics = "0.24"
+core-foundation = "0.10"
 objc2 = "0.6"
 raw-window-handle = "0.6"
 

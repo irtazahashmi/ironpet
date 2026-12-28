@@ -205,7 +205,7 @@ package final class DeviceTools {
         for _ in 0..<3 {
             switch outcome {
             case .finished(let result, let run):
-                return Outcome(result: Self.text(result.text, isError: result.isError), run: run ?? ToolRun(name: tool.name, askedNode: asker(), askedAgent: agent ?? ToolRun.defaultAgent, ranNode: list.node ?? target.id, ranName: display))
+                return Outcome(result: Self.text(result.text, isError: result.isError, images: result.images), run: run ?? ToolRun(name: tool.name, askedNode: asker(), askedAgent: agent ?? ToolRun.defaultAgent, ranNode: list.node ?? target.id, ranName: display))
             case .needsApproval(let request):
                 let allowed = await approver(request.title, request.detail, request.runsOn.isEmpty ? display : request.runsOn)
                 do {
@@ -329,7 +329,10 @@ package final class DeviceTools {
         return unreachable(device)
     }
 
-    private static func text(_ text: String, isError: Bool) -> [String: Any] {
-        ["content": [["type": "text", "text": text]], "isError": isError]
+    /// A text block, then one image block for each picture the device sent. The pictures passed `RemoteToolResult`'s checks already.
+    private static func text(_ text: String, isError: Bool, images: [RemoteToolImage] = []) -> [String: Any] {
+        var content: [[String: Any]] = [["type": "text", "text": text]]
+        for image in images { content.append(["type": "image", "data": image.data, "mimeType": image.mimeType]) }
+        return ["content": content, "isError": isError]
     }
 }
