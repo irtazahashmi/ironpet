@@ -22,6 +22,8 @@ final class ChatStorePagingTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // XCTest keeps this instance until the run ends. The window of a mirrored session reads its device every 10 s for as long as it lives.
+        h = nil
         try? FileManager.default.removeItem(at: ThreadStore.directory)
         ThreadStore.directory = savedDirectory
     }

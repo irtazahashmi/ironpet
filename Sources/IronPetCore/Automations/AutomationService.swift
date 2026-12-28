@@ -1178,7 +1178,19 @@ package final class AutomationService {
     /// The devices for a request that names hosts, read once. Without a replacement in `devices` the tables are read off the main thread.
     package func devicesForRequest() async -> SessionDevices? {
         if devicesReplaced { return devices() }
-        return await ChatDevices.shared?.currentInBackground()
+        return await deviceSource()?.currentInBackground()
+    }
+
+    /// The `ChatDevices` the service reads. The app's own, `ChatDevices.shared`, unless a test points it at another.
+    private var deviceSource: @MainActor () -> ChatDevices? = { ChatDevices.shared }
+
+    /// Reads the devices from `source` instead of `ChatDevices.shared`, for both the main-actor `devices` and the request path. A test
+    /// uses it so other code that reads the global sees nothing while the test runs. The request path still reads off the main thread.
+    package func readDevices(from source: ChatDevices) {
+        deviceSource = { source }
+        let replaced = devicesReplaced
+        devices = { source.current() }
+        devicesReplaced = replaced
     }
 
     /// The name of the device `node`: this Mac's name for this node, a paired or synced device's own name, else "Another device".
