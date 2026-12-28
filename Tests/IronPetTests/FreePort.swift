@@ -1,4 +1,5 @@
 import Darwin
+@testable import IronPetMacServer
 
 /// A loopback TCP port the kernel has just handed out, for tests that start an `EventServer`.
 /// The app, another worktree's xctest and the 20-port scan in `EventServer.start` can all hold a fixed range such as 47400...47419,

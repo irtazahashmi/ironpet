@@ -12,7 +12,8 @@ import NIOPosix
 package struct HostSettings: Sendable {
     package init(port: Int? = nil, bindAddress: String? = nil, name: String? = nil, autoAllowPairing: Bool = false) {
         self.autoAllowPairing = autoAllowPairing || ProcessInfo.processInfo.environment["IRONPET_AUTO_ALLOW"] == "1"
-        self.port = port
+        // `--port`, else `IRONPET_PORT`, else nil, which `HostApp.start` reads from `remote.port` (47380 unless the user changed it).
+        self.port = port ?? ProcessInfo.processInfo.environment["IRONPET_PORT"].flatMap(Int.init).flatMap { (1...65535).contains($0) ? $0 : nil }
         self.bindAddress = bindAddress
         self.name = name
     }
@@ -26,6 +27,10 @@ package struct HostSettings: Sendable {
     package var name: String?
     /// Allows every pairing request without asking. Smoke tests use it. `IRONPET_AUTO_ALLOW=1` sets it from the environment.
     package var autoAllowPairing = false
+    /// How long `HostApp.start` keeps trying to bind a port that another process still holds, such as the app that is closing.
+    /// Seconds between ticks of the automation clock. `IRONPET_AUTOMATION_TICK` sets it, for tests.
+    package var automationTick: TimeInterval = ProcessInfo.processInfo.environment["IRONPET_AUTOMATION_TICK"].flatMap(TimeInterval.init).flatMap { $0 >= 0.2 ? $0 : nil } ?? 30
+    package var bindTimeout: TimeInterval = ProcessInfo.processInfo.environment["IRONPET_BIND_TIMEOUT"].flatMap(TimeInterval.init) ?? 10
 }
 
 /// IronPetCore without a Mac: the stores and the API on the data folder, a paired-devices service, and the remote server over them.
@@ -43,6 +48,32 @@ package final class HostApp {
     package let database: Database
     package let settings: HostSettings
     package let spawner: ProcessSpawner
+    /// The process groups this host started, which `stop` ends and a later host sweeps after a kill.
+    package let groups: AgentGroups
+    /// The automations and their clock. `start` ticks the clock, so a due automation runs with no client connected.
+    package let automationService: AutomationService
+    private var automationClock: Task<Void, Never>?
+    /// Called after `POST /v1/server/quit` has answered. `IronPetHost` stops the host and exits there.
+    package var onQuit: (() -> Void)?
+    /// What a platform adds to the host. `main.swift` registers these before `start`: on macOS `IronPetMacServer` adds its services
+    /// (speech, capture, meetings, the terminal) here, because HostKit cannot import it. Each `startup` runs once the listeners are up,
+    /// after the built-in services. Each `shutdown` runs in `stop`, before the listeners close.
+    package struct Extension {
+        package init(name: String, startup: @escaping @MainActor (HostApp) async throws -> Void = { _ in },
+                     shutdown: @escaping @MainActor (HostApp) async -> Void = { _ in }) {
+            self.name = name
+            self.startup = startup
+            self.shutdown = shutdown
+        }
+
+        package var name: String
+        package var startup: @MainActor (HostApp) async throws -> Void
+        package var shutdown: @MainActor (HostApp) async -> Void
+    }
+
+    package private(set) var extensions: [Extension] = []
+
+    package func add(_ extension: Extension) { extensions.append(`extension`) }
     package let reviewer: InboxReviewer
     /// Background jobs. The first-run pet drawing runs as one.
     package let jobs: JobService
@@ -83,7 +114,11 @@ package final class HostApp {
                  now: @escaping () -> Date = Date.init) throws {
         self.settings = settings
         try Paths.ensureRoot()
-        let spawner = spawner ?? Self.defaultSpawner
+        // A host that was killed leaves the groups it started. They are stopped before this one starts any.
+        let groups = AgentGroups(file: Paths.root.appendingPathComponent("agent-groups.json"))
+        groups.sweep()
+        self.groups = groups
+        let spawner = GroupRecordingSpawner(inner: spawner ?? Self.defaultSpawner, groups: groups)
         self.spawner = spawner
         let events = APIEventBus()
         let clients = ClientRegistry()
@@ -97,7 +132,7 @@ package final class HostApp {
         ThreadStore.database = database
         MeetingStore.database = database
         let config = ConfigStore.shared
-        let migration = StorageMigration.run(defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
+        let migration = StorageMigration.run(appSupport: Self.legacyAppSupport, defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }
         config.events = events
         // `restore` stays false because the host keeps nothing in `UserDefaults`, which every host on the computer shares whatever its
@@ -114,6 +149,7 @@ package final class HostApp {
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
         let automations = AutomationService(store: store, engine: engine, database: database)
+        automationService = automations
         let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
         let meetingLibrary = MeetingLibrary(root: Paths.meetings)
         api = IronPetAPI(stores: .init(
@@ -150,7 +186,7 @@ package final class HostApp {
         jobService.spawner = spawner
         jobService.currentAgent = { [weak chat] in chat.map { ($0.agent, $0.model) } }
         jobs = jobService
-        let name = settings.name ?? ProcessInfo.processInfo.hostName
+        let name = settings.name ?? HostName.resolve(saved: config.config.remote.machineName)
         api.attach(jobHost: database, thisName: { name })
         // Keep recordings is a logged setting, so it needs the database even where nothing records yet.
         api.meetings.settingsDatabase = database
@@ -204,6 +240,23 @@ package final class HostApp {
         api.attach(onboardingHost: firstRun)
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
+        let nodeID = NodeIdentity.nodeID(in: database)
+        server.serverControl = RemoteServerControl.Hooks(
+            info: { [weak self] in
+                let remote = ConfigStore.shared.config.remote
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+                return ["version": self?.api.session.serverVersion ?? "dev", "build": build, "schema": AppMigrations.latestVersion,
+                        "pid": Int(getpid()), "phone": await HostPhone.current(remote: remote),
+                        // What the Bonjour announcement carries, so the phone matches this server to the Mac it paired with.
+                        "machineName": name, "nodeId": nodeID]
+            },
+            quit: { [weak self] in
+                // The answer goes out first, then the host stops its agents and exits.
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    self?.onQuit?()
+                }
+            })
         server.composio = composio
         server.connections = connections
         server.composioRedirect = { HostComposioRedirect() }
@@ -238,6 +291,11 @@ package final class HostApp {
         }
     }
 
+    /// The folder the Swift app and the Windows desktop app keep their old files in (`~/Library/Application Support/IronPet`,
+    /// `%APPDATA%\IronPet`). The host never reads it: the migration would delete `desktop-pairing.json` and `desktop-settings.json`
+    /// there and add a `sync_peers` row, and the desktop app would then ask for a pairing link.
+    package nonisolated static let legacyAppSupport: URL? = nil
+
     package static var defaultSpawner: ProcessSpawner {
         POSIXProcessSpawner()
     }
@@ -258,13 +316,49 @@ package final class HostApp {
         }
         service.identity.ensure()
         try writeIdentity()
-        try await server.start(port: port, secureAddress: nil)
+        try await bind(port: port)
+        startAutomationClock()
         do { try await startAgentListener() } catch {
             await server.stop()
             throw error
         }
         startSync()
+        do { for item in extensions { try await item.startup(self) } } catch {
+            await stop()
+            throw error
+        }
         return server.port ?? port
+    }
+
+    /// Starts the automations and ticks their clock every `settings.automationTick` seconds, the first tick after five seconds at most.
+    /// An automation due while the host was down is caught up by the first tick, like the Mac app's.
+    private func startAutomationClock() {
+        guard automationClock == nil else { return }
+        automationService.start()
+        let interval = settings.automationTick
+        automationClock = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(min(5, interval) * 1_000_000_000))
+            while !Task.isCancelled, let self {
+                self.automationService.engine.tick()
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            }
+        }
+    }
+
+    /// Binds `port`, trying again every quarter second for `settings.bindTimeout` seconds while another process holds it.
+    private func bind(port: Int) async throws {
+        let deadline = Date().addingTimeInterval(settings.bindTimeout)
+        while true {
+            do {
+                try await server.start(port: port, secureAddress: nil)
+                return
+            } catch {
+                guard port != 0, Date() < deadline else {
+                    throw HostError.portBusy(port, settings.bindTimeout, error.localizedDescription)
+                }
+                try await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
     }
 
     /// Starts the listener `ironpet mcp` posts to, on a free loopback port, and writes the port where the bridge looks for it.
@@ -373,7 +467,13 @@ package final class HostApp {
         agentListener = nil
         if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }
         publishedPort = nil
+        for item in extensions.reversed() { await item.shutdown(self) }
+        automationClock?.cancel()
+        automationClock = nil
+        automationService.stop()
         await server.stop()
+        let groups = groups
+        await Task.detached { groups.stopAll() }.value
         if ThreadStore.database === database { ThreadStore.database = nil }
         if MeetingStore.database === database { MeetingStore.database = nil }
     }
@@ -398,11 +498,14 @@ package final class HostApp {
 package enum HostError: Error, LocalizedError, Equatable {
     case autoAllowOnNetwork(String)
     case loopbackOnly(String)
+    case portBusy(Int, TimeInterval, String)
 
     package var errorDescription: String? {
         switch self {
         case .autoAllowOnNetwork(let address):
             return "--auto-allow would let any device on the network pair without an Allow, and \(address) is on the network. The host listens on 127.0.0.1 only."
+        case .portBusy(let port, let seconds, let reason):
+            return "could not listen on port \(port) for \(Int(seconds)) s: \(reason)"
         case .loopbackOnly(let address):
             return "the host listens on 127.0.0.1 only, so it cannot bind \(address). A phone on the network needs a TLS front."
         }

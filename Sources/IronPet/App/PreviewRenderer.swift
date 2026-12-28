@@ -4,6 +4,7 @@ import IronPetCore
 import IronPetKit
 import SwiftUI
 import UniformTypeIdentifiers
+import IronPetMacServer
 
 /// `--render-previews <dir> [--sprite <sheet.png>] [--background <id>] [--pet-name <name>]`: renders the main UI with made-up sample data to PNGs, plus an
 /// animated `pet.gif` of Ghost reacting to an agent, for checking the design without clicking through it and for the

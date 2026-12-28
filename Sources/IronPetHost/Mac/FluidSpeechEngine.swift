@@ -6,7 +6,7 @@ import IronPetKit
 /// The on-device speech models: Parakeet TDT 0.6B v3 for transcription, the same model the default mlx-audio server uses,
 /// and Kokoro or Supertonic-3 for speech. Both load from the cache that `OnDeviceVoiceModels` filled and never fetch anything, so a Mac with
 /// the network off keeps working. Each model loads on first use and stays loaded.
-actor FluidSpeechEngine: OnDeviceSpeechEngine {
+package actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// Kokoro and Supertonic-3. Speaking with one unloads the other, so only the model in use holds memory. Which one speaks is the
     /// user's choice, passed with each call, and nothing here picks one.
     private let speakers: SwitchingSynthesizer
@@ -20,7 +20,7 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// The same Parakeet the switcher holds. The wake word calls it directly, so a chunk never makes the switcher unload Whisper.
     private let parakeet = ParakeetV3Transcriber()
 
-    init(speakers: [SpeechModelID: any SpeechSynthesizing]? = nil) {
+    package init(speakers: [SpeechModelID: any SpeechSynthesizing]? = nil) {
         let relay = preparing, parakeet = parakeet
         transcribers = SwitchingTranscriber(
             engines: [.parakeetUltra: parakeet, .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) }),
@@ -29,27 +29,27 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
         self.speakers = SwitchingSynthesizer(engines: speakers ?? [.kokoro: kokoro, .supertonic3: SupertonicSynthesizer()], model: { .kokoro })
     }
 
-    nonisolated func setPreparingHandler(_ handler: (@Sendable (Bool) -> Void)?) { preparing.handler = handler }
+    package nonisolated func setPreparingHandler(_ handler: (@Sendable (Bool) -> Void)?) { preparing.handler = handler }
 
     /// Drops the loaded transcription models, so Remove can delete their files.
-    func unloadTranscribers() async { await transcribers.unload() }
+    package func unloadTranscribers() async { await transcribers.unload() }
 
-    func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
+    package func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
         try await transcribers.transcribe(samples: samples, using: try Self.usable(model))
     }
 
-    func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
+    package func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
         try await parakeet.transcribe(samples: samples)
     }
 
-    func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: try Self.usable(model)) }
+    package func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: try Self.usable(model)) }
 
     /// The words in `samples`, from the Parakeet the wake word uses, for the desktop agent's live transcription. It never touches
     /// the switcher, so Whisper stays loaded.
-    func transcribeLive(samples: [Float]) async throws -> String { try await parakeet.transcribeText(samples: samples) }
+    package func transcribeLive(samples: [Float]) async throws -> String { try await parakeet.transcribeText(samples: samples) }
 
     /// Loads Parakeet and runs one decode, so the first live request does not wait. The first load on a Mac compiles the model.
-    func warmUpLive() async throws {
+    package func warmUpLive() async throws {
         try await parakeet.warmUp()
         _ = try await parakeet.transcribeText(samples: [Float](repeating: 0, count: 16_000))
     }
@@ -64,10 +64,10 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// Called when a speech model cannot run, with the model and the reason, so Settings shows it as failed with Retry.
     private var onModelFailed: (@Sendable (SpeechModelID, String) -> Void)?
 
-    func setModelFailedHandler(_ handler: (@Sendable (SpeechModelID, String) -> Void)?) { onModelFailed = handler }
+    package func setModelFailedHandler(_ handler: (@Sendable (SpeechModelID, String) -> Void)?) { onModelFailed = handler }
 
     /// Speaks with the model the user chose. A model that is not downloaded fails with "not set up". It never speaks with the other one.
-    func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data {
+    package func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data {
         do {
             return try await speakers.synthesize(text, voice: voice, speed: speed, using: model)
         } catch let error as OnDeviceSpeechError {
@@ -77,7 +77,7 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     }
 
     /// Frees the text-to-speech model that is no longer chosen.
-    func releaseSpeech(except model: SpeechModelID) async { await speakers.release(except: model) }
+    package func releaseSpeech(except model: SpeechModelID) async { await speakers.release(except: model) }
 
     /// Forgets the loaded model, so the next speech or a Retry loads it again, and tells the owner of the download state.
     private func modelFailed(_ model: SpeechModelID, _ error: OnDeviceSpeechError) async {
@@ -86,26 +86,26 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     }
 
     /// Drops the loaded models so Remove can delete their files.
-    func unload() async {
+    package func unload() async {
         await transcribers.unload()
         await speakers.unload()
     }
 
     /// Drops the loaded speech models, so Remove can delete their files.
-    func unloadSpeakers() async { await speakers.unload() }
+    package func unloadSpeakers() async { await speakers.unload() }
 
     /// Groups Parakeet's tokens into sentence-sized segments. The grouping is shared with the iPhone, in IronPetKit.
-    nonisolated static func segments(text: String, timings: [TokenTiming], duration: TimeInterval) -> [TimedSegment] {
+    package nonisolated static func segments(text: String, timings: [TokenTiming], duration: TimeInterval) -> [TimedSegment] {
         ParakeetSegmenter.segments(text: text, timings: timings, duration: duration)
     }
 }
 
 /// Parakeet TDT 0.6B v3, the Mac's default engine. It loads from the files `OnDeviceVoiceModels` downloaded, once, and stays loaded
 /// until `unload`.
-actor ParakeetV3Transcriber: SpeechTranscribing {
+package actor ParakeetV3Transcriber: SpeechTranscribing {
     private var asr: AsrManager?
 
-    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
+    package func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         let manager = try await loadedASR()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
@@ -115,16 +115,16 @@ actor ParakeetV3Transcriber: SpeechTranscribing {
     }
 
     /// The text of `samples` alone, for live transcription: no tokens and no segments.
-    func transcribeText(samples: [Float]) async throws -> String {
+    package func transcribeText(samples: [Float]) async throws -> String {
         let manager = try await loadedASR()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
         return try await manager.transcribe(padded, decoderState: &state).text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func warmUp() async throws { _ = try await loadedASR() }
+    package func warmUp() async throws { _ = try await loadedASR() }
 
-    func unload() async { asr = nil }
+    package func unload() async { asr = nil }
 
     private func loadedASR() async throws -> AsrManager {
         if let asr { return asr }
@@ -145,20 +145,20 @@ actor ParakeetV3Transcriber: SpeechTranscribing {
 
 /// Kokoro on this Mac. The text is cleaned and cut into pieces the model takes, and the audio is joined. It loads from the files
 /// `OnDeviceVoiceModels` downloaded, on first use, and stays loaded until `unload`.
-actor MacKokoroVoice: SpeechSynthesizing {
+package actor MacKokoroVoice: SpeechSynthesizing {
     private var manager: KokoroAneManager?
     private let logFailure: @Sendable (Int, String) -> Void
 
-    init(logFailure: @escaping @Sendable (Int, String) -> Void = { _, _ in }) { self.logFailure = logFailure }
+    package init(logFailure: @escaping @Sendable (Int, String) -> Void = { _, _ in }) { self.logFailure = logFailure }
 
     /// Characters per piece. The model takes 510 phonemes in one pass (`KokoroAneConstants.maxPhonemeLength`). Ordinary English makes
     /// fewer than three phonemes per character, so a third of that is the usual fit. Digits can make more, which is safe: FluidAudio
     /// splits a longer phoneme string itself. Pieces this size keep each pass short and a failure local to one piece.
-    nonisolated static let maxPieceCharacters = KokoroAneConstants.maxPhonemeLength / 3
+    package nonisolated static let maxPieceCharacters = KokoroAneConstants.maxPhonemeLength / 3
 
-    func synthesize(_ text: String) async throws -> Data { try await synthesize(text, voice: "af_heart", speed: 1) }
+    package func synthesize(_ text: String) async throws -> Data { try await synthesize(text, voice: "af_heart", speed: 1) }
 
-    func synthesize(_ text: String, voice: String, speed: Double) async throws -> Data {
+    package func synthesize(_ text: String, voice: String, speed: Double) async throws -> Data {
         do {
             let manager = try await loadedKokoro()
             let result = try await OnDeviceSynthesis.speak(
@@ -177,9 +177,9 @@ actor MacKokoroVoice: SpeechSynthesizing {
         }
     }
 
-    func warmUp() async throws { _ = try await loadedKokoro() }
+    package func warmUp() async throws { _ = try await loadedKokoro() }
 
-    func unload() async {
+    package func unload() async {
         if let manager { await manager.cleanup() }
         manager = nil
     }

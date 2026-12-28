@@ -3,6 +3,7 @@ import Carbon
 import Combine
 import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 /// The desktop agent's shortcut on the Mac. One press records a request, the transcript goes straight to `DesktopAgent` and the agent
 /// carries it out on screen. It is separate from the chat: no chat turn, no agent process. While it works, the avatar shows its state and
