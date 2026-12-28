@@ -8,6 +8,10 @@
 //! The front runs only while the desktop app runs. Stopping it, or quitting the app, closes the LAN port and every open
 //! connection, so a phone cannot pair on Windows until the app is running again.
 
+mod advertise;
+
+pub use advertise::{computer_name, Advertisement, SERVICE_TYPE};
+
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener as StdListener, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -104,6 +108,7 @@ pub struct Front {
     addr: SocketAddr,
     fingerprint: String,
     runtime: Option<tokio::runtime::Runtime>,
+    announcement: Option<advertise::Announcement>,
 }
 
 impl Front {
@@ -126,7 +131,7 @@ impl Front {
             let Ok(listener) = TcpListener::from_std(listener) else { return };
             accept_loop(listener, acceptor, upstream).await;
         });
-        Ok(Self { addr, fingerprint, runtime: Some(runtime) })
+        Ok(Self { addr, fingerprint, runtime: Some(runtime), announcement: None })
     }
 
     /// The address the front listens on. With port 0 in the config, this holds the port the system chose.
@@ -139,12 +144,21 @@ impl Front {
         &self.fingerprint
     }
 
+    /// Announces the front as `_ironpet._tcp` on the local network, on the port it listens on, until the front stops.
+    /// Calling it again replaces the announcement.
+    pub fn advertise(&mut self, advertisement: &Advertisement) -> io::Result<()> {
+        self.announcement = None;
+        self.announcement = Some(advertise::Announcement::start(advertisement, self.addr.port())?);
+        Ok(())
+    }
+
     /// Closes the LAN port and every open connection.
     pub fn stop(self) {}
 }
 
 impl Drop for Front {
     fn drop(&mut self) {
+        self.announcement = None;
         if let Some(runtime) = self.runtime.take() {
             // Ending the runtime drops the listener and every connection task with its sockets.
             runtime.shutdown_timeout(STOP_TIMEOUT);
