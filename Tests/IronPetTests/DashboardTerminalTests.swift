@@ -3,6 +3,7 @@ import IronPetKit
 import SwiftTerm
 import SwiftUI
 @testable import IronPet
+@testable import IronPetMacServer
 
 @MainActor
 final class DashboardTerminalTests: XCTestCase {

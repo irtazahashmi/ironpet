@@ -1,6 +1,7 @@
 import IronPetCore
 import IronPetKit
 import SwiftUI
+import IronPetMacServer
 
 extension OnDeviceVoiceModels.State {
     /// The state as the Core rows builder and the picker status function take it.

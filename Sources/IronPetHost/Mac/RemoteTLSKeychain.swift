@@ -7,13 +7,13 @@ import Security
 /// This keychain lives in the temporary folder while the HTTPS listener runs: the running binary imports the key and the certificate into it,
 /// so the items belong to this build and macOS shows no Keychain prompt, even after an update with a new ad-hoc signature. Nothing is added
 /// to the login keychain or the keychain search list. The key file in `~/.ironpet/remote/` stays the only lasting copy.
-final class RemoteTLSKeychain {
-    enum Failure: Error, LocalizedError {
+package final class RemoteTLSKeychain {
+    package enum Failure: Error, LocalizedError {
         case keychain(OSStatus)
         case certificate
         case identity(OSStatus)
 
-        var errorDescription: String? {
+        package var errorDescription: String? {
             switch self {
             case .keychain(let status): return "could not create the TLS keychain (\(status))"
             case .certificate: return "the remote API certificate is damaged"
@@ -22,8 +22,8 @@ final class RemoteTLSKeychain {
         }
     }
 
-    let identity: SecIdentity
-    let keychain: SecKeychain
+    package let identity: SecIdentity
+    package let keychain: SecKeychain
     private let file: URL
     /// The random password, kept so the keychain can be unlocked again if something locks it. It never leaves the process.
     private let password: String
@@ -40,7 +40,7 @@ final class RemoteTLSKeychain {
     /// Deletes keychain files of earlier runs that a crash or a kill left behind: those of a process that is gone, those of this process
     /// other than `keeping`, and those from before the file name carried a process id. A file of another running process is left alone.
     @discardableResult
-    static func removeStale(in folder: URL = FileManager.default.temporaryDirectory, keeping: URL? = nil) -> [URL] {
+    package static func removeStale(in folder: URL = FileManager.default.temporaryDirectory, keeping: URL? = nil) -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         var removed: [URL] = []
         for name in names where name.hasPrefix(prefix) && name.hasSuffix(suffix) {
@@ -56,7 +56,7 @@ final class RemoteTLSKeychain {
         return removed
     }
 
-    init(_ material: RemoteIdentity.Material, folder: URL = FileManager.default.temporaryDirectory) throws {
+    package init(_ material: RemoteIdentity.Material, folder: URL = FileManager.default.temporaryDirectory) throws {
         let path = folder.appendingPathComponent(Self.fileName())
         file = path
         // A random password, kept in memory only. The keychain is deleted when the listener stops.
@@ -106,14 +106,14 @@ final class RemoteTLSKeychain {
     }
 
     /// True while the keychain is unlocked.
-    var isUnlocked: Bool {
+    package var isUnlocked: Bool {
         var status: SecKeychainStatus = 0
         return SecKeychainGetStatus(keychain, &status) == errSecSuccess && status & UInt32(kSecUnlockStateStatus) != 0
     }
 
     /// Unlocks the keychain again with the stored password when something has locked it, such as `security lock-keychain`.
     @discardableResult
-    func unlockIfLocked() -> Bool {
+    package func unlockIfLocked() -> Bool {
         if isUnlocked { return true }
         let status = password.withCString { SecKeychainUnlock(keychain, UInt32(strlen($0)), $0, true) }
         return status == errSecSuccess
@@ -121,7 +121,7 @@ final class RemoteTLSKeychain {
 
     /// Keeps the keychain unlocked while the listener runs: a timer checks it and unlocks it with the stored password. A handshake in the
     /// second after an outside lock can still fail, and the phone's next try works.
-    func keepUnlocked(every interval: Duration = .milliseconds(500)) {
+    package func keepUnlocked(every interval: Duration = .milliseconds(500)) {
         guard unlockTask == nil else { return }
         unlockTask = Task.detached { [weak self] in
             while !Task.isCancelled {
@@ -132,7 +132,7 @@ final class RemoteTLSKeychain {
     }
 
     /// Deletes the keychain file. Call once the listener that uses the identity has stopped.
-    func close() {
+    package func close() {
         unlockTask?.cancel()
         unlockTask = nil
         SecKeychainDelete(keychain)

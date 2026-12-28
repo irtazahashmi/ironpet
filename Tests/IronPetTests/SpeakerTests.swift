@@ -3,6 +3,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+@testable import IronPetMacServer
 
 /// A unit vector in 256 dimensions whose cosine with `unit(0)` is `cosine`, and 0 with the other axes.
 private func vector(cosine: Float, axis: Int = 1) -> [Float] {

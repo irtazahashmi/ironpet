@@ -1,26 +1,36 @@
+#if canImport(Darwin) || canImport(Glibc)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import IronPetCore
 
 /// One IPv4 address of one network interface, as `getifaddrs` reports it.
-struct InterfaceAddress: Equatable {
-    var name: String
-    var ip: String
+package struct InterfaceAddress: Equatable {
+    package var name: String
+    package var ip: String
+
+    package init(name: String, ip: String) {
+        self.name = name
+        self.ip = ip
+    }
 }
 
 /// A line of the Network picker.
-struct NetworkAddress: Equatable, Identifiable {
+package struct NetworkAddress: Equatable, Identifiable {
     /// What `remote.address` stores: the IP, or the MagicDNS name.
-    var value: String
+    package var value: String
     /// What the picker shows: `192.168.68.51 (en0)`.
-    var label: String
+    package var label: String
     /// The local address the HTTPS listener binds. It differs from `value` only for the MagicDNS name.
-    var bindIP: String
-    var id: String { value }
+    package var bindIP: String
+    package var id: String { value }
 }
 
 /// Where the phone connects and what the server binds, worked out from `remote.address` and the current interfaces.
-enum RemoteEndpoint: Equatable {
+package enum RemoteEndpoint: Equatable {
     /// ironpet serves HTTPS on `bindIP`, the phone connects to `host` and pins the certificate.
     case direct(bindIP: String, host: String)
     /// The user's own front (`tailscale serve`, a tunnel) at `url` forwards to the loopback listener. The front has its own certificate.
@@ -29,7 +39,7 @@ enum RemoteEndpoint: Equatable {
     case none
 
     /// The base URL that goes into the pairing link.
-    func baseURL(port: Int) -> String? {
+    package func baseURL(port: Int) -> String? {
         switch self {
         case .direct(_, let host): return "https://\(host):\(port)"
         case .front(let url): return url
@@ -38,29 +48,29 @@ enum RemoteEndpoint: Equatable {
     }
 
     /// The address the HTTPS listener binds, nil when there is none.
-    var bindIP: String? {
+    package var bindIP: String? {
         if case .direct(let ip, _) = self { return ip }
         return nil
     }
 
     /// Whether the link carries the certificate hash. A front presents a certificate of its own, so a pin would fail.
-    var pinsCertificate: Bool {
+    package var pinsCertificate: Bool {
         if case .direct = self { return true }
         return false
     }
 }
 
 /// What `tailscale status --json` says about this Mac.
-struct TailscaleStatus: Equatable {
+package struct TailscaleStatus: Equatable {
     /// `Self.DNSName` without its trailing dot. Nil when Tailscale has none.
-    var magicDNS: String?
+    package var magicDNS: String?
     /// The IPv4 addresses in `Self.TailscaleIPs`.
-    var ips: Set<String> = []
+    package var ips: Set<String> = []
 }
 
-enum RemoteNetwork {
+package enum RemoteNetwork {
     /// The IPv4 addresses of every interface that is up and is not loopback or link-local.
-    static func interfaces() -> [InterfaceAddress] {
+    package static func interfaces() -> [InterfaceAddress] {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let first = head else { return [] }
         defer { freeifaddrs(head) }
@@ -68,10 +78,11 @@ enum RemoteNetwork {
         for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
             let entry = pointer.pointee
             guard let address = entry.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET) else { continue }
-            let flags = Int32(entry.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0 else { continue }
+            // IFF_UP and IFF_LOOPBACK, which have the same values on macOS and Linux.
+            let flags = UInt32(truncatingIfNeeded: entry.ifa_flags)
+            guard flags & 0x1 != 0, flags & 0x8 == 0 else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            let result = getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            let result = getnameinfo(address, socklen_t(MemoryLayout<sockaddr_in>.size), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
             guard result == 0 else { continue }
             let ip = String(cString: host)
             guard !ip.hasPrefix("169.254.") else { continue }
@@ -82,13 +93,13 @@ enum RemoteNetwork {
 
     /// Whether `ip` is a Tailscale address. When Tailscale reported its own addresses, only those count, because another VPN can use
     /// 100.64.0.0/10 too. Without them, the range check decides: Tailscale hands out addresses from 100.64.0.0/10 (carrier-grade NAT space).
-    static func isTailscale(_ ip: String, known: Set<String> = []) -> Bool {
+    package static func isTailscale(_ ip: String, known: Set<String> = []) -> Bool {
         if !known.isEmpty { return known.contains(ip) }
         let parts = ip.split(separator: ".").compactMap { Int($0) }
         return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
     }
 
-    static func isIPv4(_ text: String) -> Bool {
+    package static func isIPv4(_ text: String) -> Bool {
         let parts = text.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 4 && parts.allSatisfy { part in Int(part).map { (0...255).contains($0) && String($0) == part } ?? false }
     }
@@ -96,7 +107,7 @@ enum RemoteNetwork {
     /// The picker's lines: Tailscale addresses first, then `en*` (Wi-Fi and Ethernet), then everything else (bridges, other VPNs). Each group
     /// keeps the order the system lists it in. The MagicDNS name, when Tailscale reported one, follows the Tailscale addresses.
     /// `tailscaleIPs` are the addresses Tailscale reported for itself. Empty means unknown, and the 100.64.0.0/10 range decides.
-    static func addresses(from interfaces: [InterfaceAddress], magicDNS: String? = nil, tailscaleIPs: Set<String> = []) -> [NetworkAddress] {
+    package static func addresses(from interfaces: [InterfaceAddress], magicDNS: String? = nil, tailscaleIPs: Set<String> = []) -> [NetworkAddress] {
         func isTailscale(_ ip: String) -> Bool { Self.isTailscale(ip, known: tailscaleIPs) }
         func rank(_ item: InterfaceAddress) -> Int { isTailscale(item.ip) ? 0 : item.name.hasPrefix("en") ? 1 : 2 }
         var seen = Set<String>()
@@ -111,7 +122,7 @@ enum RemoteNetwork {
     }
 
     /// The MagicDNS name (`Self.DNSName`, which ends in a dot) and the IPv4 addresses (`Self.TailscaleIPs`) from `tailscale status --json`. Nil when the JSON has no `Self`.
-    static func status(statusJSON: Data) -> TailscaleStatus? {
+    package static func status(statusJSON: Data) -> TailscaleStatus? {
         guard let root = try? JSONSerialization.jsonObject(with: statusJSON) as? [String: Any],
               let me = root["Self"] as? [String: Any] else { return nil }
         var name = me["DNSName"] as? String ?? ""
@@ -121,10 +132,10 @@ enum RemoteNetwork {
     }
 
     /// Where the Tailscale command line tool can be. The app's PATH is short, so the usual places are tried.
-    static let tailscalePaths = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
+    package static let tailscalePaths = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
 
     /// Asks Tailscale for this Mac's MagicDNS name and addresses in one run. Nil when Tailscale is missing, stopped or slow (two seconds).
-    static func readTailscale() async -> TailscaleStatus? {
+    package static func readTailscale() async -> TailscaleStatus? {
         await Task.detached { () -> TailscaleStatus? in
             guard let path = tailscalePaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
             let process = Process()
@@ -149,7 +160,7 @@ enum RemoteNetwork {
     /// - `http://` or `https://`: the user's own front, which forwards to the loopback listener
     /// - an IPv4 address: bind it (never 0.0.0.0 or 127.x), even if the picker does not list it now
     /// - any other text: a host name served by a front, taken as `https://<text>`
-    static func endpoint(setting: String, addresses: [NetworkAddress]) -> RemoteEndpoint {
+    package static func endpoint(setting: String, addresses: [NetworkAddress]) -> RemoteEndpoint {
         let text = setting.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty {
             guard let first = addresses.first else { return .none }
@@ -169,3 +180,5 @@ enum RemoteNetwork {
         return .front(url: "https://\(text)")
     }
 }
+
+#endif

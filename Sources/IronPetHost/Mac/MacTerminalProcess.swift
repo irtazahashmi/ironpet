@@ -3,11 +3,29 @@ import IronPetCore
 import IronPetKit
 import SwiftTerm
 
+/// The argv a terminal starts. The command runs through `/usr/bin/env`, which finds it on the login shell's PATH. No shell parses it.
+package struct DashboardTerminalLaunch: Equatable {
+    package var executable: String
+    package var arguments: [String]
+
+    package init?(command: [String]) {
+        guard let first = command.first, !first.isEmpty else { return nil }
+        executable = "/usr/bin/env"
+        arguments = command
+    }
+
+    package static func environment(path: String) -> [String] {
+        var variables = Terminal.getEnvironmentVariables(termName: "xterm-256color").filter { !$0.hasPrefix("PATH=") }
+        variables.append("PATH=\(path)")
+        return variables
+    }
+}
+
 /// A pseudo-terminal process that a phone's terminal socket drives. The process is the same one the Mac's own card starts
 /// (`DashboardTerminalLaunch`), and it ends the same way (`ProcessGroupHangup`). Unlike `LocalProcessTerminalView`, this reads the
 /// descriptor itself, so `setReading(false)` can stop reading and let a slow phone slow the process.
 @MainActor
-final class MacTerminalProcess: TerminalProcess {
+package final class MacTerminalProcess: TerminalProcess {
     /// Bytes read from the pseudo-terminal in one go. A frame on the wire is never larger.
     private nonisolated static let readSize = 16 << 10
 
@@ -22,7 +40,7 @@ final class MacTerminalProcess: TerminalProcess {
     private var closed = false
     private var reported = false
 
-    static let spawn: TerminalSpawner = { argv, cols, rows, events in
+    package static let spawn: TerminalSpawner = { argv, cols, rows, events in
         guard let launch = DashboardTerminalLaunch(command: argv) else { return nil }
         return MacTerminalProcess(launch: launch, cols: cols, rows: rows, events: events)
     }
@@ -94,7 +112,7 @@ final class MacTerminalProcess: TerminalProcess {
         events.exited(status)
     }
 
-    func setReading(_ on: Bool) {
+    package func setReading(_ on: Bool) {
         guard !closed else { return }
         if on, suspended {
             suspended = false
@@ -107,7 +125,7 @@ final class MacTerminalProcess: TerminalProcess {
 
     // MARK: Input
 
-    func write(_ data: Data) {
+    package func write(_ data: Data) {
         guard !closed else { return }
         let fd = fd
         writes.async {
@@ -128,7 +146,7 @@ final class MacTerminalProcess: TerminalProcess {
         }
     }
 
-    func resize(cols: Int, rows: Int) {
+    package func resize(cols: Int, rows: Int) {
         guard !closed else { return }
         var size = winsize(ws_row: UInt16(TerminalWire.clamp(rows)), ws_col: UInt16(TerminalWire.clamp(cols)), ws_xpixel: 0, ws_ypixel: 0)
         _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: fd, windowSize: &size)
@@ -136,7 +154,7 @@ final class MacTerminalProcess: TerminalProcess {
 
     // MARK: Closing
 
-    func hangUp() {
+    package func hangUp() {
         guard !closed else { return }
         closed = true
         // A suspended source must be resumed before it is cancelled.

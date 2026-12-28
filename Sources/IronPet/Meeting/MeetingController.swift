@@ -4,6 +4,7 @@ import Combine
 import Foundation
 import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 /// One chunk on its way through transcription.
 struct MeetingJob: Equatable {
