@@ -123,6 +123,21 @@ impl LiveState {
     }
 }
 
+pub const CONSENT_TITLE: &str = "Tell the people on the call";
+pub const CONSENT_BODY: &str = "ironpet records your microphone and the audio of the app you pick, sends it to the transcription server from Settings, Voice, and writes a transcript to ~/.ironpet/meetings on the server's computer. The audio files stay there too.\n\nRecording other people without their consent is illegal in many places. Tell everyone on the call, or in the room, before you start. The meeting panel stays on screen for as long as ironpet is recording.";
+pub const CONSENT_CONFIRM: &str = "I will tell them";
+pub const CONSENT_CANCEL: &str = "Cancel";
+
+/// What a press on a Start button led to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartPress {
+    /// The one-time notice has not been confirmed, so nothing was sent. Show it, then press again with `consent_shown` true.
+    NeedsConsent,
+    Started,
+    /// Not offered now, or the server refused. `LiveModel::error` has the reason when there is one.
+    Refused,
+}
+
 /// What the panel reads from the host and sends to it.
 pub trait LiveHost {
     fn state(&self) -> Result<LiveState, String>;
@@ -201,6 +216,18 @@ impl LiveModel {
                 false
             }
         }
+    }
+
+    /// A press on a Start button. Like the Mac, the first recording on a computer asks for the notice first and sends nothing until it
+    /// is confirmed (`consent_shown`).
+    pub fn press_start(&mut self, host: &dyn LiveHost, app: Option<&str>, consent_shown: bool) -> StartPress {
+        if !self.state.can_start() {
+            return StartPress::Refused;
+        }
+        if !consent_shown {
+            return StartPress::NeedsConsent;
+        }
+        if self.start(host, app) { StartPress::Started } else { StartPress::Refused }
     }
 
     /// Whether the panel window should be open.
@@ -351,6 +378,20 @@ mod tests {
         assert!(labels(&idle(false, "idle"), true).is_empty(), "a server that cannot record offers no Start");
         assert!(labels(&idle(true, "idle"), false).is_empty(), "transcripts off");
         assert!(labels(&idle(true, "recording"), true).is_empty(), "already recording");
+    }
+
+    #[test]
+    fn the_first_start_asks_for_the_notice_and_sends_nothing_until_it_is_confirmed() {
+        let fake = Fake::with(serde_json::json!({"phase": "idle", "recording_supported": true}));
+        let mut model = LiveModel::default();
+        model.refresh(&fake);
+        assert_eq!(model.press_start(&fake, None, false), StartPress::NeedsConsent);
+        assert!(fake.calls.borrow().is_empty(), "nothing is sent before the notice is confirmed");
+        assert_eq!(model.press_start(&fake, Some("room"), true), StartPress::Started);
+        assert_eq!(fake.calls.borrow().as_slice(), ["POST /v1/meetings/start room"]);
+        let cannot = LiveModel::default();
+        let mut cannot = cannot;
+        assert_eq!(cannot.press_start(&fake, None, false), StartPress::Refused, "a server that cannot record never asks");
     }
 
     #[test]
