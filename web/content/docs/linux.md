@@ -11,7 +11,7 @@ The Linux app is the same desktop shell as the [Windows app](/docs/windows/), bu
 
 The x86_64 package was only installed and started headless (in a container, on a virtual X server), not on a real desktop. The runs on a real desktop used an arm64 build of the same package in a virtual machine with Ubuntu 24.04 and GNOME, once in an X11 (Xorg) session and once in a Wayland session. KDE and other desktops are untested.
 
-In the virtual machine, in the X11 session, the app started from the application menu with its name and icon, paired with a server on another computer, and chatted with it. After a restart of the app, and after a restart of the virtual machine, it opened with the saved pairing and did not ask for a link again. On Wayland the app started from its menu entry (launched with `gtk-launch`, which runs the same entry) and opened its Connect window, with its icon in the dash, but pairing and chat were run in the X11 session only. The global shortcuts, dictation and the screen tool were not tried.
+In the virtual machine, in both the X11 and the Wayland session, the app started from the application menu (Activities search) with its name and icon, paired with a server on another computer, and chatted with it. After a restart of the app it opened with the saved pairing and did not ask for a link again. After a restart of the virtual machine this was run in the X11 session only. In both sessions the pairing token was in the Secret Service and not in `desktop-pairing.json`. The global shortcuts, dictation and the screen tool were not tried.
 
 ## Download and install
 
