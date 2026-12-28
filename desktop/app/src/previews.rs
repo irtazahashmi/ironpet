@@ -4565,7 +4565,7 @@ pub fn run(dir: PathBuf) {
                 let state = state.clone();
                 move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
             });
-            let menu = cx.open_window(options(200.0, 192.0, false), |_, cx| {
+            let menu = cx.open_window(options(220.0, 250.0, false), |_, cx| {
                 cx.new(|_| MenuPreview { pet_visible: true, waiting: 2 })
             });
             let toast_height = 24.0 + 100.0 * notifications.len().max(1) as f32;

@@ -1015,7 +1015,8 @@ impl Render for MainView {
             },
             Screen::Onboarding => unreachable!("returned above"),
         };
-        let banner = self.waiting_banner(cx);
+        // The Notifications screen has the whole group, so the banner would say the same twice.
+        let banner = if screen == Screen::Notifications { None } else { self.waiting_banner(cx) };
         root.child(self.sidebar(cx))
             .child(div().flex_1().h_full().min_w(px(0.0)).flex().flex_col().children(banner).child(div().flex_1().min_h(px(0.0)).child(content)))
             .child(self.resize_handle(cx))
