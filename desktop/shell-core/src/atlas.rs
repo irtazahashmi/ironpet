@@ -80,6 +80,26 @@ impl AtlasRow {
         }
         self.durations.len() - 1
     }
+
+    /// Seconds from `elapsed` until the shown frame changes, or `None` when it never does (a one-shot row on its last frame, or a row
+    /// with one frame). A window needs a redraw only then.
+    pub fn seconds_until_next_frame(&self, elapsed: f64) -> Option<f64> {
+        let total: f64 = self.durations.iter().sum();
+        if total <= 0.0 || self.durations.len() < 2 {
+            return None;
+        }
+        if !self.loops && elapsed >= total - self.durations[self.durations.len() - 1] {
+            return None;
+        }
+        let mut t = if self.loops { elapsed.rem_euclid(total) } else { elapsed.max(0.0) };
+        for d in &self.durations {
+            if t < *d {
+                return Some((*d - t).max(0.001));
+            }
+            t -= d;
+        }
+        None
+    }
 }
 
 /// A pixel rectangle of the sheet.
@@ -163,6 +183,16 @@ impl Atlas {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_next_frame_comes_when_the_shown_one_ends() {
+        let row = AtlasRow::uniform(0, 3, 0.1, 0.1, true);
+        assert!((row.seconds_until_next_frame(0.04).unwrap() - 0.06).abs() < 1e-9);
+        assert!((row.seconds_until_next_frame(0.31).unwrap() - 0.09).abs() < 1e-9, "a looping row wraps");
+        let once = AtlasRow::uniform(0, 3, 0.1, 0.1, false);
+        assert!(once.seconds_until_next_frame(0.15).is_some());
+        assert_eq!(once.seconds_until_next_frame(0.25), None, "a one-shot row holds its last frame");
+    }
+
     use super::*;
 
     /// A PNG header with the given size. The header is all `parse` reads.

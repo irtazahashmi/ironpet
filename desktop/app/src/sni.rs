@@ -75,12 +75,13 @@ pub use linux::Tray;
 mod linux {
     use super::*;
     use ksni::blocking::{Handle, TrayMethods};
-    use std::sync::mpsc::{channel, Receiver, Sender};
+    use crate::signal::{wake_channel, Tx};
+    use std::sync::mpsc::Receiver;
 
     #[derive(Debug)]
     struct Model {
         pet_visible: bool,
-        tx: Sender<MenuAction>,
+        tx: Tx<MenuAction>,
     }
 
     impl ksni::Tray for Model {
@@ -124,7 +125,7 @@ mod linux {
 
     impl Tray {
         pub fn new(pet_visible: bool) -> Self {
-            let (tx, rx) = channel();
+            let (tx, rx) = wake_channel();
             let result = Model { pet_visible, tx }.spawn();
             let handle = started_or_say(result, &mut |line| eprintln!("{line}"));
             Self { handle, rx }
@@ -172,7 +173,7 @@ mod tests {
 
     #[test]
     fn a_click_yields_the_action_windows_yields() {
-        let actions: Vec<_> = (0..6).map(|i| activation(true, i)).collect();
+        let actions: Vec<_> = (0..7).map(|i| activation(true, i)).collect();
         assert_eq!(
             actions,
             vec![
@@ -182,9 +183,10 @@ mod tests {
                 Some(MenuAction::TogglePet),
                 None,
                 Some(MenuAction::Quit),
+                Some(MenuAction::QuitAndStop),
             ]
         );
-        assert_eq!(activation(true, 6), None);
+        assert_eq!(activation(true, 7), None);
     }
 
     #[test]
