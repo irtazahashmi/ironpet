@@ -78,3 +78,11 @@ While you are signed in to Composio, the host gives its agents Composio's tools 
 A Windows machine has no `sh`. A shell source or shell action in an automation runs with `cmd.exe /d /s /c`, so write it in cmd syntax. PowerShell is not used. Poll and stream automations run the same way.
 
 On Windows, stopping a stream ends the shell process but not a program it started, because the host has no process groups.
+
+## Port, lock and agent processes
+
+The port is `--port`, else the `IRONPET_PORT` environment variable, else `remote.port` from `config.json`. The host retries a busy port for 10 seconds, then exits with the reason. When the host starts without `--name`, it names itself from `remote.machineName`, or from the computer name, and makes no network lookup of its own.
+
+On macOS and Linux the host takes `instance.lock` in the data folder and exits with status 3 when another ironpet holds it. On Windows the lock does nothing yet.
+
+The host records each agent process group in `agent-groups.json` and stops them on quit or SIGTERM. After a crash the next start stops the groups the dead host left. Windows has no process groups here, so on Windows this does nothing.

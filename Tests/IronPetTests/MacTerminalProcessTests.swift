@@ -2,6 +2,7 @@ import XCTest
 import IronPetCore
 import IronPetKit
 @testable import IronPet
+@testable import IronPetMacServer
 
 /// The Mac's side of the terminal socket with a real pseudo-terminal: what the phone types arrives, the size follows, and a closed
 /// socket leaves no process behind.

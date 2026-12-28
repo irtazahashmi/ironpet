@@ -3,6 +3,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+@testable import IronPetMacServer
 
 /// Downloads the real on-device models (about 850 MB), runs them, and removes them. Runs only with `IRONPET_REAL_MODELS=1`.
 /// `IRONPET_COMPARE_URL` (for example `http://127.0.0.1:8178/v1`) adds the same clips through an OpenAI-compatible server for a

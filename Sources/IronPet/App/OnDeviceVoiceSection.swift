@@ -1,6 +1,7 @@
 import IronPetCore
 import IronPetKit
 import SwiftUI
+import IronPetMacServer
 
 /// Settings, Voice: where speech runs, and the two shared model pickers. The downloads, sizes and Delete live in Settings → Models
 /// (`ModelsSettings`). Nothing downloads from here.
@@ -32,7 +33,7 @@ struct OnDeviceVoiceSection: View {
 
     /// The engines that are downloaded. Parakeet is always listed first, since the wake word and the desktop agent run on it.
     static func availableEngines(whisperReady: Bool, largeV3Ready: Bool = false) -> [SpeechModelID] {
-        [.parakeetUltra] + (whisperReady ? [.whisperTurbo] : []) + (largeV3Ready ? [.whisperLargeV3] : [])
+        MacSpeechModels.availableEngines(whisperReady: whisperReady, largeV3Ready: largeV3Ready)
     }
 
     /// The name the picker shows. The Mac runs Parakeet v3 under the stored id `parakeetUltra`, so it uses the name of its row.
