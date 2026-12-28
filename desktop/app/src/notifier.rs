@@ -34,10 +34,32 @@ pub fn system_notifier(clicks: Sender<Click>) -> Notifier {
     })
 }
 
+/// The bundle id that macOS shows a notification under. Only a run inside the app bundle has an identity of its own: a plain binary
+/// keeps the library's default, which the system attributes to the terminal that started it.
+#[cfg(target_os = "macos")]
+fn mac_application_id(in_bundle: bool) -> Option<&'static str> {
+    in_bundle.then_some(ironpet_shell_core::login_item::MAC_LABEL)
+}
+
+/// Names the app as the sender of every notification, once, before the first one. A failure is logged and the notification still shows.
+#[cfg(target_os = "macos")]
+fn name_the_sender() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let in_bundle = std::env::current_exe().is_ok_and(|exe| ironpet_shell_core::login_item::in_app_bundle(&exe));
+        if let Some(id) = mac_application_id(in_bundle) {
+            if let Err(e) = notify_rust::set_application(id) {
+                eprintln!("ironpet: cannot name the notification sender: {e}");
+            }
+        }
+    });
+}
+
 /// The macOS notification centre. It shows the notification but does not report a click, so `clicks` is unused there.
 #[cfg(target_os = "macos")]
 pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
     Arc::new(|request: NotificationRequest| {
+        name_the_sender();
         let shown = notify_rust::Notification::new()
             .appname("ironpet")
             .summary(&request.title)
@@ -148,6 +170,7 @@ impl Notify for ToolNotifier {
     /// The call is bounded by `NotifyGroup`, which answers an error when this does not return (a session with no one at the screen).
     fn show(&self, title: &str, body: &str) -> ironpet_shell_core::device_tools::notify::NotifyOutcome {
         use ironpet_shell_core::device_tools::notify::{macos_handed, NotifyOutcome};
+        name_the_sender();
         match notify_rust::Notification::new().appname("ironpet").summary(title).body(body).show() {
             Ok(_) => macos_handed(),
             Err(e) => NotifyOutcome::Refused(format!("Nothing was shown: {}", ironpet_shell_core::device_tools::text::clean_to(&e.to_string(), 200))),
@@ -211,6 +234,12 @@ mod tests {
 #[cfg(all(test, target_os = "macos"))]
 mod mac_tests {
     use super::*;
+
+    #[test]
+    fn a_bundle_sets_the_application_id_and_a_plain_binary_does_not() {
+        assert_eq!(mac_application_id(true), Some("ai.ironpet.desktop"));
+        assert_eq!(mac_application_id(false), None);
+    }
 
     /// Needs a graphical login session: hands a real notification to the notification centre and checks the answer is the one the
     /// agent gets on a Mac. Run by hand with `--ignored`.

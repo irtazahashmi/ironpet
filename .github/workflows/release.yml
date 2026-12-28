@@ -35,6 +35,12 @@ name: Release macOS
 #   publish-windows  adds that zip to the draft release that publish made. The Mac jobs above do not wait for the Windows build.
 # It never runs for pull requests, so a fork cannot reach the secrets. The actions are pinned to commits, because these jobs
 # hold the secrets and the write token; ci.yml, which holds neither, uses tags.
+#
+# Three more jobs add the macOS desktop app, IronPet-Desktop-<version>-macos-arm64.dmg, to the same draft (see desktop/release/macos):
+#   desktop-mac          calls release-mac-desktop.yml, which builds and checks the bundle with an ad hoc signature and no secret.
+#   desktop-mac-sign     holds the Developer ID and the notary key in the `release` environment, like mac, and runs only this
+#                        repository's scripts and Apple's tools. Without the certificate its file is ...-macos-arm64-unsigned.dmg.
+#   publish-desktop-mac  adds the DMG and its .sha256 to the draft. No job above waits for these three.
 
 on:
   push:
@@ -405,3 +411,152 @@ jobs:
           fi
           gh release upload "$TAG" "$zip" --clobber
           echo "Windows zip attached to $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The macOS desktop app (IronPet Desktop.app, the windows only; it needs an ironpet server on this or another computer). Three more
+  # jobs, after the others. No job above needs them, so a failed desktop build leaves the Mac, Windows and Linux files as they are.
+  #   desktop-mac       calls release-mac-desktop.yml, which builds and checks the bundle with an ad hoc signature. No secret.
+  #   desktop-mac-sign  has the Developer ID and the notary key, like the mac job, in the `release` environment. It runs only this
+  #                     repository's scripts and Apple's tools: no cargo, npm or other third-party build. It signs with the hardened
+  #                     runtime, makes the DMG, notarizes and staples it, and deletes the keychain and key files before the upload.
+  #                     Without the certificate it ships IronPet-Desktop-<version>-macos-arm64-unsigned.dmg; with the certificate
+  #                     but no notary key it fails.
+  #   publish-desktop-mac adds the DMG and its .sha256 to the draft that publish made. It checks out nothing.
+  desktop-mac:
+    needs: mac
+    if: needs.mac.outputs.skip != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-mac-desktop.yml
+    with:
+      version: ${{ needs.mac.outputs.version }}
+
+  desktop-mac-sign:
+    needs: [mac, desktop-mac]
+    if: needs.mac.outputs.skip != 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      # For the scripts in desktop/release/macos only.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: desktop-mac-app
+          path: desktop-app
+
+      - name: Import the Developer ID certificate
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CERT_P12" ]; then
+            echo "No MACOS_CERT_P12 secret: the build will be unsigned"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password=$(uuidgen)
+          echo "::add-mask::$keychain_password"
+          ( umask 077; printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12" )
+          security create-keychain -p "$keychain_password" "$keychain"
+          # Recorded at once, so the cleanup step removes the keychain even if a later command here fails.
+          echo "KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          # Only codesign may use the key without a prompt.
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          # Put the new keychain first on the search list, keeping the runner's own.
+          existing=$(security list-keychains -d user | tr -d '"')
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$keychain" $existing
+          security find-identity -p codesigning -v "$keychain" | sed 's/^ *[0-9]*) [0-9A-F]* //'
+
+      - name: Sign, notarize and make the DMG
+        env:
+          VERSION: ${{ needs.mac.outputs.version }}
+          NOTARY_KEY_B64: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [ -n "$NOTARY_KEY_B64" ]; then
+            export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
+            ( umask 077; printf '%s' "$NOTARY_KEY_B64" | base64 --decode > "$NOTARY_KEY_FILE" )
+          fi
+          unset NOTARY_KEY_B64
+          # A certificate was imported, so a signed and notarized build is the only acceptable result.
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then export IRONPET_REQUIRE_NOTARIZED=1; fi
+          . desktop/release/macos/names.sh
+          ditto -x -k desktop-app/desktop-mac-app.zip desktop-app/unpacked
+          ./desktop/release/macos/sign_mac.sh "desktop-app/unpacked/$APP_NAME.app" "$VERSION" dist-desktop
+
+      # Straight after signing, so the key files and the keychain are gone before the upload.
+      - name: Remove the temporary keychain and key
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
+
+      - name: Check the app inside the DMG
+        env:
+          VERSION: ${{ needs.mac.outputs.version }}
+        run: |
+          set -euo pipefail
+          . desktop/release/macos/names.sh
+          (cd dist-desktop && shasum -a 256 -c "$APP_FILE_PREFIX"-*.dmg.sha256)
+          mount="$RUNNER_TEMP/dmg"
+          mkdir -p "$mount"
+          hdiutil attach dist-desktop/"$APP_FILE_PREFIX"-*.dmg -nobrowse -readonly -mountpoint "$mount" >/dev/null
+          trap 'hdiutil detach "$mount" -quiet || true' EXIT
+          test -L "$mount/Applications"
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            ./desktop/release/macos/check_mac.sh "$mount/$APP_NAME.app" "$VERSION" hardened
+          else
+            ./desktop/release/macos/check_mac.sh "$mount/$APP_NAME.app" "$VERSION"
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-mac-dist
+          path: dist-desktop
+          if-no-files-found: error
+          retention-days: 7
+
+  # Adds the DMG to the draft that publish made, so it runs after publish. It checks out nothing and runs none of the repository's code.
+  publish-desktop-mac:
+    needs: [mac, publish, desktop-mac-sign]
+    if: needs.publish.result == 'success' && needs.desktop-mac-sign.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: desktop-mac-dist
+          path: dist
+
+      - name: Attach the desktop DMG to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.mac.outputs.version }}
+        run: |
+          set -euo pipefail
+          files=(dist/*.dmg dist/*.dmg.sha256)
+          for f in "${files[@]}"; do test -f "$f"; done
+          # Only a draft takes the files. A release published in the meantime must not change.
+          state=$(gh release view "$TAG" --json isDraft -q .isDraft)
+          if [ "$state" != "true" ]; then
+            echo "error: release $TAG was published while the desktop build ran; bump the version" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
+          echo "Desktop DMG attached to $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -215,6 +215,18 @@ A release run of `release.yml` also builds `IronPet-<version>-windows-x64-unsign
 
 To try the build without a release, run **Release Windows** from the Actions tab on any branch. It builds the zip and keeps it as the `windows-dist` artifact for 7 days.
 
+### Releasing the desktop app for macOS
+
+A release run of `release.yml` also builds `IronPet-Desktop-<version>-macos-arm64.dmg` and its `.sha256`, the desktop app as `IronPet Desktop.app`, and attaches them to the same draft. The display name, the bundle id and the file prefix are in `desktop/release/macos/names.sh`, which the scripts and the workflow steps source. The docs text and the release notes in `scripts/release_mac.sh` say the name in words, and `desktop/release/macos/test_sign_mac.sh` fails when `web/content/docs/windows.md` does not contain it, so a rename edits those and the test tells you what is left.
+
+Three jobs do it, after the Mac jobs, and no other job waits for them, so a failed desktop build leaves the Mac, Windows and Linux files on the draft.
+
+- `desktop-mac` calls `release-mac-desktop.yml`, which builds `ironpet` for `aarch64-apple-darwin` with `MACOSX_DEPLOYMENT_TARGET=14.0`, makes the bundle with `desktop/release/macos/package_mac.sh` (ad hoc signature), checks it with `check_mac.sh` and uploads it as `desktop-mac-app`. The same workflow runs for a pull request that changes `desktop/release/macos/**`. It has no secret and no environment.
+- `desktop-mac-sign` runs in the `release` environment with the same secrets as the `mac` job and no others. It runs only the repository's scripts and Apple's tools: `sign_mac.sh` signs with the hardened runtime, a timestamp and `IronPet-Desktop.entitlements` (the microphone and calendars, nothing else), makes the DMG with an Applications link, notarizes and staples it, and checks that the designated requirement names `ai.ironpet.desktop` and the team. That requirement is what the Keychain item of the pairing grants access to, so a signed update keeps access with no prompt. The keychain and the key files are deleted in an `if: always()` step before the upload. Without the certificate the job ships `-unsigned.dmg` with the ad hoc signature, and with the certificate but no notary key it fails.
+- `publish-desktop-mac` adds the DMG and the checksum to the draft. It checks out nothing.
+
+`test_sign_mac.sh` runs `sign_mac.sh` with stubbed `codesign`, `xcrun`, `spctl` and `hdiutil` for the signed, unsigned and failing cases, and with the real tools and the ad hoc identity. A Developer ID is never used outside the workflow, so what only a real release shows is how Gatekeeper treats the downloaded file, that the attach step works and that an update asks nothing of the Keychain. Check those at the first release and at the first update after it.
+
 ### Windows app
 
 The Windows app (the `IronPetHost` executable and the `desktop/` shell) has its own workflow, `.github/workflows/windows.yml`. It installs the Swift 6.1 toolchain for Windows with `compnerd/gha-setup-swift`, builds `IronPetCore` and runs `IronPetCoreTests` on `windows-2022`. It runs when a file the Windows app builds changes: `Sources/IronPetHost/**`, `Tests/IronPetHostTests/**`, `desktop/**`, `.github/workflows/windows.yml`, and the shared code it compiles (`Sources/IronPetCore/**`, `Sources/IronPetKit/**`, `Sources/CSQLite/**`, `Tests/IronPetCoreTests/**`, `Package.swift`, `Package.resolved`, `Vendor/**`). Pushes to `feat/271-*` run it too. A change that touches only the Windows-only paths starts no Mac or iOS job in `ci.yml`, and `build` still reports success.

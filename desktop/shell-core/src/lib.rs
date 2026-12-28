@@ -12,6 +12,7 @@ pub mod chat_files;
 pub mod chat_widget;
 pub mod chat_options;
 pub mod client;
+pub mod config_move;
 pub mod connections;
 pub mod dashboards;
 pub mod data_actions;
