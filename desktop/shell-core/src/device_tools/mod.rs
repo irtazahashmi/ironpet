@@ -14,10 +14,13 @@
 //! - `service`: what the app holds. It starts and stops the channel and gives the Permissions page its model.
 
 pub mod channel;
+pub mod connections_group;
 pub mod files;
 pub mod groups;
 pub mod host;
+pub mod local_servers;
 pub mod log;
+pub mod mcp_stdio;
 pub mod notify;
 pub mod paths;
 pub mod screen;
@@ -122,5 +125,20 @@ mod tests {
         assert_eq!(decide(&pinned, false, false), Decision::Open);
         assert_eq!(decide(&ServerTrust::WebPki, false, false), Decision::Open);
         assert_eq!(decide(&ServerTrust::PlainLocal, false, false), Decision::NotAllowed);
+    }
+}
+
+/// Whether a process still runs. A killed process whose parent never reaps it stays a zombie, and in a container without an init
+/// it still answers signal 0, so a zombie counts as gone.
+#[cfg(all(test, unix))]
+pub(crate) fn pid_alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // The state letter follows the last ")" (the name can hold one).
+        Ok(stat) => !stat.rsplit(')').next().is_some_and(|rest| rest.trim_start().starts_with('Z')),
+        Err(_) => true,
     }
 }

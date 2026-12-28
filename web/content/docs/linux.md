@@ -23,6 +23,8 @@ The switch **Screen** lets the agents of a server on another computer take a pic
 - **Wayland.** No program can read the screen or pick another program's window here, so ironpet asks the desktop portal's Screenshot interface (`org.freedesktop.portal.Screenshot`), not interactive. The first time, the portal may ask the person at this computer. It gives the whole desktop as one picture, so there is one display, and `app` and `window` answer an error that Wayland does not let ironpet pick a window. ironpet reads the file the portal writes and deletes it.
 - **No portal.** On Wayland with no portal that answers, the tool is not listed, and the Screen block in Settings, Permissions says so. Install `xdg-desktop-portal` and the portal of your desktop, then restart ironpet.
 
+The switch **Connections on this computer** lets the agents of a server on another computer use the local-command MCP servers you added under Settings, Connections, On this computer. It is off until you turn it on for that server, and it is separate from the other two. With it on, the app starts each enabled server as your user in its own process group, and the agents call its tools with any arguments and no approval. Turning the switch off, unpairing and quitting stop the group with everything it started. A program that starts a new session (`setsid`) leaves the group. The program is found on the `PATH` of your login shell (`$SHELL -lc`), read once, since an app started from the desktop has a short one. The [Windows app page](/docs/windows/) has the rest.
+
 ## Tray
 
 The app shows a tray icon through StatusNotifierItem, the protocol that AppIndicator also uses. The icon is a blue circle. Its menu has the same entries as on Windows:

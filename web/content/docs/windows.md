@@ -106,6 +106,12 @@ An agent picks a display (`display`, 1 is the main display, default 1), or one w
 
 **On macOS** the app needs Screen Recording. Settings, Permissions shows a Screen Recording row with its state and an Open System Settings button, and turning Screen on asks macOS once. Allow ironpet in System Settings, Privacy & Security, Screen Recording, then restart ironpet. Until then a call captures nothing and the agent gets "Screen Recording is not allowed for ironpet on <this computer>" with those steps. The server never asks for anything.
 
+## Let the server's agents use connections here
+
+The switch **Connections on this computer** in Settings, Permissions lets the agents of a server on another computer use the local-command MCP servers you added under Settings, Connections, On this computer (see [Connections](/docs/connections/)). It is off for every server you pair with, and you turn it on per server. It is separate from **Commands and files** and **Notifications**.
+
+With it on, the app starts each enabled server here, as your user, and the server's agents call their tools with any arguments and no approval. Anything such a program can do with your account, the agents can ask it to do. On Windows each server runs in a Job Object, so turning the switch off, unpairing and quitting end it with every program it started. The app finds the command on the PATH of the server's own environment, and tries each extension of `PATHEXT` (`.COM;.EXE;.BAT;.CMD` by default) for a name without one, so `npx` finds `npx.cmd`. With the switch off, the server lists none of these tools, a call by name runs nothing and is logged as refused, and no local MCP server process is running.
+
 ## Change the hotkey
 
 Open Settings > Keyboard shortcuts, click the chip of Open chat, type the combination and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:

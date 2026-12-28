@@ -52,7 +52,26 @@ pub trait PagesHost {
     /// Connects to a custom server that is not saved yet and lists its tools.
     fn connections_test(&self, draft: &serde_json::Value) -> Result<Vec<Tool>, String>;
     fn connections_add(&self, draft: &serde_json::Value) -> Result<AddAnswer, String>;
-    fn connections_update(&self, id: &str, draft: &serde_json::Value) -> Result<Connection, String>;
+    fn connections_update(&self, id: &str, draft: &serde_json::Value)
+        -> Result<Connection, String>;
+    /// The group "On this computer": the local-command servers of this computer and their states. Not offered by default.
+    fn local_connections(&self) -> crate::connections::LocalSnapshot {
+        crate::connections::LocalSnapshot::default()
+    }
+    /// Starts the draft's command on this computer, lists its tools and stops it. It does not need the switch.
+    fn local_test(&self, _draft: &serde_json::Value) -> Result<Vec<Tool>, String> {
+        Err(NO_LOCAL.into())
+    }
+    /// Adds a local-command server to this computer, or changes the one the draft's `id` names.
+    fn local_save(&self, _draft: &serde_json::Value) -> Result<(), String> {
+        Err(NO_LOCAL.into())
+    }
+    fn local_set_enabled(&self, _id: &str, _enabled: bool) -> Result<(), String> {
+        Err(NO_LOCAL.into())
+    }
+    fn local_remove(&self, _id: &str) -> Result<(), String> {
+        Err(NO_LOCAL.into())
+    }
     fn usage(&self, days: u32) -> Result<Usage, String>;
     /// Adds a fact to a memory page. Returns the fact's ref.
     fn add_fact(&self, page: &str, text: &str) -> Result<String, String>;
@@ -297,6 +316,21 @@ impl PagesHost for Client {
     fn connections_update(&self, id: &str, draft: &serde_json::Value) -> Result<Connection, String> {
         Client::connections_update(self, id, draft).map_err(|e| host_message(&e))
     }
+    fn local_connections(&self) -> crate::connections::LocalSnapshot {
+        crate::device_tools::service::global().local_snapshot()
+    }
+    fn local_test(&self, draft: &serde_json::Value) -> Result<Vec<Tool>, String> {
+        crate::device_tools::service::global().local_test(draft)
+    }
+    fn local_save(&self, draft: &serde_json::Value) -> Result<(), String> {
+        crate::device_tools::service::global().local_save(draft)
+    }
+    fn local_set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
+        crate::device_tools::service::global().local_set_enabled(id, enabled)
+    }
+    fn local_remove(&self, id: &str) -> Result<(), String> {
+        crate::device_tools::service::global().local_remove(id)
+    }
     fn usage(&self, days: u32) -> Result<Usage, String> {
         Client::usage(self, days).map_err(|e| host_message(&e))
     }
@@ -465,6 +499,7 @@ impl PagesHost for Client {
 const NO_MODELS: &str = "On-device speech models are not available on this host.";
 const NO_VOICE: &str = "Voice is not available on this host.";
 const NO_TELEGRAM: &str = "Telegram is not available on this host.";
+const NO_LOCAL: &str = "Connections on this computer are not available on this host.";
 const NO_MEETINGS: &str = "Meeting recording is not available on this host.";
 
 /// What the Data section of Memory says: "6 facts on 4 pages".
@@ -634,6 +669,9 @@ pub(crate) mod fake {
         pub same_machine: std::cell::Cell<bool>,
         pub pet_records: RefCell<Vec<PetRecord>>,
         pub meeting: RefCell<crate::meeting_page::MeetingState>,
+        /// What the group "On this computer" shows, and the drafts that went to this computer's own store.
+        pub local: RefCell<crate::connections::LocalSnapshot>,
+        pub local_drafts: RefCell<Vec<Value>>,
     }
 
     impl FakePages {
@@ -662,6 +700,8 @@ pub(crate) mod fake {
                 same_machine: std::cell::Cell::new(false),
                 pet_records: RefCell::new(Vec::new()),
                 meeting: RefCell::new(crate::meeting_page::MeetingState::default()),
+                local: RefCell::new(crate::connections::LocalSnapshot::default()),
+                local_drafts: RefCell::new(Vec::new()),
             }
         }
 
@@ -894,6 +934,25 @@ pub(crate) mod fake {
             let connection = list.connections.iter_mut().find(|c| c.id == id).ok_or("no such connection")?;
             connection.name = draft["name"].as_str().unwrap_or_default().into();
             Ok(connection.clone())
+        }
+        fn local_connections(&self) -> crate::connections::LocalSnapshot {
+            self.local.borrow().clone()
+        }
+        fn local_test(&self, draft: &Value) -> Result<Vec<Tool>, String> {
+            self.check("local_test".into())?;
+            self.local_drafts.borrow_mut().push(draft.clone());
+            Ok(self.tools.borrow().clone())
+        }
+        fn local_save(&self, draft: &Value) -> Result<(), String> {
+            self.check("local_save".into())?;
+            self.local_drafts.borrow_mut().push(draft.clone());
+            Ok(())
+        }
+        fn local_set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
+            self.check(format!("local_set_enabled {id} {enabled}"))
+        }
+        fn local_remove(&self, id: &str) -> Result<(), String> {
+            self.check(format!("local_remove {id}"))
         }
         fn usage(&self, days: u32) -> Result<Usage, String> {
             self.check(format!("usage {days}"))?;

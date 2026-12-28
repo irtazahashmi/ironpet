@@ -73,6 +73,18 @@ While a Composio sign-in or a selected API key is in use, the list ends with a *
 
 A local command shows its full command line and asks before it first runs. Only you can add one: no agent tool and no remote request can create it. Tokens, header values and environment values are kept in the Keychain (`ironpet.connections`), never in `~/.ironpet/connections.json`.
 
+### Where a local command runs
+
+On the Mac that runs the server, a local command runs on that Mac, as above. In the desktop app (Windows, Linux or macOS) the answer depends on where its server is. When the server is on the same computer, a local command goes to the server and runs there, as on the Mac.
+
+When the desktop app is paired with a server on another computer, a local command you add runs on **this computer**, never on the server. It goes to the group **On this computer** at the end of the page, not to the server's list. The form says "Run this command on this computer?" before its first test, and **Test** starts the command here, lists its tools and stops it again. No switch is needed for that, because you pressed the button. Each server in the group has a name, its full command line, a **Turn on** or **Turn off** button, **Edit**, **Remove**, its state (Starting, Running with its tool count, or Stopped with the reason) and the names of its environment variables. A value is never shown, and a blank field keeps the saved one when you edit.
+
+Nothing in the group runs until you turn on **Connections on this computer** under Settings, Permissions. With that switch on, the agents of the server see the tools of these servers as `<computer>__<server>_<tool>` and call them. The switch is off for every new pairing and only you can turn it on, on this computer. Turning it off, unpairing, switching to another server and quitting stop every one of these servers and the programs they started.
+
+Unlike the custom servers that live on the server, these tools run **with no approval** while the switch is on. The agents choose every argument, and the program runs as your user. Add only commands you trust, and turn the switch off when you do not need it. If a server stops, a call answers that it stopped, with the end of its error output, and a later call asks for a start in the background, at most once a minute. That call answers at once that the server is starting again, and the call after it reaches the server. A server that takes long to start does not hold up the others: its tools appear when it is ready. The agents see at most 100 tools from this computer in all, and the group says how many were left out.
+
+Environment values stay on this computer, in `device-connections-secrets.json` in the app's own folder, protected the way the pairing token is (encrypted for your account on Windows, a file only your user can read on macOS and Linux). `device-connections.json` holds the names, commands and variable names, and no value. The log under Settings, Permissions has a row for each call with the tool and the server's name, and holds no arguments and no results.
+
 In the connected list a custom server can be turned off, edited and removed. When IronPet cannot reach it, the row says why, and the rest of the page keeps working.
 
 ## Using your apps

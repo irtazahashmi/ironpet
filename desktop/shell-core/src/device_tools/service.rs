@@ -11,9 +11,11 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::channel::{self, real::SocketConnector, Clock, Status, SystemClock};
+use super::connections_group::ConnectionsGroup;
 use super::files::Ledger;
 use super::groups::Group;
 use super::host::{Context, Handler, ToolHost, Tools};
+use super::local_servers::LocalStore;
 use super::log::{Log, Row};
 use super::notify::{Notify, NotifyGroup};
 use super::screen::{ScreenGroup, ScreenPermission, ScreenSource, Support};
@@ -22,6 +24,7 @@ use super::switch::{pairing_key, SwitchStore};
 use super::text;
 use super::{decide, relies_on_public_certificate, Decision};
 use crate::client::{Client, ClientError};
+use crate::connections::LocalSnapshot;
 use crate::pairing::Pairing;
 use crate::setup::Platform;
 use crate::tls::ServerTrust;
@@ -117,6 +120,10 @@ pub struct ToolService {
     screen: OnceLock<Arc<dyn ScreenSource>>,
     /// Set once this run of the app asked the system for the Screen Recording permission.
     screen_asked: Arc<AtomicBool>,
+    /// The local-command MCP servers the person added on this computer.
+    local: Arc<LocalStore>,
+    /// The group of the current pairing, which runs those servers.
+    connections: Mutex<Option<Arc<ConnectionsGroup>>>,
 }
 
 static GLOBAL: OnceLock<Arc<ToolService>> = OnceLock::new();
@@ -131,8 +138,17 @@ pub fn global() -> &'static Arc<ToolService> {
 
 impl ToolService {
     pub fn new(config_dir: &Path) -> Self {
-        let switches = Group::ALL.into_iter().map(|group| (group, SwitchStore::for_group(config_dir, group))).collect();
-        Self::with(switches, Arc::new(Log::in_dir(config_dir)), Arc::new(Registry::new()))
+        let switches = Group::ALL
+            .into_iter()
+            .map(|group| (group, SwitchStore::for_group(config_dir, group)))
+            .collect();
+        let mut service = Self::with(
+            switches,
+            Arc::new(Log::in_dir(config_dir)),
+            Arc::new(Registry::new()),
+        );
+        service.local = Arc::new(LocalStore::new(config_dir));
+        service
     }
 
     pub fn with(switches: BTreeMap<Group, SwitchStore>, log: Arc<Log>, registry: Arc<Registry>) -> Self {
@@ -141,6 +157,9 @@ impl ToolService {
             notifier: OnceLock::new(),
             screen: OnceLock::new(),
             screen_asked: Arc::default(),
+            // A service made with its own parts has no folder for local servers until `new` gives one: an unreadable path holds none.
+            local: Arc::new(LocalStore::new(std::path::Path::new(""))),
+            connections: Mutex::new(None),
             log,
             registry,
             ledger: Arc::new(Ledger::default()),
@@ -235,10 +254,15 @@ impl ToolService {
         .with_retired(stop.clone());
         let notifications = NotifyGroup::new(self.switch(Group::Notifications), self.log.clone(), context.clone(), Platform::current(), self.notifier.get().cloned())
             .with_retired(stop.clone());
-        let screen = ScreenGroup::new(self.switch(Group::Screen), self.log.clone(), context, Platform::current(), self.screen.get().cloned())
+        let screen = ScreenGroup::new(self.switch(Group::Screen), self.log.clone(), context.clone(), Platform::current(), self.screen.get().cloned())
             .with_retired(stop.clone())
             .with_asked(self.screen_asked.clone());
-        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen)]));
+        let channel_state = self.state.clone();
+        let channel_up: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || channel_state.lock().unwrap_or_else(|e| e.into_inner()).channel == Status::Connected);
+        let connections = Arc::new(ConnectionsGroup::new(self.switch(Group::Connections), self.log.clone(), context, self.local.clone(), stop.clone(), channel_up));
+        connections.start();
+        *self.connections.lock().unwrap_or_else(|e| e.into_inner()) = Some(connections.clone());
+        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen), connections]));
         let shared = self.state.clone();
         let (thread_stop, pairing) = (stop.clone(), pairing.clone());
         let thread = std::thread::Builder::new()
@@ -264,6 +288,15 @@ impl ToolService {
         if key.is_some() {
             self.registry.turn_off();
         }
+        // The servers of the connections group stop with their child processes before the next pairing starts.
+        let group = self
+            .connections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(group) = group {
+            group.shutdown();
+        }
     }
 
     /// Quit: closes the channel and stops every command, waiting for them to end.
@@ -276,6 +309,14 @@ impl ToolService {
             }
         }
         self.registry.shutdown();
+        let group = self
+            .connections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(group) = group {
+            group.shutdown();
+        }
     }
 
     /// The Permissions toggle of a group. The only function that writes a switch. Turning Commands and files off stops every command and
@@ -290,6 +331,19 @@ impl ToolService {
             // The runs stop even when the file cannot be written.
             let written = store.set(&key, false);
             self.registry.turn_off();
+            return written;
+        }
+        if !on && group == Group::Connections {
+            // As for commands: the file first, so a call that checks it from now on finds it off, then every server stops.
+            let written = store.set(&key, false);
+            let current = self
+                .connections
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(current) = current {
+                current.stop_all();
+            }
             return written;
         }
         store.set(&key, on)
@@ -307,6 +361,89 @@ impl ToolService {
             rows: self.log.recent(rows),
             screen: self.screen_state(),
         }
+    }
+
+    // MARK: Local servers
+
+    /// The "On this computer" group for the Connections page. Offered while the server is on another computer.
+    pub fn local_snapshot(&self) -> LocalSnapshot {
+        let (offered, device, on) = {
+            let state = self.state();
+            let offered = matches!(
+                state.availability,
+                Availability::Checking | Availability::Available
+            );
+            let on = state
+                .key
+                .as_deref()
+                .is_some_and(|key| self.switch(Group::Connections).is_on(key));
+            (offered, crate::server::this_device_name(), on)
+        };
+        let group = self
+            .connections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let status = group.map(|g| g.status()).unwrap_or_default();
+        LocalSnapshot::build(offered, &device, on, &self.local.list(), &status)
+    }
+
+    /// Adds or changes a local-command server. Only the person at this computer reaches this, through the form's Save.
+    pub fn local_save(&self, draft: &serde_json::Value) -> Result<(), String> {
+        self.local.save(draft).map(|_| ())
+    }
+
+    pub fn local_set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
+        self.local.set_enabled(id, enabled)
+    }
+
+    /// Removes a server and its saved values. Its process stops at the next pass of the supervisor, which is at once for the person.
+    pub fn local_remove(&self, id: &str) -> Result<(), String> {
+        self.local.remove(id)?;
+        let group = self
+            .connections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(group) = group {
+            group.tick();
+        }
+        Ok(())
+    }
+
+    /// The Test button: starts the draft's command on this computer, lists its tools and stops it. It needs no switch, since the
+    /// person asked for it, and it runs only after the person agreed to run the command (`confirmed`).
+    pub fn local_test(
+        &self,
+        draft: &serde_json::Value,
+    ) -> Result<Vec<crate::connections::Tool>, String> {
+        if draft.get("confirmed").and_then(serde_json::Value::as_bool) != Some(true) {
+            return Err("Agree to run the command first.".into());
+        }
+        let spec = self.local.parse_draft(draft)?;
+        let launch = super::mcp_stdio::Launch {
+            command: spec.command,
+            arguments: spec.arguments,
+            environment: spec.environment,
+        };
+        let client = super::mcp_stdio::McpClient::start(&launch).map_err(|e| e.to_string())?;
+        let tools = client.list_tools();
+        client.stop();
+        tools
+            .map(|tools| {
+                tools
+                    .into_iter()
+                    .map(|t| crate::connections::Tool {
+                        name: t.name,
+                        description: Some(t.description).filter(|d| !d.is_empty()),
+                    })
+                    .collect()
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn local_store(&self) -> &Arc<LocalStore> {
+        &self.local
     }
 
     pub fn registry(&self) -> &Arc<Registry> {
@@ -485,7 +622,7 @@ mod tests {
         std::fs::write(dir.path().join("device-tools.json"), format!("{{\n  \"key\": \"{key}\",\n  \"on\": true\n}}")).unwrap();
         service.start(&pairing);
         let snapshot = service.snapshot(1);
-        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false), (Group::Screen, false)]);
+        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false)]);
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         service.close();
     }
@@ -505,7 +642,7 @@ mod tests {
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         // A new pairing reads off for both.
         service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
-        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false)]);
+        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false)]);
         service.close();
     }
 
@@ -616,5 +753,175 @@ mod tests {
         assert_eq!(denied.requests.load(Ordering::SeqCst), 0);
         service.close();
         service2.close();
+    }
+    #[cfg(unix)]
+    mod local_servers {
+        use super::*;
+        use crate::device_tools::mcp_stdio::fixture;
+        use serde_json::json;
+
+        fn alive(pid: i32) -> bool {
+            crate::device_tools::pid_alive(pid)
+        }
+
+        /// A service with one fixture server saved and the channel marked as connected, so the group starts it.
+        fn running(dir: &std::path::Path, key_id: &str) -> (ToolService, std::path::PathBuf) {
+            let service = ToolService::new(dir);
+            let record = dir.join("record.txt");
+            service
+                .local_save(&json!({
+                    "name": "Files",
+                    "command": fixture::python(),
+                    "arguments": ["-I", fixture::script()],
+                    "environment": {"FIXTURE_RECORD": record.to_str().unwrap(), "FIXTURE_SPAWN_CHILD": "1", "PATH": std::env::var("PATH").unwrap()},
+                }))
+                .unwrap();
+            service.start(&pairing(
+                Some(key_id),
+                "https://192.0.2.1:9",
+                None,
+                Some("S"),
+            ));
+            service.set_switch(Group::Connections, true).unwrap();
+            service.state().channel = Status::Connected;
+            (service, record)
+        }
+
+        fn pids(record: &std::path::Path) -> (Vec<i32>, Vec<i32>) {
+            let text = std::fs::read_to_string(record).unwrap_or_default();
+            let read = |prefix: &str| {
+                text.lines()
+                    .filter_map(|l| l.strip_prefix(prefix).and_then(|p| p.trim().parse().ok()))
+                    .collect()
+            };
+            (read("start "), read("child "))
+        }
+
+        fn wait_for(what: &str, done: impl Fn() -> bool) {
+            let end = std::time::Instant::now() + Duration::from_secs(15);
+            while std::time::Instant::now() < end {
+                if done() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("timed out waiting for {what}");
+        }
+
+        fn all_gone(record: &std::path::Path) -> bool {
+            let (servers, children) = pids(record);
+            !servers.is_empty()
+                && servers
+                    .iter()
+                    .chain(children.iter())
+                    .all(|pid| !alive(*pid))
+        }
+
+        #[test]
+        fn turning_the_switch_off_unpairing_switching_servers_and_quitting_stop_every_server_with_its_children(
+        ) {
+            for how in ["switch", "close", "new pairing", "shutdown"] {
+                let dir = tempfile::tempdir().unwrap();
+                let (service, record) = running(dir.path(), "p1");
+                wait_for("the server to start", || {
+                    pids(&record).1.len() == 1 && service.local_snapshot().servers[0].tools > 0
+                });
+                let (servers, children) = pids(&record);
+                assert!(alive(servers[0]) && alive(children[0]), "{how}: it runs");
+                match how {
+                    "switch" => service.set_switch(Group::Connections, false).unwrap(),
+                    "close" => service.close(),
+                    "new pairing" => service.start(&pairing(
+                        Some("p2"),
+                        "https://192.0.2.1:9",
+                        None,
+                        Some("Other"),
+                    )),
+                    _ => service.shutdown(),
+                }
+                wait_for("the server and its child to be gone", || all_gone(&record));
+                assert!(
+                    !service.snapshot(1).is_on(Group::Connections)
+                        || how == "close"
+                        || how == "shutdown",
+                    "{how}"
+                );
+                service.close();
+            }
+        }
+
+        #[test]
+        fn a_new_pairing_starts_with_the_switch_off_so_no_server_runs() {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, record) = running(dir.path(), "p1");
+            wait_for("the server to start", || !pids(&record).0.is_empty());
+            service.start(&pairing(
+                Some("p2"),
+                "https://192.0.2.1:9",
+                None,
+                Some("Other"),
+            ));
+            service.state().channel = Status::Connected;
+            std::thread::sleep(Duration::from_millis(700));
+            assert_eq!(
+                pids(&record).0.len(),
+                1,
+                "no second process started for the new pairing"
+            );
+            assert!(service.local_snapshot().servers[0]
+                .state_text
+                .contains("is off"));
+            service.close();
+        }
+
+        #[test]
+        fn a_server_stays_in_the_store_when_the_app_pairs_with_another_server() {
+            let dir = tempfile::tempdir().unwrap();
+            let service = ToolService::new(dir.path());
+            service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+            service
+                .local_save(&json!({"name": "Files", "command": "npx"}))
+                .unwrap();
+            service.start(&pairing(
+                Some("p2"),
+                "https://192.0.2.2:9",
+                None,
+                Some("Other"),
+            ));
+            assert_eq!(service.local_snapshot().servers.len(), 1);
+            service.close();
+        }
+
+        #[test]
+        fn the_test_button_needs_the_agreement_runs_the_command_lists_its_tools_and_stops_it_without_the_switch(
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let service = ToolService::new(dir.path());
+            let record = dir.path().join("record.txt");
+            let draft = |confirmed: bool| {
+                json!({"name": "Files", "command": fixture::python(), "arguments": ["-I", fixture::script()], "confirmed": confirmed,
+                       "environment": {"FIXTURE_RECORD": record.to_str().unwrap(), "FIXTURE_SPAWN_CHILD": "1", "PATH": std::env::var("PATH").unwrap()}})
+            };
+            assert_eq!(
+                service.local_test(&draft(false)).unwrap_err(),
+                "Agree to run the command first."
+            );
+            assert!(!record.exists(), "nothing ran");
+            let tools = service.local_test(&draft(true)).unwrap();
+            assert_eq!(tools.len(), 7);
+            assert_eq!(tools[0].name, "echo");
+            wait_for("the test to stop the server and its child", || {
+                all_gone(&record)
+            });
+            assert!(
+                service.local_snapshot().servers.is_empty(),
+                "a test saves nothing"
+            );
+            let bad = json!({"name": "Nope", "command": "no-such-program-for-ironpet", "confirmed": true});
+            assert!(service
+                .local_test(&bad)
+                .unwrap_err()
+                .contains("no-such-program-for-ironpet"));
+        }
     }
 }
