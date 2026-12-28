@@ -90,11 +90,12 @@ pub struct ScreenView {
     on_ready: Option<Ready>,
     /// The pairing the take-over made, for the last step.
     pairing: Option<Pairing>,
+    takeover: bs::Takeover,
 }
 
 impl ScreenView {
     pub fn new(state: Entity<AppState>, model: ScreenModel, on_ready: Ready) -> Self {
-        Self { state, model, on_ready: Some(on_ready), pairing: None }
+        Self { state, model, on_ready: Some(on_ready), pairing: None, takeover: bs::Takeover::new() }
     }
 
     /// For the previews: a window that does nothing.
@@ -120,6 +121,7 @@ impl ScreenView {
             Step::Intro => {
                 let answer = self.model.stop_login_item;
                 settings().update(|s| s.stop_old_login_item = Some(answer));
+                self.takeover.confirm(answer);
                 self.model.step = Step::Starting;
                 self.start(true, window, cx);
             }
@@ -154,6 +156,7 @@ impl ScreenView {
                 match result {
                     Ok((pairing, backup, prompts)) if take_over => {
                         this.pairing = Some(pairing);
+                        let _ = this.takeover.started(Ok(backup.clone()));
                         this.model.backup = backup;
                         this.model.step = Step::Keys { prompts };
                         crate::server_boot::supervise();
@@ -168,6 +171,7 @@ impl ScreenView {
                         return;
                     }
                     Err(screen) => {
+                        let _ = this.takeover.started(Err(screen.clone()));
                         let keep = this.on_ready.take();
                         this.model = ScreenModel::for_screen(&screen);
                         this.on_ready = keep;
@@ -185,26 +189,27 @@ impl ScreenView {
         self.model.step = Step::Importing;
         self.model.busy = true;
         cx.notify();
-        let wanted = self.model.stop_login_item;
+        let mut takeover = self.takeover.clone();
         let task = cx.background_spawn(async move {
-            let mut lines = Vec::new();
-            match bs::import_keys(&Client::for_pairing(&pairing)) {
-                Ok(result) => {
-                    lines.push(format!("{} saved keys are now in ironpet.", result.imported.len()));
-                    if !result.refused.is_empty() {
-                        lines.push(format!("{} were refused and stay in the old app. Enter them again.", result.refused.len()));
+            // The state machine runs the import and then the old app's `--uninstall` once, and only after a started server (its backup
+            // succeeded) and the person's confirmation.
+            let import = || {
+                let mut lines = Vec::new();
+                match bs::import_keys(&Client::for_pairing(&pairing)) {
+                    Ok(result) => {
+                        lines.push(format!("{} saved keys are now in ironpet.", result.imported.len()));
+                        if !result.refused.is_empty() {
+                            lines.push(format!("{} were refused and stay in the old app. Enter them again.", result.refused.len()));
+                        }
                     }
+                    Err(e) => lines.push(format!("Saved keys could not be imported: {e}")),
                 }
-                Err(e) => lines.push(format!("Saved keys could not be imported: {e}")),
-            }
-            // The backup exists and the person confirmed, so the old app's own uninstall may run, once.
+                lines
+            };
             let store = settings();
             let mut ran = store.load().old_app_uninstall_ran;
             let exe = bs::old_app_executable(std::path::Path::new(bs::OLD_APP_EXECUTABLE), bs::launch_services_executable());
-            match bs::stop_old_login_item(wanted, &mut ran, exe.as_deref(), &bs::SystemUninstall) {
-                Ok(out) => lines.extend(out),
-                Err(e) => lines.push(e),
-            }
+            let lines = takeover.finish(import, exe.as_deref(), &bs::SystemUninstall, &mut ran);
             store.update(|s| s.old_app_uninstall_ran = ran);
             lines
         });

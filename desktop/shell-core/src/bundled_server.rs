@@ -529,6 +529,87 @@ pub fn stop_old_login_item(wanted: bool, ran: &mut bool, exe: Option<&Path>, run
     runner.run(exe)
 }
 
+/// Where the take-over is. The old app's `--uninstall` runs only in `finish`, and `finish` runs only after the person confirmed and the
+/// server started, which means its backup succeeded. A cancel and a failed start end the flow with nothing run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakeoverPhase {
+    Confirm,
+    Starting,
+    Started,
+    Finished,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct Takeover {
+    pub phase: TakeoverPhase,
+    pub stop_login_item: bool,
+    pub backup: Option<String>,
+}
+
+impl Takeover {
+    pub fn new() -> Self {
+        Self { phase: TakeoverPhase::Confirm, stop_login_item: true, backup: None }
+    }
+
+    /// The person closed the window or declined.
+    pub fn cancel(&mut self) {
+        if self.phase == TakeoverPhase::Confirm {
+            self.phase = TakeoverPhase::Cancelled;
+        }
+    }
+
+    /// The person pressed Continue with their answer to the login item question.
+    pub fn confirm(&mut self, stop_login_item: bool) -> bool {
+        if self.phase != TakeoverPhase::Confirm {
+            return false;
+        }
+        self.stop_login_item = stop_login_item;
+        self.phase = TakeoverPhase::Starting;
+        true
+    }
+
+    /// The server's start settled. `Err` (a failed backup, a held folder, newer data) ends the flow.
+    pub fn started(&mut self, result: Result<Option<String>, Screen>) -> Result<(), Screen> {
+        if self.phase != TakeoverPhase::Starting {
+            return Ok(());
+        }
+        match result {
+            Ok(backup) => {
+                self.backup = backup;
+                self.phase = TakeoverPhase::Started;
+                Ok(())
+            }
+            Err(screen) => {
+                self.phase = TakeoverPhase::Failed;
+                Err(screen)
+            }
+        }
+    }
+
+    /// The key import, then the old app's `--uninstall` once when the person asked. Returns the lines to show. Outside `Started` it
+    /// does nothing at all.
+    pub fn finish(&mut self, import: impl FnOnce() -> Vec<String>, exe: Option<&Path>, runner: &dyn UninstallRunner, ran: &mut bool) -> Vec<String> {
+        if self.phase != TakeoverPhase::Started {
+            return Vec::new();
+        }
+        self.phase = TakeoverPhase::Finished;
+        let mut lines = import();
+        match stop_old_login_item(self.stop_login_item, ran, exe, runner) {
+            Ok(out) => lines.extend(out),
+            Err(e) => lines.push(e),
+        }
+        lines
+    }
+}
+
+impl Default for Takeover {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Prompts {
     #[serde(default, alias = "expected_prompts", alias = "count")]
@@ -1130,6 +1211,61 @@ mod tests {
         assert!(ran);
         assert_eq!(stop_old_login_item(true, &mut ran, Some(&exe), &runner), Ok(vec![]));
         assert_eq!(runner.0.borrow().len(), 1, "never again");
+    }
+
+    #[test]
+    fn the_old_apps_uninstall_never_runs_after_a_cancel_or_a_failed_backup_and_runs_once_after_the_backup() {
+        let exe = PathBuf::from("/fake/IronPet");
+        let imports = Cell::new(0);
+        let import = || {
+            imports.set(imports.get() + 1);
+            vec!["keys imported".to_string()]
+        };
+
+        // Cancel at the confirm step: nothing starts, imports or uninstalls, even if finish is called.
+        let runner = Recording(RefCell::default());
+        let (mut flow, mut ran) = (Takeover::new(), false);
+        flow.cancel();
+        assert!(!flow.confirm(true), "a cancelled flow cannot be confirmed");
+        assert!(flow.finish(import, Some(&exe), &runner, &mut ran).is_empty());
+        assert_eq!((runner.0.borrow().len(), imports.get(), ran), (0, 0, false));
+
+        // A failed backup: the start gives the screen, and finish does nothing.
+        let runner = Recording(RefCell::default());
+        let (mut flow, mut ran) = (Takeover::new(), false);
+        assert!(flow.confirm(true));
+        let refused = flow.started(Err(Screen::BackupFailed { reason: "disk full".into(), folder: "/f".into() }));
+        assert!(matches!(refused, Err(Screen::BackupFailed { .. })));
+        assert!(flow.finish(import, Some(&exe), &runner, &mut ran).is_empty());
+        assert_eq!((runner.0.borrow().len(), imports.get(), ran), (0, 0, false));
+
+        // Finish before the start settled does nothing either.
+        let runner = Recording(RefCell::default());
+        let (mut flow, mut ran) = (Takeover::new(), false);
+        assert!(flow.confirm(true));
+        assert!(flow.finish(import, Some(&exe), &runner, &mut ran).is_empty());
+        assert_eq!(runner.0.borrow().len(), 0);
+
+        // Success: the backup is made first, then the import, then the uninstall once, and never again.
+        let runner = Recording(RefCell::default());
+        let (mut flow, mut ran) = (Takeover::new(), false);
+        assert!(flow.confirm(true));
+        assert!(flow.started(Ok(Some("/b/one".into()))).is_ok());
+        assert_eq!(flow.backup.as_deref(), Some("/b/one"));
+        assert_eq!(runner.0.borrow().len(), 0, "not before the backup is known");
+        let lines = flow.finish(import, Some(&exe), &runner, &mut ran);
+        assert_eq!(lines, ["keys imported", "removed the login item", "removed the agent hooks"]);
+        assert_eq!((runner.0.borrow().len(), imports.get(), ran), (1, 1, true));
+        assert!(flow.finish(import, Some(&exe), &runner, &mut ran).is_empty());
+        assert_eq!(runner.0.borrow().len(), 1);
+
+        // Said no to the question: the keys come over and the old app is left alone.
+        let runner = Recording(RefCell::default());
+        let (mut flow, mut ran) = (Takeover::new(), false);
+        assert!(flow.confirm(false));
+        flow.started(Ok(None)).unwrap();
+        flow.finish(import, Some(&exe), &runner, &mut ran);
+        assert_eq!(runner.0.borrow().len(), 0);
     }
 
     #[cfg(unix)]
