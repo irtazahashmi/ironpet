@@ -29,14 +29,18 @@ pub fn start(notifier: Notifier) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let enabled = !settings_now().updates_off;
         // The request waits for the answer outside the lock, so the Settings screen never waits for the network.
-        let mut copy = notices(|n| n.clone());
         RESET.store(false, Ordering::SeqCst);
+        let mut copy = notices(|n| n.clone());
         let mut turn = copy.turn(now, RELEASE_VERSION, enabled, &GithubReleases);
-        if RESET.swap(false, Ordering::SeqCst) {
-            copy = Notices::default();
+        // The flag is read under the same lock that stores the copy, so a reset cannot slip in between.
+        let reset = notices(|shared| {
+            let reset = RESET.swap(false, Ordering::SeqCst);
+            *shared = if reset { Notices::default() } else { copy };
+            reset
+        });
+        if reset {
             turn = Turn::Idle;
         }
-        notices(|shared| *shared = copy);
         if let Turn::Announce(release) = turn {
             let (title, body) = notice_text(&release);
             notifier(NotificationRequest { title, body, target: Target::Chat, notification: None, agent: None, buttons: Vec::new() });
@@ -56,8 +60,10 @@ pub fn view() -> View {
 /// except with the setting off: the row goes away at once.
 pub fn apply(settings: &DesktopSettings) {
     if settings.updates_off {
-        RESET.store(true, Ordering::SeqCst);
-        notices(|n| *n = Notices::default());
+        notices(|n| {
+            RESET.store(true, Ordering::SeqCst);
+            *n = Notices::default();
+        });
     }
 }
 
