@@ -41,6 +41,7 @@ mod selectable_text;
 mod settings_view;
 mod state;
 mod tasks_view;
+mod terminal_view;
 mod timeline_view;
 mod text_input;
 mod ui;

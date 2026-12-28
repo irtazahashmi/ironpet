@@ -911,6 +911,34 @@ fn sample_components_view(work: ironpet_shell_core::dashboards::Dashboard) -> ir
     }
 }
 
+/// What the sample terminal shows: a prompt, coloured output, a progress bar and the cursor on a new prompt.
+const SAMPLE_TERMINAL_OUTPUT: &str = "\x1b[1;32mmaya@mac\x1b[0m:\x1b[1;34m~/ironpet\x1b[0m$ gh pr list\r\n\
+\x1b[33m#146\x1b[0m  Sort the sidebar by last use        \x1b[32mpassing\x1b[0m\r\n\
+\x1b[33m#145\x1b[0m  Fix the flaky login test            \x1b[31mfailing\x1b[0m\r\n\
+\x1b[33m#141\x1b[0m  \x1b[2mDraft:\x1b[0m Terminal in dashboards        \x1b[36mpending\x1b[0m\r\n\
+\x1b[1;32mmaya@mac\x1b[0m:\x1b[1;34m~/ironpet\x1b[0m$ \x1b[4mswift test\x1b[0m\r\n\
+Building for debugging... \x1b[7m 62% \x1b[0m\r\n\
+\x1b[1;32mmaya@mac\x1b[0m:\x1b[1;34m~/ironpet\x1b[0m$ ";
+
+/// A dashboard with a heading and an approved terminal.
+fn sample_terminal_view(work: ironpet_shell_core::dashboards::Dashboard) -> ironpet_shell_core::dashboards::DashboardView {
+    let tree: ironpet_shell_core::dashboards::Node = serde_json::from_value(serde_json::json!({
+        "type": "column",
+        "children": [
+            { "type": "text", "text": "Terminal", "style": "title" },
+            { "type": "text", "text": "Runs on the host, as you.", "style": "caption" },
+            { "type": "terminal", "command": ["zsh"], "approved": true, "height": 210 },
+        ]
+    }))
+    .expect("the sample tree decodes");
+    ironpet_shell_core::dashboards::DashboardView {
+        dashboard: work,
+        root: Some(tree),
+        updated: Some(PREVIEW_NOW.into()),
+        ..ironpet_shell_core::dashboards::DashboardView::default()
+    }
+}
+
 /// A dashboard with two tables: one that fits its card, with a short row and an empty cell, and one wider than the window.
 fn sample_table_view(work: ironpet_shell_core::dashboards::Dashboard) -> ironpet_shell_core::dashboards::DashboardView {
     let tree: ironpet_shell_core::dashboards::Node = serde_json::from_value(serde_json::json!({
@@ -1928,6 +1956,8 @@ enum PanelCase {
     DashboardComponents,
     /// A dashboard with a table that fits and one that scrolls sideways.
     DashboardTable,
+    /// A dashboard with a running terminal card.
+    DashboardTerminal,
     /// A host with no screen capture, which says so.
     ScreenUnavailable,
     /// One capture open.
@@ -2047,7 +2077,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 153] = [
+const SHOTS: [Shot; 154] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -3712,6 +3742,19 @@ const SHOTS: [Shot; 153] = [
         panel: PanelCase::DashboardTable,
     },
     Shot {
+        name: "main-dashboard-terminal",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardTerminal,
+    },
+    Shot {
         name: "main-chat-widgets",
         item: NavItem::Chat,
         collapsed: false,
@@ -4014,9 +4057,16 @@ fn open_shot(
                         let work = list.iter().find(|d| d.id == "demo-dash-work").cloned().unwrap_or_default();
                         Some(("demo-dash-work", sample_table_view(work)))
                     }
+                    PanelCase::DashboardTerminal => {
+                        let work = list.iter().find(|d| d.id == "demo-dash-work").cloned().unwrap_or_default();
+                        Some(("demo-dash-work", sample_terminal_view(work)))
+                    }
                     _ => None,
                 };
                 let mut view = DashboardsView::for_preview(state.clone(), list, open, cx);
+                if matches!(panel, PanelCase::DashboardTerminal) {
+                    view.preview_terminal("0.2", SAMPLE_TERMINAL_OUTPUT.as_bytes(), 76, 11, cx);
+                }
                 if let PanelCase::DashboardPopover(n) = panel {
                     view.preview_popover(n + 1, cx);
                 }

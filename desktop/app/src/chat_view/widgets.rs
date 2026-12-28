@@ -206,7 +206,7 @@ impl ChatView {
         let picture = |_: &str| None;
         let value = |path: &str, node: &Node| controls.value(path, node);
         let prefix = format!("w{id}-");
-        let env = NodeEnv { sink, prefix: &prefix, local: &widget.local, field: &field, picture: &picture, value: &value };
+        let env = NodeEnv { sink, prefix: &prefix, local: &widget.local, field: &field, picture: &picture, value: &value, terminal: &|_| None };
         let tree: AnyElement = node_view::draw(&env, &widget.model.widget().tree, "0", window);
         let card = card_frame()
             .p(px(12.0))

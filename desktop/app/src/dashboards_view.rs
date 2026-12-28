@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ironpet_shell_core::client::{host_message, Client};
+use ironpet_shell_core::terminal;
 use ironpet_shell_core::dashboards::{
-    self, approval_card, child_path, color_rgb, fields, first_sheet, DashboardView, DashboardsModel, Effect, InputEcho, Node, Outgoing,
+    self, approval_card, child_path, color_rgb, fields, first_sheet, terminals, DashboardView, DashboardsModel, Effect, InputEcho, Node, Outgoing,
     Tone,
 };
 
@@ -25,10 +26,13 @@ use crate::chat_view::MONO;
 use crate::node_view::{self, badge, card_frame, LocalState, NodeAction, NodeEnv, Sink};
 use crate::state::AppState;
 use crate::tasks_view::open_in_browser;
+use crate::terminal_view::{Connect, TerminalView};
 use crate::text_input::{InputEvent, TextInput};
 use crate::timeline_view::OpenChat;
 use crate::ui;
 
+/// The height of a terminal card when the node names none, as on the Mac.
+const DEFAULT_TERMINAL_HEIGHT: f32 = 320.0;
 /// How often an open dashboard is read again.
 const POLL: Duration = Duration::from_secs(3);
 
@@ -44,6 +48,13 @@ struct Field {
     _submit: Subscription,
 }
 
+/// A terminal card and what it was started with, so a changed command or dashboard starts a new one.
+struct RunningTerminal {
+    view: Entity<TerminalView>,
+    dashboard: String,
+    command: Vec<String>,
+}
+
 pub struct DashboardsView {
     state: Entity<AppState>,
     model: DashboardsModel,
@@ -55,6 +66,8 @@ pub struct DashboardsView {
     epoch: u64,
     /// Approve or Deny is on its way.
     deciding: bool,
+    /// The terminals of the open dashboard by path. A terminal that leaves the view is dropped, which hangs its process up.
+    terminals: HashMap<String, RunningTerminal>,
     /// The pictures of the open dashboard by address.
     pictures: HashMap<String, Picture>,
     /// The "..." menu of the header is open.
@@ -150,6 +163,7 @@ impl DashboardsView {
             model: DashboardsModel::new(),
             focus: cx.focus_handle(),
             fields: HashMap::new(),
+            terminals: HashMap::new(),
             local: LocalState::default(),
             epoch: 0,
             deciding: false,
@@ -233,8 +247,17 @@ impl DashboardsView {
             view.model.open(id);
             view.model.apply_view(id, Ok(shown));
             view.sync_fields(cx);
+            view.sync_terminals(cx);
         }
         view
+    }
+
+    /// Puts a terminal that shows `output` at `path`, for previews. It starts nothing.
+    #[cfg(feature = "previews")]
+    pub fn preview_terminal(&mut self, path: &str, output: &[u8], cols: usize, rows: usize, cx: &mut Context<Self>) {
+        let height = rows as f32 * 16.5 + 12.0;
+        let view = cx.new(|cx| TerminalView::preview(output, cols, rows, height, cx));
+        self.terminals.insert(path.to_string(), RunningTerminal { view, dashboard: String::new(), command: vec![] });
     }
 
     /// The header menu (1) or the edit popup (2) open, for previews.
@@ -318,6 +341,7 @@ impl DashboardsView {
                 this.model.apply_view(&id, view);
                 this.ask_once();
                 this.sync_fields(cx);
+                this.sync_terminals(cx);
                 this.sync_images(cx);
             },
         );
@@ -349,6 +373,7 @@ impl DashboardsView {
         self.delete_asked = false;
         self.problem = None;
         self.fields.clear();
+        self.terminals.clear();
         self.local = LocalState::default();
         self.pictures.clear();
         self.model.open(&id);
@@ -380,6 +405,7 @@ impl DashboardsView {
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.epoch += 1;
         self.fields.clear();
+        self.terminals.clear();
         self.pictures.clear();
         if let Some(id) = self.model.close() {
             self.on_host(cx, move |client| client.dashboard_close(&id), |_, _, _| {});
@@ -546,6 +572,36 @@ impl DashboardsView {
         }
     }
 
+    /// Starts a terminal for each approved `terminal` node of the view, and drops the ones the view no longer has.
+    fn sync_terminals(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<(String, Node)> = match self.model.current().and_then(|o| o.view.as_ref()) {
+            Some(Ok(DashboardView { root: Some(root), .. })) => terminals(root).into_iter().map(|(p, n)| (p, n.clone())).collect(),
+            _ => vec![],
+        };
+        let dashboard = self.model.open_id().map(str::to_string).unwrap_or_default();
+        let setup = self.state.read(cx).setup.clone();
+        let host = setup.filter(|_| terminal::unavailable_here().is_none() && !dashboard.is_empty());
+        self.terminals.retain(|path, running| {
+            running.dashboard == dashboard && wanted.iter().any(|(p, n)| p == path && n.command == running.command)
+        });
+        let Some(setup) = host else { return };
+        for (path, node) in wanted {
+            if self.terminals.contains_key(&path) {
+                continue;
+            }
+            let connect = Connect {
+                base: setup.client.base_url().to_string(),
+                trust: setup.client.trust().clone(),
+                token: setup.client.token().map(str::to_string),
+                dashboard: dashboard.clone(),
+                command: node.command.clone(),
+            };
+            let height = node.height.map_or(DEFAULT_TERMINAL_HEIGHT, |h| h as f32);
+            let view = cx.new(|cx| TerminalView::new(connect, height, cx));
+            self.terminals.insert(path, RunningTerminal { view, dashboard: dashboard.clone(), command: node.command.clone() });
+        }
+    }
+
     /// A control changed: the person's setting shows at once, and the host gets the value.
     fn set_control(&mut self, path: &str, handler: Option<&str>, value: String, cx: &mut Context<Self>) {
         if !self.model.set_control(path, &value) {
@@ -580,7 +636,8 @@ impl DashboardsView {
             _ => None,
         };
         let value = |path: &str, node: &Node| controls.map(|c| c.value(path, node)).unwrap_or_default();
-        let env = NodeEnv { sink, prefix: "", local: &self.local, field: &field, picture: &picture, value: &value };
+        let terminal = |path: &str| self.terminals.get(path).map(|t| t.view.clone().into_any_element());
+        let env = NodeEnv { sink, prefix: "", local: &self.local, field: &field, picture: &picture, value: &value, terminal: &terminal };
         node_view::draw(&env, node, path, window)
     }
 

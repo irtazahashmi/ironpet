@@ -25,6 +25,8 @@ gpui = "=0.3.0"
 # backend: it starts headless, opens no window, and keeps running. Both features only add Linux crates.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 unicode-segmentation = "1"
+# The terminal model of a dashboard's terminal card (the one Zed uses with GPUI): it parses the host's output into a grid. No window code.
+alacritty_terminal = { version = "=0.26.0", default-features = false }
 serde_json = "1"
 # The local time zone, for the clock under each chat message.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
