@@ -902,13 +902,19 @@ impl Client {
         agent: Option<&str>,
         reply: Option<&crate::chat::ReplyTo>,
     ) -> Result<SendResult, ClientError> {
-        let mut body = crate::chat::Outgoing {
+        let outgoing = crate::chat::Outgoing {
             client_id: client_id.to_string(),
             text: text.to_string(),
             upload_ids: upload_ids.to_vec(),
             reply: reply.cloned(),
-        }
-        .body();
+            spoken: false,
+        };
+        self.send_outgoing(&outgoing, agent)
+    }
+
+    /// `POST /v1/chat/current/messages` with what `ChatModel` made, including `spoken` for a message said aloud.
+    pub fn send_outgoing(&self, outgoing: &crate::chat::Outgoing, agent: Option<&str>) -> Result<SendResult, ClientError> {
+        let mut body = outgoing.body();
         if let Some(agent) = agent {
             body["agentId"] = json!(agent);
         }

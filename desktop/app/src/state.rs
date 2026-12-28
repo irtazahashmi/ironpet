@@ -146,8 +146,22 @@ impl AppState {
 
     /// Sends the text with the files the host already holds. False when there is nothing to send, so the window keeps the draft.
     pub fn send(&mut self, text: &str, files: Vec<Attached>, reply: Option<ironpet_shell_core::chat::ReplyTo>, cx: &mut Context<Self>) -> bool {
+        self.send_with(text, files, reply, false, cx)
+    }
+
+    /// As `send`. `spoken` marks a message the person said aloud in a spoken conversation.
+    pub fn send_with(
+        &mut self,
+        text: &str,
+        files: Vec<Attached>,
+        reply: Option<ironpet_shell_core::chat::ReplyTo>,
+        spoken: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let agent = self.pets.selected_agent();
-        let Some(outgoing) = self.pets.slot(&agent).chat.begin_reply(text, new_client_id(), files, reply) else {
+        let chat = &mut self.pets.slot(&agent).chat;
+        let began = if spoken { chat.begin_spoken(text, new_client_id(), files, reply) } else { chat.begin_reply(text, new_client_id(), files, reply) };
+        let Some(outgoing) = began else {
             return false;
         };
         let _ = self.commands.send(Command::Send {
@@ -156,6 +170,7 @@ impl AppState {
             client_id: outgoing.client_id,
             upload_ids: outgoing.upload_ids,
             reply: outgoing.reply,
+            spoken: outgoing.spoken,
         });
         cx.notify();
         true
@@ -171,6 +186,7 @@ impl AppState {
                 client_id: outgoing.client_id,
                 upload_ids: outgoing.upload_ids,
                 reply: outgoing.reply,
+                spoken: outgoing.spoken,
             });
             cx.notify();
         }
@@ -483,6 +499,7 @@ mod tests {
                 client_id: "1".into(),
                 upload_ids: vec![],
                 reply: None,
+                spoken: false,
             },
             Command::RefreshChat,
             Command::Send {
@@ -491,6 +508,7 @@ mod tests {
                 client_id: "2".into(),
                 upload_ids: vec![],
                 reply: None,
+                spoken: false,
             },
             Command::RefreshPet,
         ];

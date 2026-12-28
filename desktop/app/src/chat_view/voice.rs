@@ -341,7 +341,7 @@ impl ChatView {
         if let Some(c) = &mut self.voice.conversation {
             c.waiting_since = Some(Instant::now());
         }
-        self.submit(cx);
+        self.submit_as(true, cx);
     }
 
     /// Every few seconds while a spoken message waits for its reply, looks at the jobs. A line about one is read aloud once nothing

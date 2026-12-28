@@ -36,6 +36,8 @@ pub enum Command {
         upload_ids: Vec<String>,
         /// The message this one answers.
         reply: Option<ironpet_shell_core::chat::ReplyTo>,
+        /// Said aloud in a spoken conversation.
+        spoken: bool,
     },
     Stop {
         agent: ChatKey,
@@ -462,10 +464,10 @@ fn run_worker(
                     client_id,
                     upload_ids,
                     reply,
+                    spoken,
                 } => {
-                    let result = client
-                        .send_reply(&text, &client_id, &upload_ids, agent.as_deref(), reply.as_ref())
-                        .map_err(|e| e.to_string());
+                    let outgoing = ironpet_shell_core::chat::Outgoing { client_id: client_id.clone(), text, upload_ids, reply, spoken };
+                    let result = client.send_outgoing(&outgoing, agent.as_deref()).map_err(|e| e.to_string());
                     let _ = updates.send(Update::SendDone {
                         agent: agent.clone(),
                         client_id,
@@ -848,7 +850,7 @@ mod tests {
         assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-1"), "{:?}", seen.lock().unwrap());
         backend
             .commands
-            .send(Command::Send { agent: Some("agent-2".into()), text: "hi bunny".into(), client_id: "c1".into(), upload_ids: vec![], reply: None })
+            .send(Command::Send { agent: Some("agent-2".into()), text: "hi bunny".into(), client_id: "c1".into(), upload_ids: vec![], reply: None, spoken: false })
             .unwrap();
         assert!(wait_for(&seen, "POST /v1/chat/current/messages?agentId=agent-2"), "{:?}", seen.lock().unwrap());
         let lines = seen.lock().unwrap().clone();
@@ -897,7 +899,7 @@ mod tests {
         assert!(wait_for(&seen, "GET /v1/agent-records"));
         backend
             .commands
-            .send(Command::Send { agent: None, text: "hi".into(), client_id: "c1".into(), upload_ids: vec![], reply: None })
+            .send(Command::Send { agent: None, text: "hi".into(), client_id: "c1".into(), upload_ids: vec![], reply: None, spoken: false })
             .unwrap();
         assert!(wait_for(&seen, "POST /v1/chat/current/messages"));
         thread::sleep(Duration::from_millis(300));
