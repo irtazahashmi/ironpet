@@ -3,7 +3,7 @@
 //! field or a control goes to the host, and the view is read again after it and every 3 seconds while the dashboard is open.
 //!
 //! What the desktop cannot draw is said in the view: an `image` with an http or https `url` is downloaded off the UI thread and
-//! drawn, and shows its alt text while it loads or when it cannot load, a `web` node and a `terminal` node point to the host, and a SF Symbol is shown as the first letter of the title or not at all.
+//! drawn, and shows its alt text while it loads or when it cannot load, a `web` node points to the host, a `terminal` node runs on the host and is drawn by `terminal_view`, and a SF Symbol is shown as the first letter of the title or not at all.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
