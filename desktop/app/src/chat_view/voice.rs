@@ -11,6 +11,7 @@ use ironpet_shell_core::spoken::{Pill, SpokenConversation, Step};
 use ironpet_shell_core::turn_detector;
 use ironpet_shell_core::voice::{Action, Dictation, Phase, Speech, SpeechAction, SpokenReplies, VoiceSettings};
 use ironpet_shell_core::voice_link::{Incoming, Outgoing, VoiceLink};
+use ironpet_shell_core::wispr::{self, Bridge};
 
 use super::ChatView;
 use crate::ui;
@@ -65,6 +66,7 @@ pub(super) struct VoiceState {
     waveform: Waveform,
     jobs: JobUpdates,
     conversation: Option<SpokenConversation>,
+    wispr: Bridge,
     settings: VoiceSettings,
     dictation: Dictation,
     speech: Speech,
@@ -91,6 +93,7 @@ impl VoiceState {
         Self {
             waveform: Waveform::default(),
             conversation: None,
+            wispr: Bridge::new(),
         jobs: JobUpdates::new(),
             settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false, speak_job_updates: true },
             dictation: Dictation::new(true),
@@ -538,6 +541,48 @@ impl ChatView {
         }
         self.voice.connected = false;
         self.voice.outbox.clear();
+    }
+
+    /// Wispr Flow cannot type into this window's field, so while the window is open the host's copy of its history is asked for
+    /// dictations addressed to this app, and each one goes into the input. On a Mac only. The text is never sent.
+    pub(super) fn start_wispr(&mut self, cx: &mut Context<Self>) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(wispr::POLL_MS)).await;
+            let Ok(Some(question)) = this.update(cx, |this, _| this.voice.wispr.next_question()) else { break };
+            let Ok(Some(setup)) = this.update(cx, |this, cx| this.state.read(cx).setup.clone()) else { continue };
+            let asked = cx.background_spawn(async move { setup.client.wispr(wispr::DESKTOP_BUNDLE_ID, question) }).await;
+            let answer = match asked {
+                Ok(answer) => answer,
+                Err(_) => {
+                    let _ = this.update(cx, |this, _| this.voice.wispr.failed());
+                    continue;
+                }
+            };
+            let alive = this.update(cx, |this, cx| {
+                for text in this.voice.wispr.answer(answer) {
+                    this.receive_dictation(&text, cx);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Text from Wispr Flow's history. It is inserted but not sent, and skipped when Wispr typed it into the field itself.
+    fn receive_dictation(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            if wispr::already_typed(&input.text(), text) {
+                return;
+            }
+            let joined = wispr::inserted(&input.text(), text);
+            input.set_text(&joined, cx);
+        });
+        cx.notify();
     }
 
     fn insert_transcript(&mut self, text: &str, cx: &mut Context<Self>) {

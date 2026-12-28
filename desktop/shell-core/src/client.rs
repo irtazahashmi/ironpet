@@ -406,6 +406,15 @@ impl Client {
         self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
     }
 
+    /// `GET /v1/wispr`: the dictations Wispr Flow addressed to `app` since `after`. Without `after` the answer is the newest row and no text.
+    pub fn wispr(&self, app: &str, after: Option<i64>) -> Result<crate::wispr::Answer, ClientError> {
+        let mut path = format!("/v1/wispr?app={app}");
+        if let Some(after) = after {
+            path.push_str(&format!("&after={after}"));
+        }
+        self.get(&path)
+    }
+
     pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
         Ok(self.get::<crate::browse::AgentList>("/v1/agents")?.agents)
     }
@@ -1892,6 +1901,17 @@ mod tests {
                 "GET /v1/automations/file HTTP/1.1",
             ]
         );
+    }
+
+    #[test]
+    fn the_wispr_route_is_asked_for_the_app_and_the_cursor() {
+        let fake = serve(vec![(200, r#"{"available":true,"cursor":3,"items":[]}"#), (200, r#"{"available":true,"cursor":5,"items":[{"text":"hi"}]}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.wispr("ai.ironpet.desktop", None).unwrap().cursor, 3);
+        assert_eq!(client.wispr("ai.ironpet.desktop", Some(3)).unwrap().items[0].text, "hi");
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/wispr?app=ai.ironpet.desktop HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/wispr?app=ai.ironpet.desktop&after=3 HTTP/1.1");
     }
 
     #[test]

@@ -327,6 +327,7 @@ impl ChatView {
         view.sync_pet(cx);
         view.load_voice_settings(cx);
         view.take_voice_presses(cx);
+        view.start_wispr(cx);
         view
     }
 
