@@ -2,7 +2,8 @@
 # Checks the desktop app's bundle: its Info.plist keys, the architecture, the minimum system version and the signature.
 # Usage: desktop/release/macos/check_mac.sh <app> [<version>] [hardened]
 # With a version the bundle must carry it. With "hardened" the signature must have the hardened runtime and exactly the two
-# entitlements of IronPet-Desktop.entitlements.
+# entitlements of IronPet-Desktop.entitlements, and the server and the front must each have the runtime, their identifier, the app's
+# team and the entitlements of their own files. The server's size and the libraries it loads are checked in every case.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=names.sh
@@ -54,7 +55,29 @@ case "$minos" in
   *) fail "the executable's minimum macOS is '$minos', want 14.0" ;;
 esac
 
-codesign --verify --strict --verbose=2 "$APP" 2>&1 || fail "codesign --verify failed"
+# The server and the front sit next to the app's program, where the app looks for them.
+size_mb() { echo $(( ($(stat -f %z "$1") + 1048575) / 1048576 )); }
+for nested in "$SERVER_EXECUTABLE" "$FRONT_EXECUTABLE"; do
+  file="$APP/Contents/MacOS/$nested"
+  [ -x "$file" ] || fail "no executable at $file"
+  [ "$(lipo -archs "$file")" = "arm64" ] || fail "$nested is $(lipo -archs "$file"), want arm64"
+  # Only the system and the bundle: a library from Homebrew or the build machine would be missing on the user's Mac.
+  while read -r lib; do
+    case "$lib" in
+      /usr/lib/* | /System/Library/* | @rpath/* | @executable_path/* | @loader_path/*) ;;
+      *) fail "$nested loads $lib, which is neither the system nor the bundle" ;;
+    esac
+  done < <(otool -L "$file" | tail -n +2 | awk '{print $1}')
+  # An @rpath library has to be in the bundle.
+  while read -r rpath; do
+    [ -e "$APP/Contents/MacOS/${rpath#@rpath/}" ] || [ -e "$APP/Contents/Frameworks/${rpath#@rpath/}" ] || fail "$nested needs $rpath, which the bundle does not hold"
+  done < <(otool -L "$file" | tail -n +2 | awk '$1 ~ /^@rpath\// {print $1}')
+done
+server_mb=$(size_mb "$APP/Contents/MacOS/$SERVER_EXECUTABLE")
+echo "server $SERVER_EXECUTABLE: ${server_mb} MB (limit $SERVER_MAX_MB MB)"
+[ "$server_mb" -le "$SERVER_MAX_MB" ] || fail "$SERVER_EXECUTABLE is ${server_mb} MB, over the limit of $SERVER_MAX_MB MB"
+
+codesign --verify --strict --deep --verbose=2 "$APP" 2>&1 || fail "codesign --verify failed"
 if [ "$HARDENED" = yes ]; then
   details=$(codesign -dv "$APP" 2>&1)
   [[ "$details" == *flags=*runtime* ]] || fail "the signature has no hardened runtime"
@@ -63,6 +86,25 @@ if [ "$HARDENED" = yes ]; then
   [ "$count" = 2 ] || fail "the entitlements hold $count keys, want 2"
   for e in com.apple.security.device.audio-input com.apple.security.personal-information.calendars; do
     [[ "$ents" == *"$e"* ]] || fail "missing entitlement $e"
+  done
+  # The nested programs: each has the runtime, its identifier and the app's team, and the entitlements of its own file.
+  app_team=$(printf '%s' "$details" | sed -n 's/^TeamIdentifier=//p')
+  [ -n "$app_team" ] && [ "$app_team" != "not set" ] || fail "the app has no team identifier"
+  for pair in "$SERVER_EXECUTABLE:$SERVER_IDENTIFIER:IronPetHost.entitlements" "$FRONT_EXECUTABLE:$FRONT_IDENTIFIER:ironpet-front.entitlements"; do
+    name="${pair%%:*}"; rest="${pair#*:}"; identifier="${rest%%:*}"; entfile="$here/${rest#*:}"
+    file="$APP/Contents/MacOS/$name"
+    codesign --verify --strict --verbose=2 "$file" 2>&1 || fail "codesign --verify failed for $name"
+    info=$(codesign -dv "$file" 2>&1)
+    [[ "$info" == *flags=*runtime* ]] || fail "$name has no hardened runtime"
+    [[ "$info" == *"Identifier=$identifier"* ]] || fail "$name is not signed with the identifier $identifier"
+    [[ "$info" == *"TeamIdentifier=$app_team"* ]] || fail "$name is not signed by the app's team $app_team"
+    got=$(codesign -d --entitlements - --xml "$file" 2>/dev/null)
+    got_count=$(printf '%s' "$got" | grep -o '<key>' | wc -l | tr -d ' ')
+    want_count=$(grep -c '<key>' "$entfile" || true)
+    [ "$got_count" = "$want_count" ] || fail "$name has $got_count entitlements, want $want_count"
+    while read -r key; do
+      [[ "$got" == *"<key>$key</key>"* ]] || fail "$name lacks the entitlement $key"
+    done < <(sed -n 's/.*<key>\(.*\)<\/key>.*/\1/p' "$entfile")
   done
 fi
 echo "ok   $APP ($version, $archs, minimum macOS $minos)"
