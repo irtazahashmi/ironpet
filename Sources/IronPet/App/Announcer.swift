@@ -85,19 +85,11 @@ final class Announcer {
     /// The Allow and Deny bubble of a chat tool request. Only the Mac answers it.
     static func approvalBubble(id: UUID, heading: String, detail: String, decide: @escaping (Bool) -> Void, openChat: @escaping () -> Void,
                                open: (() -> Void)?, agentID: String? = nil) -> BubbleDraft {
-        BubbleDraft(id: approvalID(id), symbol: SharedSymbols.approval, tint: .orange, title: heading, body: String(detail.prefix(240)),
-               actions: [
-                   .init("allow", "Allow", style: .primary) { decide(true) },
-                   .init("deny", "Deny", style: .destructive) { decide(false) },
-                   .init("open-chat", "Open chat", run: openChat),
-               ], onTap: open, macOnly: true, agentID: agentID)
+        BubbleBuilders.approvalBubble(id: id, heading: heading, detail: detail, decide: decide, openChat: openChat, open: open, agentID: agentID)
     }
 
     /// The id a bubble carries for the pet that raised it. Agent 1 and no pet carry none.
-    nonisolated static func bubbleAgent(_ id: String?) -> String? {
-        guard let id, !id.isEmpty, id != AgentOwner.defaultID else { return nil }
-        return id
-    }
+    nonisolated static func bubbleAgent(_ id: String?) -> String? { BubbleBuilders.bubbleAgent(id) }
 
     /// What opens the chat of the pet a bubble names: that pet's chat, or agent 1's when it names none.
     private func opener(for agent: String?) -> () -> Void {
@@ -115,13 +107,7 @@ final class Announcer {
 
     static func backgroundPermissionBubble(_ request: BackgroundPermissions.Request, answer: @escaping (String) -> Void,
                                            openChat: @escaping () -> Void) -> BubbleDraft {
-        let actions = request.options.map { option in
-            BubbleDraft.Button("option:\(option.id)", option.name, style: option.allows ? .primary : option.kind.hasPrefix("reject") ? .destructive : .normal) {
-                answer(option.id)
-            }
-        }
-        return BubbleDraft(id: approvalID(request.id), symbol: SharedSymbols.approval, tint: .orange, title: request.heading,
-                           body: String(request.detail.prefix(240)), actions: actions, macOnly: true)
+        BubbleBuilders.backgroundPermissionBubble(request, answer: answer, openChat: openChat)
     }
 
     /// An unknown Telegram user sent /start. Allow adds them; nothing else about them reaches the chat.
@@ -134,34 +120,14 @@ final class Announcer {
         TelegramBridge.pairingBubble(request, petName: ConfigStore.shared.config.pet.name, allow: allow, deny: deny)
     }
 
-    /// The bubble for a phone that sent a valid pairing code. Allow gives it a token that reads and changes tasks on this Mac, so the
-    /// bubble says so and expires with the code.
     static func remotePairingBubble(_ request: RemotePairingRequest, machine: String, allow: @escaping () -> Void, deny: @escaping () -> Void) -> BubbleDraft {
-        let mac = request.kind == .mac
-        let lifetime = request.comparison == nil ? RemoteService.codeLifetime : RemoteService.askLifetime
-        // A phone that asked from its own screen shows the same six digits. Without them matching, Allow would trust whoever asked first.
-        let body: String
-        if let digits = request.comparison {
-            body = "Code \(digits). Allow only if this phone shows the same six digits and you just asked to pair it yourself. Allow gives it a token that reads and changes tasks on this Mac."
-        } else if mac {
-            body = "This Mac asked to pair and sync with this one. It gets the same access as a paired phone. Only allow it if you just pasted the pairing link into it yourself."
-        } else {
-            body = "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself."
-        }
-        return BubbleDraft(id: remotePairingID(request.id), symbol: request.kind == .windows ? SharedSymbols.sourceComputer : mac ? "laptopcomputer" : SharedSymbols.sourceIPhone, tint: .blue,
-               title: "Allow \(request.deviceName) to connect to \(machine)?", body: body,
-               actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)],
-               expires: request.created.addingTimeInterval(lifetime), macOnly: true)
+        BubbleBuilders.remotePairingBubble(request, machine: machine, allow: allow, deny: deny)
     }
 
     /// Too many requests without a valid token. One bubble per lockout, replaced if it comes again.
-    static func remoteBlockedBubble() -> BubbleDraft {
-        BubbleDraft(id: "remote:blocked", symbol: "exclamationmark.shield", tint: .orange, title: "Remote API: blocked requests",
-               body: "Several requests without a valid device token arrived. The remote API ignores unauthenticated requests for five minutes.",
-               expires: Date().addingTimeInterval(60))
-    }
+    static func remoteBlockedBubble() -> BubbleDraft { BubbleBuilders.remoteBlockedBubble() }
 
-    static func remotePairingID(_ id: String) -> String { "remote-pairing:\(id)" }
+    static func remotePairingID(_ id: String) -> String { BubbleBuilders.remotePairingID(id) }
 
     func clearTelegramPairing(id: Int64) {
         bubbles.dismiss(Self.telegramID(id))
@@ -201,24 +167,7 @@ final class Announcer {
 
     static func automationBubble(_ notice: AutomationNotice, dismiss: @escaping () -> Void, open: (() -> Void)?,
                                  opener: URLOpener = UnsupportedURLOpener()) -> BubbleDraft {
-        let tint: BubbleTint
-        switch notice.tint {
-        case .info: tint = .cyan
-        case .good: tint = .green
-        case .bad: tint = .red
-        case .warn: tint = .orange
-        }
-        let actions = notice.buttons.enumerated().map { index, button in
-            BubbleDraft.Button(button.openURL == nil ? "button:\(index)" : Bubble.Action.openURLID, button.title,
-                               style: button.primary ? .primary : button.destructive ? .destructive : .normal) {
-                dismiss()
-                if let url = button.openURL { try? opener.open(url) }
-                button.run()
-            }
-        }
-        return BubbleDraft(id: notice.id, symbol: notice.symbol, tint: tint, title: notice.title, subtitle: notice.subtitle, body: notice.body,
-                      actions: actions, onTap: open, expires: notice.expires.map { Date().addingTimeInterval($0) }, macOnly: notice.macOnly,
-                      notificationID: notice.notificationID)
+        BubbleBuilders.automationBubble(notice, dismiss: dismiss, open: open, opener: opener)
     }
 
     /// `agent` is the pet whose chat raised it. The bubble id is shared, so every show sets the agent and a replaced bubble never keeps
@@ -336,5 +285,5 @@ final class Announcer {
         NSSound(named: "Pop")?.play()
     }
 
-    static func approvalID(_ id: UUID) -> String { "approval:\(id.uuidString)" }
+    static func approvalID(_ id: UUID) -> String { BubbleBuilders.approvalID(id) }
 }
