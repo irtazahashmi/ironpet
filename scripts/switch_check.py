@@ -37,6 +37,14 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # path, "*" stands for any list index or key.
 ALLOWED_DIFFERENCES = {
     "chat_current.epoch": "the open chat gets a new epoch when the other app takes over the folder",
+    "chat_current.seq": "the event counter of a running app starts at 0 in a new process",
+    "chat_current.folder_label": "the Swift app's open chat sits in a scratch folder; the server's chat has no folder until one is chosen",
+    "chat_current.options.agents": "the agents on offer belong to the app: the Swift test build offers its stub, the server offers the agents it finds",
+    "chat_current.options.agents.*.id": "same as chat_current.options.agents",
+    "chat_current.options.agents.*.name": "same as chat_current.options.agents",
+    "pet.sprite": "the Swift app draws the pet and reports its sheet; the server has no pet window",
+    "pet.tricks": "the tricks are the pet window's; the server lists none",
+    "automations.automations.*.next_run": "an interval counts from the start of the process that runs it",
     "server.started_at": "each app run has its own start time",
     "device.last_seen": "the phone was seen again after the switch",
     "devices.*.last_seen": "the phone was seen again after the switch",
@@ -403,8 +411,6 @@ class Check:
         os.makedirs(f"{self.root}/pets/switch-pet", exist_ok=True)
         open(f"{self.root}/pets/switch-pet/sheet.png", "wb").write(bytes.fromhex(
             "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf00000301010018dd8db00000000049454e44ae426082"))
-        self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs
-                             if f not in ("port", "token", "instance.lock")]  # files of the running app, not data
         self.before = self.snapshot()
         json.dump(self.before, open(f"{self.art}/before.json", "w"), indent=2, sort_keys=True)
         expect(len(self.before["chat_threads"].get("threads", [])) >= 2, "fewer than two chat threads were seeded")
@@ -417,6 +423,9 @@ class Check:
 
     def step_close_old_app(self):
         self.quit_swift(self.swift)
+        # What the backup must hold: every file of the closed app, except the ones that only a running app has.
+        self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs
+                             if f not in ("port", "token", "instance.lock", "ironpet.db-wal", "ironpet.db-shm")]  # the backup folds the WAL into ironpet.db
         expect(not self.leftover(), f"test processes are still running: {self.leftover()}")
 
     def step_lock_rule(self):
