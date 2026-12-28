@@ -298,14 +298,14 @@ Reminders, watchers and scheduled jobs.
 
 | Method | Params | Result | REST route |
 |---|---|---|---|
-| `automations.approve` | `ID` | `null` | `POST /v1/automations/:id/approve` (the desktop app on the server's computer only) |
+| `automations.approve` | `ID` | `null` | none |
 | `automations.create` | `CreateAutomationRequest` | `Automation` | `POST /v1/automations` |
 | `automations.delete` | `ID` | `null` | `DELETE /v1/automations/:id` |
 | `automations.get` | `ID` | `Automation` | `GET /v1/automations/:id` |
 | `automations.history` | `AutomationHistoryRequest` | `[AutomationRunInfo]` | `GET /v1/automations/:id/history` |
 | `automations.list` | `AgentScopeRequest` | `[Automation]` | `GET /v1/automations` |
 | `automations.logs` | `AutomationLogRequest` | `[AutomationLogEntry]` | `GET /v1/automations/:id/log` |
-| `automations.reject` | `ID` | `null` | `POST /v1/automations/:id/reject` (the desktop app on the server's computer only) |
+| `automations.reject` | `ID` | `null` | none |
 | `automations.runNow` | `ID` | `AutomationRunResult` | `POST /v1/automations/:id/run-now` |
 | `automations.setEnabled` | `SetEnabled` | `null` | `POST /v1/automations/:id/pause`, `POST /v1/automations/:id/resume` |
 | `automations.setSchedule` | `SetAutomationScheduleRequest` | `null` | none |
