@@ -1,4 +1,5 @@
 import XCTest
+import IronPetMacServer
 
 /// The rule in SPEC.md › API layer: only the API touches stores. A SwiftUI view, `MCPEndpoint`, a CLI handler and
 /// `TelegramBridge` reach the app through `IronPetAPI`, so none of their files may name a store type. The scan reads the

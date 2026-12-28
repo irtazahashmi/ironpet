@@ -3,6 +3,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 final class VoiceCaptureTests: XCTestCase {
     private func buffer(rate: Double, channels: AVAudioChannelCount, frames: AVAudioFrameCount) -> AVAudioPCMBuffer {

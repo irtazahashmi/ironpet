@@ -3,6 +3,7 @@ import AVFoundation
 import IronPetCore
 import IronPetKit
 import SwiftUI
+import IronPetMacServer
 
 /// `--render-videos <dir> [--sprite <sheet.png>] [--sprite-b <sheet.png>] [--only <name,name>]`: short MP4 clips of ironpet at
 /// work, with a JPEG poster each, for the website (`scripts/videos.sh`). Each clip is the same views as the screenshots: a real

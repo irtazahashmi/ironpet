@@ -1,5 +1,6 @@
 import AVFoundation
 import IronPetCore
+import IronPetMacServer
 
 /// The slice of AVAudioEngine that `ConversationMic` and `LiveDesktopMic` need, so tests can fake an input device that changes
 /// its sample rate. Implementations are driven from the owner's serial engine queue, never the main thread.

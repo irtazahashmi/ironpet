@@ -188,10 +188,7 @@ final class Announcer {
     /// A meeting summary was written. Clicking opens it.
     func meetingSummary(_ url: URL) {
         let open: () -> Void = { NSWorkspace.shared.open(url) }
-        bubbles.show(BubbleDraft(id: "meeting-summary", symbol: "doc.text.fill", tint: .green, title: "Meeting summary ready",
-                            body: url.deletingLastPathComponent().lastPathComponent,
-                            actions: [.init("open-summary", "Open summary", style: .primary) { open() }], onTap: open,
-                            expires: Date().addingTimeInterval(60)))
+        bubbles.show(BubbleBuilders.meetingSummaryBubble(url, open: open))
         chime()
         if alsoSystemNotifications { notifier.announceMeetingSummary(url) }
     }

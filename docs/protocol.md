@@ -912,8 +912,9 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/memory/facts/:ref/pin` | none |
 | `DELETE /v1/memory/facts/:ref` | none |
 | `GET /v1/meetings` | `meetings.list` |
-| `GET /v1/meetings/state` | none |
+| `GET /v1/meetings/state` | none. Besides the phone's fields it answers `recording_supported`, `elapsed_seconds`, `current_speaker` (null without a call roster) and `tracks` (`[{name, level}]` with `level` 0 to 1 while recording: `Me` and `Them`, or `Room`). |
 | `POST /v1/meetings/stop` | `meetings.stop` |
+| `POST /v1/meetings/start` | none. Only the desktop app on the server's own computer; a phone gets 404. Body `{"app"?: bundle id or "room"}`. 409 while a meeting is open, 400 for an app that is not running, 503 when meetings are off or the host cannot record. |
 | `GET /v1/meetings/:id/summary` | none |
 | `GET /v1/meetings/:id/transcript` | none |
 | `POST /v1/meetings/:id/regenerate` | none |

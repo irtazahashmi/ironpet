@@ -9,15 +9,17 @@ import IronPetMacServer
 /// tile keeps its title, rectangle and the CSS classes of the groups inside it. `AXValue` is read only from a tile's name label
 /// and only when the tile's title gives no name. Every other element keeps only its role, so chat text, shared content and field
 /// values never leave Teams' process.
-struct TeamsRosterReader: CallRosterReading {
-    var bundleID: String { TeamsRosterParser.bundleID }
+package struct TeamsRosterReader: CallRosterReading {
+    package init() {}
+
+    package var bundleID: String { TeamsRosterParser.bundleID }
 
     /// What one read may spend. A Teams meeting window has a few hundred elements, tiles included.
     private static let maxNodes = 3_000
     private static let maxDepth = 40
     private static let walked: Set<String> = ["Window", "Group", "ScrollArea", "WebArea", "MenuItem", "SplitGroup"]
 
-    func read() -> CallRoster? {
+    package func read() -> CallRoster? {
         guard AXIsProcessTrusted(),
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first, !app.isTerminated else { return nil }
         let element = AXUIElementCreateApplication(app.processIdentifier)

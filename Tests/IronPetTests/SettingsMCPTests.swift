@@ -7,6 +7,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 @testable import IronPetKit
+import IronPetMacServer
 
 /// Tests for `SettingsCatalog`, `SettingsAPI.set`, and `SettingsMCP` (`settings_*` tools).
 @MainActor

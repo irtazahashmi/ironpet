@@ -3,6 +3,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 @testable import IronPetKit
+import IronPetMacServer
 
 private final class TimedEngine: CaptureEngine, @unchecked Sendable {
     var onConfigurationChange: (@Sendable () -> Void)?

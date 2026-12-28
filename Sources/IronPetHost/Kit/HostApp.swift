@@ -362,6 +362,7 @@ package final class HostApp {
         }
         service.identity.ensure()
         try writeIdentity()
+        wireMeetings()
         try await bind(port: port)
         startAutomationClock()
         hostJobs.start()

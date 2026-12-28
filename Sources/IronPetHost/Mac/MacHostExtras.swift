@@ -28,6 +28,7 @@ package enum MacHostExtras {
     /// Runs in `HostApp.start` after the listeners are up, and stops in `HostApp.stop`. One line each.
     package static var extensions: [HostApp.Extension] {
         [
+            MacServerMeetings.extensionItem,
             MacServerTerminal.extensionItem,
             MacServerCapture.hostExtension(),
         ]
