@@ -387,6 +387,10 @@ final class RawClient: @unchecked Sendable {
         var bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).connectTimeout(connectTimeout).channelInitializer { $0.pipeline.addHandler(state) }
         #if os(Windows)
         bootstrap = bootstrap.channelOption(ChannelOptions.maxMessagesPerRead, value: 1) // see HostTransport
+        // SwiftNIO 2.105 on Windows closes a channel when `send` or `WSASend` reports WSAEWOULDBLOCK (apple/swift-nio#3702, fixed by
+        // apple/swift-nio#3704). A send buffer larger than the biggest single write in these tests (3 MiB) keeps the buffer from filling.
+        // Remove this option once SwiftNIO is on a release with that fix.
+        bootstrap = bootstrap.channelOption(ChannelOptions.socketOption(.so_sndbuf), value: 4 << 20)
         #endif
         do {
             let channel = try await bootstrap.connect(host: "127.0.0.1", port: port).get()
