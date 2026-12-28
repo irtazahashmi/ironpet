@@ -27,7 +27,7 @@ extension LiveDesktopAX {
         return NSRange(location: found.location, length: found.length)
     }
 
-    func textContent(of element: DesktopElement) -> String? {
+    package func textContent(of element: DesktopElement) -> String? {
         guard let el = ax(element), !isSecureField(el) else { return nil }
         if let text = copy(el, "AXValue") as? String { return text }
         // No string value: a WebKit editor. Its whole text is the string of its own marker range.
@@ -35,12 +35,12 @@ extension LiveDesktopAX {
         return copy(el, "AXStringForTextMarkerRange", with: whole) as? String
     }
 
-    func selectedRange(of element: DesktopElement) -> NSRange? {
+    package func selectedRange(of element: DesktopElement) -> NSRange? {
         guard let el = ax(element), !isSecureField(el) else { return nil }
         return range(from: copy(el, "AXSelectedTextRange"))
     }
 
-    func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool {
+    package func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool {
         guard let el = ax(element), !isSecureField(el) else { return false }
         if copy(el, "AXValue") is String || copy(el, "AXSelectedTextRange") != nil {
             var value = CFRange(location: range.location, length: range.length)
@@ -51,14 +51,14 @@ extension LiveDesktopAX {
         return AXUIElementSetAttributeValue(el, "AXSelectedTextMarkerRange" as CFString, markers) == .success
     }
 
-    func selectedText(of element: DesktopElement) -> String? {
+    package func selectedText(of element: DesktopElement) -> String? {
         guard let el = ax(element), !isSecureField(el) else { return nil }
         if let text = copy(el, "AXSelectedText") as? String { return text }
         guard let selected = copy(el, "AXSelectedTextMarkerRange") else { return nil }
         return copy(el, "AXStringForTextMarkerRange", with: selected) as? String
     }
 
-    func isEditableText(_ element: DesktopElement) -> Bool {
+    package func isEditableText(_ element: DesktopElement) -> Bool {
         guard let el = ax(element), !isSecureField(el) else { return false }
         if copy(el, "AXEditableAncestor") != nil || copy(el, "AXHighestEditableAncestor") != nil { return true }
         return isSettable("AXValue", on: element) || isSettable("AXSelectedText", on: element)

@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 import os
 
 /// Reads the text selected in a transcript message. SwiftUI's selectable `Text` does not expose its selection, so the

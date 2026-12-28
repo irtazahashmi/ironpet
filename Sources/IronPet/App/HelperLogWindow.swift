@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 import SwiftUI
 
 /// Settings → Desktop agent → Helper log: what the desktop helper did lately, one card per request. It reads `DesktopAPI.helperLog()`
