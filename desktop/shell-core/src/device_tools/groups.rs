@@ -8,17 +8,20 @@ pub enum Group {
     Commands,
     /// The notification tool.
     Notifications,
+    /// The screen capture tool.
+    Screen,
 }
 
 impl Group {
     /// Every group, in the order the Permissions page draws them.
-    pub const ALL: [Group; 2] = [Group::Commands, Group::Notifications];
+    pub const ALL: [Group; 3] = [Group::Commands, Group::Notifications, Group::Screen];
 
     /// The name the e2e hook and the log use for the group.
     pub fn id(self) -> &'static str {
         match self {
             Self::Commands => "commands",
             Self::Notifications => "notifications",
+            Self::Screen => "screen",
         }
     }
 
@@ -32,6 +35,7 @@ impl Group {
         match self {
             Self::Commands => "device-tools.json",
             Self::Notifications => "device-notify.json",
+            Self::Screen => "device-screen.json",
         }
     }
 
@@ -40,6 +44,7 @@ impl Group {
         match self {
             Self::Commands => "Commands and files",
             Self::Notifications => "Notifications",
+            Self::Screen => "Screen",
         }
     }
 }
@@ -50,11 +55,13 @@ mod tests {
 
     #[test]
     fn the_groups_have_fixed_ids_files_and_titles() {
-        assert_eq!(Group::ALL, [Group::Commands, Group::Notifications]);
+        assert_eq!(Group::ALL, [Group::Commands, Group::Notifications, Group::Screen]);
         assert_eq!((Group::Commands.id(), Group::Commands.switch_file(), Group::Commands.title()), ("commands", "device-tools.json", "Commands and files"));
         assert_eq!((Group::Notifications.id(), Group::Notifications.switch_file(), Group::Notifications.title()), ("notifications", "device-notify.json", "Notifications"));
         assert_eq!(Group::from_id("notifications"), Some(Group::Notifications));
-        assert_eq!(Group::from_id("screen"), None);
+        assert_eq!((Group::Screen.id(), Group::Screen.switch_file(), Group::Screen.title()), ("screen", "device-screen.json", "Screen"));
+        assert_eq!(Group::from_id("screen"), Some(Group::Screen));
+        assert_eq!(Group::from_id("microphone"), None);
     }
 
     #[test]

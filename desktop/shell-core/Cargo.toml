@@ -21,6 +21,8 @@ pulldown-cmark = { version = "0.13", default-features = false }
 unicode-segmentation = "1"
 # `files_search` of the tool channel.
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+# The JPEG of a screen picture, and the scaling before it. Only the jpeg codec: no other format is read or written here.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # The pairing id: 128 random bits made when a pairing is saved.
 getrandom = "0.2"
 

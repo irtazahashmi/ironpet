@@ -92,6 +92,20 @@ The log rows of the tool show the title and never the text.
 
 **On macOS** the notification goes to the notification centre. macOS does not tell ironpet whether it showed the notification, so the agent hears that it was handed over and where to check: System Settings, Notifications, ironpet.
 
+## Let the server's agents see this computer's screen
+
+The switch **Screen** in Settings, Permissions lets the agents of a server on another computer take a picture of this computer's screen with the tool `screen_capture`. It is off for every server you pair with, and you turn it on per server. The switch is separate from **Commands and files** and **Notifications**.
+
+With it on, any agent of that server can see whatever is on the screen at any time, with no approval for each picture. The picture shows everything that is open, including passwords, messages and anything private. ironpet does not blur, hide or filter any of it. Anyone who can make those agents act (chat, automations, Telegram) can ask for a picture. With the switch off, the server lists no screen tool, and a call by name captures nothing, answers an error that says where to turn it on and is logged as refused.
+
+An agent picks a display (`display`, 1 is the main display, default 1), or one window by the app's name (`app`) and a part of the window's title (`window`). With only `app` it takes that app's frontmost window. A name that matches no window, or a title that matches several, is an error that lists up to 20 open windows as "app: title". On Windows a window is drawn by Windows itself (`PrintWindow`), so a window that other windows cover is still whole.
+
+**The picture.** It is a JPEG of at most 675,000 bytes, with the longest side at most 1,920 pixels, so it fits the 1 MiB the tool channel carries. A picture that is too big is saved at lower quality (70, 60, then 50) and then at three quarters of the size, down to 640 pixels on the longest side. The agent also gets a line with the sizes, for example "Display 1 of 2, 2560x1440, scaled to 1920x1080, JPEG 412 KB." Only the agent gets the picture. The chats show the text of the call and never the image.
+
+**The log.** Each picture is a row in the log with the tool `screen_capture` and "display 1" or "window <app>: <title>", never the image.
+
+**On macOS** the app needs Screen Recording. Settings, Permissions shows a Screen Recording row with its state and an Open System Settings button, and turning Screen on asks macOS once. Allow ironpet in System Settings, Privacy & Security, Screen Recording, then restart ironpet. Until then a call captures nothing and the agent gets "Screen Recording is not allowed for ironpet on <this computer>" with those steps. The server never asks for anything.
+
 ## Change the hotkey
 
 Open Settings > Keyboard shortcuts, click the chip of Open chat, type the combination and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:

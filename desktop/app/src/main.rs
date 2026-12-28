@@ -34,6 +34,7 @@ mod pet_view;
 mod phone;
 #[cfg(feature = "previews")]
 mod previews;
+mod screen_capture;
 mod screen_view;
 mod selectable_text;
 mod settings_view;
@@ -101,6 +102,7 @@ fn main() {
     };
     let paired = pairing.is_some();
     ironpet_shell_core::device_tools::service::global().set_notifier(notifier::tool_notifier(clicks_tx.clone()));
+    ironpet_shell_core::device_tools::service::global().set_screen_source(screen_capture::system_source());
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let updates = backend.updates;

@@ -1912,7 +1912,7 @@ enum PanelCase {
 }
 
 /// The state of the Settings tabs that read the host's settings.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum PagesCase {
     Standard,
     /// Devices, as the desktop app on another computer sees it: the server's name, address and status, and Full control off.
@@ -1933,6 +1933,12 @@ enum PagesCase {
     CommandsPublic,
     /// Permissions scrolled to the last calls of all tool groups.
     CommandsLog,
+    /// Permissions on a Mac that has not allowed Screen Recording: its row and button, and the Screen block with its extra line.
+    ScreenMac,
+    /// The same page scrolled to the Screen block.
+    ScreenMacBlock,
+    /// Permissions on Wayland with no desktop portal: the Screen block says why and has no toggle.
+    ScreenNoPortal,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
     /// No Composio account. Direct apps and custom servers still list and connect.
@@ -2004,7 +2010,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 143] = [
+const SHOTS: [Shot; 146] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2796,6 +2802,45 @@ const SHOTS: [Shot; 143] = [
         open_tools: &[],
         settings_tab: SettingsTab::Permissions,
         pages: PagesCase::CommandsLog,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-screen-mac",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::ScreenMac,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-screen-mac-block",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::ScreenMacBlock,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-screen-no-portal",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::ScreenNoPortal,
         panel: PanelCase::None,
     },
     Shot {
@@ -3892,18 +3937,42 @@ fn open_shot(
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);
-                        view.preview_commands(commands_snapshot(true, true));
+                        view.preview_commands(commands_snapshot(true, true, true));
                     }
                     PagesCase::CommandsLog => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::Allowed);
-                        view.preview_commands(commands_snapshot(true, true));
+                        view.preview_commands(commands_snapshot(true, true, true));
                         view.preview_scroll(640.0);
+                    }
+                    PagesCase::ScreenMac | PagesCase::ScreenMacBlock => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_screen_recording(Kind::Mac, Status::Allowed, Status::NotAllowed);
+                        let mut snapshot = commands_snapshot(false, false, true);
+                        snapshot.screen.permission = ironpet_shell_core::device_tools::screen::ScreenPermission::NotAllowed;
+                        view.preview_commands(snapshot);
+                        if case_pages == PagesCase::ScreenMacBlock {
+                            view.preview_scroll(560.0);
+                        }
+                    }
+                    PagesCase::ScreenNoPortal => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::LinuxWayland, Status::Unknown);
+                        let mut snapshot = commands_snapshot(true, true, false);
+                        snapshot.screen = ironpet_shell_core::device_tools::service::ScreenState {
+                            unavailable: Some(match ironpet_shell_core::device_tools::screen::linux_support(true, false) {
+                                ironpet_shell_core::device_tools::screen::Support::Unavailable(reason) => reason,
+                                _ => String::new(),
+                            }),
+                            ..Default::default()
+                        };
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(240.0);
                     }
                     PagesCase::CommandsPublic => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::Allowed);
-                        let mut snapshot = commands_snapshot(false, false);
+                        let mut snapshot = commands_snapshot(false, false, false);
                         snapshot.public_certificate = true;
                         snapshot.rows.clear();
                         snapshot.channel = ironpet_shell_core::device_tools::channel::Status::Replaced;
@@ -4331,7 +4400,7 @@ mod window_tests {
 }
 
 /// The tool groups with made-up names: a pinned server, the two switches as given, and a few calls.
-fn commands_snapshot(commands_on: bool, notifications_on: bool) -> ironpet_shell_core::device_tools::service::Snapshot {
+fn commands_snapshot(commands_on: bool, notifications_on: bool, screen_on: bool) -> ironpet_shell_core::device_tools::service::Snapshot {
     use ironpet_shell_core::device_tools::groups::Group;
     use ironpet_shell_core::device_tools::log::Row;
     use ironpet_shell_core::device_tools::{channel::Status, service::{Availability, Snapshot}};
@@ -4344,10 +4413,17 @@ fn commands_snapshot(commands_on: bool, notifications_on: bool) -> ironpet_shell
     Snapshot {
         availability: Availability::Available,
         server_label: server.into(),
-        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on)],
+        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on)],
         channel: Status::Connected,
         public_certificate: false,
+        screen: ironpet_shell_core::device_tools::service::ScreenState {
+            unavailable: None,
+            permission: ironpet_shell_core::device_tools::screen::ScreenPermission::Unknown,
+            windows: true,
+        },
         rows: vec![
+            Row::new(at + 45, server, "claude", "screen_capture").with_detail("window Terminal: build - zsh"),
+            Row::new(at + 40, server, "claude", "screen_capture").with_detail("display 1"),
             Row::new(at + 30, server, "claude", "notify").with_detail("The build on Office PC is done"),
             build,
             Row::new(at - 30, server, "claude", "notify").with_detail("Deploy finished").refused("Notifications is off"),
