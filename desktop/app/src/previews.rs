@@ -2037,7 +2037,8 @@ enum PagesCase {
     UsageWeekHover,
 }
 
-/// A first-run window in one of the states `open_shot` knows by number: 0 to 8 are the steps in order, 9 is the About you summary,
+/// A first-run window in one of the states `open_shot` knows by number: 26 and 27 are the first step with the app connected to a
+/// server on another computer (named, unnamed), 0 to 8 are the steps in order, 9 is the About you summary,
 /// 2 the model screen of the Agent step, 21 and 22 its built-in agent screen before and during the download, 23 the model screen when
 /// the agent lists none, 24 and 25 Open at login with the switch on and after the system refused it, 10 the Apps step with no Composio account, 11 the Agent step with no agent found, 12 to 16 the Voice step (host chosen, downloading,
 /// downloaded, a failed download, and a speech server the host refused), 17 the Screen step with the switches on, 18 and 19 the Pet step
@@ -2058,7 +2059,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 155] = [
+const SHOTS: [Shot; 157] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -3581,6 +3582,8 @@ const SHOTS: [Shot; 155] = [
         panel: PanelCase::None,
     },
     onboarding_shot("onboarding-welcome", 0),
+    onboarding_shot("onboarding-welcome-server-named", 26),
+    onboarding_shot("onboarding-welcome-server-unnamed", 27),
     onboarding_shot("onboarding-agent-found", 1),
     onboarding_shot("onboarding-agent-none", 11),
     onboarding_shot("onboarding-agent-models", 2),
@@ -3844,6 +3847,8 @@ fn open_shot(
     let mut other = None;
     // Each step is shown in the state a person leaves it in, with the earlier steps answered.
     if let Some(ix) = shot.onboarding_step {
+        // 26 and 27 differ from 0 only in the connection `open_shot` gives the state.
+        let ix = if ix >= 26 { 0 } else { ix };
         let sample = sample_pages(if ix == 10 { PagesCase::ComposioStep } else { PagesCase::Standard });
         onboarding = onboarding.with_pages(sample.connections, sample.form);
         if ix == 11 {
@@ -3973,6 +3978,16 @@ fn open_shot(
     state.update(cx, |s, _| {
         s.chrome.journal_on = journal_on;
         s.chrome.pet_name = "Ghost".into();
+        // 26 and 27: the first-run footer with the app connected to a server on another computer, named and unnamed.
+        if matches!(shot.onboarding_step, Some(26 | 27)) {
+            s.setup = Some(crate::state::Setup {
+                client: std::sync::Arc::new(ironpet_shell_core::client::Client::new("https://192.168.1.20:47382", Some("t".into()))),
+                settings: std::sync::Arc::new(ironpet_shell_core::desktop_settings::SettingsStore::new(
+                    std::env::temp_dir().join("ironpet-preview-settings.json"),
+                )),
+                host_name: if shot.onboarding_step == Some(26) { "studio".into() } else { "https://192.168.1.20:47382".into() },
+            });
+        }
         s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0, notifications: 1 };
     });
     if matches!(shot.panel, PanelCase::PetRows) {

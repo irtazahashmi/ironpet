@@ -58,6 +58,10 @@ The switch **Screen** lets the agents of a server on another computer take a pic
 The switch **Connections on this computer** lets the agents of a server on another computer use the local-command MCP servers you added under Settings, Connections, On this computer. It is off until you turn it on for that server, and it is separate from the other two. With it on, the app starts each enabled server as your user in its own process group, and the agents call its tools with any arguments and no approval. Turning the switch off, unpairing and quitting stop the group with everything it started. A program that starts a new session (`setsid`) leaves the group. The program is found on the `PATH` of your login shell (`$SHELL -lc`), read once, since an app started from the desktop has a short one. The [Windows app page](/docs/windows/) has the rest.
 The switch **Desktop control**, which lets the agents of a server read and operate the apps on this computer, is not available on Linux yet. Settings, Permissions says so and shows no switch, and the server lists no desktop tool for this computer. The [Windows app page](/docs/windows/) describes it.
 
+## Files in a chat
+
+The app opens a file that comes with a message with the system's program only when its type is a known data type: pictures, PDF, text, Word, Excel, PowerPoint and OpenDocument files, audio and video. Any other file is shown selected in its folder. Linux has no Mark of the Web, so the file carries none. The [Windows app page](/docs/windows/) has the rest.
+
 ## Tray
 
 The app shows a tray icon through StatusNotifierItem, the protocol that AppIndicator also uses. The icon is a blue circle. Its menu has the same entries as on Windows:
