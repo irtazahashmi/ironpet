@@ -72,6 +72,13 @@ if [ "${1:-}" = "--inside" ]; then
     fi
     ok=0
     cat /tmp/run.out
+    # weston's headless backend has no input device, so it offers no wl_seat, and GPUI stops at start with "does not provide wl_seat".
+    # That is the compositor's limit and not the package's, so the check says so and goes on. Any other failure still fails.
+    if [ "$kind" = wayland ] && grep -q "does not provide wl_seat" "$log"; then
+      echo "SKIPPED the Wayland start: weston --backend=headless has no wl_seat (no input device), which GPUI needs, so no app can start there."
+      echo "The Wayland session is covered by the run on a real desktop in a virtual machine."
+      return 0
+    fi
     if grep -q EXITED /tmp/run.out; then bad "$label: the app exited before 15 s"; ok=1; fi
     if grep -q panicked "$log"; then bad "$label: stderr has \"panicked\""; ok=1; fi
     if [ "$kind" = x11 ]; then
@@ -89,7 +96,6 @@ if [ "${1:-}" = "--inside" ]; then
 
   note "start under Xvfb (lavapipe)"
   start_app xvfb x11 xvfb-run -a -s "-screen 0 1280x800x24" || true
-  xvfb_fail=$fail
 
   note "start under weston --backend=headless"
   export XDG_RUNTIME_DIR=/tmp/runtime
@@ -98,14 +104,7 @@ if [ "${1:-}" = "--inside" ]; then
   weston_pid=$!
   for _ in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/wl-check" ] && break; sleep 0.5; done
   if [ -S "$XDG_RUNTIME_DIR/wl-check" ]; then
-    # weston's headless backend has no input device, so it offers no wl_seat, and GPUI stops at start with "does not provide wl_seat".
-    # That is the compositor's limit and not the package's, so the check says so and goes on. Any other failure still fails.
     start_app weston wayland env WAYLAND_DISPLAY=wl-check XDG_SESSION_TYPE=wayland || true
-    if grep -q "does not provide wl_seat" /tmp/ironpet-weston.err; then
-      echo "SKIPPED the Wayland start: weston --backend=headless has no wl_seat (no input device), which GPUI needs, so no app can start there."
-      echo "The Wayland session is covered by the run on a real desktop in a virtual machine."
-      fail=$xvfb_fail
-    fi
   else
     echo "SKIPPED the Wayland start: weston --backend=headless did not open its socket here. Its log:"
     cat /tmp/weston.log
