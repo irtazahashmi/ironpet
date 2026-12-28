@@ -80,6 +80,8 @@ fn main() {
     }
     #[cfg(feature = "e2e-hooks")]
     e2e::require_throwaway_keychain();
+    // On macOS the files of an older build move from the shared `IronPet` folder to the app's own, before anything reads them.
+    ironpet_shell_core::config_move::move_for_this_account();
     // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
     let (pairing, token_notice) = connect_or_pair();
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
