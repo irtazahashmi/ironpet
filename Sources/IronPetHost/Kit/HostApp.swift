@@ -257,7 +257,7 @@ package final class HostApp {
                 let remote = ConfigStore.shared.config.remote
                 let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
                 return ["version": self?.api.session.serverVersion ?? "dev", "build": build, "schema": AppMigrations.latestVersion,
-                        "pid": Int(getpid()), "phone": await HostPhone.current(remote: remote),
+                        "pid": Int(ProcessInfo.processInfo.processIdentifier), "phone": await HostPhone.current(remote: remote),
                         // What the Bonjour announcement carries, so the phone matches this server to the Mac it paired with.
                         "machineName": name, "nodeId": nodeID]
             },

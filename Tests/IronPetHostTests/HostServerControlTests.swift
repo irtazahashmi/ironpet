@@ -52,7 +52,7 @@ final class HostServerControlTests: XCTestCase {
         let device = try await pair(app, kind: .windows)
         let info = try await call("GET", "/v1/server", port: port, token: device.token)
         XCTAssertEqual(info.status, 200)
-        XCTAssertEqual(info.body["pid"] as? Int, Int(getpid()))
+        XCTAssertEqual(info.body["pid"] as? Int, Int(ProcessInfo.processInfo.processIdentifier))
         XCTAssertEqual(info.body["schema"] as? Int, AppMigrations.latestVersion)
         XCTAssertNotNil(info.body["version"] as? String)
         XCTAssertNotNil(info.body["build"] as? String)
