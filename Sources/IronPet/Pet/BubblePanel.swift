@@ -84,6 +84,12 @@ final class BubblePanel {
         if store.anchoredToMenuBar != placed.anchoredToMenuBar { store.anchoredToMenuBar = placed.anchoredToMenuBar }
         panel.setFrame(CGRect(origin: CGPoint(x: placed.originX, y: placed.originY), size: size), display: true)
         panel.orderFrontRegardless()
+        dropUnaskedKeyboard()
+    }
+
+    /// AppKit gives a new window's first text field the keyboard. Only a click may do that here.
+    private func dropUnaskedKeyboard() {
+        if !panel.isKeyWindow, panel.firstResponder is NSText { panel.makeFirstResponder(nil) }
     }
 }
 
