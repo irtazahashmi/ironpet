@@ -134,8 +134,8 @@ jobs:
       - name: Build the desktop app
         shell: bash
         env:
-          # The release version the app compares with the latest release, to tell the person about a newer one.
-          IRONPET_APP_VERSION: ${{ steps.version.outputs.version }}
+          # The release version the app records. The update notice compares it with the latest release, and the app replaces a running server of another version.
+          IRONPET_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           cd desktop && cargo build --release -p ironpet-desktop -p ironpet-front --locked
@@ -149,6 +149,8 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          # package.sh checks that ironpet.exe was built with it and writes it to IronPetHost.version for the server.
+          IRONPET_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           test -f "$HOST_EXE"
