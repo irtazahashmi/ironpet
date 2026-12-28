@@ -60,6 +60,8 @@ ok "an IRONPET_SCHEMA equal to the server's is accepted"
 
 run different FAKE_SCHEMA=41 IRONPET_SCHEMA=40
 expect_stop different "IRONPET_SCHEMA is 40 but the bundled server's schema is 41"
+run setbad FAKE_SCHEMA=41 IRONPET_SCHEMA=abc
+expect_stop setbad "not a positive integer"
 run empty FAKE_SCHEMA=
 expect_stop empty "not a positive integer"
 run text FAKE_SCHEMA=abc
