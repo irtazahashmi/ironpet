@@ -7,6 +7,8 @@ pub enum MenuAction {
     Chat,
     Tasks,
     Automations,
+    /// The Notifications screen, which starts with what waits for the person. The label carries the count (`waiting::tray_label`).
+    Waiting,
     TogglePet,
     Quit,
     /// Quits the app, the server it started and the phone front.
@@ -22,6 +24,9 @@ pub enum MenuEntry {
     Separator,
 }
 
+/// The text of the waiting entry with nothing waiting. `waiting::tray_label` adds the count.
+pub const WAITING_LABEL: &str = "Waiting for you";
+
 /// What the tray menu shows. "Show pet" and "Hide pet" are one entry whose label follows the pet window.
 pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
     vec![
@@ -36,6 +41,10 @@ pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
         MenuEntry::Item {
             action: MenuAction::Automations,
             label: "Automations",
+        },
+        MenuEntry::Item {
+            action: MenuAction::Waiting,
+            label: WAITING_LABEL,
         },
         MenuEntry::Item {
             action: MenuAction::TogglePet,
@@ -60,6 +69,7 @@ impl MenuAction {
             Self::Chat => Some(Target::Chat),
             Self::Tasks => Some(Target::Tasks),
             Self::Automations => Some(Target::Automations),
+            Self::Waiting => Some(Target::Notifications),
             Self::TogglePet | Self::Quit | Self::QuitAndStop => None,
         }
     }
@@ -94,11 +104,11 @@ mod tests {
     fn offers_the_windows_the_pet_toggle_and_quit() {
         assert_eq!(
             labels(true),
-            ["Chat", "Tasks", "Automations", "Hide pet", "Quit", "Quit and stop the server"]
+            ["Chat", "Tasks", "Automations", "Waiting for you", "Hide pet", "Quit", "Quit and stop the server"]
         );
         assert_eq!(
             labels(false),
-            ["Chat", "Tasks", "Automations", "Show pet", "Quit", "Quit and stop the server"]
+            ["Chat", "Tasks", "Automations", "Waiting for you", "Show pet", "Quit", "Quit and stop the server"]
         );
     }
 
@@ -124,6 +134,7 @@ mod tests {
             action_for_label("Automations"),
             Some(MenuAction::Automations)
         );
+        assert_eq!(action_for_label("Waiting for you"), Some(MenuAction::Waiting));
         assert_eq!(action_for_label("Show pet"), Some(MenuAction::TogglePet));
         assert_eq!(action_for_label("Hide pet"), Some(MenuAction::TogglePet));
         assert_eq!(action_for_label("Quit"), Some(MenuAction::Quit));
@@ -136,6 +147,7 @@ mod tests {
         assert_eq!(MenuAction::Chat.target(), Some(Target::Chat));
         assert_eq!(MenuAction::Tasks.target(), Some(Target::Tasks));
         assert_eq!(MenuAction::Automations.target(), Some(Target::Automations));
+        assert_eq!(MenuAction::Waiting.target(), Some(Target::Notifications));
         assert_eq!(MenuAction::TogglePet.target(), None);
         assert_eq!(MenuAction::Quit.target(), None);
         assert_eq!(MenuAction::QuitAndStop.target(), None);

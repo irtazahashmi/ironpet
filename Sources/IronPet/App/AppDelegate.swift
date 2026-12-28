@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// False while ironpet starts, so a start at login with the pet hidden does not open the window. True on the first switch away or 2 s after launch.
     private var launchSettled = false
     private let meetings = MeetingLibrary()
-    private let meeting = MeetingController()
+    private let meeting: MeetingController = { let c = MeetingController(); c.useAppDialogs(); return c }()
     private var meetingPanel: MeetingPanel!
     private var meetingBubbleHidden = false
     private lazy var callPrompt = CallPrompt(
@@ -1683,14 +1683,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The approval bubble for an action an agent wants to take. An action that runs on another device says "Runs on: <device>".
     static func desktopApprovalNotice(_ request: DesktopApproval, decide: @escaping (Bool) -> Void) -> AutomationNotice {
-        AutomationNotice(
-            id: desktopApprovalID(request), symbol: SharedSymbols.approval, tint: .warn, title: request.title,
-            subtitle: request.runsOn.map { "Runs on: \($0)" } ?? "An agent wants to act on your Mac.", body: request.detail,
-            buttons: [.init(title: "Approve", primary: true) { decide(true) }, .init(title: "Reject", destructive: true) { decide(false) }],
-            systemNotification: true, macOnly: true)
+        BubbleBuilders.desktopApprovalNotice(request, decide: decide)
     }
 
-    private static func desktopApprovalID(_ request: DesktopApproval) -> String { "desktop-approval:\(request.id.uuidString)" }
+    private static func desktopApprovalID(_ request: DesktopApproval) -> String { BubbleBuilders.desktopApprovalID(request) }
 
     @objc private func showScreenSection() { pet.showWindow(.screen) }
 

@@ -15,8 +15,8 @@ import IronPetKit
 /// queue. A poll is skipped while the previous one is still running. A read slower than `slowThreshold` makes the next
 /// polls wait, with the wait doubling up to `maxBackoff`, and is logged once per slow streak.
 @MainActor
-final class CallMonitor {
-    let detector: CallDetector
+package final class CallMonitor {
+    package let detector: CallDetector
     private let query: @Sendable () -> [MicClient]
     private let changes: AudioChangeSource?
     private let uptime: () -> TimeInterval
@@ -38,10 +38,10 @@ final class CallMonitor {
     private var snapshot: [MicClient] = []
     private var loggedSlow = false
     /// Called on the main actor after each finished read. Tests use it to wait.
-    var onPolled: (() -> Void)?
+    package var onPolled: (() -> Void)?
 
     /// With neither `query` nor `changes`, reads Core Audio and listens to it.
-    init(detector: CallDetector, slowThreshold: TimeInterval = 2,
+    package init(detector: CallDetector, slowThreshold: TimeInterval = 2,
          maxBackoff: TimeInterval = 60, power: PowerState? = nil, clock: JobClock? = nil,
          uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          query: (@Sendable () -> [MicClient])? = nil, changes: AudioChangeSource? = nil) {
@@ -63,9 +63,9 @@ final class CallMonitor {
         detector.source = { [unowned self] in snapshot }
     }
 
-    var isRunning: Bool { idle?.isRunning == true }
+    package var isRunning: Bool { idle?.isRunning == true }
 
-    func start() {
+    package func start() {
         guard !isRunning else { return }
         listening = changes?.observe { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.changed() } }
@@ -77,7 +77,7 @@ final class CallMonitor {
         poll()
     }
 
-    func stop() {
+    package func stop() {
         idle?.stop()
         active?.stop()
         idle = nil
@@ -99,7 +99,7 @@ final class CallMonitor {
     }
 
     /// Starts one background read unless one is running or a backoff is in effect.
-    func poll() {
+    package func poll() {
         guard !inFlight, uptime() >= notBefore else { return }
         inFlight = true
         let started = uptime()
@@ -138,7 +138,7 @@ final class CallMonitor {
 }
 
 /// Tells the monitor when a process starts or stops capturing input, so it need not read on a short timer.
-protocol AudioChangeSource: AnyObject, Sendable {
+package protocol AudioChangeSource: AnyObject, Sendable {
     /// Calls `handler`, on any thread, after the process list or a running-input flag changed. False when it cannot listen.
     func observe(_ handler: @escaping @Sendable () -> Void) -> Bool
     func stopObserving()
@@ -146,7 +146,7 @@ protocol AudioChangeSource: AnyObject, Sendable {
 
 /// Reads the process objects from Core Audio (macOS 14.2+). Only call `read` from one queue at a time.
 /// A process object's PID and bundle ID never change, so they are read once and cached.
-final class CoreAudioReader: @unchecked Sendable, AudioChangeSource { // `read` runs on one queue; the listener state is guarded by `lock`
+package final class CoreAudioReader: @unchecked Sendable, AudioChangeSource { // `read` runs on one queue; the listener state is guarded by `lock`
     private var identities: [AudioObjectID: MicClient] = [:]
     private let lock = NSLock()
     private var handler: (@Sendable () -> Void)?
@@ -157,7 +157,7 @@ final class CoreAudioReader: @unchecked Sendable, AudioChangeSource { // `read` 
     private var inputListener: AudioObjectPropertyListenerBlock?
 
     /// Listens to the process list. `read` adds a listener for each process it sees. Returns false when Core Audio refuses.
-    func observe(_ handler: @escaping @Sendable () -> Void) -> Bool {
+    package func observe(_ handler: @escaping @Sendable () -> Void) -> Bool {
         stopObserving()
         lock.lock()
         defer { lock.unlock() }
@@ -175,7 +175,7 @@ final class CoreAudioReader: @unchecked Sendable, AudioChangeSource { // `read` 
         return true
     }
 
-    func stopObserving() {
+    package func stopObserving() {
         lock.lock()
         let removal = takeListeners()
         lock.unlock()
@@ -227,7 +227,7 @@ final class CoreAudioReader: @unchecked Sendable, AudioChangeSource { // `read` 
     }
 
     /// Every process object that currently has input running.
-    func read() -> [MicClient] {
+    package func read() -> [MicClient] {
         var address = Self.address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         let system = AudioObjectID(kAudioObjectSystemObject)

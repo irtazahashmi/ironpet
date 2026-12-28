@@ -8,14 +8,16 @@ import IronPetMacServer
 ///
 /// Read-only: it copies attributes and presses nothing. A control or tile keeps its description and rectangle. Every other element
 /// keeps only its role, so chat text, shared content and field values never leave Zoom's process.
-struct ZoomRosterReader: CallRosterReading {
-    var bundleID: String { ZoomRosterParser.bundleID }
+package struct ZoomRosterReader: CallRosterReading {
+    package init() {}
+
+    package var bundleID: String { ZoomRosterParser.bundleID }
 
     /// What one read may spend. A Zoom meeting window has well under 200 elements.
     private static let maxNodes = 1_500
     private static let maxDepth = 12
 
-    func read() -> CallRoster? {
+    package func read() -> CallRoster? {
         guard AXIsProcessTrusted(),
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first, !app.isTerminated else { return nil }
         let element = AXUIElementCreateApplication(app.processIdentifier)

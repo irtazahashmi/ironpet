@@ -2,6 +2,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 @MainActor
 final class WelcomeBackTests: XCTestCase {

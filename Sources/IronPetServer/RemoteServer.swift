@@ -621,6 +621,7 @@ package final class RemoteServer {
         addKeyImportRoutes(to: router)
         addAgentFocusRoutes(to: router)
         addDesktopAgentRoutes(to: router)
+        addMeetingStartRoutes(to: router)
     }
 
     /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object. The caller names its node in

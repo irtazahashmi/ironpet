@@ -53,7 +53,12 @@ package protocol MeetingRecorder: AnyObject {
     func nameSpeaker(_ id: Int, as name: String)
     func dismissSpeaker(_ id: Int, mixed: Bool)
 
+    /// Who the call app shows as speaking right now, for the recording pill. Nil when no roster is read.
+    var currentSpeaker: String? { get }
+
     // Actions
+    /// Opens the source picker, which a start needs first. A recorder with no picker does nothing.
+    func showPicker()
     /// Starts recording with the current `choice`. Throws `CapabilityError.unsupported` where nothing can record.
     func start() throws
     /// Ends the recording. The transcript and summary follow. Throws `CapabilityError.unsupported` where nothing can record.
@@ -124,4 +129,9 @@ package final class UnsupportedMeetingRecorder: MeetingRecorder {
     package func openSummary() {}
     package func openInChat() {}
     package func regenerateSummary() {}
+}
+
+extension MeetingRecorder {
+    package var currentSpeaker: String? { nil }
+    package func showPicker() {}
 }

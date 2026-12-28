@@ -15,6 +15,7 @@ use ironpet_shell_core::models::Pet;
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
 use ironpet_shell_core::theme::ThemeChoice;
+use ironpet_shell_core::waiting::Waiting;
 
 use crate::backend::{Command, Sheet, Update};
 
@@ -67,6 +68,8 @@ pub struct AppState {
     pub counts: Badges,
     /// The voice agent's avatar, card and marker, from the Mac server.
     pub desktop_agent: ironpet_shell_core::desktop_agent::AgentModel,
+    /// What waits for the person on this computer: bubbles with buttons and automations waiting for Approve.
+    pub waiting: Waiting,
     commands: Sender<Command>,
 }
 
@@ -93,6 +96,7 @@ impl AppState {
             chrome: Chrome::default(),
             counts: Badges::default(),
             desktop_agent: Default::default(),
+            waiting: Waiting::default(),
             commands,
         }
     }
@@ -117,6 +121,11 @@ impl AppState {
     /// The person pressed Yes, No, Stop or Resume of the voice agent.
     pub fn desktop_agent_act(&self, action: ironpet_shell_core::desktop_agent::Action) {
         let _ = self.commands.send(Command::DesktopAgentAct(action));
+    }
+
+    /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
+    pub fn press(&self, press: ironpet_shell_core::notify::Press) {
+        let _ = self.commands.send(Command::Press(press));
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -151,6 +160,7 @@ impl AppState {
             Update::DesktopAgent(view) => {
                 self.desktop_agent.apply(view);
             }
+            Update::Waiting(waiting) => self.waiting = waiting,
         }
         cx.notify();
     }

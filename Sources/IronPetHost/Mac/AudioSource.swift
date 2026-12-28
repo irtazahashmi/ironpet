@@ -4,7 +4,7 @@ import IronPetKit
 
 /// Where a voice note's audio comes from. The microphone in the app; a WAV file in `--test-mode`, so the same
 /// recording UI and transcription path can be driven without a person speaking.
-protocol AudioSource: AnyObject {
+package protocol AudioSource: AnyObject {
     /// Starts capturing. `level` gets a 0...1 loudness value, from any thread.
     func start(level: @escaping @Sendable (Float) -> Void) throws
     /// Stops and returns everything captured as a 16 kHz mono WAV.
@@ -19,15 +19,15 @@ protocol AudioSource: AnyObject {
 
 /// A source that can hand over its samples as they arrive, so a long recording never sits in memory (meetings).
 /// With `sink` set, `finish()` returns an empty WAV.
-protocol StreamingSource: AudioSource {
+package protocol StreamingSource: AudioSource {
     var sink: (@Sendable ([Int16]) -> Void)? { get set }
 }
 
-enum VoiceError: LocalizedError {
+package enum VoiceError: LocalizedError {
     case noInput
     case unreadable(String)
 
-    var errorDescription: String? {
+    package var errorDescription: String? {
         switch self {
         case .noInput: return "No microphone input is available."
         case .unreadable(let path): return "Could not read audio from \(path)."
@@ -36,17 +36,17 @@ enum VoiceError: LocalizedError {
 }
 
 /// Converts any PCM buffer to 16 kHz mono Float32, keeping resampler state between calls.
-final class PCMConverter: @unchecked Sendable {
-    static let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(WAV.sampleRate),
+package final class PCMConverter: @unchecked Sendable {
+    package static let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(WAV.sampleRate),
                                             channels: 1, interleaved: false)!
     private let converter: AVAudioConverter
 
-    init?(from format: AVAudioFormat) {
+    package init?(from format: AVAudioFormat) {
         guard let converter = AVAudioConverter(from: format, to: Self.outputFormat) else { return nil }
         self.converter = converter
     }
 
-    func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
+    package func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
         let ratio = Self.outputFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
         guard let output = AVAudioPCMBuffer(pcmFormat: Self.outputFormat, frameCapacity: capacity) else { return [] }
@@ -65,12 +65,12 @@ final class PCMConverter: @unchecked Sendable {
         return Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
     }
 
-    static func int16(_ floats: [Float]) -> [Int16] {
+    package static func int16(_ floats: [Float]) -> [Int16] {
         floats.map { Int16(max(-1, min(1, $0)) * 32767) }
     }
 
     /// Loudness on a 0...1 scale: RMS in dB, with -50 dB and below as silence.
-    static func level(of floats: ArraySlice<Float>) -> Float {
+    package static func level(of floats: ArraySlice<Float>) -> Float {
         guard !floats.isEmpty else { return 0 }
         let meanSquare = floats.reduce(Float(0)) { $0 + $1 * $1 } / Float(floats.count)
         let decibels = 10 * log10(max(meanSquare, 1e-10))
@@ -81,11 +81,13 @@ final class PCMConverter: @unchecked Sendable {
 /// A `PCMConverter` that follows the format of the buffers it is given. A Bluetooth headset switches from its
 /// stereo profile to the 16 kHz hands-free one once the engine starts, so buffers can arrive in a different format
 /// than `inputNode.outputFormat` reported earlier. A converter built for the old format returns no samples for them.
-final class AdaptiveConverter: @unchecked Sendable {
+package final class AdaptiveConverter: @unchecked Sendable {
     private var converter: PCMConverter?
     private var format: AVAudioFormat?
 
-    func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
+    package init() {}
+
+    package func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
         if converter == nil || format != buffer.format {
             converter = PCMConverter(from: buffer.format)
             format = buffer.format
@@ -97,17 +99,17 @@ final class AdaptiveConverter: @unchecked Sendable {
 /// The default input device through AVAudioEngine. Opening a Bluetooth headset's microphone switches it from its
 /// stereo profile to the hands-free one. AVAudioEngine then posts a configuration change and stops itself, so the
 /// source reinstalls the tap at the new format and starts the engine again, keeping the samples captured so far.
-final class MicrophoneSource: StreamingSource, MicrophoneTimed, @unchecked Sendable {
-    static let restartDelay: TimeInterval = 0.2
+package final class MicrophoneSource: StreamingSource, MicrophoneTimed, @unchecked Sendable {
+    package static let restartDelay: TimeInterval = 0.2
     /// A burst of notifications cannot push the restart back by more than this in total.
-    static let maxDebounce: TimeInterval = 1
-    static let silenceLimit: TimeInterval = 1.5
-    static let watchdogInterval: TimeInterval = 0.5
-    static let maxFailedRestarts = 3
+    package static let maxDebounce: TimeInterval = 1
+    package static let silenceLimit: TimeInterval = 1.5
+    package static let watchdogInterval: TimeInterval = 0.5
+    package static let maxFailedRestarts = 3
 
-    var sink: (@Sendable ([Int16]) -> Void)?
-    var onFailure: (@Sendable (String) -> Void)?
-    var onSamples: (@Sendable ([Int16]) -> Void)?
+    package var sink: (@Sendable ([Int16]) -> Void)?
+    package var onFailure: (@Sendable (String) -> Void)?
+    package var onSamples: (@Sendable ([Int16]) -> Void)?
     private let engine: CaptureEngine
     private let clock: CaptureClock
     private let retry: RestartRetry
@@ -126,10 +128,10 @@ final class MicrophoneSource: StreamingSource, MicrophoneTimed, @unchecked Senda
     private var debounceGeneration = 0
     private var debounceStart: TimeInterval = 0
     /// What the open log calls this microphone: "voice note", "dictation" or "meeting".
-    var logKind = "voice note"
+    package var logKind = "voice note"
     private let timing: MicOpenTracking
 
-    init(engine: CaptureEngine = AVCaptureEngine(), clock: CaptureClock = DispatchCaptureClock(),
+    package init(engine: CaptureEngine = AVCaptureEngine(), clock: CaptureClock = DispatchCaptureClock(),
          log: @escaping (String) -> Void = MicLog.logOpen) {
         self.engine = engine
         self.clock = clock
@@ -137,7 +139,7 @@ final class MicrophoneSource: StreamingSource, MicrophoneTimed, @unchecked Senda
         timing = MicOpenTracking(make: { kind in MicOpenTimer(kind: kind, now: { clock.now }, emit: log) })
     }
 
-    func start(level: @escaping @Sendable (Float) -> Void) throws {
+    package func start(level: @escaping @Sendable (Float) -> Void) throws {
         // First line: the timer covers the input node setup, which is where a Bluetooth headset can make macOS wait.
         timing.begin(logKind)
         engineLock.lock()
@@ -307,33 +309,33 @@ final class MicrophoneSource: StreamingSource, MicrophoneTimed, @unchecked Senda
         engine.stop()
     }
 
-    func finish() -> Data {
+    package func finish() -> Data {
         stopEngine()
         lock.lock()
         defer { lock.unlock() }
         return WAV.encode(samples)
     }
 
-    func cancel() {
+    package func cancel() {
         stopEngine()
     }
 }
 
 /// A source that logs how long its open took, under the kind the creator names.
-protocol MicrophoneTimed: AnyObject {
+package protocol MicrophoneTimed: AnyObject {
     var logKind: String { get set }
 }
 
 /// Plays a WAV file as if it were being spoken: levels follow the file in real time, and `finish` returns all of it.
-final class FileSource: StreamingSource, @unchecked Sendable {
-    var sink: (@Sendable ([Int16]) -> Void)?
-    var onFailure: (@Sendable (String) -> Void)?
-    var onSamples: (@Sendable ([Int16]) -> Void)?
+package final class FileSource: StreamingSource, @unchecked Sendable {
+    package var sink: (@Sendable ([Int16]) -> Void)?
+    package var onFailure: (@Sendable (String) -> Void)?
+    package var onSamples: (@Sendable ([Int16]) -> Void)?
     private let samples: [Float]
     private var timer: DispatchSourceTimer?
     private static let tick = 0.04
 
-    init(url: URL) throws {
+    package init(url: URL) throws {
         guard let file = try? AVAudioFile(forReading: url),
               let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
               (try? file.read(into: buffer)) != nil,
@@ -342,7 +344,7 @@ final class FileSource: StreamingSource, @unchecked Sendable {
         samples = converter.convert(buffer)
     }
 
-    func start(level: @escaping @Sendable (Float) -> Void) throws {
+    package func start(level: @escaping @Sendable (Float) -> Void) throws {
         let window = Int(Self.tick * Double(WAV.sampleRate))
         var position = 0
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
@@ -361,12 +363,12 @@ final class FileSource: StreamingSource, @unchecked Sendable {
         self.timer = timer
     }
 
-    func finish() -> Data {
+    package func finish() -> Data {
         cancel()
         return WAV.encode(PCMConverter.int16(samples))
     }
 
-    func cancel() {
+    package func cancel() {
         timer?.cancel()
         timer = nil
     }

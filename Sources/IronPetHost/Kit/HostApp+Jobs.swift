@@ -37,7 +37,7 @@ package final class HostJobs {
 
     private let parts: Parts
     private let alertLog: AlertLog
-    private let todayLog: TodayLog
+    package let todayLog: TodayLog
     private var polls: [RepeatingJob] = []
     private var firstTicks: [Task<Void, Never>] = []
 

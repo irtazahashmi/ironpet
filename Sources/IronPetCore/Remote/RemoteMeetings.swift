@@ -23,10 +23,29 @@ package struct RemoteMeetings {
 
     package func state() -> [String: Any] {
         let status = meetings.status
-        return RemoteWire.object(RemoteMeetingState(phase: status.phase, appName: status.appName, startedAt: status.startedAt,
-                                                    chunksDone: status.chunksDone, chunksWaiting: status.chunksWaiting,
-                                                    chunksFailed: status.chunksFailed, regenerating: meetings.regenerationID,
-                                                    regenerationErrors: meetings.regenerationErrors))
+        var object = RemoteWire.object(RemoteMeetingState(phase: status.phase, appName: status.appName, startedAt: status.startedAt,
+                                                          chunksDone: status.chunksDone, chunksWaiting: status.chunksWaiting,
+                                                          chunksFailed: status.chunksFailed, regenerating: meetings.regenerationID,
+                                                          regenerationErrors: meetings.regenerationErrors))
+        // For the desktop app's recording pill. A phone's decoder ignores the extra keys.
+        object["recording_supported"] = meetings.recordingSupported
+        object["elapsed_seconds"] = status.startedAt.map { max(0, Int(Date().timeIntervalSince($0))) } ?? 0
+        object["current_speaker"] = meetings.currentSpeaker ?? NSNull()
+        object["tracks"] = status.phase == "recording" || status.phase == "finishing"
+            ? meetings.trackLevels.map { ["name": $0.name, "level": Double($0.level)] } : []
+        return object
+    }
+
+    /// Starts a recording. The route is for the desktop app on this computer only.
+    package func start(app: String?) throws -> [String: Any] {
+        do { try meetings.startRecording(app: app) } catch let error as APIError {
+            switch error.code {
+            case .conflict: throw RemoteFailure(status: 409, code: "conflict", message: error.message)
+            case .invalid: throw RemoteFailure.invalid(error.message)
+            default: throw RemoteFailure(status: 503, code: "unavailable", message: error.message)
+            }
+        }
+        return ["started": true]
     }
 
     /// The Markdown of one meeting's summary or transcript. A meeting without that file is a 404.

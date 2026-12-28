@@ -6,7 +6,7 @@ import IronPetKit
 /// Only the name and the time leave this class. The roster is dropped after each read.
 // @unchecked Sendable: `timer` and `reading` are touched only from `start` and `stop`, which the controller calls on the main actor,
 // and from the serial `queue` handler, which reads `reading` alone and asks its own timer whether it is cancelled. The reader is used only from that queue.
-final class CallRosterSampler: @unchecked Sendable {
+package final class CallRosterSampler: @unchecked Sendable {
     private let reader: CallRosterReading
     private let frameReader: ZoomSpeakerFrameReader?
     private let gate: SpeakerFrameGate
@@ -15,7 +15,7 @@ final class CallRosterSampler: @unchecked Sendable {
     private var reading = false
 
     /// `frameReader` is the gallery view's green speaker frame check. The gate keeps it from capturing without Screen Recording.
-    init(reader: CallRosterReading, frameReader: ZoomSpeakerFrameReader? = nil,
+    package init(reader: CallRosterReading, frameReader: ZoomSpeakerFrameReader? = nil,
          permission: ScreenRecordingPermission = SystemScreenRecordingPermission()) {
         self.reader = reader
         self.frameReader = frameReader
@@ -23,7 +23,7 @@ final class CallRosterSampler: @unchecked Sendable {
     }
 
     /// `onSample` is called on the main queue with the time of the read and the speaker, or nil.
-    func start(onSample: @escaping @MainActor (Date, String?) -> Void) {
+    package func start(onSample: @escaping @MainActor (Date, String?) -> Void) {
         stop()
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(200))
@@ -44,7 +44,7 @@ final class CallRosterSampler: @unchecked Sendable {
         timer.resume()
     }
 
-    func stop() {
+    package func stop() {
         timer?.cancel()
         timer = nil
     }

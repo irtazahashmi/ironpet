@@ -80,6 +80,8 @@ pub enum Command {
     RefreshDesktopAgent,
     /// The person pressed Yes, No, Stop or Resume of the voice agent. The view that follows arrives as an event.
     DesktopAgentAct(ironpet_shell_core::desktop_agent::Action),
+    /// Read what waits for the person (`waiting::read`).
+    RefreshWaiting,
 }
 
 impl Command {
@@ -92,6 +94,7 @@ impl Command {
             Command::Automations(AutomationCommand::Refresh) => Some(3),
             Command::RefreshPets => Some(4),
             Command::RefreshDesktopAgent => Some(5),
+            Command::RefreshWaiting => Some(6),
             _ => None,
         }
     }
@@ -105,7 +108,7 @@ impl Command {
 /// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
 /// dozens of identical requests, enough to pass the host's limit of 5 requests a second per device.
 pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
-    let mut seen = [false; 6];
+    let mut seen = [false; 7];
     // A read of every chat covers the read of one pet's.
     let all = commands.iter().any(|c| matches!(c, Command::RefreshChat));
     let mut of: Vec<Option<String>> = Vec::new();
@@ -192,6 +195,8 @@ pub enum Update {
     Automations(AutomationsOutcome),
     /// The voice agent's view, as the Mac server published it.
     DesktopAgent(ironpet_shell_core::desktop_agent::View),
+    /// What waits for the person, read again.
+    Waiting(ironpet_shell_core::waiting::Waiting),
 }
 
 /// The frames of every animation row of the sheet, ready to draw.
@@ -283,6 +288,7 @@ pub fn start(pairing: Option<Pairing>, notifier: Notifier) -> Backend {
     let _ = command_tx.send(Command::RefreshChat);
     let _ = command_tx.send(Command::Tasks(TaskCommand::Refresh));
     let _ = command_tx.send(Command::Automations(AutomationCommand::Refresh));
+    let _ = command_tx.send(Command::RefreshWaiting);
     Backend {
         commands: command_tx,
         updates: update_rx,
@@ -331,6 +337,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                 let _ = commands.send(Command::RefreshPets);
                 let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                 let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
+                let _ = commands.send(Command::RefreshWaiting);
                 loop {
                     // A stream of a server the app has left must not feed the new one's commands.
                     if stop.load(Ordering::SeqCst) {
@@ -346,6 +353,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                             let _ = commands.send(Command::RefreshPets);
                             let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                             let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
+                            let _ = commands.send(Command::RefreshWaiting);
                         }
                         Ok(Some(Event::Changed { seq, kind, id, agent_id })) => {
                             if let Some(epoch) = &epoch {
@@ -362,6 +370,9 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                                     commands.send(Command::Automations(AutomationCommand::Refresh));
                             } else if kind == "desktop_agent.changed" {
                                 let _ = commands.send(Command::RefreshDesktopAgent);
+                            }
+                            if ironpet_shell_core::waiting::event_refreshes(&kind) {
+                                let _ = commands.send(Command::RefreshWaiting);
                             }
                             if let Some(announcement) = announcement_for_event(&kind, id.as_deref())
                             {
@@ -439,6 +450,7 @@ fn run_worker(
         if polled {
             // A poll reads the pets too, in case one was turned on or off elsewhere.
             batch.push(Command::RefreshPets);
+            batch.push(Command::RefreshWaiting);
         }
         for command in coalesce(batch) {
             if unpaired && !matches!(command, Command::UsePairing(_)) {
@@ -464,6 +476,7 @@ fn run_worker(
                     restart.commands.send(Command::RefreshPet).ok();
                     restart.commands.send(Command::Tasks(TaskCommand::Refresh)).ok();
                     restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                    restart.commands.send(Command::RefreshWaiting).ok();
                 }
                 Command::Send {
                     agent,
@@ -521,16 +534,21 @@ fn run_worker(
                     announce(&client, &announcement, &mut announced, &notifier)
                 }
                 Command::Press(press) => {
-                    let sent = match &press {
-                        Press::Bubble { bubble, action } => client.press_bubble(bubble, action),
-                        Press::Approve(id) => client.approve_automation(id),
-                        Press::Reject(id) => client.reject_automation(id),
-                    };
+                    // The press, then the list again, which no longer holds what the press answered.
+                    let (sent, waiting) = ironpet_shell_core::waiting::press_and_read(&client, &press);
                     if let Err(e) = sent {
                         eprintln!("ironpet: the button did not work: {e}");
                     }
+                    if let Ok(waiting) = waiting {
+                        let _ = updates.send(Update::Waiting(waiting));
+                    }
                     // A press changes the automations and what the pet shows, so read both again.
                     restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                }
+                Command::RefreshWaiting => {
+                    if let Ok(waiting) = ironpet_shell_core::waiting::read(&client) {
+                        let _ = updates.send(Update::Waiting(waiting));
+                    }
                 }
                 Command::RefreshChat => {
                     chats.refresh_all(&client, &updates, &mut report, &mut blocked_until)
