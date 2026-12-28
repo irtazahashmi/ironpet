@@ -1,7 +1,25 @@
+import AppKit
 import Foundation
 import IronPetCore
 import IronPetHostKit
 import IronPetKit
+
+/// Opens meeting markdown in TextEdit, because the system default for .md may be an app that shows nothing.
+/// Falls back to revealing the file in Finder when TextEdit cannot open it.
+package enum MeetingFileOpener {
+    package static let textEditID = "com.apple.TextEdit"
+
+    package static func open(
+        _ url: URL,
+        appURL: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
+        openWith: (URL, URL) -> Void = { file, app in
+            NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        },
+        reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    ) {
+        if let app = appURL(textEditID) { openWith(url, app) } else { reveal(url) }
+    }
+}
 
 /// Meetings on the Mac server: the recorder of the Swift app (`MeetingController`), the speaker recognition of FluidAudio, the audio
 /// codec the Mac and the phone exchange, and the call monitor. The server records the microphone and the call audio, transcribes the
@@ -49,6 +67,7 @@ package enum MacServerMeetings {
         controller.processesHere = { [weak api] in api?.runsJobs ?? true }
         // The desktop app shows its own notice before the first recording. The server has no window to ask in.
         controller.confirmConsent = { true }
+        controller.openFile = { MeetingFileOpener.open($0) }
         controller.regenerateSummaryOf = { [weak regenerator] folder in
             guard let regenerator, let record = MeetingLibrary.record(folder) else { return false }
             return await regenerator.regenerate(record, mode: .summaryOnly)
@@ -63,7 +82,7 @@ package enum MacServerMeetings {
             }
             EntityMemoryStore.shared.index.indexMeeting(folder)
             api?.meetings.reload()
-            // TODO(T24): show the meeting summary bubble with T24's builders (`Announcer.meetingSummary` moves into core).
+            api?.bubbles.show(BubbleBuilders.meetingSummaryBubble(url, open: { controller?.openFile(url) }))
         }
         return controller
     }

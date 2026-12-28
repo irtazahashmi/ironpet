@@ -62,20 +62,3 @@ extension MeetingController {
         return alert.runModal() == .alertFirstButtonReturn
     }
 }
-
-/// Opens meeting markdown in TextEdit, because the system default for .md may be an app that shows nothing.
-/// Falls back to revealing the file in Finder when TextEdit cannot open it.
-enum MeetingFileOpener {
-    static let textEditID = "com.apple.TextEdit"
-
-    static func open(
-        _ url: URL,
-        appURL: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
-        openWith: (URL, URL) -> Void = { file, app in
-            NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-        },
-        reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
-    ) {
-        if let app = appURL(textEditID) { openWith(url, app) } else { reveal(url) }
-    }
-}

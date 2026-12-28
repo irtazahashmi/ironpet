@@ -130,4 +130,15 @@ final class MacServerCallsTests: XCTestCase {
         XCTAssertTrue(MacServerCalls.rosterReader(bundleID: MeetRosterParser.bundleID) is MeetRosterReader)
         XCTAssertNil(MacServerCalls.rosterReader(bundleID: "com.example.other"))
     }
+
+    func testTheSummaryBubbleComesFromTheSharedBuilder() async throws {
+        var opened = 0
+        let url = URL(fileURLWithPath: "/tmp/meetings/2026-12-28-1000/summary.md")
+        store.show(BubbleBuilders.meetingSummaryBubble(url, open: { opened += 1 }))
+        let bubble = try XCTUnwrap(store.bubbles.first { $0.id == BubbleBuilders.meetingSummaryID })
+        XCTAssertEqual(bubble.title, "Meeting summary ready")
+        XCTAssertEqual(bubble.body, "2026-12-28-1000")
+        try bubbles.press(PressBubbleRequest(bubble: BubbleBuilders.meetingSummaryID, action: "open-summary"))
+        XCTAssertEqual(opened, 1)
+    }
 }

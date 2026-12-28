@@ -26,6 +26,18 @@ package enum BubbleBuilders {
                ], onTap: open, macOnly: true, agentID: agentID)
     }
 
+    // MARK: Meeting summary
+
+    package static let meetingSummaryID = "meeting-summary"
+
+    /// A meeting summary was written. The button and a tap on the bubble open it.
+    package static func meetingSummaryBubble(_ url: URL, open: @escaping () -> Void, now: Date = Date()) -> BubbleDraft {
+        BubbleDraft(id: meetingSummaryID, symbol: "doc.text.fill", tint: .green, title: "Meeting summary ready",
+                    body: url.deletingLastPathComponent().lastPathComponent,
+                    actions: [.init("open-summary", "Open summary", style: .primary) { open() }], onTap: open,
+                    expires: now.addingTimeInterval(60))
+    }
+
     // MARK: Background permission
 
     package static func backgroundPermissionBubble(_ request: BackgroundPermissions.Request, answer: @escaping (String) -> Void,
