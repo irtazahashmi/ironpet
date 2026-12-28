@@ -1249,31 +1249,8 @@ package struct Config: Codable, Equatable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         var data = try encoder.encode(self)
-        if let previous, let existingData = try? Data(contentsOf: file),
-           let existing = (try? JSONSerialization.jsonObject(with: existingData)) as? [String: Any],
-           let new = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-           let old = (try? JSONSerialization.jsonObject(with: encoder.encode(previous))) as? [String: Any] {
-            let kept = Self.overlay(new, over: Self.migrated(existing), previous: old)
-            if !NSDictionary(dictionary: kept).isEqual(to: new) {
-                data = try JSONSerialization.data(withJSONObject: kept, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            }
-        }
+        if let previous { data = ConfigFileMerge.keepingUnknownKeys(of: file, in: data, previous: try encoder.encode(previous)) }
         try data.write(to: file, options: .atomic)
-    }
-
-    /// `new` plus every key of `existing` that `previous` did not encode, recursively.
-    private static func overlay(_ new: [String: Any], over existing: [String: Any], previous: [String: Any]) -> [String: Any] {
-        var result = new
-        for (key, value) in existing {
-            if let current = new[key] {
-                if let nested = current as? [String: Any], let existingNested = value as? [String: Any] {
-                    result[key] = overlay(nested, over: existingNested, previous: previous[key] as? [String: Any] ?? [:])
-                }
-            } else if previous[key] == nil {
-                result[key] = value
-            }
-        }
-        return result
     }
 
     /// The config with every value clamped into its range and every text trimmed. Loading and every change go through it.
