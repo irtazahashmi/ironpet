@@ -2067,7 +2067,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 160] = [
+const SHOTS: [Shot; 162] = [
     Shot {
         name: "main-waiting-one",
         item: NavItem::Chat,
