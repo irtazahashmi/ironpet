@@ -47,6 +47,8 @@ stage="$work/stage"
 mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib/ironpet" "$stage/usr/share/applications" "$stage/usr/share/doc/ironpet"
 install -m 0755 "$binary" "$stage/usr/bin/ironpet"
 install -m 0755 "$host" "$stage/usr/lib/ironpet/IronPetHost"
+# A release build of the server carries about 120 MB of symbols and debug sections that a user never needs.
+strip --strip-unneeded "$stage/usr/lib/ironpet/IronPetHost"
 install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
 install -m 0644 "$here/$app_id.desktop" "$stage/usr/share/applications/$app_id.desktop"
 for size in 48 128 256 512; do
