@@ -57,16 +57,15 @@ cat "$work/shlibdeps.log" >&2
 shlibs="$(sed -n 's/^shlibs:Depends=//p' "$work/shlibdeps.out")"
 test -n "$shlibs" || { echo "error: dpkg-shlibdeps found no libraries" >&2; exit 1; }
 
-# Libraries the app opens at run time with dlopen, which dpkg-shlibdeps cannot see (found with LD_DEBUG=libs in a clean ubuntu:24.04):
+# Libraries the app opens at run time with dlopen, which dpkg-shlibdeps cannot see (found in /proc/<pid>/maps of the running app with its window open, under Xvfb in a clean ubuntu:24.04):
 #   libvulkan1, mesa-vulkan-drivers  GPUI draws with Vulkan: the loader, and a driver (lavapipe, or the GPU's own) that the loader finds
 #   libwayland-client0               the Wayland session
 #   libxkbcommon0, libxkbcommon-x11-0  keyboard handling on Wayland and on X11
 #   libx11-xcb1, libxcb1             the X11 session
-#   libfontconfig1, libfreetype6     fonts
-#   libdbus-1-3                      tray, notifications and the Secret Service
+#   libfreetype6                     fonts
 #   libasound2t64                    the microphone (cpal)
 dlopen_deps=""
-for dep in libvulkan1 mesa-vulkan-drivers libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb1 libfontconfig1 libfreetype6 libdbus-1-3 libasound2t64; do
+for dep in libvulkan1 mesa-vulkan-drivers libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb1 libfreetype6 libasound2t64; do
   # Leave out a library that dpkg-shlibdeps already lists.
   if ! grep -qE "(^|, )$dep( |,|\$)" <<< "$shlibs"; then dlopen_deps="$dlopen_deps, $dep"; fi
 done
