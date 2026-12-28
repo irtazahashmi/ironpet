@@ -58,7 +58,7 @@ mod tests {
         tx.send(1).unwrap();
         tx.send(2).unwrap();
         // The receiver is woken by the sender, not by a timer. Other tests ring the same bell, so only the first ring is checked.
-        assert!(rx.try_next().is_ok_and(|v| v.is_some()));
+        assert!(rx.try_recv().is_ok());
         assert_eq!(items.try_iter().collect::<Vec<_>>(), vec![1, 2]);
     }
 }
