@@ -654,6 +654,8 @@ impl Io for SystemIo {
     fn read_from(&self, path: &Path, offset: u64) -> String {
         use std::io::{Read, Seek, SeekFrom};
         let Ok(mut file) = std::fs::File::open(path) else { return String::new() };
+        // `launch_detached` deletes a log over 1 MiB, so an offset taken before the launch can lie past the new end.
+        let offset = if file.metadata().is_ok_and(|m| offset > m.len()) { 0 } else { offset };
         if file.seek(SeekFrom::Start(offset)).is_err() {
             return String::new();
         }

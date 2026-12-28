@@ -153,6 +153,7 @@ impl Local {
                     Tick::Restart => match this.boot(true) {
                         Boot::Screen(screen) => {
                             on_event(Event::Screen(screen));
+                            this.started_supervisor.store(false, Ordering::SeqCst);
                             return;
                         }
                         Boot::Running { .. } | Boot::NotLocal => {
@@ -206,8 +207,14 @@ impl Local {
 
     /// "Quit and stop the server": the server quits (its agent processes stop with it), then the front stops. The app quits after.
     pub fn quit_and_stop(&self) {
+        // The supervisor must not start the server again while it quits.
+        self.enabled.store(false, Ordering::SeqCst);
         let Some(paths) = paths() else { return };
         let pairing = stored_pairing(&paths.pairing_file);
+        // A pairing with another computer starts nothing here, so its token never goes to the local port.
+        if pairing.as_ref().is_some_and(|p| !p.is_same_computer()) {
+            return;
+        }
         let port = self.port(&paths);
         bs::quit_and_stop(pairing.as_ref(), port, &FrontFile::new(&paths.config_dir));
     }
