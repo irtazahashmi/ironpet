@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import IronPetKit
+import IronPetMacServer
 
 /// Reads the Microsoft Teams desktop app's windows through Accessibility and hands them to `TeamsRosterParser`.
 ///

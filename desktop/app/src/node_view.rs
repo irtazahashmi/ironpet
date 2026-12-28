@@ -92,6 +92,8 @@ pub struct NodeEnv<'a> {
     pub picture: &'a dyn Fn(&str) -> Option<Arc<RenderImage>>,
     /// The value a control shows: the person's setting, else the script's.
     pub value: &'a dyn Fn(&str, &Node) -> String,
+    /// The terminal drawn for the `terminal` node at a path, when this page runs one.
+    pub terminal: &'a dyn Fn(&str) -> Option<AnyElement>,
 }
 
 impl NodeEnv<'_> {
@@ -553,8 +555,12 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
             "terminal" => {
                 if node.approved != Some(true) {
                     note_card("This dashboard needs approval to open a terminal", Some(node.command.join(" ")))
+                } else if let Some(why) = ironpet_shell_core::terminal::unavailable_here() {
+                    note_card(why, Some(node.command.join(" ")))
+                } else if let Some(terminal) = (env.terminal)(path) {
+                    terminal
                 } else {
-                    note_card("Open this dashboard on the Mac to use the terminal", None)
+                    note_card("Open this dashboard in the desktop app to use the terminal", None)
                 }
             }
             "textfield" | "search" => match (env.field)(path) {

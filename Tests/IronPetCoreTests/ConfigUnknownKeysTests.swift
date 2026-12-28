@@ -7,13 +7,13 @@ final class ConfigUnknownKeysTests: XCTestCase {
     private var folder: URL!
     private var file: URL { folder.appendingPathComponent("config.json") }
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("config-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(#"{"future": 1, "voice": {"futureKey": true}, "shortcuts": {"a": "b"}}"#.utf8).write(to: file)
     }
 
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
 
     private func json() throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])

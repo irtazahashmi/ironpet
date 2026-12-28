@@ -26,13 +26,10 @@ bin_path=$(${IRONPET_SWIFT_WRAPPER:-} swift build -c release --show-bin-path)
 SERVER="$bin_path/$SERVER_EXECUTABLE"
 [ -x "$SERVER" ] || fail "swift build made no $SERVER"
 
-# The schema rule is shared with the Linux package: it prints the server's number, and fails for a wrong IRONPET_SCHEMA.
-schema=$("$here/../check_schema.sh" --print "$SERVER")
-if [ -n "${IRONPET_SCHEMA:-}" ] && [ "$IRONPET_SCHEMA" != "$schema" ]; then
-  fail "IRONPET_SCHEMA is $IRONPET_SCHEMA but the bundled server's schema is $schema"
-fi
+# The schema rule is shared with the Linux package. An unset IRONPET_SCHEMA is the server's own number. The script stops with one
+# line, before cargo, when the server prints no positive integer or a set IRONPET_SCHEMA is not that number.
+schema=$("$here/../check_schema.sh" "$SERVER")
 export IRONPET_SCHEMA="$schema"
-"$here/../check_schema.sh" "$SERVER" > /dev/null
 
 (cd desktop && cargo build --release --target "$TARGET" -p ironpet-desktop -p ironpet-front --locked)
 release="desktop/target/$TARGET/release"
