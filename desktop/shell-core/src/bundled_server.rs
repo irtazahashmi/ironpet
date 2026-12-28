@@ -18,8 +18,39 @@ use serde::Deserialize;
 use crate::client::{Client, ClientError};
 use crate::pairing::Pairing;
 
-/// The version of this app. A running server with another version is replaced.
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The release version of this app (`IRONPET_VERSION` at build time, the version every package gets), or "dev" for a local build. A
+/// running server with another release version is replaced; "dev" on either side never replaces it.
+pub const APP_VERSION: &str = match option_env!("IRONPET_VERSION") {
+    Some(v) => v,
+    None => DEV_VERSION,
+};
+/// The build number of this app (`IRONPET_BUILD`), where the package has one (macOS).
+pub const APP_BUILD: Option<&str> = option_env!("IRONPET_BUILD");
+/// What a build without a release version reports, and what a server without one answers.
+pub const DEV_VERSION: &str = "dev";
+/// `APP_VERSION` when it is a release version. The update notice on Windows and Linux compares this with the latest release, so it
+/// and the server-replace rule read the same value.
+pub const RELEASE_VERSION: Option<&str> = release_version(APP_VERSION);
+
+/// The line `ironpet --version` prints, and the one `IronPetHost.version` holds: `<version>`, or `<version>+<build>` with a build.
+pub fn version_line() -> String {
+    match APP_BUILD {
+        Some(build) if !build.is_empty() => format!("{APP_VERSION}+{build}"),
+        _ => APP_VERSION.to_string(),
+    }
+}
+
+/// `Some(version)` unless it is "dev" or empty.
+pub const fn release_version(version: &'static str) -> Option<&'static str> {
+    let (v, d) = (version.as_bytes(), DEV_VERSION.as_bytes());
+    let mut same = v.len() == d.len();
+    let mut i = 0;
+    while same && i < v.len() {
+        same = v[i] == d[i];
+        i += 1;
+    }
+    if same || v.is_empty() { None } else { Some(version) }
+}
 /// The schema of the database the bundled server writes, when the build knows it (`IRONPET_SCHEMA` at build time).
 pub const BUNDLED_SCHEMA: Option<&str> = option_env!("IRONPET_SCHEMA");
 
@@ -156,14 +187,37 @@ pub enum Plan {
 }
 
 /// What to do about a server that may already run. `bundled_schema` is the schema the bundled server knows, when known.
-pub fn plan(existing: &Existing, app_version: &str, bundled_schema: Option<u64>) -> Plan {
+///
+/// A "dev" version on either side does not decide: the running server is used (the schema rule still applies). Two release versions
+/// that differ replace it, and so do two that match but report different builds.
+pub fn plan(existing: &Existing, app_version: &str, app_build: Option<&str>, bundled_schema: Option<u64>) -> Plan {
     match existing {
         Existing::Nothing | Existing::Unknown => Plan::Start,
-        Existing::Server(info) if info.version == app_version => Plan::UseRunning,
+        Existing::Server(info) if same_release(info, app_version, app_build) => match (info.schema, bundled_schema) {
+            (Some(running), Some(known)) if running > known => Plan::NewerData,
+            _ => Plan::UseRunning,
+        },
         Existing::Server(info) => match (info.schema, bundled_schema) {
             (Some(running), Some(known)) if running > known => Plan::NewerData,
             _ => Plan::ReplaceRunning,
         },
+    }
+}
+
+fn is_dev(version: &str) -> bool {
+    version.is_empty() || version == DEV_VERSION
+}
+
+fn same_release(info: &ServerInfo, app_version: &str, app_build: Option<&str>) -> bool {
+    if is_dev(app_version) || is_dev(&info.version) {
+        return true;
+    }
+    if info.version != app_version {
+        return false;
+    }
+    match (app_build, info.build.as_deref()) {
+        (Some(app), Some(server)) if !is_dev(app) && !is_dev(server) => app == server,
+        _ => true,
     }
 }
 
@@ -292,6 +346,7 @@ pub struct Plain {
     pub log_dir: PathBuf,
     pub data_folder: PathBuf,
     pub app_version: String,
+    pub app_build: Option<String>,
     pub bundled_schema: Option<u64>,
 }
 
@@ -300,7 +355,7 @@ pub struct Plain {
 pub fn start_server(plain: &Plain, io: &dyn Io) -> Started {
     let out_log = plain.log_dir.join("host.log");
     let err_log = plain.log_dir.join("host.err.log");
-    match plan(&io.existing(plain.port), &plain.app_version, plain.bundled_schema) {
+    match plan(&io.existing(plain.port), &plain.app_version, plain.app_build.as_deref(), plain.bundled_schema) {
         Plan::UseRunning => return Started::Running { link: None, backup: None, tls_folder: None, started_here: false },
         Plan::NewerData => return Started::Screen(Screen::NewerData),
         Plan::ReplaceRunning => {
@@ -901,15 +956,50 @@ mod tests {
     #[test]
     fn a_server_of_the_same_version_is_used_another_is_replaced_and_a_newer_schema_stops_the_start() {
         let same = Existing::Server(info("1.2.0", Some(5)));
-        assert_eq!(plan(&same, "1.2.0", Some(5)), Plan::UseRunning);
+        assert_eq!(plan(&same, "1.2.0", None, Some(5)), Plan::UseRunning);
         let other = Existing::Server(info("1.1.0", Some(5)));
-        assert_eq!(plan(&other, "1.2.0", Some(5)), Plan::ReplaceRunning);
-        assert_eq!(plan(&other, "1.2.0", None), Plan::ReplaceRunning, "an unknown schema does not block");
+        assert_eq!(plan(&other, "1.2.0", None, Some(5)), Plan::ReplaceRunning);
+        assert_eq!(plan(&other, "1.2.0", None, None), Plan::ReplaceRunning, "an unknown schema does not block");
         let newer = Existing::Server(info("1.3.0", Some(9)));
-        assert_eq!(plan(&newer, "1.2.0", Some(5)), Plan::NewerData);
-        assert_eq!(plan(&Existing::Nothing, "1.2.0", Some(5)), Plan::Start);
-        assert_eq!(plan(&Existing::Unknown, "1.2.0", Some(5)), Plan::Start);
+        assert_eq!(plan(&newer, "1.2.0", None, Some(5)), Plan::NewerData);
+        assert_eq!(plan(&Existing::Nothing, "1.2.0", None, Some(5)), Plan::Start);
+        assert_eq!(plan(&Existing::Unknown, "1.2.0", None, Some(5)), Plan::Start);
         assert!(NEWER_DATA_TEXT.contains("Update IronPet Desktop"));
+    }
+
+    fn built(version: &str, build: &str) -> ServerInfo {
+        ServerInfo { build: Some(build.into()), ..info(version, Some(5)) }
+    }
+
+    #[test]
+    fn s2_two_release_versions_that_differ_replace_the_server_and_the_same_one_with_another_build_does_too() {
+        assert_eq!(plan(&Existing::Server(info("0.1.15", Some(5))), "0.1.16", None, Some(5)), Plan::ReplaceRunning);
+        assert_eq!(plan(&Existing::Server(built("0.1.16", "20")), "0.1.16", Some("21"), Some(5)), Plan::ReplaceRunning);
+        assert_eq!(plan(&Existing::Server(built("0.1.16", "21")), "0.1.16", Some("21"), Some(5)), Plan::UseRunning);
+        assert_eq!(plan(&Existing::Server(built("0.1.16", "dev")), "0.1.16", Some("21"), Some(5)), Plan::UseRunning);
+        assert_eq!(plan(&Existing::Server(info("0.1.16", Some(5))), "0.1.16", Some("21"), Some(5)), Plan::UseRunning, "no server build");
+    }
+
+    #[test]
+    fn s3_a_dev_version_on_either_side_never_replaces_the_server() {
+        // A dev app and a release server, and a release app and a dev server.
+        assert_eq!(plan(&Existing::Server(info("0.1.15", Some(5))), "dev", None, Some(5)), Plan::UseRunning);
+        assert_eq!(plan(&Existing::Server(info("dev", Some(5))), "0.1.16", Some("21"), Some(5)), Plan::UseRunning);
+        assert_eq!(plan(&Existing::Server(info("dev", Some(5))), "dev", None, Some(5)), Plan::UseRunning);
+        // The schema rule still applies, and so does nothing running.
+        assert_eq!(plan(&Existing::Server(info("dev", Some(9))), "0.1.16", None, Some(5)), Plan::NewerData);
+        assert_eq!(plan(&Existing::Server(info("0.1.15", Some(9))), "dev", None, Some(5)), Plan::NewerData);
+        assert_eq!(plan(&Existing::Nothing, "dev", None, Some(5)), Plan::Start);
+    }
+
+    #[test]
+    fn the_update_notice_and_the_replace_rule_read_the_same_version() {
+        assert_eq!(release_version("0.1.16"), Some("0.1.16"));
+        assert_eq!(release_version("dev"), None);
+        assert_eq!(release_version(""), None);
+        // Whatever IRONPET_VERSION this test was built with, both sides see the same value.
+        assert_eq!(RELEASE_VERSION, release_version(APP_VERSION));
+        assert_eq!(APP_VERSION, option_env!("IRONPET_VERSION").unwrap_or("dev"));
     }
 
     #[test]
@@ -1052,6 +1142,7 @@ mod tests {
             log_dir: "/data".into(),
             data_folder: "/data".into(),
             app_version: "1.2.0".into(),
+            app_build: None,
             bundled_schema: Some(5),
         }
     }

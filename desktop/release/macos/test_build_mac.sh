@@ -24,7 +24,7 @@ if [ "$*" = "build -c release --show-bin-path" ]; then echo "$STUB_BIN"; fi
 SH
 cat > "$stubs/cargo" <<'SH'
 #!/bin/bash
-echo "cargo $* IRONPET_SCHEMA=${IRONPET_SCHEMA:-unset}" >> "$STUB_LOG"
+echo "cargo $* IRONPET_SCHEMA=${IRONPET_SCHEMA:-unset} IRONPET_VERSION=${IRONPET_VERSION:-unset} IRONPET_BUILD=${IRONPET_BUILD:-unset}" >> "$STUB_LOG"
 SH
 chmod +x "$stubs"/*
 # The server prints what FAKE_SCHEMA says.
@@ -49,10 +49,14 @@ expect_stop() { # <name> <text the reason holds>
 run good FAKE_SCHEMA=41
 [ "$status" = 0 ] || { cat "$out"; fail "good: exit $status"; }
 grep -q "^swift build -c release --product IronPetHost" "$log" || fail "good: the server was not built with SwiftPM in release mode"
-grep -q "^cargo build --release --target aarch64-apple-darwin -p ironpet-desktop -p ironpet-front --locked IRONPET_SCHEMA=41$" "$log" || { cat "$log"; fail "good: cargo did not get IRONPET_SCHEMA=41"; }
+grep -q "^cargo build --release --target aarch64-apple-darwin -p ironpet-desktop -p ironpet-front --locked IRONPET_SCHEMA=41 IRONPET_VERSION=1.2.3 IRONPET_BUILD=7$" "$log" || { cat "$log"; fail "good: cargo did not get IRONPET_SCHEMA=41, IRONPET_VERSION=1.2.3 and IRONPET_BUILD=7"; }
 [ "$(grep -n '^swift build -c release --product' "$log" | cut -d: -f1)" -lt "$(grep -n '^cargo' "$log" | cut -d: -f1)" ] || fail "good: the server was not built before the app"
 grep -q "^package .*/IronPetHost .*/ironpet-front 1.2.3 7 $work/out" "$log" || { cat "$log"; fail "good: package_mac.sh did not get the server and the front"; }
-ok "the server is built first and its schema is the app's IRONPET_SCHEMA"
+ok "the server is built first, its schema is the app's IRONPET_SCHEMA, and cargo gets the package version and build"
+
+run stale FAKE_SCHEMA=41 IRONPET_VERSION=9.9.9 IRONPET_BUILD=99
+grep -q "IRONPET_VERSION=1.2.3 IRONPET_BUILD=7$" "$log" || { cat "$log"; fail "stale: the argument did not win over the environment"; }
+ok "the <version> and <build-number> arguments win over IRONPET_VERSION and IRONPET_BUILD of the environment"
 
 run same FAKE_SCHEMA=41 IRONPET_SCHEMA=41
 [ "$status" = 0 ] || { cat "$out"; fail "same: exit $status"; }

@@ -104,7 +104,13 @@ final class PortHolder {
     private(set) var port = 0
 
     init() throws {
-        descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        #if canImport(Glibc)
+        // SOCK_STREAM is an enum on Linux and an Int32 on macOS.
+        let stream = Int32(SOCK_STREAM.rawValue)
+        #else
+        let stream = SOCK_STREAM
+        #endif
+        descriptor = socket(AF_INET, stream, 0)
         var yes: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()

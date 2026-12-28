@@ -29,6 +29,7 @@ package enum MacHostExtras {
     package static var extensions: [HostApp.Extension] {
         [
             MacServerMeetings.extensionItem,
+            MacServerTerminal.extensionItem,
             MacServerCapture.hostExtension(),
         ]
     }

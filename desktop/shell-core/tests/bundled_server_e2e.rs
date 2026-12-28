@@ -77,13 +77,19 @@ impl Rig {
     }
 
     fn plain(&self, exe: &Path, port: u16, pairing_file_exists: bool) -> Plain {
+        self.plain_as(exe, port, pairing_file_exists, bs::APP_VERSION)
+    }
+
+    /// The app as the release `version` (build 1, which the fake server reports too).
+    fn plain_as(&self, exe: &Path, port: u16, pairing_file_exists: bool, version: &str) -> Plain {
         Plain {
             server_exe: exe.to_path_buf(),
             port,
             pairing_file_exists,
             log_dir: self.data(),
             data_folder: self.data(),
-            app_version: bs::APP_VERSION.to_string(),
+            app_version: version.to_string(),
+            app_build: Some("1".to_string()),
             bundled_schema: Some(5),
         }
     }
@@ -205,7 +211,7 @@ fn fake_server_process() {
             std::process::exit(3);
         }
     }
-    let version = std::fs::read_to_string(root.join("fake-version")).unwrap_or_else(|_| bs::APP_VERSION.to_string());
+    let version = std::fs::read_to_string(root.join("fake-version")).unwrap_or_else(|_| "dev".to_string());
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     // An agent in its own process group, with the test folder in its command line.
     let agent = {
@@ -281,27 +287,30 @@ fn s2_a_server_of_the_same_version_is_used_and_one_of_another_version_is_replace
     let rig = Rig::new();
     let exe = fake_exe(&rig);
     let port = free_port();
-    let first = bs::start_server(&rig.plain(&exe, port, false), &SystemIo { token: None });
+    // The server has the app's release version, from a version file.
+    std::fs::write(rig.data().join("fake-version"), "0.1.16").unwrap();
+    let first = bs::start_server(&rig.plain_as(&exe, port, false, "0.1.16"), &SystemIo { token: None });
     let Started::Running { link: Some(link), .. } = first else { panic!("{first:?}") };
     let pairing = pair(&link);
     let io = SystemIo { token: Some(pairing.token.clone()) };
     let pid = version_of(port, &pairing.token).pid.unwrap();
-    // Same version: no second server.
-    let again = bs::start_server(&rig.plain(&exe, port, true), &io);
+    // The stub agent is `sleep 3612`, a number only these tests use.
+    let agent_of = |_: &str| pgrep("sleep 3612");
+    let agents = agent_of("");
+    assert!(!agents.is_empty(), "the stub agent turn runs");
+    // S1: the app closes and starts again with the same version. No second server, and the turn goes on.
+    let again = bs::start_server(&rig.plain_as(&exe, port, true, "0.1.16"), &io);
     assert!(matches!(again, Started::Running { started_here: false, .. }), "{again:?}");
     assert_eq!(version_of(port, &pairing.token).pid, Some(pid), "the same process still answers");
-    // Another version: the app asks it to quit and starts its own.
-    std::fs::write(rig.data().join("fake-version"), "0.0.1").unwrap();
-    // The running one has the version it started with, so a server of another version takes its place first.
-    bs::quit_server(port, Some(&pairing.token));
-    wait_until("the port to close", 10, || !bs::port_is_open(port));
-    let old = bs::start_server(&rig.plain(&exe, port, true), &io);
-    assert!(matches!(old, Started::Running { .. }), "{old:?}");
-    assert_eq!(version_of(port, &pairing.token).version, "0.0.1");
-    std::fs::remove_file(rig.data().join("fake-version")).unwrap();
-    let replaced = bs::start_server(&rig.plain(&exe, port, true), &io);
+    assert_eq!(agent_of(""), agents, "the agent turn still runs");
+    // A local build ("dev") does not replace it either.
+    let dev = bs::start_server(&rig.plain_as(&exe, port, true, "dev"), &io);
+    assert!(matches!(dev, Started::Running { started_here: false, .. }), "{dev:?}");
+    assert_eq!(version_of(port, &pairing.token).pid, Some(pid));
+    // S2: a newer app. The app asks the server of 0.1.16 to quit and starts its own.
+    let replaced = bs::start_server(&rig.plain_as(&exe, port, true, "0.1.17"), &io);
     assert!(matches!(replaced, Started::Running { started_here: true, .. }), "{replaced:?}");
-    assert_eq!(version_of(port, &pairing.token).version, bs::APP_VERSION);
+    assert_ne!(version_of(port, &pairing.token).pid, Some(pid), "a new process answers");
 }
 
 #[test]
