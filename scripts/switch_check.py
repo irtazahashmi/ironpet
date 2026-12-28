@@ -26,6 +26,7 @@ REAL_PORT = 47380
 BUNDLE_ID = "dev.ironpet.test1289"
 APP_NAME = "IronPet Switch Test"
 SWIFT_SERVICE = "ironpet.test1289"
+SWIFT_LEGACY_SERVICE = "ironpet.test1289.voice"  # the Swift app's old item `ironpet.voice`, renamed as IRONPET_SWIFT_SERVICE renames it
 SERVER_SERVICE = "ai.ironpet.server.test1289"
 MADE_UP_SECRET = "made-up-secret-1289"
 UNKNOWN_KEY = "switchCheckUnknownKey"
@@ -37,6 +38,7 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ALLOWED_DIFFERENCES = {
     "chat_current.epoch": "the open chat gets a new epoch when the other app takes over the folder",
     "server.started_at": "each app run has its own start time",
+    "device.last_seen": "the phone was seen again after the switch",
     "devices.*.last_seen": "the phone was seen again after the switch",
 }
 
@@ -234,22 +236,25 @@ class Check:
         os.makedirs(self.art, exist_ok=True)
         os.makedirs(self.desktop_config, exist_ok=True)
         self.port = port
+        self.front_port = free_port()
         self.procs = []
         self.phone = {}  # base_url, pin, token of the fake phone
         self.exe = {
             "server": os.path.join(REPO, ".build", "debug", "IronPetHost"),
             "front": os.path.join(REPO, "desktop", "target", "debug", "ironpet-front"),
             "desktop": os.path.join(REPO, "desktop", "target", "debug", "ironpet"),
+            "stub": os.path.join(REPO, ".build", "debug", "IronPetStubAgent"),
         }
         self.backup = None
         self.baseline = set(test_processes_left(self.exe_markers()))  # the user's own processes from these paths
 
     # --- helpers
     def env(self, **extra):
-        return {**os.environ, "IRONPET_ROOT": self.root, "IRONPET_BUNDLE_ID": BUNDLE_ID, "IRONPET_APP_NAME": APP_NAME,
-                "IRONPET_SWIFT_KEYCHAIN": self.keychain, "IRONPET_SERVER_KEYCHAIN": self.keychain,
-                "IRONPET_KEYCHAIN_SERVICE": SWIFT_SERVICE, "IRONPET_SERVER_KEYCHAIN_SERVICE": SERVER_SERVICE,
-                "IRONPET_DESKTOP_CONFIG": self.desktop_config, **extra}
+        return {**os.environ, "IRONPET_ROOT": self.root,
+                "IRONPET_SWIFT_KEYCHAIN": self.keychain, "IRONPET_SERVER_KEYCHAIN": self.keychain, "IRONPET_DESKTOP_KEYCHAIN": self.keychain,
+                "IRONPET_SWIFT_SERVICE": SWIFT_SERVICE, "IRONPET_SERVER_SERVICE": SERVER_SERVICE,
+                "IRONPET_DESKTOP_CONFIG": self.desktop_config, "IRONPET_PORT": str(self.port),
+                "IRONPET_FRONT_PORT": str(self.front_port), **extra}
 
     def spawn(self, name, argv, **extra):
         proc = Proc(name, argv, self.env(**extra), self.art)
@@ -268,7 +273,13 @@ class Check:
         return http(method, f"http://127.0.0.1:{port}", path, body, headers={"X-Ironpet-Token": token})[1]
 
     def api(self, method, path, body=None, token=None):
-        return http(method, self.phone["local"], path, body, token=token or self.phone["token"])
+        """The phone's calls. The server limits the rate of a token, so a "rate_limited" answer waits and asks again."""
+        for _ in range(12):
+            status, answer = http(method, self.phone["local"], path, body, token=token or self.phone["token"])
+            if not (isinstance(answer, dict) and isinstance(answer.get("error"), dict) and answer["error"].get("code") == "rate_limited"):
+                return status, answer
+            time.sleep(2)
+        return status, answer
 
     def write_config(self, extra=None):
         os.makedirs(self.root, exist_ok=True)
@@ -280,7 +291,11 @@ class Check:
         for stale in ("port", "token"):
             if os.path.exists(f"{self.root}/{stale}"):
                 os.remove(f"{self.root}/{stale}")
-        proc = self.spawn(name, [exe, "--test-mode"])
+        # The debug build has no bundle, so it finds Sparkle through DYLD_FRAMEWORK_PATH (scripts/bundle.sh copies the same folder).
+        frameworks = subprocess.run(["find", os.path.join(REPO, ".build", "artifacts"), "-path", "*macos-arm64_x86_64/Sparkle.framework", "-type", "d"],
+                                    capture_output=True, text=True).stdout.split("\n")[0]
+        expect(frameworks, "Sparkle.framework is not in .build/artifacts; run swift build first")
+        proc = self.spawn(name, [exe, "--test-mode"], DYLD_FRAMEWORK_PATH=os.path.dirname(frameworks))
         ok = wait(lambda: os.path.exists(f"{self.root}/port") and os.path.exists(f"{self.root}/token"), 40)
         expect(ok, f"the Swift app wrote no port and token file, see {name}.log")
         expect(wait(lambda: self.control("GET", "/test/remote").get("running")), "the Swift app's remote API is not listening")
@@ -308,13 +323,13 @@ class Check:
             "dashboards": get("/v1/dashboards"),
             "settings": get("/v1/settings"),
             "pet": get("/v1/pet"),
-            "devices": get("/v1/devices"),
+            "device": get("/v1/devices/me"),
             "config_keys": key_names(json.load(open(f"{self.root}/config.json"))),
-            "keychain": {"service": SWIFT_SERVICE, "item": "present" if self.keychain_item(SWIFT_SERVICE) else "missing"},
+            "keychain": {"service": SWIFT_LEGACY_SERVICE, "item": "present" if self.keychain_item(SWIFT_LEGACY_SERVICE, "api-key") else "missing"},
         }
 
-    def keychain_item(self, service):
-        out = subprocess.run(["security", "find-generic-password", "-s", service, "-a", "secrets", self.keychain], capture_output=True, text=True)
+    def keychain_item(self, service, account="secrets"):
+        out = subprocess.run(["security", "find-generic-password", "-s", service, "-a", account, self.keychain], capture_output=True, text=True)
         return out.returncode == 0
 
     def exe_markers(self):
@@ -325,18 +340,29 @@ class Check:
 
     # --- steps
     def step_build(self):
-        os.environ.update(IRONPET_BUNDLE_ID=BUNDLE_ID, IRONPET_APP_NAME=APP_NAME)
+        # `swift build` makes a bare executable, so the bundle id and name matter only to scripts/bundle.sh and are not used here.
         self.build("swift", "build", "--product", "IronPet")
         self.build("swift", "build", "--product", "IronPetHost")
         self.build("swift", "build", "--product", "IronPetStubAgent")
-        self.build("cargo", "build", "--manifest-path", os.path.join(REPO, "desktop", "Cargo.toml"))
+        # The desktop app reads the server's schema and its own version at build time (shell-core/src/bundled_server.rs). The schema
+        # comes from the host just built, the version from the VERSION file, as build_mac.sh does. `e2e-hooks` makes the app use the
+        # test keychain named by IRONPET_DESKTOP_KEYCHAIN and read IRONPET_E2E_SCRIPT and IRONPET_E2E_TAKEOVER.
+        schema = subprocess.run([self.exe["server"], "--schema-version"], capture_output=True, text=True).stdout.strip()
+        expect(schema.isdigit() and int(schema) > 0, f"IronPetHost --schema-version printed {schema!r}")
+        version = open(os.path.join(REPO, "VERSION")).read().strip()
+        os.environ.update(IRONPET_SCHEMA=schema, IRONPET_VERSION=version)
+        self.build("cargo", "build", "--manifest-path", os.path.join(REPO, "desktop", "Cargo.toml"),
+                   "--features", "e2e-hooks", "-p", "ironpet-desktop", "-p", "ironpet-front")
         for name, path in self.exe.items():
             expect(os.path.exists(path), f"the {name} executable is missing: {path}")
-        return f"{BUNDLE_ID}, {APP_NAME}"
+        return f"schema {schema}, version {version}"
 
     def step_seed_old_app(self):
         subprocess.run(["security", "create-keychain", "-p", "", self.keychain], check=True, capture_output=True)
-        subprocess.run(["security", "add-generic-password", "-s", SWIFT_SERVICE, "-a", "secrets", "-w", MADE_UP_SECRET, "-U", self.keychain],
+        subprocess.run(["security", "set-keychain-settings", self.keychain], check=True, capture_output=True)  # no auto-lock
+        subprocess.run(["security", "unlock-keychain", "-p", "", self.keychain], check=True, capture_output=True)
+        # -A: any program reads the made-up item without a dialog. The keychain is the script's own, and nobody is there to click.
+        subprocess.run(["security", "add-generic-password", "-s", SWIFT_LEGACY_SERVICE, "-a", "api-key", "-w", MADE_UP_SECRET, "-A", "-U", self.keychain],
                        check=True, capture_output=True)
         self.write_config()
         self.swift = self.start_swift("swift-1")
@@ -358,6 +384,8 @@ class Check:
             status = self.api("POST", "/v1/chat/current/messages", {"text": text})[0]
             expect(status == 200, f"a chat message answered {status}")
             expect(wait(lambda: any(i["kind"] == "assistant" for i in self.api("GET", "/v1/chat/current")[1].get("items", []))), "no stub answer")
+        self.api("POST", "/v1/chat/new", {})  # saves the second thread; the open chat is empty again
+        expect(wait(lambda: len(self.api("GET", "/v1/chat/threads")[1].get("threads", [])) >= 2, 30), "the two chat threads are not in the history")
         # Inbox: three items.
         for title in ("Call the plumber", "Pay the invoice", "Book the dentist"):
             expect(self.api("POST", "/v1/suggestions/manual", {"title": title})[0] in (200, 201), f"inbox item {title} was refused")
@@ -398,10 +426,20 @@ class Check:
         expect(server.returncode == EXIT_LOCKED, f"the server exited with {server.returncode}, not {EXIT_LOCKED}")
         self.quit_swift(second)
 
+    def start_desktop(self, name, last_command):
+        """Starts the desktop app (the e2e-hooks build) with a script that waits for a flag file and then runs `last_command`.
+        Nobody clicks: IRONPET_E2E_TAKEOVER makes the take-over screen press its own buttons, answering "do not stop the old
+        login item", so no old app is uninstalled. Returns the process and the flag file that releases the script."""
+        flag = os.path.join(self.tmp, f"{name}.go")
+        script = os.path.join(self.tmp, f"{name}.e2e")
+        open(script, "w").write(f"wait-file {flag}\n{last_command}\n")
+        env = {"IRONPET_SERVER_EXE": self.exe["server"], "IRONPET_FRONT_EXE": self.exe["front"], "IRONPET_E2E_TAKEOVER": "1",
+               "IRONPET_E2E_SCRIPT": script, "IRONPET_E2E_OUT": self.art}
+        return self.spawn(name, [self.exe["desktop"]], **env), flag
+
     def step_take_over(self):
-        env = {"IRONPET_SERVER_EXE": self.exe["server"], "IRONPET_FRONT_EXE": self.exe["front"]}
         before_dirs = set(os.listdir(os.path.dirname(self.root)))
-        self.desktop_proc = self.spawn("desktop-1", [self.exe["desktop"]], **env)
+        self.desktop_proc, self.desktop_flag = self.start_desktop("desktop-1", "quit")
         expect(wait(lambda: os.path.exists(f"{self.root}/server-opened.json"), 120), "no server-opened.json after the take-over")
         backups = [d for d in set(os.listdir(os.path.dirname(self.root))) - before_dirs if d.startswith(os.path.basename(self.root) + "-backup")
                    or d.startswith(".ironpet-backup")]
@@ -410,7 +448,7 @@ class Check:
         missing = [f for f in self.before_files if not os.path.exists(os.path.join(backup, f))]
         expect(not missing, f"the backup lacks {missing[:5]}")
         marker = json.load(open(f"{self.root}/server-opened.json"))
-        expect(marker.get("keys_imported"), "server-opened.json does not record the key import")
+        expect(wait(lambda: json.load(open(f"{self.root}/server-opened.json")).get("keys_imported"), 60), "server-opened.json does not record the key import")
         expect(self.keychain_item(SERVER_SERVICE), "the server's own Keychain item was not written")
         # The API now answers from the server, on the same port.
         expect(wait(lambda: self.api("GET", "/v1/suggestions")[0] == 200, 60), "the old phone token does not work on the server")
@@ -428,17 +466,18 @@ class Check:
         return f"backup {backups[0]}"
 
     def step_quit_two_ways(self):
-        # Plain Quit: the app goes, the server stays, an automation still runs.
-        self.desktop_proc.stop()
-        expect(wait(lambda: self.api("GET", "/v1/suggestions")[0] == 200, 15), "the server stopped with the app")
+        # Plain Quit (the e2e script's `quit`): the app goes, the server stays, an automation still runs.
+        open(self.desktop_flag, "w").close()
+        expect(wait(lambda: not self.desktop_proc.alive(), 30), "the desktop app did not quit")
+        expect(self.api("GET", "/v1/suggestions")[0] == 200, "the server stopped with the app")
         expect(self.api("POST", "/v1/automations/stretch/run-now", {})[0] == 200, "no automation ran after plain Quit")
-        # Quit and stop the server: the app's e2e hook, then no test process is left.
-        env = {"IRONPET_SERVER_EXE": self.exe["server"], "IRONPET_FRONT_EXE": self.exe["front"]}
-        again = self.spawn("desktop-2", [self.exe["desktop"]], **env)
-        expect(wait(lambda: again.alive(), 10), "the desktop app did not start again")
-        code = subprocess.run([self.exe["desktop"], "--e2e-quit-and-stop-server"], env=self.env(**env), capture_output=True, text=True, timeout=60)
-        expect(code.returncode == 0, f"the quit and stop hook exited with {code.returncode}")
-        expect(wait(lambda: not self.leftover(), 20), f"processes left: {self.leftover()}")
+        # Quit and stop the server (the e2e script's `quit-and-stop`, the menu item's action): no test process is left.
+        again, flag = self.start_desktop("desktop-2", "quit-and-stop")
+        expect(wait(lambda: self.api("GET", "/v1/suggestions")[0] == 200, 60), "the server is not answering for the second desktop run")
+        time.sleep(3)  # the script is waiting for its flag by now
+        open(flag, "w").close()
+        expect(wait(lambda: not again.alive(), 30), "the desktop app did not quit after Quit and stop the server")
+        expect(wait(lambda: not self.leftover(), 30), f"processes left: {self.leftover()}")
 
     def step_back_to_swift(self):
         self.swift = self.start_swift("swift-3")
