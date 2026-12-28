@@ -127,6 +127,43 @@ What differs from `windows-2022`: CI has 4 cores and 16 GB, the machine has fewe
 
 To run one step while you work on it, set `WINDOWS_ONLY_STEPS` to an extended regex on the step names, for example `WINDOWS_ONLY_STEPS='^Test the desktop' scripts/local_ci.sh --parts windows`. Only the matching steps run, next to Toolchain and Install SQLite, and the others show as skipped. A partial run is never green: the part is "not run" with the reason "partial run: steps matching ... only" when the steps pass (the run exits with 2), and "failed" when one fails. Leave the variable out of the local config, and set it for a single command.
 
+#### Local times next to CI
+
+Three runs of `scripts/local_ci.sh --all` one after another on commit 261d78a3 were all green, with the same parts and statuses each time (`scripts` is skipped because the `mac` part runs its steps). Times are in seconds. The Windows machine ran the Windows 11 setup described above. The Mac, iPhone and Linux core times of CI come from the `ci.yml` run on `d825332a`, the nearest earlier commit with a finished run (the `ci.yml` run on 261d78a3 was cancelled by the next push). The 8 commits between them change source files, so these CI times are not for the same tree. The Windows and Linux desktop times come from the runs on 261d78a3 itself.
+
+| Part and step | Run 1 | Run 2 | Run 3 | CI |
+|---|---|---|---|---|
+| mac (CI job `test`) | 1067 | 1107 | 1274 | 2460 |
+| mac, Build | 25 | 28 | 29 | 257 |
+| mac, Unit tests | 728 | 706 | 752 | 1374 |
+| mac, Bundle the app | 263 | 322 | 439 | 652 |
+| mac, Check scripts | 51 | 50 | 53 | 53 |
+| ios (CI job `ios`) | 1428 | 1423 | 1515 | 5592 |
+| ios, Build for testing | 17 | 15 | 26 | 916 |
+| ios, Build the watch app | 5 | 7 | 5 | 216 |
+| ios, Unit tests | 174 | 171 | 200 | 417 |
+| ios, UI tests (2 shards in parallel locally, one job in CI) | 1212 | 1212 | 1264 | 3957 |
+| linux-core (CI job `linux`) | 280 | 270 | 254 | 407 |
+| linux-core, Build the core | 58 | 57 | 59 | 75 |
+| linux-core, Core tests | 220 | 212 | 194 | 277 |
+| linux-desktop | 30 | 32 | 31 | 162 |
+| linux-desktop, Build the desktop shell | 1 | 0 | 1 | 30 |
+| linux-desktop, Test the desktop shell | 29 | 31 | 29 | 50 |
+| windows | 886 | 883 | 882 | 2067 |
+| windows, Build the core | 63 | 58 | 58 | 321 |
+| windows, Build the host | 58 | 56 | 58 | 46 |
+| windows, Core tests | 532 | 534 | 536 | 966 |
+| windows, Build the desktop shell | 4 | 2 | 2 | 62 |
+| windows, Test the desktop shell | 51 | 52 | 52 | 91 |
+| windows, Host smoke test | 143 | 150 | 144 | 337 |
+| Whole run (CI: longest job, `ios`) | 1433 | 1424 | 1516 | 5592 |
+
+The load average at the start of each run was 1.4, 4.3 and 30. Other agents use the same Mac, so run 3 is slower in the `mac` part (Bundle the app 439 against 263) and is not like for like with run 1. A run needs 24 to 25 minutes against 93 minutes for CI's longest job. The machines and toolchains differ (see "What a local run does not show"), so the numbers show the order of magnitude and do not predict CI's time on a pull request.
+
+#### Known failures
+
+On the Windows 11 test machine `HTTPBehaviourTests.testAChunkedBodyLargerThanTheCapIsRefusedWith413` stalls in about 1 run in 5 or 6 (#1283). A run where it fails is "not green, known failure #1283", not green. Do not skip, repeat or weaken the test to get a green run. All three runs above passed it.
+
 ### Website
 
 `web/` is the ironpet.ai site: Next.js with a static export, docs and blog posts as Markdown in `web/content/`, and the FAQ in `web/content/faq.json`. It needs Node 22 or newer.
@@ -215,6 +252,18 @@ A release run of `release.yml` also builds `IronPet-<version>-windows-x64-unsign
 
 To try the build without a release, run **Release Windows** from the Actions tab on any branch. It builds the zip and keeps it as the `windows-dist` artifact for 7 days.
 
+### Releasing the desktop app for macOS
+
+A release run of `release.yml` also builds `IronPet-Desktop-<version>-macos-arm64.dmg` and its `.sha256`, the desktop app as `IronPet Desktop.app`, and attaches them to the same draft. The display name, the bundle id and the file prefix are in `desktop/release/macos/names.sh`, which the scripts and the workflow steps source. The docs text and the release notes in `scripts/release_mac.sh` say the name in words, and `desktop/release/macos/test_sign_mac.sh` fails when `web/content/docs/windows.md` does not contain it, so a rename edits those and the test tells you what is left.
+
+Three jobs do it, after the Mac jobs, and no other job waits for them, so a failed desktop build leaves the Mac, Windows and Linux files on the draft.
+
+- `desktop-mac` calls `release-mac-desktop.yml`, which builds `ironpet` for `aarch64-apple-darwin` with `MACOSX_DEPLOYMENT_TARGET=14.0`, makes the bundle with `desktop/release/macos/package_mac.sh` (ad hoc signature), checks it with `check_mac.sh` and uploads it as `desktop-mac-app`. The same workflow runs for a pull request that changes `desktop/release/macos/**`. It has no secret and no environment.
+- `desktop-mac-sign` runs in the `release` environment with the same secrets as the `mac` job and no others. It runs only the repository's scripts and Apple's tools: `sign_mac.sh` signs with the hardened runtime, a timestamp and `IronPet-Desktop.entitlements` (the microphone and calendars, nothing else), makes the DMG with an Applications link, notarizes and staples it, and checks that the designated requirement names `ai.ironpet.desktop` and the team. That requirement is what the Keychain item of the pairing grants access to, so a signed update keeps access with no prompt. The keychain and the key files are deleted in an `if: always()` step before the upload. Without the certificate the job ships `-unsigned.dmg` with the ad hoc signature, and with the certificate but no notary key it fails.
+- `publish-desktop-mac` adds the DMG and the checksum to the draft. It checks out nothing.
+
+`test_sign_mac.sh` runs `sign_mac.sh` with stubbed `codesign`, `xcrun`, `spctl` and `hdiutil` for the signed, unsigned and failing cases, and with the real tools and the ad hoc identity. A Developer ID is never used outside the workflow, so what only a real release shows is how Gatekeeper treats the downloaded file, that the attach step works and that an update asks nothing of the Keychain. Check those at the first release and at the first update after it.
+
 ### Windows app
 
 The Windows app (the `IronPetHost` executable and the `desktop/` shell) has its own workflow, `.github/workflows/windows.yml`. It installs the Swift 6.1 toolchain for Windows with `compnerd/gha-setup-swift`, builds `IronPetCore` and runs `IronPetCoreTests` on `windows-2022`. It runs when a file the Windows app builds changes: `Sources/IronPetHost/**`, `Tests/IronPetHostTests/**`, `desktop/**`, `.github/workflows/windows.yml`, and the shared code it compiles (`Sources/IronPetCore/**`, `Sources/IronPetKit/**`, `Sources/CSQLite/**`, `Tests/IronPetCoreTests/**`, `Package.swift`, `Package.resolved`, `Vendor/**`). Pushes to `feat/271-*` run it too. A change that touches only the Windows-only paths starts no Mac or iOS job in `ci.yml`, and `build` still reports success.
@@ -232,6 +281,8 @@ CSQLite gets SQLite from vcpkg, which the Windows runner image already has (`vcp
 ### End-to-end tests
 
 `python3 scripts/e2e.py [scenario ...]` relaunches the installed app with `--test-mode` and drives it through test-only endpoints and the real windows. Most scenarios run real `cursor-agent` and Claude Code turns, so they use your agent quota and need both signed in, with both agents turned on under Settings → General. The `setup` and `settings` scenarios click through the native windows using accessibility, so your terminal needs Accessibility permission and you shouldn't type while they run. Scenarios that change `config.json` or the hook files restore your copies afterwards.
+
+`IRONPET_ROOT=<made-up folder>/ironpet python3 scripts/switch_check.py` builds the Swift app, the server and the desktop app (through `buildslot`), starts them, and runs the switch from the Swift app to the desktop app with its server on a made-up data folder, a test keychain and a free port: it seeds the Swift app, closes it, lets the desktop app take over, and opens the Swift app again. It refuses the real `~/.ironpet`, a folder that is not empty and port 47380, deletes both folders when every step passes (unless `--keep`), keeps the folders and names the step when one fails, and writes `before.json` and `after.json` to the artefacts folder. `scripts/test_switch_check.py` tests its pure parts.
 
 Run the scenarios related to your change, and mention which ones you ran in the pull request. `mcp` and `sentry` only run when named, because they need a Langfuse or Sentry MCP signed in with `cursor-agent`.
 

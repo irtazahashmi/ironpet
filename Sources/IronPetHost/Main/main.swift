@@ -40,16 +40,27 @@ struct IronPetHostMain {
             FileHandle.standardError.write(Data("ironpet host: another ironpet holds \(Paths.root.path)\(holder)\n".utf8))
             exit(3)
         }
-        do { try HostTakeover.prepare(root: Paths.root) } catch {
-            FileHandle.standardError.write(Data("ironpet host: \(error.localizedDescription)\n".utf8))
-            exit(1)
-        }
         #if !os(Windows)
         // Agents and node are looked up on the login shell's PATH, which a host started from a script or a service does not inherit.
         // Only the executable does this: `prepare` caches the PATH for the whole process, which would freeze it across host tests.
         LoginShell.prepare(spawner: HostApp.defaultSpawner)
         #endif
+        // The backup opens the database, and even a read-only open of a WAL database can touch `-shm` and `-wal`. The lock above keeps the
+        // Swift app out of the folder while it does, so the order is checked here and not left to whoever edits this file next.
+        precondition(instanceLock != nil, "HostTakeover.prepare must run after the host holds instance.lock")
+        // Before anything opens the folder: refuse newer data, and back up an existing folder the server has not opened before.
         do {
+            if let backup = try HostTakeover.prepare(root: Paths.root) { print("backup \(backup.path)"); fflush(stdout) }
+        } catch let failure as HostTakeover.Failure {
+            FileHandle.standardError.write(Data("ironpet host: \(failure.message)\n".utf8))
+            exit(failure.status)
+        } catch {
+            FileHandle.standardError.write(Data("ironpet host: \(error.localizedDescription)\n".utf8))
+            exit(HostTakeover.backupFailedStatus)
+        }
+        do {
+            // A setting a newer app wrote stays in `config.json` when the server saves.
+            ConfigStore.shared.keepsUnknownKeys = true
             let host = try HostApp(settings: settings)
             // A quit from the desktop app and SIGTERM end the host the same way: stop the agents, then exit 0.
             host.onQuit = { Task { @MainActor in await host.stop(); exit(0) } }
@@ -60,6 +71,7 @@ struct IronPetHostMain {
                 source.resume()
                 Self.signalSources.append(source)
             }
+            HostTakeover.markOpened(root: Paths.root)
             let listening = try await host.start()
             // The front listener is on the port after this one. Without it phones cannot pair, so the reason comes first.
             if let failure = host.server.frontFailure { print("ironpet host: \(failure)") }

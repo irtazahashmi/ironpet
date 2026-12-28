@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""End-to-end check of the switch from the Swift app to the desktop app with its server, on a made-up data folder (#1289).
+
+  IRONPET_ROOT=/tmp/ironpet-switch/ironpet python3 scripts/switch_check.py [--keep] [--artifacts DIR]
+
+Steps: build, seed the Swift app, close it, show the lock rule, take over with the desktop app, quit it two ways, open the
+Swift app on the same folder again. It prints one PASS or FAIL line per step and exits 1 on the first failed step, keeping
+the folders. It never touches ~/.ironpet, a real Keychain item, an installed app or port 47380.
+
+The pure parts (refusal rules, snapshot comparison, step runner) are tested in scripts/test_switch_check.py. The steps that
+start processes need the other parts of #1289 (server, take-over, desktop app) and run on the integrated branch.
+"""
+import argparse
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+REAL_PORT = 47380
+BUNDLE_ID = "dev.ironpet.test1289"
+APP_NAME = "IronPet Switch Test"
+SWIFT_SERVICE = "ironpet.test1289"
+SERVER_SERVICE = "ai.ironpet.server.test1289"
+MADE_UP_SECRET = "made-up-secret-1289"
+UNKNOWN_KEY = "switchCheckUnknownKey"
+EXIT_LOCKED = 3
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+# Fields of the snapshot that may differ between before.json and after.json, each with the reason. A path is the dotted key
+# path, "*" stands for any list index or key.
+ALLOWED_DIFFERENCES = {
+    "chat_current.epoch": "the open chat gets a new epoch when the other app takes over the folder",
+    "server.started_at": "each app run has its own start time",
+    "devices.*.last_seen": "the phone was seen again after the switch",
+}
+
+
+# ---------------------------------------------------------------- pure parts
+
+def refusal(environ, ports, home=None):
+    """Returns why the check must not start, or None. It never starts anything itself."""
+    root = environ.get("IRONPET_ROOT")
+    if not root:
+        return "IRONPET_ROOT is not set; the check runs on a made-up folder only"
+    home = os.path.realpath(home or os.path.expanduser("~"))
+    real = os.path.join(home, ".ironpet")
+    resolved = os.path.realpath(root)
+    if resolved.lower() == real.lower() or resolved.lower().startswith(real.lower() + os.sep):
+        return f"IRONPET_ROOT resolves to {real}, the real data folder"
+    if os.path.isdir(resolved) and os.listdir(resolved):
+        return f"{resolved} is not empty; the check seeds the folder and deletes it afterwards, so it needs a new one"
+    if REAL_PORT in [int(p) for p in ports if p is not None]:
+        return f"port {REAL_PORT} belongs to the installed app"
+    return None
+
+
+def key_names(value):
+    """Replaces every leaf by its type name, so a snapshot can record that a key exists without its value."""
+    if isinstance(value, dict):
+        return {k: key_names(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [key_names(v) for v in value]
+    return type(value).__name__
+
+
+def _matches(path, pattern):
+    a, b = path.split("."), pattern.split(".")
+    return len(a) == len(b) and all(y == "*" or x == y for x, y in zip(a, b))
+
+
+def diff(before, after, allowed=None, path=""):
+    """Lists the paths where two snapshots differ, leaving out the ones in `allowed` (a dict of pattern to reason)."""
+    allowed = ALLOWED_DIFFERENCES if allowed is None else allowed
+    found = []
+    if isinstance(before, dict) and isinstance(after, dict):
+        for key in sorted(set(before) | set(after)):
+            sub = f"{path}.{key}" if path else str(key)
+            if key not in before or key not in after:
+                found.append(sub)
+            else:
+                found += diff(before[key], after[key], allowed, sub)
+    elif isinstance(before, list) and isinstance(after, list):
+        if len(before) != len(after):
+            found.append(path or "<root>")
+        for i, (x, y) in enumerate(zip(before, after)):
+            found += diff(x, y, allowed, f"{path}.{i}" if path else str(i))
+    elif before != after:
+        found.append(path or "<root>")
+    return [p for p in found if not any(_matches(p, pat) for pat in allowed)]
+
+
+def contains(after, before_part):
+    """True when everything in `before_part` is still in `after`: dicts by key, lists by element, scalars by equality."""
+    if isinstance(before_part, dict):
+        return isinstance(after, dict) and all(k in after and contains(after[k], v) for k, v in before_part.items())
+    if isinstance(before_part, list):
+        return isinstance(after, list) and all(any(contains(a, v) for a in after) for v in before_part)
+    return before_part == after
+
+
+class StepFailed(Exception):
+    pass
+
+
+def run_steps(steps, report=print):
+    """Runs (name, function) pairs in order. A function passes by returning without raising. The first failure stops the run,
+    because every step builds on the one before. Returns (exit code, names of the passed steps, the failed step or None)."""
+    passed = []
+    for name, step in steps:
+        try:
+            detail = step()
+        except Exception as e:  # any error is a failed step, and it names the step
+            report(f"FAIL {name}: {e}")
+            return 1, passed, name
+        passed.append(name)
+        report(f"PASS {name}" + (f" ({detail})" if isinstance(detail, str) and detail else ""))
+    return 0, passed, None
+
+
+# ---------------------------------------------------------------- processes and HTTP
+
+def expect(cond, message):
+    if not cond:
+        raise StepFailed(message)
+
+
+def wait(predicate, timeout=20, interval=0.3):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            value = predicate()
+        except (OSError, ValueError):  # not listening yet, or no JSON yet
+            value = None
+        if value:
+            return value
+        time.sleep(interval)
+    return None
+
+
+def http(method, base, path, body=None, token=None, headers=None, timeout=10):
+    h = {"Content-Type": "application/json", **(headers or {})}
+    if token:
+        h["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {}
+
+
+def free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    expect(port != REAL_PORT, "the free port is the real port")
+    return port
+
+
+class Proc:
+    """A child process with its own log file; stopping it sends SIGTERM, then SIGKILL."""
+
+    def __init__(self, name, argv, env, logdir):
+        self.name = name
+        self.log = open(os.path.join(logdir, f"{name}.log"), "w")
+        self.p = subprocess.Popen(argv, env=env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def alive(self):
+        return self.p.poll() is None
+
+    def stop(self, timeout=10):
+        if self.alive():
+            try:
+                self.p.terminate()
+                self.p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait()
+        self.log.close()
+
+
+def matching_processes(ps_output, markers, skip_pid):
+    """PIDs of the `ps -axo pid=,command=` lines that run one of the markers (built executable paths), except `skip_pid`."""
+    found = []
+    for line in ps_output.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0] != str(skip_pid) and any(parts[1] == m or parts[1].startswith(m + " ") for m in markers):
+            found.append(parts[0])
+    return found
+
+
+def test_processes_left(markers):
+    """PIDs of running processes started from the built test executables. The root and the keychain reach a process through
+    its environment, not its command line, so the executable paths are what can be matched."""
+    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    return matching_processes(out, markers, os.getpid())
+
+
+def lock_is_free(root):
+    """The folder's lock is a flock on `<root>/instance.lock` (main.swift); free when a non-blocking exclusive lock succeeds."""
+    import fcntl
+    path = os.path.join(root, "instance.lock")
+    if not os.path.exists(path):
+        return True
+    with open(path, "a+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, fcntl.LOCK_UN)
+            return True
+        except OSError:
+            return False
+
+
+# ---------------------------------------------------------------- the check
+
+class Check:
+    def __init__(self, args, port):
+        self.args = args
+        self.tmp = tempfile.mkdtemp(prefix="ironpet-switch-")
+        self.root = os.environ["IRONPET_ROOT"]
+        self.desktop_config = os.path.join(self.tmp, "desktop")
+        self.keychain = os.path.join(self.tmp, "test.keychain-db")
+        self.art = args.artifacts or os.path.join(self.tmp, "artifacts")
+        os.makedirs(self.art, exist_ok=True)
+        os.makedirs(self.desktop_config, exist_ok=True)
+        self.port = port
+        self.procs = []
+        self.phone = {}  # base_url, pin, token of the fake phone
+        self.exe = {
+            "server": os.path.join(REPO, ".build", "debug", "IronPetHost"),
+            "front": os.path.join(REPO, "desktop", "target", "debug", "ironpet-front"),
+            "desktop": os.path.join(REPO, "desktop", "target", "debug", "ironpet"),
+        }
+        self.backup = None
+        self.baseline = set(test_processes_left(self.exe_markers()))  # the user's own processes from these paths
+
+    # --- helpers
+    def env(self, **extra):
+        return {**os.environ, "IRONPET_ROOT": self.root, "IRONPET_BUNDLE_ID": BUNDLE_ID, "IRONPET_APP_NAME": APP_NAME,
+                "IRONPET_SWIFT_KEYCHAIN": self.keychain, "IRONPET_SERVER_KEYCHAIN": self.keychain,
+                "IRONPET_KEYCHAIN_SERVICE": SWIFT_SERVICE, "IRONPET_SERVER_KEYCHAIN_SERVICE": SERVER_SERVICE,
+                "IRONPET_DESKTOP_CONFIG": self.desktop_config, **extra}
+
+    def spawn(self, name, argv, **extra):
+        proc = Proc(name, argv, self.env(**extra), self.art)
+        self.procs.append(proc)
+        return proc
+
+    def build(self, *argv):
+        out = subprocess.run(["buildslot", "--", *argv], cwd=REPO, capture_output=True, text=True)
+        open(os.path.join(self.art, "build.log"), "a").write(f"$ {' '.join(argv)}\n{out.stdout}{out.stderr}\n")
+        expect(out.returncode == 0, f"{' '.join(argv)} failed, see build.log in {self.art}")
+
+    def control(self, method, path, body=None):
+        """The Swift app's test routes: `<root>/port` and `<root>/token` (the hook server, loopback)."""
+        port = open(f"{self.root}/port").read().strip()
+        token = open(f"{self.root}/token").read().strip()
+        return http(method, f"http://127.0.0.1:{port}", path, body, headers={"X-Ironpet-Token": token})[1]
+
+    def api(self, method, path, body=None, token=None):
+        return http(method, self.phone["local"], path, body, token=token or self.phone["token"])
+
+    def write_config(self, extra=None):
+        os.makedirs(self.root, exist_ok=True)
+        config = {"remote": {"enabled": True, "port": self.port, "address": "127.0.0.1"}, UNKNOWN_KEY: {"keep": True}, **(extra or {})}
+        json.dump(config, open(f"{self.root}/config.json", "w"))
+
+    def start_swift(self, name):
+        exe = os.path.join(REPO, ".build", "debug", "IronPet")
+        for stale in ("port", "token"):
+            if os.path.exists(f"{self.root}/{stale}"):
+                os.remove(f"{self.root}/{stale}")
+        proc = self.spawn(name, [exe, "--test-mode"])
+        ok = wait(lambda: os.path.exists(f"{self.root}/port") and os.path.exists(f"{self.root}/token"), 40)
+        expect(ok, f"the Swift app wrote no port and token file, see {name}.log")
+        expect(wait(lambda: self.control("GET", "/test/remote").get("running")), "the Swift app's remote API is not listening")
+        return proc
+
+    def quit_swift(self, proc):
+        try:
+            self.control("POST", "/test/quit")
+        except (OSError, ValueError):
+            pass
+        if not wait(lambda: not proc.alive(), 15):
+            proc.stop()  # the quit route is missing or stuck; the lock decides below
+        expect(wait(lambda: lock_is_free(self.root), 10), "the lock is still held after the Swift app quit")
+
+    def snapshot(self):
+        """Everything the check compares, read through the API with the phone's token. Values of keys never written: names only."""
+        get = lambda path: self.api("GET", path)[1]
+        threads = get("/v1/chat/threads")
+        return {
+            "chat_threads": threads,
+            "chat_current": get("/v1/chat/current"),
+            "inbox": get("/v1/suggestions"),
+            "automations": get("/v1/automations"),
+            "memory": get("/v1/memory"),
+            "dashboards": get("/v1/dashboards"),
+            "settings": get("/v1/settings"),
+            "pet": get("/v1/pet"),
+            "devices": get("/v1/devices"),
+            "config_keys": key_names(json.load(open(f"{self.root}/config.json"))),
+            "keychain": {"service": SWIFT_SERVICE, "item": "present" if self.keychain_item(SWIFT_SERVICE) else "missing"},
+        }
+
+    def keychain_item(self, service):
+        out = subprocess.run(["security", "find-generic-password", "-s", service, "-a", "secrets", self.keychain], capture_output=True, text=True)
+        return out.returncode == 0
+
+    def exe_markers(self):
+        return [os.path.join(REPO, ".build", "debug", "IronPet"), *self.exe.values()]
+
+    def leftover(self):
+        return [pid for pid in test_processes_left(self.exe_markers()) if pid not in self.baseline]
+
+    # --- steps
+    def step_build(self):
+        os.environ.update(IRONPET_BUNDLE_ID=BUNDLE_ID, IRONPET_APP_NAME=APP_NAME)
+        self.build("swift", "build", "--product", "IronPet")
+        self.build("swift", "build", "--product", "IronPetHost")
+        self.build("swift", "build", "--product", "IronPetStubAgent")
+        self.build("cargo", "build", "--manifest-path", os.path.join(REPO, "desktop", "Cargo.toml"))
+        for name, path in self.exe.items():
+            expect(os.path.exists(path), f"the {name} executable is missing: {path}")
+        return f"{BUNDLE_ID}, {APP_NAME}"
+
+    def step_seed_old_app(self):
+        subprocess.run(["security", "create-keychain", "-p", "", self.keychain], check=True, capture_output=True)
+        subprocess.run(["security", "add-generic-password", "-s", SWIFT_SERVICE, "-a", "secrets", "-w", MADE_UP_SECRET, "-U", self.keychain],
+                       check=True, capture_output=True)
+        self.write_config()
+        self.swift = self.start_swift("swift-1")
+        # Pair the fake phone: a code from the test route, POST /v1/pair, Allow on the bubble, poll for the token.
+        local = f"http://127.0.0.1:{self.port}"
+        code = self.control("POST", "/test/remote/code")
+        status, pair = http("POST", local, "/v1/pair", {"code": code["code"], "device_name": "Switch check phone"})
+        expect(status == 202, f"pairing answered {status}")
+        self.control("POST", "/test/automations/bubble", {"id": f"remote-pairing:{pair['pairing_id']}", "button": "Allow"})
+        _, poll = http("GET", local, f"/v1/pair/{pair['pairing_id']}", headers={"X-Pairing-Secret": pair["secret"]})
+        expect(poll.get("status") == "allowed" and poll.get("token"), "the phone was not allowed")
+        self.phone = {"local": local, "base_url": f"http://127.0.0.1:{self.port}", "pin": code.get("fingerprint", ""), "token": poll["token"]}
+        json.dump({k: v for k, v in self.phone.items() if k != "token"} | {"token_length": len(self.phone["token"])},
+                  open(f"{self.art}/phone.json", "w"))
+        # Chats: two threads, answered by the stub agent.
+        self.control("POST", "/test/chat/stub", {"answer": "Hello from the stub agent."})
+        for text in ("first thread", "second thread"):
+            self.api("POST", "/v1/chat/new", {})
+            status = self.api("POST", "/v1/chat/current/messages", {"text": text})[0]
+            expect(status == 200, f"a chat message answered {status}")
+            expect(wait(lambda: any(i["kind"] == "assistant" for i in self.api("GET", "/v1/chat/current")[1].get("items", []))), "no stub answer")
+        # Inbox: three items.
+        for title in ("Call the plumber", "Pay the invoice", "Book the dentist"):
+            expect(self.api("POST", "/v1/suggestions/manual", {"title": title})[0] in (200, 201), f"inbox item {title} was refused")
+        # Automations: two, one paused.
+        for name in ("Stretch", "Water"):
+            definition = {"id": name.lower(), "name": name, "trigger": {"type": "interval", "minutes": 60, "clock": "wall"},
+                          "action": {"type": "bubble", "title": name, "body": f"{name} time"}}
+            expect(self.api("POST", "/v1/automations", definition)[0] == 201, f"automation {name} was refused")
+        expect(self.api("POST", "/v1/automations/water/pause", {})[0] == 200, "pausing the second automation failed")
+        # Memory, a dashboard, a changed setting. These go through the desktop client's routes.
+        self.desktop("POST", "/v1/memory/facts", {"page": "Switch check", "text": "The switch check keeps this fact."})
+        self.desktop("POST", "/test/dashboards", {"id": "switch-check", "title": "Switch check", "html": "<p>kept</p>"})
+        self.api("PATCH", "/v1/settings", {"pet": {"name": "Switch Pet"}})
+        # A custom pet sheet: a one-pixel PNG under pets/, as the pet importer would store it.
+        os.makedirs(f"{self.root}/pets/switch-pet", exist_ok=True)
+        open(f"{self.root}/pets/switch-pet/sheet.png", "wb").write(bytes.fromhex(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf00000301010018dd8db00000000049454e44ae426082"))
+        self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs
+                             if f not in ("port", "token", "instance.lock")]  # files of the running app, not data
+        self.before = self.snapshot()
+        json.dump(self.before, open(f"{self.art}/before.json", "w"), indent=2, sort_keys=True)
+        expect(len(self.before["chat_threads"].get("threads", [])) >= 2, "fewer than two chat threads were seeded")
+        expect(len(self.before["inbox"].get("suggestions", [])) >= 3, "fewer than three inbox items were seeded")
+        return f"before.json has {len(self.before)} sections"
+
+    def desktop(self, method, path, body):
+        """Routes only the Mac's own client may call: the hook-server control token."""
+        return self.control(method, path, body)
+
+    def step_close_old_app(self):
+        self.quit_swift(self.swift)
+        expect(not self.leftover(), f"test processes are still running: {self.leftover()}")
+
+    def step_lock_rule(self):
+        second = self.start_swift("swift-2")
+        server = subprocess.run([self.exe["server"], "--port", str(free_port())], env=self.env(), capture_output=True, text=True, timeout=30)
+        open(f"{self.art}/server-while-swift-runs.log", "w").write(server.stdout + server.stderr)
+        expect(server.returncode == EXIT_LOCKED, f"the server exited with {server.returncode}, not {EXIT_LOCKED}")
+        self.quit_swift(second)
+
+    def step_take_over(self):
+        env = {"IRONPET_SERVER_EXE": self.exe["server"], "IRONPET_FRONT_EXE": self.exe["front"]}
+        before_dirs = set(os.listdir(os.path.dirname(self.root)))
+        self.desktop_proc = self.spawn("desktop-1", [self.exe["desktop"]], **env)
+        expect(wait(lambda: os.path.exists(f"{self.root}/server-opened.json"), 120), "no server-opened.json after the take-over")
+        backups = [d for d in set(os.listdir(os.path.dirname(self.root))) - before_dirs if d.startswith(os.path.basename(self.root) + "-backup")
+                   or d.startswith(".ironpet-backup")]
+        expect(len(backups) == 1, f"expected one backup folder next to {self.root}, found {backups}")
+        backup = self.backup = os.path.join(os.path.dirname(self.root), backups[0])
+        missing = [f for f in self.before_files if not os.path.exists(os.path.join(backup, f))]
+        expect(not missing, f"the backup lacks {missing[:5]}")
+        marker = json.load(open(f"{self.root}/server-opened.json"))
+        expect(marker.get("keys_imported"), "server-opened.json does not record the key import")
+        expect(self.keychain_item(SERVER_SERVICE), "the server's own Keychain item was not written")
+        # The API now answers from the server, on the same port.
+        expect(wait(lambda: self.api("GET", "/v1/suggestions")[0] == 200, 60), "the old phone token does not work on the server")
+        self.after = self.snapshot()
+        json.dump(self.after, open(f"{self.art}/after.json", "w"), indent=2, sort_keys=True)
+        changed = diff(self.before, self.after)
+        expect(not changed, f"after.json differs from before.json at {changed[:8]}")
+        expect(UNKNOWN_KEY in json.load(open(f"{self.root}/config.json")), "the unknown config key is gone")
+        # Continue: a chat turn, the phone's inbox, one automation run.
+        status = self.api("POST", "/v1/chat/current/messages", {"text": "after the switch"})[0]
+        expect(status == 200, f"a chat turn answered {status}")
+        expect(wait(lambda: any("after the switch" in json.dumps(i) for i in self.api("GET", "/v1/chat/current")[1].get("items", []))), "the new turn is not in the chat")
+        expect(self.api("GET", "/v1/suggestions")[0] == 200, "the phone cannot read its inbox")
+        expect(self.api("POST", "/v1/automations/stretch/run-now", {})[0] == 200, "the automation did not run")
+        return f"backup {backups[0]}"
+
+    def step_quit_two_ways(self):
+        # Plain Quit: the app goes, the server stays, an automation still runs.
+        self.desktop_proc.stop()
+        expect(wait(lambda: self.api("GET", "/v1/suggestions")[0] == 200, 15), "the server stopped with the app")
+        expect(self.api("POST", "/v1/automations/stretch/run-now", {})[0] == 200, "no automation ran after plain Quit")
+        # Quit and stop the server: the app's e2e hook, then no test process is left.
+        env = {"IRONPET_SERVER_EXE": self.exe["server"], "IRONPET_FRONT_EXE": self.exe["front"]}
+        again = self.spawn("desktop-2", [self.exe["desktop"]], **env)
+        expect(wait(lambda: again.alive(), 10), "the desktop app did not start again")
+        code = subprocess.run([self.exe["desktop"], "--e2e-quit-and-stop-server"], env=self.env(**env), capture_output=True, text=True, timeout=60)
+        expect(code.returncode == 0, f"the quit and stop hook exited with {code.returncode}")
+        expect(wait(lambda: not self.leftover(), 20), f"processes left: {self.leftover()}")
+
+    def step_back_to_swift(self):
+        self.swift = self.start_swift("swift-3")
+        expect(wait(lambda: self.api("GET", "/v1/suggestions")[0] == 200, 20), "the old phone token no longer works in the Swift app")
+        back = self.snapshot()
+        json.dump(back, open(f"{self.art}/back.json", "w"), indent=2, sort_keys=True)
+        for section in ("chat_threads", "inbox", "automations", "memory", "dashboards", "settings"):
+            expect(contains(back[section], self.after[section]), f"the Swift app lost data in {section}")
+        self.quit_swift(self.swift)
+
+    def run(self):
+        steps = [
+            ("1 build", self.step_build),
+            ("2 old app, seeded", self.step_seed_old_app),
+            ("3 old app closed", self.step_close_old_app),
+            ("4 lock rule", self.step_lock_rule),
+            ("5 take-over", self.step_take_over),
+            ("6 quit two ways", self.step_quit_two_ways),
+            ("7 back to the Swift app", self.step_back_to_swift),
+        ]
+        code, failed = 1, None
+        try:
+            code, _, failed = run_steps(steps)
+        finally:  # also on Ctrl-C: no child process outlives the run
+            for proc in reversed(self.procs):
+                proc.stop()
+            for pid in self.leftover():  # the server the desktop app started
+                try:
+                    os.kill(int(pid), signal.SIGTERM)
+                except OSError:
+                    pass
+        subprocess.run(["security", "delete-keychain", self.keychain], capture_output=True)
+        print(f"artefacts: {self.art}")
+        if code == 0 and not self.args.keep:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+            shutil.rmtree(self.root, ignore_errors=True)
+            if self.backup:
+                shutil.rmtree(self.backup, ignore_errors=True)
+        else:
+            print(f"kept: {self.tmp} and {self.root}" + (f" (failed at step {failed})" if failed else ""))
+        return code
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--keep", action="store_true", help="keep the temporary folders when every step passes")
+    parser.add_argument("--artifacts", help="folder for before.json, after.json and the logs")
+    args = parser.parse_args(argv)
+    port = free_port()
+    refused = refusal(os.environ, [port])
+    if refused:
+        print(f"REFUSED {refused}")
+        return 2
+    return Check(args, port).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

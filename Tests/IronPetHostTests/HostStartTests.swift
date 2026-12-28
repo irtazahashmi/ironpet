@@ -44,6 +44,11 @@ final class HostStartTests: XCTestCase {
         XCTAssertTrue(host.text.contains("ironpet host: another ironpet holds \(root.path) (pid \(getpid()))"), host.text)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("ironpet.db").path))
         XCTAssertFalse(host.text.contains("listening"))
+        // The backup comes after the lock, so a host that did not get the lock made none and wrote no marker.
+        XCTAssertFalse(host.text.contains("backup"), host.text)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(HostTakeover.markerName).path))
+        let siblings = (try? FileManager.default.contentsOfDirectory(atPath: root.deletingLastPathComponent().path)) ?? []
+        XCTAssertFalse(siblings.contains { $0.hasPrefix(root.lastPathComponent) && $0 != root.lastPathComponent }, "\(siblings)")
     }
 
     func testTheRunningHostHoldsTheLockWithItsPid() async throws {
