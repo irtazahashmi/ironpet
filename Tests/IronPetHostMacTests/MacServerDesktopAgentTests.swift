@@ -91,7 +91,8 @@ final class MacServerDesktopAgentTests: XCTestCase {
         defer { subscription.cancel() }
         let listening = try await call(app, desktop, "POST", "/v1/desktop-agent/listening")
         XCTAssertEqual(listening.status, 200)
-        XCTAssertEqual((try await call(app, desktop, "GET", "/v1/desktop-agent")).json["mode"] as? String, "listening")
+        let current = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(current.json["mode"] as? String, "listening")
 
         let started = try await call(app, desktop, "POST", "/v1/desktop-agent/start", body: Data("open the notes app".utf8), type: "audio/wav")
         XCTAssertEqual(started.status, 202, "\(started.json)")

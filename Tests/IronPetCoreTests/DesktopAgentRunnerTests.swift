@@ -93,9 +93,9 @@ final class DesktopAgentRunnerTests: XCTestCase {
 
     func testStopEndsARunningRequest() async throws {
         let started = expectation(description: "the step runs")
-        screen.performHook = { _ in started.fulfill(); try? await Task.sleep(nanoseconds: 5_000_000_000) }
-        provider = FakeProvider([[call("press", ["id": 1])], [done()]])
-        let task = try XCTUnwrap(runner.start(transcript: "press submit"))
+        screen.performHook = { _ in started.fulfill(); try? await Task.sleep(nanoseconds: 1_000_000_000) }
+        provider = FakeProvider([[call("press", ["id": 2])], [done()]])
+        let task = try XCTUnwrap(runner.start(transcript: "press cancel"))
         await fulfillment(of: [started], timeout: 5)
         runner.stop()
         await task.value
@@ -132,7 +132,7 @@ final class DesktopAgentRunnerTests: XCTestCase {
     }
 
     func testTheMarkerAndTheTargetArePublished() async throws {
-        provider = FakeProvider([[call("press", ["id": 1])], [done()]])
+        provider = FakeProvider([[call("press", ["id": 2])], [done()]])
         screen.frames = [1: DesktopRect(x: 10, y: 20, width: 100, height: 30)]
         var highlights: [DesktopAgentView.Target] = []
         runner.onChange = { [unowned self] view in views.append(view); if let target = view.target { highlights.append(target) } }
@@ -149,8 +149,8 @@ final class DesktopAgentRunnerTests: XCTestCase {
     }
 
     func testTheChatsDesktopDoReturnsHowTheRequestEnded() async throws {
-        provider = FakeProvider([[call("press", ["id": 1])], [done("Pressed it.")]])
-        let result = await runner.runForChat("press submit")
+        provider = FakeProvider([[call("press", ["id": 2])], [done("Pressed it.")]])
+        let result = await runner.runForChat("press cancel")
         XCTAssertEqual(result?.kind, .done)
         XCTAssertEqual(screen.performed.map(\.name), ["press"])
     }
