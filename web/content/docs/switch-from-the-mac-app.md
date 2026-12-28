@@ -31,7 +31,7 @@ The screen has three steps.
 - macOS shows a dialog that names IronPetHost, the server inside IronPet Desktop, and asks for your login password. **Click Allow, not Always Allow.** Allow changes nothing in the old item. Always Allow adds the server to the old item's access list, which the take-over leaves alone.
 - After the import the server reads only its own item, so macOS does not ask again at later starts or after an update of the same signed app.
 - The old item stays where it is. Nothing deletes or changes it.
-- A key you refuse in the dialog stays in the old app. IronPet lists it as "enter again", and you add it in Settings, API keys.
+- A key you refuse in the dialog stays in the old app, and the server asks again at its next start. You can also add it in Settings, API keys.
 - Your login password goes to macOS and nowhere else. IronPet never sees it.
 
 When the keys are in, the screen switches the old app's login item off and removes its agent hooks, if you left the switch on. It runs the old app's own `--uninstall` command, which removes the login item and the hooks of the old app and nothing else. Then press Open ironpet.
@@ -44,7 +44,7 @@ When the keys are in, the screen switches the old app's login item off and remov
 | Settings this version does not know | Kept in `config.json` when the server saves it, so a newer old app still finds them |
 | Saved keys | Read once from the old Keychain item (above) |
 | Paired iPhones | They keep working with no new pairing. The desktop app uses the same certificate (`~/.ironpet/remote/identity.key`), the same device tokens and the same address and port the old app listened on |
-| Agent hooks and the login item | Removed by the take-over, then set up again by the desktop app when you turn them on |
+| Agent hooks and the login item | Removed by the take-over when you leave the switch on. The old app puts its hooks back when you open it again |
 
 A phone finds the Mac again after its address changes only through Bonjour, which the old app advertised. The desktop app does not advertise yet, so a phone that stored an address keeps using it, and a new phone pairs by scanning the code.
 
