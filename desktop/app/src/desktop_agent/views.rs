@@ -15,6 +15,8 @@ pub const CIRCLE: f32 = 56.0;
 pub const AVATAR_W: f32 = 220.0;
 pub const AVATAR_H: f32 = 100.0;
 pub const CARD_W: f32 = 330.0;
+/// The circle's centre from the avatar window's top left corner: 9 points of room above and to its right, and half the circle.
+pub const CIRCLE_AT: (f64, f64) = ((AVATAR_W - 9.0 - CIRCLE / 2.0) as f64, (9.0 + CIRCLE / 2.0) as f64);
 
 pub type OnAction = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 
@@ -173,6 +175,8 @@ pub fn marker(marker: &Marker) -> Div {
 pub struct AvatarView {
     pub state: gpui::Entity<crate::state::AppState>,
     pub agent: gpui::Entity<super::Agent>,
+    /// Where the left button went down, until it goes up or the window starts to move.
+    pub pressed: Option<gpui::Point<gpui::Pixels>>,
 }
 
 impl Render for AvatarView {
@@ -180,7 +184,32 @@ impl Render for AvatarView {
         let model = &self.state.read(cx).desktop_agent;
         let (style, label) = (model.avatar_style(), model.label());
         let agent = self.agent.clone();
-        avatar(style, label, move |_, cx| agent.update(cx, |a, cx| a.stop(cx)))
+        // A press and a move of 4 points or more drags the flame, when no task runs. The x is never a drag.
+        div()
+            .id("desktop-agent-avatar")
+            .size_full()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                    let on_x = f32::from(event.position.x) > AVATAR_W - 22.0 && f32::from(event.position.y) < 22.0;
+                    this.pressed = (!on_x).then_some(event.position);
+                }),
+            )
+            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.pressed = None))
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                let Some(start) = this.pressed else { return };
+                if event.pressed_button != Some(gpui::MouseButton::Left) {
+                    this.pressed = None;
+                    return;
+                }
+                let (dx, dy): (f32, f32) = ((event.position.x - start.x).into(), (event.position.y - start.y).into());
+                if f64::from(dx.hypot(dy)) >= ironpet_shell_core::desktop_agent_ui::Drag::THRESHOLD && this.agent.read(cx).can_drag(cx) {
+                    this.pressed = None;
+                    this.agent.update(cx, |a, _| a.drag_began());
+                    window.start_window_move();
+                }
+            }))
+            .child(avatar(style, label, move |_, cx| agent.update(cx, |a, cx| a.stop(cx))))
     }
 }
 

@@ -301,6 +301,10 @@ fn main() {
                     {
                         let name = poll_state.read(cx).pet.as_ref().map(|p| p.name.clone()).unwrap_or_default();
                         wake_controller.set_pet_name(&name);
+                        wake_controller.set_desktop_name(poll_state.read(cx).desktop_agent.wake_name());
+                        if let Some(text) = wake::take_desktop_wake() {
+                            poll_state.update(cx, |s, _| s.desktop_agent_wake(text));
+                        }
                         wake_controller.tick();
                         if wake::wake_pending() {
                             // The phrase was heard: the chat opens and starts the spoken conversation.

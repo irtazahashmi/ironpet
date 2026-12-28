@@ -56,6 +56,8 @@ pub enum Action {
     Transcribe(Vec<i16>),
     /// The phrase was heard. `rest` is what came after it, or "". The microphone is already closed.
     Wake { rest: String },
+    /// "Hey <companion>": the words after it go to the desktop agent, and the phrase is listened for again.
+    DesktopWake { rest: String },
 }
 
 pub struct Listener {
@@ -233,12 +235,17 @@ impl Listener {
 
     /// The text of the utterance that was sent to `Transcribe`. Wakes the pet when it opens with the phrase.
     pub fn heard(&mut self, text: &str, pet_name: &str, quiet: Option<&str>) -> Vec<Action> {
+        self.heard_for(text, Some(pet_name), None, quiet)
+    }
+
+    /// `heard` with the desktop agent's phrase too. Each is None when its wake word is off.
+    pub fn heard_for(&mut self, text: &str, pet: Option<&str>, desktop: Option<&str>, quiet: Option<&str>) -> Vec<Action> {
         self.transcribing = false;
         if self.status != Status::Waiting {
             return vec![];
         }
         self.last_heard = Some(text.to_string());
-        let Some(found) = wake_phrase::matches_whisper(text, pet_name) else {
+        let Some((target, found)) = wake_phrase::detect_whisper(text, pet, desktop) else {
             return self.next();
         };
         // A call may have started since the last check. Nothing wakes then, and the next check closes the microphone.
@@ -246,7 +253,10 @@ impl Listener {
             return self.next();
         }
         let mut actions = self.close(Status::InConversation);
-        actions.push(Action::Wake { rest: found.rest });
+        actions.push(match target {
+            wake_phrase::Target::Voice => Action::Wake { rest: found.rest },
+            wake_phrase::Target::Desktop => Action::DesktopWake { rest: found.rest },
+        });
         actions
     }
 
@@ -297,6 +307,19 @@ mod tests {
         assert_eq!(l.status(), &Status::Starting);
         l.mic_started();
         assert_eq!(l.status(), &Status::Waiting);
+    }
+
+    #[test]
+    fn the_companions_phrase_wakes_the_desktop_agent_and_the_pets_phrase_the_chat() {
+        let mut l = ready();
+        l.set_enabled(true, None);
+        l.mic_started();
+        let heard = l.heard_for("Hey Flame, open my calendar", Some("Ghost"), Some("Flame"), None);
+        assert_eq!(heard, vec![Action::CloseMic, Action::DesktopWake { rest: "open my calendar".into() }]);
+        assert_eq!(l.conversation_ended(None), vec![Action::OpenMic], "the phrase is listened for again");
+        l.mic_started();
+        let pet = l.heard_for("Hey Ghost, what is on my list", Some("Ghost"), Some("Flame"), None);
+        assert_eq!(pet, vec![Action::CloseMic, Action::Wake { rest: "what is on my list".into() }]);
     }
 
     #[test]

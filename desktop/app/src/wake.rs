@@ -48,6 +48,8 @@ struct Shared {
     conversation: bool,
     /// The phrase was heard. The text after it, for the chat to start with.
     woke: Option<String>,
+    /// "Hey <companion>" was heard. The text after it, for the desktop agent.
+    desktop_woke: Option<String>,
 }
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -55,6 +57,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     snapshot: Snapshot { status: Status::Off, model: ModelState::Missing },
     conversation: false,
     woke: None,
+    desktop_woke: None,
 });
 
 fn shared() -> MutexGuard<'static, Shared> {
@@ -86,6 +89,11 @@ pub fn take_wake() -> Option<String> {
     shared().woke.take()
 }
 
+/// The words after "Hey <companion>" since the last call, for the desktop agent. The listener already listens for the phrase again.
+pub fn take_desktop_wake() -> Option<String> {
+    shared().desktop_woke.take()
+}
+
 enum Heard {
     Text(String),
     Failed(String),
@@ -108,6 +116,8 @@ pub struct Controller {
     last_quiet_check: Instant,
     woke_at: Option<Instant>,
     pet_name: String,
+    /// The phrase of the desktop agent, when its wake word is on.
+    desktop_name: Option<String>,
     enabled: bool,
 }
 
@@ -130,6 +140,7 @@ impl Controller {
             last_quiet_check: Instant::now(),
             woke_at: None,
             pet_name: String::new(),
+            desktop_name: None,
             enabled: false,
         }
     }
@@ -139,6 +150,12 @@ impl Controller {
         self.pet_name = pet_name.to_string();
         if enabled {
             request(Command::SetEnabled(true));
+        }
+    }
+
+    pub fn set_desktop_name(&mut self, name: Option<&str>) {
+        if self.desktop_name.as_deref() != name {
+            self.desktop_name = name.map(String::from);
         }
     }
 
@@ -302,7 +319,7 @@ impl Controller {
         }
         for item in heard {
             let actions = match item {
-                Heard::Text(text) => self.listener.heard(&text, &self.pet_name, None),
+                Heard::Text(text) => self.listener.heard_for(&text, Some(&self.pet_name), self.desktop_name.as_deref(), None),
                 Heard::Failed(message) => self.listener.transcribe_failed(&message),
             };
             self.run(actions);
@@ -324,6 +341,7 @@ impl Controller {
                 },
                 Action::CloseMic => self.mic = None,
                 Action::Transcribe(samples) => self.transcribe(samples),
+                Action::DesktopWake { rest } => shared().desktop_woke = Some(rest),
                 Action::Wake { rest } => {
                     // The conversation belongs to the chat from here. The chat clears the flag when it ends.
                     let mut s = shared();

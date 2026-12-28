@@ -75,6 +75,11 @@ impl Rect {
         Point { x: self.x + self.width / 2.0, y: self.y + self.height / 2.0 }
     }
 
+    /// The rectangle grown on each side by this fraction of its width and of its height.
+    pub fn grown_by(&self, fraction: f64) -> Rect {
+        Rect { x: self.x - self.width * fraction, y: self.y - self.height * fraction, width: self.width * (1.0 + 2.0 * fraction), height: self.height * (1.0 + 2.0 * fraction) }
+    }
+
     /// The rectangle grown by `by` on every side (shrunk when negative).
     pub fn grown(&self, by: f64) -> Rect {
         Rect { x: self.x - by, y: self.y - by, width: self.width + 2.0 * by, height: self.height + 2.0 * by }

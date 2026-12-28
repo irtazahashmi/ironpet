@@ -203,16 +203,16 @@ pub fn circle_center(window: &Rect, circle: (f64, f64)) -> Point {
     Point { x: window.x + circle.0, y: window.y + circle.1 }
 }
 
-/// Stacks windows of the given heights beside the avatar, nearest first, right edges level with the avatar's. They go above it, or
-/// below it when the display has no room above.
-pub fn stack_beside(avatar: &Rect, display: &Rect, width: f64, heights: &[f64], gap: f64) -> Vec<Rect> {
-    let total: f64 = heights.iter().sum::<f64>() + gap * heights.len() as f64;
+/// Stacks windows of the given (width, height) beside the avatar, nearest first, right edges level with the avatar's. They go above
+/// it, or below it when the display has no room above.
+pub fn stack_beside(avatar: &Rect, display: &Rect, sizes: &[(f64, f64)], gap: f64) -> Vec<Rect> {
+    let total: f64 = sizes.iter().map(|s| s.1).sum::<f64>() + gap * sizes.len() as f64;
     let above = avatar.y - total >= display.y;
-    let x = (avatar.x + avatar.width - width).clamp(display.x, (display.x + display.width - width).max(display.x));
     let mut edge = if above { avatar.y } else { avatar.y + avatar.height };
-    heights
+    sizes
         .iter()
-        .map(|&h| {
+        .map(|&(width, h)| {
+            let x = (avatar.x + avatar.width - width).clamp(display.x, (display.x + display.width - width).max(display.x));
             if above {
                 edge -= gap + h;
                 Rect { x, y: edge, width, height: h }
@@ -367,16 +367,17 @@ mod tests {
     fn the_chip_and_the_card_stack_above_the_avatar_or_below_it_at_the_top() {
         let display = rect(0.0, 0.0, 1000.0, 800.0);
         let avatar = rect(700.0, 600.0, 220.0, 100.0);
-        let above = stack_beside(&avatar, &display, 330.0, &[50.0, 80.0], 10.0);
+        let above = stack_beside(&avatar, &display, &[(250.0, 50.0), (330.0, 80.0)], 10.0);
         assert_eq!(above[0].y, 540.0);
         assert_eq!(above[1].y, 450.0);
         assert_eq!(above[0].x + above[0].width, 920.0);
+        assert_eq!(above[0].width, 250.0);
         let top = rect(700.0, 10.0, 220.0, 100.0);
-        let below = stack_beside(&top, &display, 330.0, &[50.0, 80.0], 10.0);
+        let below = stack_beside(&top, &display, &[(250.0, 50.0), (330.0, 80.0)], 10.0);
         assert_eq!(below[0].y, 120.0);
         assert_eq!(below[1].y, 180.0);
         // A window that would pass the left edge is pushed in.
-        let left = stack_beside(&rect(0.0, 600.0, 220.0, 100.0), &display, 330.0, &[50.0], 10.0);
+        let left = stack_beside(&rect(0.0, 600.0, 220.0, 100.0), &display, &[(330.0, 50.0)], 10.0);
         assert_eq!(left[0].x, 0.0);
     }
 }

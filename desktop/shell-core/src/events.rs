@@ -66,6 +66,8 @@ pub enum Event {
         id: Option<String>,
         /// The agent a `chat.*` event is about. Left out for agent 1.
         agent_id: Option<String>,
+        /// Which part of the area changed, for an area read in parts (`desktop_agent.changed`: `state`, `ink` or `chip`).
+        part: Option<String>,
     },
     /// Any other frame, such as `chat.ack`. The shell ignores it.
     Other,
@@ -79,6 +81,8 @@ struct Frame {
     id: Option<String>,
     #[serde(rename = "agentId")]
     agent_id: Option<String>,
+    #[serde(default)]
+    part: Option<String>,
     #[serde(default)]
     capabilities: Vec<String>,
 }
@@ -101,6 +105,7 @@ pub fn parse_frame(text: &str) -> Option<Event> {
             kind,
             id: frame.id,
             agent_id: frame.agent_id,
+            part: frame.part,
         },
         _ => Event::Other,
     })
@@ -205,6 +210,7 @@ mod tests {
                 kind: "chat.state".into(),
                 id: Some("background".into()),
                 agent_id: None,
+                part: None,
             })
         );
     }
@@ -236,6 +242,7 @@ mod tests {
                 kind: "chat.item".into(),
                 id: Some("7C0D".into()),
                 agent_id: None,
+                part: None,
             })
         );
         assert_eq!(
@@ -245,6 +252,7 @@ mod tests {
                 kind: "chat.state".into(),
                 id: None,
                 agent_id: Some("agent-2".into()),
+                part: None,
             })
         );
         assert_eq!(
@@ -313,6 +321,7 @@ mod tests {
                 kind: "chat.item".into(),
                 id: Some("m1".into()),
                 agent_id: None,
+                part: None,
             })
         );
         assert!(matches!(stream.next(t), Err(EventError::Closed)));

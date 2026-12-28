@@ -35,6 +35,37 @@ pub fn matches_whisper(heard: &str, pet_name: &str) -> Option<Match> {
     matches_in(heard, pet_name, &WHISPER_GREETINGS)
 }
 
+/// Which conversation a phrase starts: the pet's voice mode, or the desktop agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Voice,
+    Desktop,
+}
+
+/// The Mac's `WakePhrase.detect` for text from whisper.cpp: finds "Hey <pet>" or "Hey <companion>" at the start. `pet` and `desktop` are
+/// the phrases that are on. When each would match the other's phrase the desktop phrase is ignored. The phrase with more words is
+/// checked first, so "Hey Flame Thrower" is not taken for "Hey Flame".
+pub fn detect_whisper(heard: &str, pet: Option<&str>, desktop: Option<&str>) -> Option<(Target, Match)> {
+    let collide = match (pet, desktop) {
+        (Some(p), Some(d)) => {
+            !words(p).is_empty()
+                && !words(d).is_empty()
+                && (matches_whisper(&format!("Hey {d}"), p).is_some() || matches_whisper(&format!("Hey {p}"), d).is_some())
+        }
+        _ => false,
+    };
+    let mut phrases: Vec<(Target, &str)> = Vec::new();
+    if let Some(p) = pet {
+        phrases.push((Target::Voice, p));
+    }
+    if let Some(d) = desktop.filter(|_| !collide) {
+        phrases.push((Target::Desktop, d));
+    }
+    // A stable sort keeps the pet first among equals.
+    phrases.sort_by_key(|(_, name)| std::cmp::Reverse(words(name).len()));
+    phrases.into_iter().find_map(|(target, name)| matches_whisper(heard, name).map(|m| (target, m)))
+}
+
 fn matches_in(heard: &str, pet_name: &str, extra: &[&str]) -> Option<Match> {
     let name: Vec<String> = words(pet_name).into_iter().map(|w| w.text).collect();
     if name.is_empty() {
