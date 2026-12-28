@@ -7,7 +7,10 @@ import IronPetKit
 package enum MacServerSpeech {
     /// Wires the speech models and the audio decoder into `api`, and loads the chosen transcription model in the background.
     @MainActor
-    package static func attach(to api: IronPetAPI, models: OnDeviceVoiceModels = .shared, config: ConfigStore = .shared) {
+    package static func attach(to api: IronPetAPI) { attach(to: api, models: .shared, config: .shared) }
+
+    @MainActor
+    package static func attach(to api: IronPetAPI, models: OnDeviceVoiceModels, config: ConfigStore) {
         // Making the models object registers the engine when both models are on disk, so voice works after a restart without Settings.
         api.attach(speechModels: MacSpeechModels(models: models))
         api.voice.transcoder = MacAudioTranscoder()
