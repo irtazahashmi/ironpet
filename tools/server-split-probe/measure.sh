@@ -65,6 +65,8 @@ done
 if [ "$P1289" = 1 ]; then
   BUNDLE_ID="dev.ironpet.test1289.probe"
   [ "$WORK_SET" = 1 ] || WORK="/private/tmp/ironpet-test1289-$UIDN"
+  # Only what this Mac already has: ironpet-dev when it is a valid identity (as scripts/bundle_vars.sh picks it), else ad hoc.
+  if [ -z "$IDENTITY" ] && security find-identity -v -p codesigning 2>/dev/null | grep -q '"ironpet-dev"'; then IDENTITY="ironpet-dev"; fi
 fi
 
 # The cleanup deletes the scratch folder, so it must be a folder this kit names.
@@ -891,7 +893,7 @@ run_1289() {
   while [ "$(date +%s)" -le "$end" ]; do
     now=$("$BUILD/probe-1289" tool windows)
     if [ "$now" != "$last" ]; then echo "$(date +%H:%M:%S) $now" >> "$EV/windows.log"; last="$now"; fi
-    grep -q '"ev":"done","who":"app"' "$WORK/perm1289-app.jsonl" 2>/dev/null && break
+    grep -q '"ev":"done".*"who":"app"' "$WORK/perm1289-app.jsonl" 2>/dev/null && break
     sleep 1
   done
   sleep 3
@@ -945,7 +947,7 @@ run_1289() {
 
 clean_1289() {
   pkill -f -- '--perm1289-server' 2>/dev/null
-  osascript -e 'tell application id "dev.ironpet.test1289.probe" to quit' >/dev/null 2>&1
+  osascript -e 'if application id "dev.ironpet.test1289.probe" is running then tell application id "dev.ironpet.test1289.probe" to quit' >/dev/null 2>&1
   find "$WORK" -mindepth 1 -delete
   rmdir "$WORK"
   say "removed $WORK (the test bundle was in it)"
