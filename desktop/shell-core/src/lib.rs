@@ -63,6 +63,7 @@ pub mod timeline;
 pub mod tricks;
 pub mod transcript;
 pub mod turn_detector;
+pub mod updates;
 pub mod transcripts;
 pub mod usage;
 pub mod wake_model;

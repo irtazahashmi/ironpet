@@ -48,6 +48,7 @@ mod terminal_view;
 mod timeline_view;
 mod text_input;
 mod ui;
+mod updates;
 mod meeting_audio;
 mod transcripts_view;
 mod voice_io;
@@ -121,6 +122,7 @@ fn main() {
     if let Some(source) = calendar::system_source() {
         ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
     }
+    let update_notifier = notifier::system_notifier(clicks_tx.clone());
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let press_commands = backend.commands.clone();
@@ -132,6 +134,8 @@ fn main() {
         .run(move |cx: &mut App| {
             text_input::bind_keys(cx);
             chat_view::bind_keys(cx);
+            // Sparkle on macOS, the daily release check elsewhere. Before the menu, which offers Check for Updates only when it runs.
+            updates::start(update_notifier);
             app_menu::install(cx);
             let first_run = !setup.settings.load().onboarding_done;
             let saved_hotkey = setup.settings.load().hotkey;

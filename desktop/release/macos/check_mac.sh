@@ -1,6 +1,9 @@
 #!/bin/bash
 # Checks the desktop app's bundle: its Info.plist keys, the architecture, the minimum system version and the signature.
 # Usage: desktop/release/macos/check_mac.sh <app> [<version>] [hardened]
+# Updates: SUFeedURL is the desktop feed and never the Swift app's, the bundle id differs from the Swift app's, and Sparkle.framework is in
+# the bundle without XPC services. SUPublicEDKey is the Swift app's key: with IRONPET_SPARKLE_PUBLIC_KEY set it must equal it, and with
+# IRONPET_SWIFT_APP set (a path to IronPet.app) it must equal that app's SUPublicEDKey, while its feed and bundle id must differ.
 # With a version the bundle must carry it. With "hardened" the signature must have the hardened runtime and exactly the two
 # entitlements of IronPet-Desktop.entitlements, and the server and the front must each have the runtime, their identifier, the app's
 # team and the entitlements of their own files. The server's size and the libraries it loads are checked in every case.
@@ -35,12 +38,14 @@ for usage in NSMicrophoneUsageDescription NSScreenCaptureUsageDescription NSCale
   [ -n "$text" ] || fail "no $usage"
   [[ "$text" == "$APP_NAME"* ]] || fail "$usage does not start with the app's name: $text"
 done
-# The Mac app owns the ironpet:// scheme, and the desktop app has no updater.
+# The Mac app owns the ironpet:// scheme.
 all_keys=$(plutil -p "$PLIST")
-for banned in CFBundleURLTypes CFBundleDocumentTypes SUFeedURL SUPublicEDKey SUEnableAutomaticChecks; do
+for banned in CFBundleURLTypes CFBundleDocumentTypes SUEnableAutomaticChecks SUAllowsAutomaticUpdates; do
   if [[ "$all_keys" == *"\"$banned\""* ]]; then fail "Info.plist has $banned"; fi
 done
-if [[ "$all_keys" == *'"SU'* ]]; then fail "Info.plist has a Sparkle key"; fi
+# The update keys and Sparkle.framework (check_updates.sh has its own test).
+"$here/check_updates.sh" "$APP" || exit 1
+framework="$APP/Contents/Frameworks/Sparkle.framework"
 [ -f "$APP/Contents/Resources/AppIcon.icns" ] || fail "no AppIcon.icns"
 [ "$(key CFBundleIconFile)" = "AppIcon" ] || fail "CFBundleIconFile is not AppIcon"
 
@@ -92,6 +97,13 @@ if [ "$HARDENED" = yes ]; then
   # The nested programs: each has the runtime, its identifier and the app's team, and the entitlements of its own file.
   app_team=$(printf '%s' "$details" | sed -n 's/^TeamIdentifier=//p')
   [ -n "$app_team" ] && [ "$app_team" != "not set" ] || fail "the app has no team identifier"
+  # Sparkle's updater has the runtime and the app's team too, or the installed update would not launch.
+  for sparkle in "$framework/Versions/B/Autoupdate" "$framework/Versions/B/Updater.app" "$framework"; do
+    codesign --verify --strict --verbose=2 "$sparkle" 2>&1 || fail "codesign --verify failed for $sparkle"
+    info=$(codesign -dv "$sparkle" 2>&1)
+    [[ "$info" == *flags=*runtime* ]] || fail "$sparkle has no hardened runtime"
+    [[ "$info" == *"TeamIdentifier=$app_team"* ]] || fail "$sparkle is not signed by the app's team $app_team"
+  done
   for pair in "$SERVER_EXECUTABLE:$SERVER_IDENTIFIER:IronPetHost.entitlements" "$FRONT_EXECUTABLE:$FRONT_IDENTIFIER:ironpet-front.entitlements"; do
     name="${pair%%:*}"; rest="${pair#*:}"; identifier="${rest%%:*}"; entfile="$here/${rest#*:}"
     file="$APP/Contents/MacOS/$name"
