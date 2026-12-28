@@ -198,6 +198,12 @@ package final class MeetingsAPI {
     /// Starts a load and returns when its result is in `meetings`.
     package func reloaded() async { await library.reloaded() }
 
+    /// The regenerator, for the host to set the summary agent, the key, the diarizer and the voice store it uses. Only a host composition reads it.
+    package var regenerator: MeetingRegenerator { library.regenerator }
+
+    /// The importer of uploaded audio, for the host to set the transcoder it decodes with.
+    package var importer: MeetingImporter { library.importer }
+
     /// The processing of synced audio on this Mac (step 7e), with the transcriber and summary agent Regenerate uses.
     package func processing(decode: @escaping @Sendable (URL) throws -> [Float]) -> MeetingProcessingMac {
         let audio = audio
