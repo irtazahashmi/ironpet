@@ -18,6 +18,7 @@ final class TestSocket: @unchecked Sendable {
         private var code: UInt16?
         private var closed = false
         private var pongs = 0
+        private var bytes = Data()
 
         func channelRead(context: ChannelHandlerContext, data: NIOAny) {
             let frame = unwrapInboundIn(data)
@@ -26,6 +27,10 @@ final class TestSocket: @unchecked Sendable {
                 var data = frame.unmaskedData
                 let text = data.readString(length: data.readableBytes) ?? ""
                 lock.withLock { messages.append(text) }
+            case .binary:
+                var data = frame.unmaskedData
+                let chunk = data.readBytes(length: data.readableBytes) ?? []
+                lock.withLock { bytes.append(contentsOf: chunk) }
             case .pong:
                 lock.withLock { pongs += 1 }
             case .connectionClose:
@@ -41,6 +46,7 @@ final class TestSocket: @unchecked Sendable {
         var closeCode: UInt16? { lock.withLock { code } }
         var isClosed: Bool { lock.withLock { closed } }
         var pongCount: Int { lock.withLock { pongs } }
+        var binary: Data { lock.withLock { bytes } }
     }
 
     private init(channel: Channel, state: Reader) {
@@ -116,6 +122,15 @@ final class TestSocket: @unchecked Sendable {
 
     /// Closes the connection and waits for the settle round trip, for a test that opens the next socket right away.
     func dropAndSettle() async { await Self.closeAndSettle(channel) }
+
+    /// Every binary frame the server sent, joined.
+    var binary: Data { state.binary }
+
+    func send(binary data: Data) async throws {
+        var buffer = channel.allocator.buffer(capacity: data.count)
+        buffer.writeBytes(data)
+        try await channel.writeAndFlush(WebSocketFrame(fin: true, opcode: .binary, maskKey: .random(), data: buffer)).get()
+    }
 
     func send(text: String) async throws {
         var buffer = channel.allocator.buffer(capacity: text.utf8.count)
