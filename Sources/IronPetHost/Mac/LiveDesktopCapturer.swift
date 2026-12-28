@@ -1,25 +1,25 @@
 import AppKit
 import CoreGraphics
 import IronPetCore
-import IronPetMacServer
 
 /// Takes the pictures of the `capture` tool with ScreenCaptureKit. A window is its own picture, so another window on top never shows in
 /// it. A display is pictured without ironpet's own windows (`ScreenOCR.screenshot(ofDisplay:)` leaves them out).
-final class LiveDesktopCapturer: DesktopCapturer {
-    func captureWindow(id: UInt32, pid: Int32, plan: DesktopCapturePlan) -> DesktopCapturedImage? {
+package final class LiveDesktopCapturer: DesktopCapturer {
+    package init() {}
+    package func captureWindow(id: UInt32, pid: Int32, plan: DesktopCapturePlan) -> DesktopCapturedImage? {
         guard let image = ScreenOCR.screenshot(ofWindow: CGWindowID(id), ownedBy: pid) else { return nil }
         return DesktopImageCrop.make(image, plan: plan)
     }
 
-    func captureDisplay(id: UInt32, plan: DesktopCapturePlan) -> DesktopCapturedImage? {
+    package func captureDisplay(id: UInt32, plan: DesktopCapturePlan) -> DesktopCapturedImage? {
         guard let image = ScreenOCR.screenshot(ofDisplay: CGDirectDisplayID(id)) else { return nil }
         return DesktopImageCrop.make(image, plan: plan)
     }
 }
 
 /// Cuts a picture to a plan, paints the blanking rectangles black, and encodes the full picture and its small copy.
-enum DesktopImageCrop {
-    static func make(_ image: CGImage, plan: DesktopCapturePlan) -> DesktopCapturedImage? {
+package enum DesktopImageCrop {
+    package static func make(_ image: CGImage, plan: DesktopCapturePlan) -> DesktopCapturedImage? {
         guard let area = DesktopCaptureGeometry.pixels(of: plan.crop, in: plan.frame, imageWidth: image.width, imageHeight: image.height),
               let cut = image.cropping(to: CGRect(x: area.x, y: area.y, width: area.width, height: area.height)) else { return nil }
         let size = DesktopCaptureGeometry.fitted(width: cut.width, height: cut.height, longEdge: DesktopCaptureGeometry.maxLongEdge)

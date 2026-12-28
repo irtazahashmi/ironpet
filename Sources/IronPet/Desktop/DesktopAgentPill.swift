@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 import SwiftUI
 
 /// The card next to the avatar: a question with its buttons, or why a request failed. Light and dark. Only the card takes clicks.

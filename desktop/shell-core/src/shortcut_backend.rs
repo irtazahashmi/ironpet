@@ -88,6 +88,7 @@ pub fn portal_id(shortcut: Shortcut) -> &'static str {
         Shortcut::Spoken => "spoken",
         Shortcut::ReplyDraft => "reply-draft",
         Shortcut::Meeting => "meeting",
+        Shortcut::DesktopAgent => "desktop-agent",
     }
 }
 

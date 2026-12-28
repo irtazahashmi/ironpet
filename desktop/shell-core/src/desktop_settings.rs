@@ -68,6 +68,9 @@ pub struct DesktopSettings {
     /// The Meetings page's Start or stop. None and an empty text are both off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting_hotkey: Option<String>,
+    /// The Keyboard shortcuts page's Desktop agent, on a Mac. None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_agent_hotkey: Option<String>,
     /// The one-time "Tell the people on the call" notice was confirmed on this computer, as the Mac's `meetingConsentShown`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub meeting_consent_shown: bool,

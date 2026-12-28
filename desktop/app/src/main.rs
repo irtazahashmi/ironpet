@@ -39,6 +39,7 @@ mod phone;
 #[cfg(feature = "previews")]
 mod previews;
 mod calendar;
+mod desktop_agent;
 mod desktop_control;
 mod screen_capture;
 mod screen_view;
@@ -196,6 +197,11 @@ fn main() {
             );
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let dictator = dictator::make(&state, cx);
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let desktop_agent = {
+                let (state, windows) = (state.clone(), windows.clone());
+                desktop_agent::make(&state.clone(), Rc::new(move |cx| open_target(cx, &state, &windows, ironpet_shell_core::notify::Target::Integrations)), cx)
+            };
             let mut wake_controller = wake::Controller::new();
             wake_controller.start(
                 poll_settings_of(&state).wake_word,
@@ -288,6 +294,9 @@ fn main() {
                                         reply_overlay::press(setup.client.clone());
                                     }
                                 }
+                            }
+                            hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::DesktopAgent => {
+                                desktop_agent.update(cx, |a, cx| a.press(press, cx));
                             }
                             hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::Dictation => {
                                 dictator.update(cx, |d, cx| d.press(press, cx));

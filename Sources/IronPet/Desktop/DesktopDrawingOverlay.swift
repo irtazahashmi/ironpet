@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 
 /// The panel's view: it takes a click only on the big message's x, and nothing else. The panel lets the pointer through until the
 /// pointer is on the message (`DesktopInk`'s pointer area).

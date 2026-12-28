@@ -100,7 +100,8 @@ package final class RemoteServer {
     /// The routes that take a body past 1 MiB.
     nonisolated static let meetingUploadRoute = "/v1/meeting-uploads/:id"
     nonisolated static let meetingChunkRoute = "/v1/meeting-recordings/:id/chunks/:index"
-    nonisolated static let largeBodyRoutes: Set<String> = [uploadRoute, backgroundRoute, meetingUploadRoute, meetingChunkRoute]
+    nonisolated static let desktopAgentStartRoute = "/v1/desktop-agent/start"
+    nonisolated static let largeBodyRoutes: Set<String> = [uploadRoute, backgroundRoute, meetingUploadRoute, meetingChunkRoute, desktopAgentStartRoute]
     /// The longest message the event socket reads from a device.
     nonisolated static let maxSocketMessage = 16 << 10
 
@@ -625,6 +626,7 @@ package final class RemoteServer {
         addWisprRoutes(to: router)
         addReplyDraftRoutes(to: router)
         addAgentFocusRoutes(to: router)
+        addDesktopAgentRoutes(to: router)
         addMeetingStartRoutes(to: router)
     }
 

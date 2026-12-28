@@ -20,6 +20,9 @@ package enum APIEventKind: String, Codable, CaseIterable {
     case assetsChanged = "assets.changed"
     /// A dashboard was added, edited, approved, removed, or its saved data changed. The event carries the dashboard id.
     case dashboardsChanged = "dashboards.changed"
+    /// The voice agent's avatar, card or marker changed. The id is the revision of the new view. Only the desktop app on the server's own computer
+    /// reads the view (`GET /v1/desktop-agent`).
+    case desktopAgentChanged = "desktop_agent.changed"
 }
 
 package struct APIEvent: Codable, Equatable {

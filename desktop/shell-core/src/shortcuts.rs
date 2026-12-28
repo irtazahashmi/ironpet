@@ -22,6 +22,8 @@ pub enum Shortcut {
     ReplyDraft,
     /// The Meetings page's Start or stop. Off until the person sets one.
     Meeting,
+    /// Records a request and lets the voice agent carry it out on the Mac. Offered only on a Mac build.
+    DesktopAgent,
 }
 
 /// Where a shortcut works. The page groups its rows by scope.
@@ -57,17 +59,29 @@ impl Scope {
 
 impl Shortcut {
     /// Every global shortcut, in the order of the page.
-    pub const ALL: [Shortcut; 6] =
-        [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::ReplyDraft, Shortcut::Meeting];
+    #[cfg(not(target_os = "macos"))]
+    pub const ALL: [Shortcut; 5] = [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
+    /// Reply drafts and the voice agent run only in a Mac server (Accessibility, the microphone), so the other platforms do not list their
+    /// shortcuts.
+    #[cfg(target_os = "macos")]
+    pub const ALL: [Shortcut; 7] = [
+        Shortcut::OpenChat,
+        Shortcut::Voice,
+        Shortcut::Dictation,
+        Shortcut::Spoken,
+        Shortcut::ReplyDraft,
+        Shortcut::Meeting,
+        Shortcut::DesktopAgent,
+    ];
 
-    /// Whether this system has the shortcut. Reply drafts read another app's field through Accessibility, which only the Mac server can.
+    /// Whether this system has the shortcut.
     pub fn offered(self) -> bool {
-        self != Shortcut::ReplyDraft || cfg!(target_os = "macos")
+        Self::ALL.contains(&self)
     }
 
     /// The shortcuts this system offers, in the order of the page.
     pub fn offered_all() -> impl Iterator<Item = Shortcut> {
-        Self::ALL.into_iter().filter(|s| s.offered())
+        Self::ALL.into_iter()
     }
 
     pub fn title(self) -> &'static str {
@@ -78,6 +92,7 @@ impl Shortcut {
             Shortcut::Spoken => "Spoken message",
             Shortcut::ReplyDraft => "Reply draft",
             Shortcut::Meeting => "Start or stop a meeting",
+            Shortcut::DesktopAgent => "Desktop agent",
         }
     }
 
@@ -90,6 +105,7 @@ impl Shortcut {
             Shortcut::Spoken => "Records one spoken message and sends it to the chat.",
             Shortcut::ReplyDraft => "Writes a reply into the focused field of another app.",
             Shortcut::Meeting => "Stops the meeting that is recording.",
+            Shortcut::DesktopAgent => "Records a request and lets the desktop agent carry it out.",
         }
     }
 
@@ -109,6 +125,7 @@ impl Shortcut {
             Shortcut::ReplyDraft => "",
             // The Mac sets none, so a combination is never taken from another app until the person picks one.
             Shortcut::Meeting => "",
+            Shortcut::DesktopAgent => "Ctrl+Alt+D",
         }
     }
 
@@ -121,6 +138,7 @@ impl Shortcut {
             Shortcut::Spoken => settings.spoken_hotkey.as_deref(),
             Shortcut::ReplyDraft => settings.reply_draft_hotkey.as_deref(),
             Shortcut::Meeting => settings.meeting_hotkey.as_deref(),
+            Shortcut::DesktopAgent => settings.desktop_agent_hotkey.as_deref(),
         }
     }
 
@@ -132,6 +150,7 @@ impl Shortcut {
             Shortcut::Spoken => &mut settings.spoken_hotkey,
             Shortcut::ReplyDraft => &mut settings.reply_draft_hotkey,
             Shortcut::Meeting => &mut settings.meeting_hotkey,
+            Shortcut::DesktopAgent => &mut settings.desktop_agent_hotkey,
         }
     }
 
@@ -309,6 +328,9 @@ mod tests {
             expected.push("Reply draft");
         }
         expected.push("Start or stop a meeting");
+        if cfg!(target_os = "macos") {
+            expected.push("Desktop agent");
+        }
         expected
     }
 
@@ -336,8 +358,14 @@ mod tests {
 
         let settings = DesktopSettings::default();
         let shown: Vec<String> = Shortcut::ALL.iter().map(|s| s.text(&settings)).collect();
-        let reply = if cfg!(target_os = "macos") { "Ctrl+Alt+R" } else { "" };
-        assert_eq!(shown, ["Ctrl+Alt+Space", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", reply, ""]);
+        let mut defaults = vec!["Ctrl+Alt+Space", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M"];
+        if cfg!(target_os = "macos") {
+            // Reply drafts, then the meeting (off by default), then the desktop agent.
+            defaults.extend(["Ctrl+Alt+R", "", "Ctrl+Alt+D"]);
+        } else {
+            defaults.push("");
+        }
+        assert_eq!(shown, defaults);
         let keys: Vec<String> = fixed_keys().into_iter().map(|k| k.keys).collect();
         let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         let text_keys: Vec<String> = ["A", "C", "X", "V"].iter().map(|k| format!("{modifier}+{k}")).collect();
@@ -346,6 +374,19 @@ mod tests {
         for k in fixed_keys() {
             assert!(!k.detail.is_empty(), "{} has a detail", k.title);
         }
+    }
+
+    #[test]
+    fn the_desktop_agent_shortcut_is_saved_in_its_own_field() {
+        let mut settings = DesktopSettings::default();
+        assert_eq!(Shortcut::DesktopAgent.title(), "Desktop agent");
+        assert_eq!(Shortcut::DesktopAgent.detail(), "Records a request and lets the desktop agent carry it out.");
+        assert_eq!(Shortcut::DesktopAgent.text(&settings), "Ctrl+Alt+D");
+        set(&mut settings, Shortcut::DesktopAgent, "Ctrl+Alt+J").unwrap();
+        assert_eq!(settings.desktop_agent_hotkey.as_deref(), Some("Ctrl+Alt+J"));
+        assert!(settings.hotkey.is_none() && settings.meeting_hotkey.is_none());
+        reset(&mut settings, Shortcut::DesktopAgent);
+        assert_eq!(settings.desktop_agent_hotkey, None);
     }
 
     #[test]

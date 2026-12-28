@@ -4,7 +4,6 @@ import CoreMedia
 import CoreVideo
 import ImageIO
 import IronPetCore
-import IronPetMacServer
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -12,10 +11,10 @@ import UniformTypeIdentifiers
 /// still screen delivers no frames, so it costs next to nothing, and the handler only keeps a reference. `take` turns the newest frame into
 /// a JPEG with the blanked areas painted black, and falls back to a one-shot capture when the stream has no frame in time. The stream
 /// leaves out ironpet's own windows. `DesktopScreenFeedPolicy` decides when it starts and stops.
-final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+package final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private static let log = Log(subsystem: "com.ironpet", category: "desktop-agent")
     /// How long a take waits for the first frame of the stream before it uses a one-shot capture.
-    static let firstFrameWait: TimeInterval = 0.3
+    package static let firstFrameWait: TimeInterval = 0.3
 
     private let queue = DispatchQueue(label: "ironpet.screenfeed")
     private let lock = NSLock()
@@ -30,22 +29,22 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     private var starting = false
     private var loggedOneShot = false
 
-    var granted: Bool { CGPreflightScreenCaptureAccess() }
+    package var granted: Bool { CGPreflightScreenCaptureAccess() }
 
     // MARK: Task start and end
 
-    func taskStarted() {
+    package func taskStarted() {
         let action = locked { policy.taskStarted(granted: granted) }
         apply(action)
     }
 
-    func taskEnded() {
+    package func taskEnded() {
         let action = locked { policy.taskEnded() }
         apply(action)
     }
 
     /// Desktop mode turned off: two stream errors no longer count.
-    func modeTurnedOff() { locked { policy.modeTurnedOff() } }
+    package func modeTurnedOff() { locked { policy.modeTurnedOff() } }
 
     private func apply(_ action: DesktopScreenFeedPolicy.Action) {
         switch action {
@@ -131,7 +130,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     private var pictureLimit = DesktopImageLimits.claudeStandard
     private var pictureTiles = true
 
-    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {
+    package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {
         let changed: Bool = locked {
             defer { pictureLimit = limit; pictureTiles = tiles }
             return pictureLimit != limit || pictureTiles != tiles
@@ -154,7 +153,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         return configuration
     }
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    package func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sampleBuffer.isValid, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let raw = attachments.first?[.status] as? Int, let status = DesktopFrameCheck.StreamStatus(rawValue: raw),
@@ -169,7 +168,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         frameArrived.signal()
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    package func stream(_ stream: SCStream, didStopWithError error: Error) {
         Self.log.notice("The screen stream stopped: \(error.localizedDescription)")
         let action: DesktopScreenFeedPolicy.Action = locked {
             self.stream = nil
@@ -189,10 +188,10 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     /// The covering ironpet windows of the picture being taken, drawn as grey boxes. Set by the service on its own queue just before
     /// it takes pictures.
     private var covered: [DesktopCoveredBox] = []
-    func setCovered(_ boxes: [DesktopCoveredBox]) { locked { covered = boxes } }
+    package func setCovered(_ boxes: [DesktopCoveredBox]) { locked { covered = boxes } }
     private var coveredNow: [DesktopCoveredBox] { locked { covered } }
 
-    func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture? {
+    package func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture? {
         let id = CGDirectDisplayID(display)
         let decision = locked { () -> (DesktopScreenFeedPolicy.Take, DesktopScreenFeedPolicy.Action)? in
             guard let taken = policy.take(display: display, granted: granted) else { return nil }
@@ -210,7 +209,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
     }
 
-    func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
+    package func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
         guard granted else { return nil }
         let id = CGDirectDisplayID(display)
         var image: CGImage?
@@ -234,7 +233,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     }
 
     /// A one-shot capture of the display with the picture of the front window drawn over its place, then the blanking painted.
-    func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? {
+    package func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? {
         guard granted, let base = ScreenOCR.screenshot(ofDisplay: CGDirectDisplayID(display), size: (width, height), showsCursor: true),
               let source = CGImageSourceCreateWithData(png as CFData, nil), let overlay = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let painted = Self.paint(base, width: width, height: height, blanking: blanking, overlay: (overlay, window), covered: coveredNow),
@@ -243,7 +242,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
                                 print: LiveDesktopAX.pixelGrid(from: painted))
     }
 
-    func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? {
+    package func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? {
         guard granted else { return nil }
         let id = CGDirectDisplayID(display)
         let bounds = CGDisplayBounds(id)
@@ -266,7 +265,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     }
 
     /// The tiles of one whole picture, each a crop of its pixels, encoded like the picture.
-    func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]? {
+    package func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]? {
         guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil), let whole = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         var out: [DesktopPicture] = []
         for tile in tiles {
@@ -280,7 +279,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
 
     /// The pixels of `rect` (global points) as they are now, at the display's own resolution, by a one-shot capture. They are compared with
     /// another crop and dropped: never shown, sent or saved.
-    func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? {
+    package func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? {
         guard granted else { return nil }
         let id = CGDirectDisplayID(display)
         let bounds = CGDisplayBounds(id)
@@ -306,11 +305,11 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
 
     /// When the newest frame of the display arrived from the stream, on the wall clock. The stream copies a frame out of its pool the
     /// moment it is delivered, so the arrival is the capture time to within one frame interval (100 ms).
-    func newestFrameTime(display: UInt32) -> Date? {
+    package func newestFrameTime(display: UInt32) -> Date? {
         locked { frameDisplay == CGDirectDisplayID(display) && frame != nil ? frameAt : nil }
     }
 
-    func latestPrint(display: UInt32) -> DesktopPixelPrint? {
+    package func latestPrint(display: UInt32) -> DesktopPixelPrint? {
         let buffer: CVPixelBuffer? = locked { frameDisplay == CGDirectDisplayID(display) ? frame : nil }
         guard let buffer, let image = Self.cgImage(of: buffer) else { return nil }
         return LiveDesktopAX.pixelGrid(from: image)
@@ -334,13 +333,13 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     }
 
     /// The image at `width` x `height` with `blanking` (pixel rects, top-left origin) painted black, as a JPEG at quality 0.85.
-    static func jpeg(of image: CGImage, width: Int, height: Int, blanking: [DesktopRect], covered: [DesktopCoveredBox] = []) -> Data? {
+    package static func jpeg(of image: CGImage, width: Int, height: Int, blanking: [DesktopRect], covered: [DesktopCoveredBox] = []) -> Data? {
         paint(image, width: width, height: height, blanking: blanking, covered: covered).flatMap(encode)
     }
 
     /// Draws into an opaque context, so a frame with alpha 0 cannot come out black.
     /// `overlay` is a picture of one window drawn into a pixel rect (top-left origin) before the blanking is painted.
-    static func paint(_ image: CGImage, width: Int, height: Int, blanking: [DesktopRect], overlay: (image: CGImage, rect: DesktopRect)? = nil,
+    package static func paint(_ image: CGImage, width: Int, height: Int, blanking: [DesktopRect], overlay: (image: CGImage, rect: DesktopRect)? = nil,
                       covered: [DesktopCoveredBox] = []) -> CGImage? {
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
@@ -367,7 +366,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
 
     /// A covering ironpet window: a solid mid-grey box with a darker 1 pt border and its name centred in white. It is not black and not
     /// a privacy blank, so a model reads it as a window in the way.
-    static func drawCovered(_ box: DesktopCoveredBox, in bitmap: CGContext, height: Int) {
+    package static func drawCovered(_ box: DesktopCoveredBox, in bitmap: CGContext, height: Int) {
         let rect = CGRect(x: box.x, y: Double(height) - box.y - box.height, width: box.width, height: box.height)
         bitmap.setFillColor(color(DesktopOwnWindows.fillHex))
         bitmap.fill(rect)
@@ -384,7 +383,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         CTLineDraw(line, bitmap)
     }
 
-    static func encode(_ image: CGImage) -> Data? {
+    package static func encode(_ image: CGImage) -> Data? {
         let out = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
@@ -393,7 +392,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     }
 
     /// A copy of a stream frame that the pool cannot recycle.
-    static func copy(of source: CVPixelBuffer) -> CVPixelBuffer? {
+    package static func copy(of source: CVPixelBuffer) -> CVPixelBuffer? {
         var out: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, CVPixelBufferGetWidth(source), CVPixelBufferGetHeight(source), CVPixelBufferGetPixelFormatType(source),
                                   [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &out) == kCVReturnSuccess, let out else { return nil }

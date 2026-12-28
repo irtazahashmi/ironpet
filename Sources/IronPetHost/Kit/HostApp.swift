@@ -137,7 +137,7 @@ package final class HostApp {
     /// The token a request to `agentListener` carries. Also in `Paths.tokenFile`, readable by this user only.
     private let agentToken: String
     /// The host's secret store: the peer tokens of the sync clients are in it, next to the voice key and the Composio account.
-    let secretStore: any SecretStore
+    package let secretStore: any SecretStore
 
     package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, petCreator: PetCreator? = nil,
                  secrets injectedSecrets: (any SecretStore)? = nil,

@@ -184,6 +184,14 @@ mod tests {
         requests.iter().map(|(s, _)| *s).collect()
     }
 
+    /// The Desktop agent shortcut is on by default on a Mac only.
+    fn with_agent(mut list: Vec<Shortcut>) -> Vec<Shortcut> {
+        if cfg!(target_os = "macos") {
+            list.push(Shortcut::DesktopAgent);
+        }
+        list
+    }
+
     #[test]
     fn the_defaults_register_the_chat_and_the_voice_shortcuts_but_not_the_meeting() {
         let requests = requests(None, &DesktopSettings::default());
@@ -192,7 +200,7 @@ mod tests {
         if cfg!(target_os = "macos") {
             expected.push(Shortcut::ReplyDraft);
         }
-        assert_eq!(shortcuts(&requests), expected);
+        assert_eq!(shortcuts(&requests), with_agent(expected));
     }
 
     #[test]
@@ -202,7 +210,7 @@ mod tests {
         if cfg!(target_os = "macos") {
             expected.push(Shortcut::ReplyDraft);
         }
-        assert_eq!(shortcuts(&requests(None, &settings)), expected);
+        assert_eq!(shortcuts(&requests(None, &settings)), with_agent(expected));
     }
 
     #[test]

@@ -2,7 +2,9 @@ import Foundation
 import IronPetCore
 
 /// Streams a model answer over `URLSession`, one line at a time.
-struct URLSessionDesktopTransport: DesktopModelTransport {
+package struct URLSessionDesktopTransport: DesktopModelTransport {
+    package init() {}
+
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -11,7 +13,7 @@ struct URLSessionDesktopTransport: DesktopModelTransport {
         return URLSession(configuration: configuration)
     }()
 
-    func stream(_ request: DesktopHTTPRequest) async throws -> DesktopHTTPStream {
+    package func stream(_ request: DesktopHTTPRequest) async throws -> DesktopHTTPStream {
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = "POST"
         for (name, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
@@ -47,7 +49,7 @@ struct URLSessionDesktopTransport: DesktopModelTransport {
     }
 
     /// A HEAD request opens the TLS connection while the user is still talking, so the first model request does not pay for it.
-    func warm(_ url: URL) async {
+    package func warm(_ url: URL) async {
         var request = URLRequest(url: url)
         request.httpMethod = "HEAD"
         _ = try? await Self.session.data(for: request)

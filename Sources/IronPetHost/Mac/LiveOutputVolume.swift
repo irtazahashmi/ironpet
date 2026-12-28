@@ -5,10 +5,10 @@ import IronPetCore
 
 /// Reads the output volume and the mute state of the default output device with CoreAudio, so the helper reports the real level after a
 /// volume key. No subprocess and no Automation prompt. A device with no volume (many HDMI and some USB outputs) gives nil.
-final class LiveOutputVolume: DesktopVolumeReader {
-    static let shared = LiveOutputVolume()
+package final class LiveOutputVolume: DesktopVolumeReader {
+    package static let shared = LiveOutputVolume()
 
-    func outputVolume() -> DesktopOutputVolume? {
+    package func outputVolume() -> DesktopOutputVolume? {
         guard let device = Self.defaultOutputDevice(), let level = Self.level(of: device) else { return nil }
         return DesktopOutputVolume(level: min(max(level, 0), 1), muted: Self.muted(device))
     }

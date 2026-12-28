@@ -1,4 +1,5 @@
 import AppKit
+import IronPetMacServer
 import XCTest
 import IronPetCore
 @testable import IronPet

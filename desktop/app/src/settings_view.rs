@@ -252,6 +252,7 @@ struct PageInputs {
     shortcut_spoken: Synced,
     shortcut_meeting: Synced,
     shortcut_reply_draft: Synced,
+    shortcut_desktop_agent: Synced,
     /// The name typed for each unnamed speaker of the last meeting, by the speaker's id, and the new name of a stored voice.
     speaker_names: HashMap<i64, Entity<TextInput>>,
     voice_rename: Entity<TextInput>,

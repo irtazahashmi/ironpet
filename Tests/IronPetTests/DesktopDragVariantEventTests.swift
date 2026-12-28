@@ -1,5 +1,6 @@
 import CoreGraphics
 import IronPetCore
+import IronPetMacServer
 import XCTest
 @testable import IronPet
 
