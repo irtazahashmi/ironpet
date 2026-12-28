@@ -1,5 +1,6 @@
 import XCTest
 @testable import IronPet
+@testable import IronPetMacServer
 @testable import IronPetCore
 
 final class AXObserverHostTests: XCTestCase {

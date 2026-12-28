@@ -2,6 +2,7 @@ import CoreGraphics
 import XCTest
 import AppKit
 @testable import IronPet
+@testable import IronPetMacServer
 @testable import IronPetCore
 
 final class CapturePipelineTests: XCTestCase {

@@ -1,9 +1,13 @@
 name: Release macOS desktop app
 
-# Builds the macOS desktop app's bundle (`IronPet Desktop.app`, see desktop/release/macos/names.sh), signed ad hoc, checks it and
+# Builds the macOS desktop app's bundle (`IronPet Desktop.app`, see desktop/release/macos/names.sh) with the server (`IronPetHost`,
+# built with SwiftPM) and the phone front (`ironpet-front`) next to the app's program, signed ad hoc, checks it and
 # uploads it as the workflow artifact `desktop-mac-app`. It publishes nothing and signs with no Developer ID: release.yml's
 # desktop-mac-sign job takes the bundle from here, signs and notarizes it in the `release` environment, and publish-desktop-mac attaches
-# the DMG to the draft release. See CONTRIBUTING.md > Releasing the desktop app for macOS.
+# the DMG to the draft release. sign_mac.sh refuses to sign a bundle with the server while a row of docs/release-checks/1289.md is
+# open, so with a certificate that job fails until the signed-build checks have passed; the Swift app's release does not wait.
+# The bundle holds Sparkle.framework and the desktop app's own feed (SUFeedURL appcast-desktop.xml); the public key is added when the
+# bundle is signed, because the repository variable lives in the `release` environment. See CONTRIBUTING.md > Releasing the desktop app for macOS.
 #
 # This workflow holds no secret, uses no environment and has contents: read. It also runs for a pull request that changes the
 # packaging, so a broken bundle shows before a release.
@@ -25,6 +29,13 @@ on:
   pull_request:
     paths:
       - "desktop/release/macos/**"
+      - "desktop/release/check_schema.sh"
+      - "scripts/make_appcast.sh"
+      - "scripts/test_make_appcast.sh"
+      - "Package.swift"
+      - "Sources/IronPetHost/**"
+      - "Sources/IronPetCore/**"
+      - "docs/release-checks/**"
       - ".github/workflows/release-mac-desktop.yml"
 
 permissions:
@@ -41,6 +52,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # The Swift app's release pins this too: a newer toolchain links IronPetHost to a back-deployment library that macOS 14 and 15 lack,
+      # and check_mac.sh fails the bundle for it.
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
       - name: Work out the version
         id: version
         env:
@@ -55,24 +71,35 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Build the desktop app
-        working-directory: desktop
-        run: cargo build --release --target aarch64-apple-darwin -p ironpet-desktop --locked
-
-      - name: Make and check the bundle
+      # IronPetHost first (SwiftPM, release mode), then IRONPET_SCHEMA from `IronPetHost --schema-version`, then the front and the app.
+      # The script stops before cargo when the schema is not a positive integer or differs from the server's.
+      - name: Build the server, the front and the desktop app, and make the bundle
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          ./desktop/release/macos/package_mac.sh desktop/target/aarch64-apple-darwin/release/ironpet "$VERSION" "$GITHUB_RUN_NUMBER" build
+          ./desktop/release/macos/build_mac.sh "$VERSION" "$GITHUB_RUN_NUMBER" build
+
+      - name: Check and archive the bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
           . desktop/release/macos/names.sh
           ./desktop/release/macos/check_mac.sh "build/$APP_NAME.app" "$VERSION"
           mkdir -p dist
           # The dSYM is kept for crash reports and is not published, so it is not part of this artifact.
           ditto -c -k --sequesterRsrc --keepParent "build/$APP_NAME.app" dist/desktop-mac-app.zip
 
-      - name: Test the signing script with stubbed tools
-        run: ./desktop/release/macos/test_sign_mac.sh
+      - name: Test the signing script, the release guard and the build script with stubbed tools
+        run: |
+          set -euo pipefail
+          ./desktop/release/macos/test_sign_mac.sh
+          ./desktop/release/macos/test_release_checks.sh
+          ./desktop/release/macos/test_build_mac.sh
+          ./desktop/release/macos/test_update_keys.sh
+          # Both feeds, with a key that openssl makes in a temporary folder. The release key is not involved.
+          ./scripts/test_make_appcast.sh
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

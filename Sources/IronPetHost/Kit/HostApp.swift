@@ -203,6 +203,7 @@ package final class HostApp {
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
         service.hostName = { name }
         server = RemoteServer(api: api, service: service, transport: HostTransport.make())
+        Self.installTerminalSpawner(on: server)
         let channels = server.toolChannels
         let paired = service
         let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { _, _, _ in false }, paired: { [paired] in
@@ -256,7 +257,7 @@ package final class HostApp {
                 let remote = ConfigStore.shared.config.remote
                 let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
                 return ["version": self?.api.session.serverVersion ?? "dev", "build": build, "schema": AppMigrations.latestVersion,
-                        "pid": Int(getpid()), "phone": await HostPhone.current(remote: remote),
+                        "pid": Int(ProcessInfo.processInfo.processIdentifier), "phone": await HostPhone.current(remote: remote),
                         // What the Bonjour announcement carries, so the phone matches this server to the Mac it paired with.
                         "machineName": name, "nodeId": nodeID]
             },

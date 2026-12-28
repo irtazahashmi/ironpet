@@ -171,7 +171,7 @@ The same desktop app comes as a Mac app, `IronPet Desktop.app`, for Apple Silico
 
 A release carries the desktop file only when its build and signing succeeded. A file ending in `-unsigned.dmg` is not signed with a Developer ID, so macOS blocks its first start until you allow it under System Settings, Privacy & Security, Open Anyway.
 
-**Install.** Open the DMG and drag IronPet Desktop to Applications. A signed and notarized file opens with no Gatekeeper warning. Start it from Applications and not from a terminal, because macOS asks for the microphone, the screen and the notifications for the program that started the app, and a terminal would take them. The app has no automatic update yet: download the next release and replace the app. There is no Intel build.
+**Install.** Open the DMG and drag IronPet Desktop to Applications. A signed and notarized file opens with no Gatekeeper warning. Start it from Applications and not from a terminal, because macOS asks for the microphone, the screen and the notifications for the program that started the app, and a terminal would take them. There is no Intel build.
 
 **Both apps on one Mac.** The desktop app starts no server and listens on no port the ironpet Mac app uses. To use the Mac app's server, open the Mac app's Settings, Devices, turn on the remote API, copy the pairing link and paste it in IronPet Desktop's Connect window, like a link from another computer. The two apps keep their files apart: the desktop app writes in `~/Library/Application Support/ai.ironpet.desktop` and, for the wake word model, in `~/.ironpet/speech-models/whisper`, and it never changes the Mac app's folders. The pairing link opens the Mac app: only the Mac app handles `ironpet://` links.
 
@@ -181,9 +181,13 @@ A release carries the desktop file only when its build and signing succeeded. A 
 
 **Files from an earlier build.** An earlier plain build kept `desktop-pairing.json` and `desktop-settings.json` in `~/Library/Application Support/IronPet`. The first start of the app moves them and the other files of the desktop app into `ai.ironpet.desktop`, only when the old folder has a pairing, and the device stays paired. A Keychain item that a plain build made is refused to the signed app: the app says so and keeps the pairing, and you pair again once.
 
-**Update and uninstall.** To update, replace the app in Applications. The Keychain should not ask again, because every signed build of the app has the same identity. This is checked at the first update after a signed release. To uninstall, turn off Launch at login, press Unpair in Settings, drag the app to the Trash and delete the `ai.ironpet.desktop` folder.
+**Update and uninstall.** A signed release updates the app by itself. IronPet Desktop asks its own update feed once a day, downloads a newer version in the background and installs it when you quit the app, or when you choose IronPet Desktop, Check for Updates. Settings, General, Updates has the version, a switch for the daily check, a switch for the download, and Check now. It never asks whether to check on its own. The feed is separate from the ironpet Mac app's: the desktop app takes only files named `IronPet-Desktop-<version>.zip`, and refuses a file whose database is older than your data. A copy that does not run from the app, or a build without the update signing key, says so in Settings and does not update itself. The Keychain should not ask again, because every signed build of the app has the same identity. This is checked at the first update after a signed release. You can also replace the app in Applications by hand. To uninstall, turn off Launch at login, press Unpair in Settings, drag the app to the Trash and delete the `ai.ironpet.desktop` folder.
 
-**Not there yet.** Automatic update, Intel Macs and a download button on the website.
+**Not there yet.** Intel Macs and a download button on the website.
+
+## Updates on Windows
+
+The Windows app installs nothing by itself. When it starts, and then once a day, it asks GitHub for the latest published release. If that release has a higher version than the app, the app shows a notification, "A new version is available", and Settings, General, Updates shows the version with the button Open the download page. Download the new zip there and replace the folder. The request carries no version, name or other detail about you or the computer. Turn off Tell me when a new version is available in the same place to stop the check. A build made outside the release workflow has no release version and never looks.
 
 ## What is not in this version
 

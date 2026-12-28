@@ -122,9 +122,23 @@ jobs:
           swift build --product IronPetHost "${flags[@]}"
           echo "HOST_EXE=$(swift build --show-bin-path "${flags[@]}")/IronPetHost.exe" >> "$GITHUB_ENV"
 
+      # The app compares its database's schema with the one it was built for (IRONPET_SCHEMA), which has to be the host's. The check
+      # stops the job before cargo, and package.sh repeats it.
+      - name: Work out the schema of the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          schema="$(./desktop/release/check_schema.sh "$HOST_EXE")"
+          echo "IRONPET_SCHEMA=$schema" >> "$GITHUB_ENV"
+
       - name: Build the desktop app
-        working-directory: desktop
-        run: cargo build --release -p ironpet-desktop -p ironpet-front --locked
+        shell: bash
+        env:
+          # The release version the app compares with the latest release, to tell the person about a newer one.
+          IRONPET_APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd desktop && cargo build --release -p ironpet-desktop -p ironpet-front --locked
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -180,7 +194,7 @@ jobs:
           $folder = Join-Path $fresh 'IronPet'
           Get-ChildItem $folder | Format-Table Name, Length
 
-          foreach ($file in 'IronPetHost.exe', 'ironpet.exe', 'IronPet.cmd', 'IronPet.ps1', 'pets/ghost.png', 'acp/claude.mjs', 'acp/codex.mjs', 'acp/pi.mjs') {
+          foreach ($file in 'IronPetHost.exe', 'ironpet.exe', 'ironpet-front.exe', 'IronPet.cmd', 'IronPet.ps1', 'pets/ghost.png', 'acp/claude.mjs', 'acp/codex.mjs', 'acp/pi.mjs') {
             if (-not (Test-Path (Join-Path $folder $file))) { throw "the zip has no $file" }
           }
           # The adapters are ES modules that Node runs. Node can check that each one parses, without starting an agent.

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The hardened runtime, which notarization requires, blocks these two unless they are declared. Starting agent commands needs no
+	     entitlement: the server starts them with posix_spawn, loads no unsigned code and uses no JIT. -->
+	<!-- On-device speech, dictation and meeting audio run in the server and read the microphone. -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<!-- Jumping to the iTerm or Terminal tab where an agent waits sends Apple events from the server. macOS asks once per terminal app. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

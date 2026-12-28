@@ -5,9 +5,9 @@ import Vision
 
 /// Reads the text of a window's screenshot on this Mac with Apple Vision. The image lives in memory only: it is never written to a file,
 /// and it is dropped when the function returns.
-enum ScreenOCR {
+package enum ScreenOCR {
     /// Lines of text in an image, top to bottom and then left to right.
-    static func recognize(_ image: CGImage) -> [String]? {
+    package static func recognize(_ image: CGImage) -> [String]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         // Names are not dictionary words, and correction would turn a surname into dictionary words.
@@ -31,7 +31,7 @@ enum ScreenOCR {
 
     /// Why the last window or display picture failed, in a few words, or nil when it worked. The window tools put it in their error, so
     /// the log says which step failed.
-    static var lastProblem: String? {
+    package static var lastProblem: String? {
         problemLock.lock(); defer { problemLock.unlock() }
         return problem
     }
@@ -41,7 +41,7 @@ enum ScreenOCR {
     }
 
     /// A screenshot of the window `id`, which must belong to `pid`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
-    static func screenshot(ofWindow id: CGWindowID, ownedBy pid: pid_t, timeout: TimeInterval = 3) -> CGImage? {
+    package static func screenshot(ofWindow id: CGWindowID, ownedBy pid: pid_t, timeout: TimeInterval = 3) -> CGImage? {
         setProblem(nil)
         guard CGPreflightScreenCaptureAccess() else { setProblem("Screen Recording access is off"); return nil }
         let done = DispatchSemaphore(value: 0)
@@ -88,7 +88,7 @@ enum ScreenOCR {
     }
 
     /// Whether the window fills the picture. A picture with blank margins would put every pixel at the wrong point, so it is refused.
-    static func filled(_ image: CGImage) -> Bool {
+    package static func filled(_ image: CGImage) -> Bool {
         let side = 16
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
@@ -111,7 +111,7 @@ enum ScreenOCR {
 
     /// A screenshot of display `id`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
     /// With `size`, the picture has that many pixels (the system scales it); `showsCursor` draws the pointer into it.
-    static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4, size: (width: Int, height: Int)? = nil,
+    package static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4, size: (width: Int, height: Int)? = nil,
                            showsCursor: Bool = false) -> CGImage? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let done = DispatchSemaphore(value: 0)
@@ -139,7 +139,7 @@ enum ScreenOCR {
     private final class ImageBox: @unchecked Sendable { var image: CGImage? }
 
     /// The text of window `id`: screenshot, recognize, drop the image.
-    static func recognizeWindow(id: CGWindowID, ownedBy pid: pid_t) -> [String]? {
+    package static func recognizeWindow(id: CGWindowID, ownedBy pid: pid_t) -> [String]? {
         guard let image = screenshot(ofWindow: id, ownedBy: pid) else { return nil }
         return recognize(image)
     }

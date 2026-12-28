@@ -4,62 +4,65 @@ import IOKit.pwr_mgt
 import IronPetCore
 
 /// A source that reports nothing and reads nothing. Test mode uses it, so an automated run never touches the real screen.
-final class IdleCaptureSource: CaptureSource {
-    func start(onSignal: @escaping (CaptureSignal) -> Void) {}
-    func stop() {}
-    var isTrusted: Bool { false }
-    func frontmostApp() -> CaptureApp? { nil }
-    func readFocusedWindow(of app: CaptureApp, budget: CaptureReadBudget) -> WindowRead? { nil }
-    func recognizeFocusedWindow(of app: CaptureApp, windowID: UInt32?) -> [String]? { nil }
+package final class IdleCaptureSource: CaptureSource {
+    package init() {}
+    package func start(onSignal: @escaping (CaptureSignal) -> Void) {}
+    package func stop() {}
+    package var isTrusted: Bool { false }
+    package func frontmostApp() -> CaptureApp? { nil }
+    package func readFocusedWindow(of app: CaptureApp, budget: CaptureReadBudget) -> WindowRead? { nil }
+    package func recognizeFocusedWindow(of app: CaptureApp, windowID: UInt32?) -> [String]? { nil }
 }
 
 /// Runs the capture loop and owns the master switch. With the switch off nothing here starts: no source, no timer, no accessibility or
 /// screen-recording request.
-final class CaptureService: @unchecked Sendable {
-    struct Dependencies {
-        var makeSource: () -> CaptureSource = { AXCaptureSource() }
+package final class CaptureService: @unchecked Sendable {
+    package struct Dependencies {
+        package init() {}
+
+        package var makeSource: () -> CaptureSource = { AXCaptureSource() }
         /// Asks macOS for Accessibility access. Called only when the feature is on.
-        var requestAccessibility: () -> Bool = {
+        package var requestAccessibility: () -> Bool = {
             AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
         }
         /// Asks macOS for Screen Recording access. Called only when the screenshot fallback is turned on.
-        var requestScreenRecording: () -> Bool = { CGRequestScreenCaptureAccess() }
-        var accessibilityGranted: () -> Bool = { AXIsProcessTrusted() }
-        var screenRecordingGranted: () -> Bool = { CGPreflightScreenCaptureAccess() }
-        var now: () -> Date = { Date() }
+        package var requestScreenRecording: () -> Bool = { CGRequestScreenCaptureAccess() }
+        package var accessibilityGranted: () -> Bool = { AXIsProcessTrusted() }
+        package var screenRecordingGranted: () -> Bool = { CGPreflightScreenCaptureAccess() }
+        package var now: () -> Date = { Date() }
         /// Seconds from a clock that does not jump, for the scheduler.
-        var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        package var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         /// Whether the screen is locked right now. The lock notifications only report changes.
-        var screenLocked: () -> Bool = {
+        package var screenLocked: () -> Bool = {
             (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
         }
         /// The power state the idle gap stretches with. Nil is `PowerState.shared`.
-        var power: PowerState?
+        package var power: PowerState?
         /// Whether an app holds a "keep the display awake" assertion: a call, a recording or a playing video. Time keeps counting
         /// without input while one is held. This reads the power state once per capture and adds no monitor.
-        var keepsDisplayAwake: () -> Bool = {
+        package var keepsDisplayAwake: () -> Bool = {
             var status: Unmanaged<CFDictionary>?
             guard IOPMCopyAssertionsStatus(&status) == kIOReturnSuccess, let dictionary = status?.takeRetainedValue() as? [String: Int] else { return false }
             return (dictionary["PreventUserIdleDisplaySleep"] ?? 0) > 0
         }
     }
 
-    let store: CaptureStore
-    let privacy: CapturePrivacy
-    let pipeline: CapturePipeline
+    package let store: CaptureStore
+    package let privacy: CapturePrivacy
+    package let pipeline: CapturePipeline
     /// Active time, counted from the same signals and the same privacy gates as the captures.
-    let ledger: TimeLedger
-    let clock: ActiveClock
-    @MainActor let model = CaptureStatusModel()
+    package let ledger: TimeLedger
+    package let clock: ActiveClock
+    @MainActor package let model = CaptureStatusModel()
 
     /// The current capture settings, read on each call so a change in Settings applies at once.
-    let live: () -> Config.ScreenCapture
+    package let live: () -> Config.ScreenCapture
     /// The user's project rules, read when `time_report` runs so an edit in Settings applies at once.
-    var projectRules: () -> [Config.Review.ProjectRule] = { [] }
+    package var projectRules: () -> [Config.Review.ProjectRule] = { [] }
     /// The longest sleep between two wakes, the old idle capture interval.
-    static let ledgerTick: TimeInterval = 10
+    package static let ledgerTick: TimeInterval = 10
     private let deps: Dependencies
-    let queue = DispatchQueue(label: "ironpet.capture", qos: .utility)
+    package let queue = DispatchQueue(label: "ironpet.capture", qos: .utility)
     private var config: Config.ScreenCapture
     private var source: CaptureSource?
     private var scheduler = CaptureScheduler()
@@ -72,7 +75,7 @@ final class CaptureService: @unchecked Sendable {
     private var lastPrune: Date?
     private var askedForScreenRecording = false
 
-    init(store: CaptureStore, config: @escaping () -> Config.ScreenCapture, privacy: CapturePrivacy = CapturePrivacy(),
+    package init(store: CaptureStore, config: @escaping () -> Config.ScreenCapture, privacy: CapturePrivacy = CapturePrivacy(),
          dependencies: Dependencies = Dependencies()) {
         self.store = store
         self.live = config
@@ -92,13 +95,13 @@ final class CaptureService: @unchecked Sendable {
         }
     }
 
-    var isRunning: Bool { queue.sync { started } }
+    package var isRunning: Bool { queue.sync { started } }
 
     // MARK: Master switch
 
     /// Starts or stops everything to match the setting. Safe to call whenever the config changes. Pass the new value when called from a
     /// change notification: `ConfigStore` publishes before it stores, so reading the live config there still gives the old one.
-    func apply(_ new: Config.ScreenCapture? = nil) {
+    package func apply(_ new: Config.ScreenCapture? = nil) {
         let c = new ?? live()
         privacy.setExcluded(c.excludedApps)
         queue.async { [self] in
@@ -153,7 +156,7 @@ final class CaptureService: @unchecked Sendable {
     }
 
     /// Must run on `queue`. Tests call it directly.
-    func setPowerMultiplier(_ multiplier: Double) {
+    package func setPowerMultiplier(_ multiplier: Double) {
         guard started, scheduler.multiplier != multiplier else { return }
         scheduler.multiplier = multiplier
         reschedule()
@@ -195,7 +198,7 @@ final class CaptureService: @unchecked Sendable {
     // MARK: Loop
 
     /// Records a signal. Must run on `queue`.
-    func receive(_ signal: CaptureSignal, at uptime: TimeInterval? = nil) {
+    package func receive(_ signal: CaptureSignal, at uptime: TimeInterval? = nil) {
         guard started else { return }
         switch signal {
         case .key, .scroll, .click: clock.input(at: deps.now())
@@ -220,7 +223,7 @@ final class CaptureService: @unchecked Sendable {
     }
 
     /// Takes the capture that is due, if any. Must run on `queue`. Tests call it with their own clock.
-    func runDue(at uptime: TimeInterval? = nil) {
+    package func runDue(at uptime: TimeInterval? = nil) {
         guard started, let source else { return }
         defer { reschedule() }
         let now = deps.now()
@@ -276,7 +279,7 @@ final class CaptureService: @unchecked Sendable {
 
     // MARK: Status
 
-    func refreshModel(captured: Bool = false) {
+    package func refreshModel(captured: Bool = false) {
         let running = started
         let count = store.captureCount
         let ax = deps.accessibilityGranted()

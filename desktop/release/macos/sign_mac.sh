@@ -7,6 +7,12 @@
 # IronPet-Desktop.entitlements, and the DMG is <prefix>-<version>-macos-arm64.dmg. With notary credentials too, the DMG is notarized and
 # stapled. The credentials are NOTARY_KEY_FILE (a .p8), NOTARY_KEY_ID and NOTARY_ISSUER_ID, or NOTARY_PROFILE.
 # Without an identity the app keeps its ad hoc signature and the file is <prefix>-<version>-macos-arm64-unsigned.dmg.
+# A bundle that holds IronPetHost is signed with a Developer ID only when every row of docs/release-checks/1289.md is `passed`
+# (release_checks.sh). There is no variable to skip that. An ad hoc local build is not a release and is not held back.
+# Sparkle: the app carries Sparkle.framework, signed here from the inside out with the app's identity. IRONPET_SPARKLE_PUBLIC_KEY (the
+# Swift app's public key, a repository variable, not a secret) is written into Info.plist when the bundle has none. With a Developer ID
+# identity the script also writes <prefix>-<version>.zip, the archive Sparkle downloads; scripts/make_appcast.sh signs it in the release
+# workflow, in the step that holds the private key. This script never sees that key.
 # IRONPET_DEVELOPER_ID picks one identity by name. IRONPET_REQUIRE_NOTARIZED=1 turns every downgrade into an error.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +23,7 @@ SRC="${1:?usage: sign_mac.sh <app> <version> <out-dir>}"
 VERSION="${2:?version}"
 OUT="${3:?out-dir}"
 ENTITLEMENTS="${IRONPET_ENTITLEMENTS:-$here/IronPet-Desktop.entitlements}"
+root="$(cd "$here/../../.." && pwd)"
 fail() { echo "error: $*" >&2; exit 1; }
 [ -d "$SRC" ] || fail "no app at $SRC"
 
@@ -45,6 +52,11 @@ if [ "${IRONPET_REQUIRE_NOTARIZED:-}" = "1" ]; then
   [ ${#NOTARY[@]} -gt 0 ] || fail "notary credentials are missing, so the build could not be notarized"
 fi
 
+# The release guard comes before anything is signed.
+if [ -n "$IDENTITY" ] && [ -e "$SRC/Contents/MacOS/$SERVER_EXECUTABLE" ]; then
+  "$here/release_checks.sh" "$root/docs/release-checks/1289.md" || fail "the signed-build checks for the server are open, so $SRC is not signed"
+fi
+
 NAME="$APP_FILE_PREFIX-$VERSION-macos-arm64"
 if [ -z "$IDENTITY" ]; then
   NAME="$NAME-unsigned"
@@ -59,13 +71,44 @@ trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/$APP_NAME.app"
 ditto "$SRC" "$APP"
 
+SPARKLE_KEY="${IRONPET_SPARKLE_PUBLIC_KEY:-}"
+case "$SPARKLE_KEY" in *[!0-9A-Za-z+/=]*) fail "IRONPET_SPARKLE_PUBLIC_KEY may only contain letters, digits and + / =" ;; esac
+if [ -n "$SPARKLE_KEY" ] && [ -f "$APP/Contents/Info.plist" ]; then
+  if /usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$APP/Contents/Info.plist" >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $SPARKLE_KEY" "$APP/Contents/Info.plist"
+  else
+    /usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string $SPARKLE_KEY" "$APP/Contents/Info.plist"
+  fi
+fi
+
+# Inside out: each nested program with its own identifier, the hardened runtime and its entitlements, then the app. Never --deep to sign.
+sign_nested() { # <file name> <identifier> <entitlements>
+  local file="$APP/Contents/MacOS/$1"
+  if [ ! -e "$file" ]; then return 0; fi
+  if [ -n "$IDENTITY" ]; then
+    codesign --force --sign "$IDENTITY" --identifier "$2" --options runtime --timestamp --entitlements "$3" "$file"
+  else
+    codesign --force --sign - --identifier "$2" "$file"
+  fi
+}
+# Sparkle's updater must carry the app's identity, or the installed update would not launch. Its programs take no entitlements.
+sparkle_b="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+for sparkle in "$sparkle_b/Autoupdate" "$sparkle_b/Updater.app" "$APP/Contents/Frameworks/Sparkle.framework"; do
+  [ -e "$sparkle" ] || continue
+  if [ -n "$IDENTITY" ]; then
+    codesign --force --sign "$IDENTITY" --options runtime --timestamp "$sparkle"
+  else
+    codesign --force --sign - "$sparkle"
+  fi
+done
+sign_nested "$SERVER_EXECUTABLE" "$SERVER_IDENTIFIER" "$here/IronPetHost.entitlements"
+sign_nested "$FRONT_EXECUTABLE" "$FRONT_IDENTIFIER" "$here/ironpet-front.entitlements"
 if [ -n "$IDENTITY" ]; then
-  # Inside out is not needed here: the bundle holds one program and no framework or helper.
   codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$ENTITLEMENTS" "$APP"
 else
   codesign --force --sign - "$APP"
 fi
-codesign --verify --strict --verbose=2 "$APP"
+codesign --verify --strict --deep --verbose=2 "$APP"
 
 if [ -n "$IDENTITY" ]; then
   # Matched in the shell, not with `codesign | grep -q`: grep exits at the first match and pipefail would then fail the check.
@@ -73,6 +116,12 @@ if [ -n "$IDENTITY" ]; then
   [[ "$details" == *flags=*runtime* ]] || fail "the app is signed without the hardened runtime, so it cannot be notarized"
   # The Keychain item of the pairing grants access to the app by this requirement. It must name the bundle id and the team, so every
   # signed build, an update included, satisfies it. An ad hoc build has a hash of its code instead and loses the item at each build.
+  for pair in "$SERVER_EXECUTABLE:$SERVER_IDENTIFIER" "$FRONT_EXECUTABLE:$FRONT_IDENTIFIER"; do
+    [ -e "$APP/Contents/MacOS/${pair%%:*}" ] || continue
+    nested=$(codesign -dv "$APP/Contents/MacOS/${pair%%:*}" 2>&1)
+    [[ "$nested" == *flags=*runtime* ]] || fail "${pair%%:*} is signed without the hardened runtime, so it cannot be notarized"
+    [[ "$nested" == *"Identifier=${pair##*:}"* ]] || fail "${pair%%:*} is not signed with the identifier ${pair##*:}: $nested"
+  done
   requirement=$(codesign -d -r- "$APP" 2>&1)
   [[ "$requirement" == *"identifier \"$APP_BUNDLE_ID\""* ]] || fail "the designated requirement does not name $APP_BUNDLE_ID: $requirement"
   [[ "$requirement" == *"certificate leaf[subject.OU]"* ]] || fail "the designated requirement does not name the team: $requirement"
@@ -115,6 +164,19 @@ if [ -n "$IDENTITY" ]; then
   if [ "$NOTARIZED" = yes ]; then spctl -a -vv -t exec "$APP"; fi
 fi
 hdiutil verify "$DMG" >/dev/null
+
+# The archive Sparkle downloads. Only a Developer ID build gets one: an ad hoc build cannot replace a signed one. The app inside the DMG
+# is covered by the DMG's notarization ticket, so staple it here before it is zipped, to open without a network check.
+ZIP=""
+if [ -n "$IDENTITY" ]; then
+  if [ "$NOTARIZED" = yes ]; then
+    xcrun stapler staple "$APP" || echo "warning: could not staple the app; the zip still works, Gatekeeper checks online" >&2
+  fi
+  ZIP="$OUT/$APP_FILE_PREFIX-$VERSION.zip"
+  rm -f "$ZIP"
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+  echo "Built $ZIP for Sparkle"
+fi
 
 (cd "$OUT" && shasum -a 256 "$NAME.dmg" > "$NAME.dmg.sha256")
 echo "Built $DMG (notarized: $NOTARIZED)"
