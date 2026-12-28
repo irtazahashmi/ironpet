@@ -3,7 +3,9 @@
 //!
 //! - Windows: the per-user Run key, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `IronPet`.
 //! - Linux: an XDG autostart file, `$XDG_CONFIG_HOME/autostart/ironpet.desktop` (`~/.config/autostart` without the variable).
-//! - macOS (the test copy): a LaunchAgent, `~/Library/LaunchAgents/ai.ironpet.desktop.plist`.
+//! - macOS in an app bundle (`IronPet Desktop.app`): `SMAppService.mainAppService`, so System Settings, Login Items lists the app by
+//!   its name. Turning it on also removes an old LaunchAgent, so the app does not start twice.
+//! - macOS outside a bundle (a plain binary, as a developer runs it): a LaunchAgent, `~/Library/LaunchAgents/ai.ironpet.desktop.plist`.
 
 use std::path::{Path, PathBuf};
 
@@ -47,6 +49,80 @@ pub fn mac_plist(exe: &Path) -> String {
     )
 }
 
+/// How a Mac keeps the entry: through the system's login item service for an app bundle, or a LaunchAgent file for a plain binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacLoginWay {
+    MainApp,
+    LaunchAgent,
+}
+
+pub fn mac_way(in_bundle: bool) -> MacLoginWay {
+    if in_bundle {
+        MacLoginWay::MainApp
+    } else {
+        MacLoginWay::LaunchAgent
+    }
+}
+
+/// Whether `exe` is the program of an app bundle: its path ends in `<name>.app/Contents/MacOS/<program>`.
+pub fn in_app_bundle(exe: &Path) -> bool {
+    let Some(macos) = exe.parent() else { return false };
+    let Some(contents) = macos.parent() else { return false };
+    let Some(bundle) = contents.parent() else { return false };
+    macos.file_name().is_some_and(|n| n == "MacOS")
+        && contents.file_name().is_some_and(|n| n == "Contents")
+        && bundle.extension().is_some_and(|e| e == "app")
+}
+
+/// What the system says about the app's login item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainAppStatus {
+    NotRegistered,
+    Enabled,
+    /// Registered, but the person has to allow it in System Settings, Login Items.
+    RequiresApproval,
+    NotFound,
+}
+
+/// `SMAppService.mainAppService`. A test gives its own.
+pub trait MainAppService {
+    fn status(&self) -> MainAppStatus;
+    fn register(&self) -> Result<(), String>;
+    fn unregister(&self) -> Result<(), String>;
+}
+
+/// Whether the entry is on, for `way`. `agent` is the LaunchAgent file's path.
+pub fn mac_is_enabled(way: MacLoginWay, agent: &Path, service: &dyn MainAppService) -> bool {
+    match way {
+        MacLoginWay::MainApp => service.status() == MainAppStatus::Enabled,
+        MacLoginWay::LaunchAgent => agent.is_file(),
+    }
+}
+
+/// Switches the entry on or off for the bundle's way. In a bundle both directions remove the old LaunchAgent file. Switching on
+/// answers an error when the system wants the person's approval, and the error points at the Login Items button.
+pub fn mac_set_bundle_login(on: bool, agent: &Path, service: &dyn MainAppService) -> Result<(), String> {
+    if on {
+        // Register first: if it fails, the old LaunchAgent still starts the app at login.
+        if service.status() != MainAppStatus::Enabled {
+            service.register()?;
+        }
+        remove_file(agent)?;
+        match service.status() {
+            MainAppStatus::Enabled => Ok(()),
+            MainAppStatus::RequiresApproval => Err("macOS needs you to allow IronPet Desktop under Login Items. Use the button below to open that list.".into()),
+            MainAppStatus::NotFound => Err("macOS did not find this app to start at login. Run it from the Applications folder.".into()),
+            MainAppStatus::NotRegistered => Err("macOS did not register the login item.".into()),
+        }
+    } else {
+        remove_file(agent)?;
+        match service.status() {
+            MainAppStatus::NotRegistered | MainAppStatus::NotFound => Ok(()),
+            _ => service.unregister(),
+        }
+    }
+}
+
 /// Where the system's own list of startup apps is, for a person who has to switch the entry on there. None on Linux, which has none.
 pub fn settings_url(platform: Platform) -> Option<&'static str> {
     match platform {
@@ -78,7 +154,7 @@ pub fn system_name(platform: Platform) -> &'static str {
 pub fn how_it_works(platform: Platform) -> &'static str {
     match platform {
         Platform::Windows => "Adds IronPet to your startup apps for this Windows account. Nothing is installed for other accounts.",
-        Platform::Mac => "Adds a login item for this account.",
+        Platform::Mac => "Adds IronPet Desktop to your login items for this account.",
         Platform::Linux => "Adds an autostart entry in your config folder. Nothing is installed for other users.",
     }
 }
@@ -117,25 +193,72 @@ fn remove_file(path: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(not(windows))]
-fn file_for_this_system() -> Result<(PathBuf, String), String> {
-    let home = home()?;
-    if cfg!(target_os = "macos") {
-        Ok((mac_agent_path(&home), mac_plist(&exe()?)))
-    } else {
-        let xdg = std::env::var("XDG_CONFIG_HOME").ok();
-        Ok((linux_autostart_path(xdg.as_deref(), &home), linux_desktop_entry(&exe()?)))
+#[cfg(target_os = "macos")]
+mod main_app {
+    use super::{MainAppService, MainAppStatus};
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+
+    /// The real service of this process's bundle.
+    pub struct System;
+
+    impl MainAppService for System {
+        fn status(&self) -> MainAppStatus {
+            // SAFETY: `mainAppService` and `status` take no pointers.
+            let status = unsafe { SMAppService::mainAppService().status() };
+            match status {
+                SMAppServiceStatus::Enabled => MainAppStatus::Enabled,
+                SMAppServiceStatus::RequiresApproval => MainAppStatus::RequiresApproval,
+                SMAppServiceStatus::NotFound => MainAppStatus::NotFound,
+                _ => MainAppStatus::NotRegistered,
+            }
+        }
+
+        fn register(&self) -> Result<(), String> {
+            // SAFETY: the call takes no pointers and answers the error as a value.
+            unsafe { SMAppService::mainAppService().registerAndReturnError() }.map_err(|e| format!("macOS refused the login item ({})", e.localizedDescription()))
+        }
+
+        fn unregister(&self) -> Result<(), String> {
+            // SAFETY: as above.
+            unsafe { SMAppService::mainAppService().unregisterAndReturnError() }.map_err(|e| format!("macOS refused to remove the login item ({})", e.localizedDescription()))
+        }
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 impl LoginService for SystemLogin {
     fn is_enabled(&self) -> bool {
-        file_for_this_system().is_ok_and(|(path, _)| path.is_file())
+        let Ok(home) = home() else { return false };
+        let way = mac_way(exe().is_ok_and(|e| in_app_bundle(&e)));
+        mac_is_enabled(way, &mac_agent_path(&home), &main_app::System)
     }
 
     fn set_enabled(&self, on: bool) -> Result<(), String> {
-        let (path, text) = file_for_this_system()?;
+        let home = home()?;
+        let exe = exe()?;
+        match mac_way(in_app_bundle(&exe)) {
+            MacLoginWay::MainApp => mac_set_bundle_login(on, &mac_agent_path(&home), &main_app::System),
+            MacLoginWay::LaunchAgent if on => write_file(&mac_agent_path(&home), &mac_plist(&exe)),
+            MacLoginWay::LaunchAgent => remove_file(&mac_agent_path(&home)),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn autostart_file() -> Result<(PathBuf, String), String> {
+    let home = home()?;
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    Ok((linux_autostart_path(xdg.as_deref(), &home), linux_desktop_entry(&exe()?)))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl LoginService for SystemLogin {
+    fn is_enabled(&self) -> bool {
+        autostart_file().is_ok_and(|(path, _)| path.is_file())
+    }
+
+    fn set_enabled(&self, on: bool) -> Result<(), String> {
+        let (path, text) = autostart_file()?;
         if on {
             write_file(&path, &text)
         } else {
@@ -253,6 +376,111 @@ mod tests {
         assert!(text.contains("<key>Label</key>\n\t<string>ai.ironpet.desktop</string>"));
         assert!(text.contains("<string>/Applications/IronPet &amp; Co/ironpet</string>"));
         assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
+    }
+
+    #[test]
+    fn a_path_inside_an_app_bundle_is_a_bundle() {
+        assert!(in_app_bundle(Path::new("/Applications/IronPet Desktop.app/Contents/MacOS/ironpet")));
+        assert!(!in_app_bundle(Path::new("/Users/me/ironpet/desktop/target/release/ironpet")));
+        assert!(!in_app_bundle(Path::new("/Applications/IronPet Desktop.app/Contents/Resources/ironpet")));
+        assert!(!in_app_bundle(Path::new("/Applications/Tools/Contents/MacOS/ironpet")));
+        assert!(!in_app_bundle(Path::new("ironpet")));
+    }
+
+    #[test]
+    fn a_bundle_uses_the_login_item_service_and_a_plain_binary_the_launch_agent() {
+        assert_eq!(mac_way(true), MacLoginWay::MainApp);
+        assert_eq!(mac_way(false), MacLoginWay::LaunchAgent);
+    }
+
+    struct FakeService {
+        status: std::cell::Cell<MainAppStatus>,
+        after_register: MainAppStatus,
+        calls: std::cell::RefCell<Vec<&'static str>>,
+    }
+
+    impl FakeService {
+        fn new(status: MainAppStatus, after_register: MainAppStatus) -> Self {
+            Self { status: status.into(), after_register, calls: Default::default() }
+        }
+    }
+
+    impl MainAppService for FakeService {
+        fn status(&self) -> MainAppStatus {
+            self.status.get()
+        }
+        fn register(&self) -> Result<(), String> {
+            self.calls.borrow_mut().push("register");
+            self.status.set(self.after_register);
+            Ok(())
+        }
+        fn unregister(&self) -> Result<(), String> {
+            self.calls.borrow_mut().push("unregister");
+            self.status.set(MainAppStatus::NotRegistered);
+            Ok(())
+        }
+    }
+
+    fn agent_file(dir: &Path) -> PathBuf {
+        let path = mac_agent_path(dir);
+        write_file(&path, "old agent").unwrap();
+        path
+    }
+
+    #[test]
+    fn turning_it_on_in_a_bundle_registers_the_app_and_removes_the_old_launch_agent() {
+        let home = tempfile::tempdir().unwrap();
+        let agent = agent_file(home.path());
+        let service = FakeService::new(MainAppStatus::NotRegistered, MainAppStatus::Enabled);
+        assert!(!mac_is_enabled(MacLoginWay::MainApp, &agent, &service));
+        mac_set_bundle_login(true, &agent, &service).unwrap();
+        assert_eq!(*service.calls.borrow(), ["register"]);
+        assert!(!agent.exists());
+        assert!(mac_is_enabled(MacLoginWay::MainApp, &agent, &service));
+    }
+
+    #[test]
+    fn turning_it_off_in_a_bundle_unregisters_the_app() {
+        let home = tempfile::tempdir().unwrap();
+        let agent = agent_file(home.path());
+        let service = FakeService::new(MainAppStatus::Enabled, MainAppStatus::Enabled);
+        mac_set_bundle_login(false, &agent, &service).unwrap();
+        assert_eq!(*service.calls.borrow(), ["unregister"]);
+        assert!(!agent.exists());
+        assert!(!mac_is_enabled(MacLoginWay::MainApp, &agent, &service));
+        // Off again with nothing registered is not an error and calls nothing.
+        mac_set_bundle_login(false, &agent, &service).unwrap();
+        assert_eq!(*service.calls.borrow(), ["unregister"]);
+    }
+
+    #[test]
+    fn turning_it_on_when_already_enabled_does_not_register_again() {
+        let home = tempfile::tempdir().unwrap();
+        let agent = agent_file(home.path());
+        let service = FakeService::new(MainAppStatus::Enabled, MainAppStatus::Enabled);
+        mac_set_bundle_login(true, &agent, &service).unwrap();
+        assert!(service.calls.borrow().is_empty());
+        assert!(!agent.exists());
+    }
+
+    #[test]
+    fn a_login_item_that_needs_approval_is_an_error_that_names_the_button() {
+        let home = tempfile::tempdir().unwrap();
+        let agent = home.path().join("none.plist");
+        let service = FakeService::new(MainAppStatus::NotRegistered, MainAppStatus::RequiresApproval);
+        let error = mac_set_bundle_login(true, &agent, &service).unwrap_err();
+        assert!(error.contains("Login Items") && error.contains("button"), "{error}");
+        assert!(!mac_is_enabled(MacLoginWay::MainApp, &agent, &service));
+    }
+
+    #[test]
+    fn a_plain_binary_checks_the_launch_agent_file() {
+        let home = tempfile::tempdir().unwrap();
+        let agent = mac_agent_path(home.path());
+        let service = FakeService::new(MainAppStatus::Enabled, MainAppStatus::Enabled);
+        assert!(!mac_is_enabled(MacLoginWay::LaunchAgent, &agent, &service));
+        write_file(&agent, "x").unwrap();
+        assert!(mac_is_enabled(MacLoginWay::LaunchAgent, &agent, &service));
     }
 
     #[test]

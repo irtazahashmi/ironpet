@@ -1,0 +1,120 @@
+#!/bin/bash
+# Signs the desktop app's bundle, makes the DMG and notarizes it. Usage: desktop/release/macos/sign_mac.sh <app> <version> <out-dir>
+# It runs only this repository's scripts and Apple's tools: no cargo, npm or other third-party build, because the release workflow
+# runs it where the Developer ID and the notary key are.
+#
+# With a "Developer ID Application" identity in a keychain on the search list, the app is signed with the hardened runtime and
+# IronPet-Desktop.entitlements, and the DMG is <prefix>-<version>-macos-arm64.dmg. With notary credentials too, the DMG is notarized and
+# stapled. The credentials are NOTARY_KEY_FILE (a .p8), NOTARY_KEY_ID and NOTARY_ISSUER_ID, or NOTARY_PROFILE.
+# Without an identity the app keeps its ad hoc signature and the file is <prefix>-<version>-macos-arm64-unsigned.dmg.
+# IRONPET_DEVELOPER_ID picks one identity by name. IRONPET_REQUIRE_NOTARIZED=1 turns every downgrade into an error.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=names.sh
+. "$here/names.sh"
+
+SRC="${1:?usage: sign_mac.sh <app> <version> <out-dir>}"
+VERSION="${2:?version}"
+OUT="${3:?out-dir}"
+ENTITLEMENTS="${IRONPET_ENTITLEMENTS:-$here/IronPet-Desktop.entitlements}"
+fail() { echo "error: $*" >&2; exit 1; }
+[ -d "$SRC" ] || fail "no app at $SRC"
+
+IDENTITY="${IRONPET_DEVELOPER_ID:-}"
+if [ -z "$IDENTITY" ]; then
+  IDENTITY=$(security find-identity -p codesigning -v 2>/dev/null | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | sed -n 1p)
+fi
+
+NOTARY=()
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  NOTARY=(--keychain-profile "$NOTARY_PROFILE")
+else
+  given=0
+  for value in "${NOTARY_KEY_FILE:-}" "${NOTARY_KEY_ID:-}" "${NOTARY_ISSUER_ID:-}"; do
+    if [ -n "$value" ]; then given=$((given + 1)); fi
+  done
+  if [ "$given" -eq 3 ]; then
+    NOTARY=(--key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
+  elif [ "$given" -ne 0 ]; then
+    fail "NOTARY_KEY_FILE, NOTARY_KEY_ID and NOTARY_ISSUER_ID go together; only $given of 3 are set"
+  fi
+fi
+
+if [ "${IRONPET_REQUIRE_NOTARIZED:-}" = "1" ]; then
+  [ -n "$IDENTITY" ] || fail "no 'Developer ID Application' identity is usable (an expired or untrusted certificate is skipped)"
+  [ ${#NOTARY[@]} -gt 0 ] || fail "notary credentials are missing, so the build could not be notarized"
+fi
+
+NAME="$APP_FILE_PREFIX-$VERSION-macos-arm64"
+if [ -z "$IDENTITY" ]; then
+  NAME="$NAME-unsigned"
+  echo "No Developer ID Application identity found: building an unsigned file"
+else
+  echo "Signing with: $IDENTITY"
+fi
+
+mkdir -p "$OUT"
+STAGE=$(mktemp -d "${TMPDIR:-/tmp}/ironpet-desktop-sign.XXXXXX")
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/$APP_NAME.app"
+ditto "$SRC" "$APP"
+
+if [ -n "$IDENTITY" ]; then
+  # Inside out is not needed here: the bundle holds one program and no framework or helper.
+  codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements "$ENTITLEMENTS" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
+codesign --verify --strict --verbose=2 "$APP"
+
+if [ -n "$IDENTITY" ]; then
+  # Matched in the shell, not with `codesign | grep -q`: grep exits at the first match and pipefail would then fail the check.
+  details=$(codesign -dv "$APP" 2>&1)
+  [[ "$details" == *flags=*runtime* ]] || fail "the app is signed without the hardened runtime, so it cannot be notarized"
+  # The Keychain item of the pairing grants access to the app by this requirement. It must name the bundle id and the team, so every
+  # signed build, an update included, satisfies it. An ad hoc build has a hash of its code instead and loses the item at each build.
+  requirement=$(codesign -d -r- "$APP" 2>&1)
+  [[ "$requirement" == *"identifier \"$APP_BUNDLE_ID\""* ]] || fail "the designated requirement does not name $APP_BUNDLE_ID: $requirement"
+  [[ "$requirement" == *"certificate leaf[subject.OU]"* ]] || fail "the designated requirement does not name the team: $requirement"
+fi
+
+DMG="$OUT/$NAME.dmg"
+mkdir "$STAGE/dmg"
+ditto "$APP" "$STAGE/dmg/$APP_NAME.app"
+ln -s /Applications "$STAGE/dmg/Applications"
+rm -f "$DMG"
+# hdiutil sometimes fails with "Resource busy" on a fresh runner, so try a few times.
+for attempt in 1 2 3; do
+  if hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE/dmg" -ov -format UDZO "$DMG" >/dev/null; then break; fi
+  [ "$attempt" -lt 3 ] || fail "hdiutil could not create the DMG"
+  sleep "${IRONPET_RETRY_SLEEP:-5}"
+done
+
+NOTARIZED=no
+if [ -n "$IDENTITY" ]; then
+  codesign --force --sign "$IDENTITY" --timestamp "$DMG"
+  if [ ${#NOTARY[@]} -gt 0 ]; then
+    echo "Notarizing $DMG (this usually takes a few minutes)"
+    # notarytool may exit non-zero for a rejected build, so read the verdict from its JSON instead of its exit code.
+    RESULT=$(xcrun notarytool submit "$DMG" "${NOTARY[@]}" --wait --timeout 30m --output-format json) || true
+    field() { printf '%s' "$RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1], ""))' "$1" 2>/dev/null || true; }
+    STATUS=$(field status)
+    if [ "$STATUS" != "Accepted" ]; then
+      ID=$(field id)
+      printf '%s\n' "$RESULT" >&2
+      if [ -n "$ID" ]; then xcrun notarytool log "$ID" "${NOTARY[@]}" >&2 || true; fi
+      fail "notarization finished with status '${STATUS:-unknown}'"
+    fi
+    xcrun stapler staple "$DMG"
+    xcrun stapler validate "$DMG"
+    NOTARIZED=yes
+  else
+    echo "warning: no notary credentials; the DMG is signed but not notarized, so Gatekeeper will still warn" >&2
+  fi
+  # What Gatekeeper says about the app a person drags out of the DMG.
+  if [ "$NOTARIZED" = yes ]; then spctl -a -vv -t exec "$APP"; fi
+fi
+hdiutil verify "$DMG" >/dev/null
+
+(cd "$OUT" && shasum -a 256 "$NAME.dmg" > "$NAME.dmg.sha256")
+echo "Built $DMG (notarized: $NOTARIZED)"

@@ -54,13 +54,32 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
         var superseded: [String] = []
     }
 
-    package init(backing: any SecretStore, legacy: (any SecretStore)? = nil, onMainThread: @escaping @Sendable () -> Bool = { Thread.isMainThread }) {
+    /// One secret of the item, for moving secrets between two combined items.
+    package struct Entry: Sendable {
+        package let service: String
+        package let account: String
+        package let value: Data
+        package var name: String { "\(service)/\(account)" }
+        package init(service: String, account: String, value: Data) {
+            self.service = service
+            self.account = account
+            self.value = value
+        }
+    }
+
+    /// `service` and `account` name the one item in the backing store. The Mac app uses the defaults. The server's own item uses its own names.
+    package init(backing: any SecretStore, legacy: (any SecretStore)? = nil, service: String = CombinedSecretStore.service,
+                 account: String = CombinedSecretStore.account, onMainThread: @escaping @Sendable () -> Bool = { Thread.isMainThread }) {
         self.backing = backing
+        self.itemService = service
+        self.itemAccount = account
         self.legacy = legacy
         self.onMainThread = onMainThread
     }
 
     private let backing: any SecretStore
+    private let itemService: String
+    private let itemAccount: String
     private let legacy: (any SecretStore)?
     private let onMainThread: @Sendable () -> Bool
     private let lock = NSLock()
@@ -126,6 +145,41 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
         return current.items.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }.sorted()
     }
 
+    // MARK: Moving secrets between two items
+
+    /// Every secret of the item. Reads the item only, never an item of an earlier version.
+    package func entries(allowingPrompt: Bool) throws -> [Entry] {
+        let current = try load(allowingPrompt: allowingPrompt)
+        return current.items.keys.sorted().compactMap { text in
+            let parts = text.components(separatedBy: "\u{0}")
+            guard parts.count == 2, let value = current.items[text] else { return nil }
+            return Entry(service: parts[0], account: parts[1], value: value)
+        }
+    }
+
+    /// The names (`service/account`) of keys the app deleted or replaced after an item of an earlier version existed. That item is stale.
+    package func supersededNames(allowingPrompt: Bool) throws -> Set<String> {
+        Set(try load(allowingPrompt: allowingPrompt).superseded.map { $0.replacingOccurrences(of: "\u{0}", with: "/") })
+    }
+
+    /// Adds the secrets this item does not hold yet, in one write. A value the item already holds stays, so a key the user entered
+    /// here is not replaced by an older one. Returns the names (`service/account`) of what was added and of what was kept.
+    package func merge(_ entries: [Entry]) throws -> (added: [String], kept: [String]) {
+        var added: [String] = [], kept: [String] = []
+        try write { payload in
+            for entry in entries {
+                let key = Key(service: entry.service, account: entry.account)
+                if payload.items[key.text] == nil {
+                    payload.items[key.text] = entry.value
+                    added.append(entry.name)
+                } else {
+                    kept.append(entry.name)
+                }
+            }
+        }
+        return (added, kept)
+    }
+
     // MARK: Reading and writing the item
 
     /// The decoded item. One read serves every caller: later callers wait on `io`, then find it cached.
@@ -149,7 +203,7 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
         if let cached = lock.withLock({ payload }) { return cached }
         let mayPrompt = allowingPrompt && !lock.withLock({ denied }) && !onMainThread()
         do {
-            let data = try backing.get(service: Self.service, account: Self.account, allowingPrompt: mayPrompt)
+            let data = try backing.get(service: itemService, account: itemAccount, allowingPrompt: mayPrompt)
             let parsed = try data.map { try JSONDecoder().decode(Payload.self, from: $0) } ?? Payload()
             lock.withLock { payload = parsed }
             setAccess(.ready)
@@ -179,7 +233,7 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
         let before = next
         change(&next)
         guard next != before else { return }
-        try backing.set(JSONEncoder().encode(next), service: Self.service, account: Self.account)
+        try backing.set(JSONEncoder().encode(next), service: itemService, account: itemAccount)
         lock.withLock { payload = next }
     }
 
@@ -252,8 +306,8 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
         if needsUser { setAccess(.needsUnlock) }
         if next != current {
             do {
-                try backing.set(JSONEncoder().encode(next), service: Self.service, account: Self.account)
-                let back = try backing.get(service: Self.service, account: Self.account, allowingPrompt: false)
+                try backing.set(JSONEncoder().encode(next), service: itemService, account: itemAccount)
+                let back = try backing.get(service: itemService, account: itemAccount, allowingPrompt: false)
                 guard let back, (try? JSONDecoder().decode(Payload.self, from: back))?.items == next.items else { throw CocoaError(.fileReadCorruptFile) }
             } catch {
                 // The old items stay. The cache keeps what was read, so nothing in memory claims the write happened.
@@ -272,7 +326,7 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
                 result.kept += 1
             }
         }
-        if cleared != next, (try? backing.set(JSONEncoder().encode(cleared), service: Self.service, account: Self.account)) != nil {
+        if cleared != next, (try? backing.set(JSONEncoder().encode(cleared), service: itemService, account: itemAccount)) != nil {
             lock.withLock { payload = cleared }
         }
         lock.withLock { legacyKnown = nil }

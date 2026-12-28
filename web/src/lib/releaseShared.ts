@@ -1,4 +1,4 @@
-import { site } from "./site";
+import { site } from "./site.ts";
 
 export type Release = {
   version: string | null;
@@ -9,6 +9,7 @@ export type Release = {
 
 export const RELEASE_API_URL = "https://api.github.com/repos/irtazahashmi/ironpet/releases/latest";
 export const REPO_API_URL = "https://api.github.com/repos/irtazahashmi/ironpet";
+const DESKTOP_APP_PREFIX = "IronPet-Desktop-";
 const ALLOWED_GITHUB_PREFIX = "https://github.com/irtazahashmi/ironpet/";
 
 export const fallbackRelease: Release = {
@@ -45,7 +46,8 @@ export function formatStarCount(count: number): string {
 
 export function parseGitHubRelease(payload: GitHubReleasePayload, stars: number | null): Release {
   const assets = Array.isArray(payload.assets) ? payload.assets : [];
-  const dmgs = assets.filter((a) => typeof a.name === "string" && a.name.endsWith(".dmg"));
+  // The release also holds the desktop app's DMG (IronPet-Desktop-<version>-macos-arm64.dmg). The download button is the Mac app.
+  const dmgs = assets.filter((a) => typeof a.name === "string" && a.name.endsWith(".dmg") && !a.name.startsWith(DESKTOP_APP_PREFIX));
   const dmg = dmgs.find((a) => !a.name?.includes("unsigned")) ?? dmgs[0];
   const notesUrl = safeGitHubUrl(payload.html_url, fallbackRelease.notesUrl);
   const dmgUrl = safeGitHubUrl(dmg?.browser_download_url, notesUrl);
