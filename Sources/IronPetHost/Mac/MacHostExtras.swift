@@ -27,8 +27,10 @@ package enum MacHostExtras {
 
     /// Runs in `HostApp.start` after the listeners are up, and stops in `HostApp.stop`. One line each.
     package static var extensions: [HostApp.Extension] {
-        [
-            MacServerCapture.hostExtension(),
+        let capture = MacServerCapture()
+        return [
+            capture.hostExtension(),
+            MacServerDesktopAgent.hostExtension(capture: capture),
         ]
     }
 

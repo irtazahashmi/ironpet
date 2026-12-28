@@ -13,8 +13,12 @@ import IronPetKit
 package final class MacServerCapture {
     /// The extension `MacHostExtras` registers. `dependencies` is what tests replace with a fake source and fake permissions.
     package static func hostExtension(dependencies: CaptureService.Dependencies = CaptureService.Dependencies()) -> HostApp.Extension {
-        let capture = MacServerCapture(dependencies: dependencies)
-        return HostApp.Extension(name: "capture", startup: { host in capture.start(on: host) }, shutdown: { _ in capture.stop() })
+        MacServerCapture(dependencies: dependencies).hostExtension()
+    }
+
+    /// The same extension for an instance another extension reads, such as the desktop agent, which takes its privacy rules from `service`.
+    package func hostExtension() -> HostApp.Extension {
+        HostApp.Extension(name: "capture", startup: { [self] host in start(on: host) }, shutdown: { [self] _ in stop() })
     }
 
     package private(set) var service: CaptureService?
