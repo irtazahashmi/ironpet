@@ -2089,7 +2089,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 158] = [
+const SHOTS: [Shot; 160] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
