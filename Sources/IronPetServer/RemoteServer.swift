@@ -117,6 +117,8 @@ package final class RemoteServer {
     package var itemInterval: Duration = .milliseconds(100)
     /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
     package var secrets: (any SecretStore)?
+    /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. The Mac host sets the real one. Until then the list is empty.
+    package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
     package var identityRotated: (() -> Void)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
@@ -792,6 +794,21 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
         }
+        // The Mac's Approve and Reject buttons, for the desktop app on the server's own computer only.
+        router.post("/v1/automations/:id/approve") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                try host.requireSameMachine("approving what an automation runs is the decision of the person at this computer.")
+                return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).approve(id))
+            }
+        }
+        router.post("/v1/automations/:id/reject") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                try host.requireSameMachine("rejecting what an automation runs is the decision of the person at this computer.")
+                return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).reject(id))
+            }
+        }
         router.post("/v1/automations/:id/run-now") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).runNow(id) }
@@ -1025,6 +1042,13 @@ package final class RemoteServer {
             }
         }
         addDesktopHostRoutes(to: router)
+        // The server process's own folder permissions, for the desktop app on the server's own computer.
+        router.get("/v1/settings/permissions") { [self] _, context in
+            await self.desktopHost(context) { host in
+                try host.requireSameMachine("these are the permissions of the server process on this computer.")
+                return ServerPermissions.list(probe: self.permissionProbe)
+            }
+        }
         router.get("/v1/settings/pets") { [self] _, context in await self.phoneFour(context) { api, _ in await RemotePhoneSettings(api: api).pets() } }
         router.post("/v1/settings/pet") { [self] request, context in
             let body = try await Self.object(request, context)
