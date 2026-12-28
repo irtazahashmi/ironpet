@@ -41,6 +41,10 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 # The legacy keychain API (`os::macos`), for an item that only this app reads without a prompt.
 security-framework = "=3.7.0"
+# `SMAppService.mainAppService`, the login item of an app bundle. The objc2 0.6 line, as GPUI uses.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSError", "NSString"] }
+objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation", "block2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service over D-Bus in pure Rust, on the zbus 6 that GPUI already pulls in through the same crate. The features are the

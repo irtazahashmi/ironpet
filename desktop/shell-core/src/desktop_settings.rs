@@ -56,6 +56,12 @@ pub struct DesktopSettings {
     pub dictation_hotkey: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken_hotkey: Option<String>,
+    /// The take-over screen's answer to "Stop the old IronPet app from opening at login". None until the person answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_old_login_item: Option<bool>,
+    /// The old app's `--uninstall` ran once. It never runs again.
+    #[serde(default)]
+    pub old_app_uninstall_ran: bool,
     /// The Meetings page's Start or stop. None and an empty text are both off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting_hotkey: Option<String>,
