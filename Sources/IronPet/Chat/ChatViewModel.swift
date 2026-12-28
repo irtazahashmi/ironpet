@@ -102,7 +102,8 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var sessionDevice: ChatSessionDevice?
     /// Reads `sessionDevice` again while such a thread is open, so the notice follows the device's reachability.
     private var deviceTicker: Task<Void, Never>?
-    static let deviceRefresh: Duration = .seconds(10)
+    /// How often the ticker reads the device. A test shortens it.
+    static var deviceRefresh: Duration = .seconds(10)
     @Published private(set) var options: ChatOptions
 
     private let persists: Bool

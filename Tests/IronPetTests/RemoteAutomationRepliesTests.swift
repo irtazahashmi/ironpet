@@ -67,11 +67,15 @@ final class RemoteAutomationRepliesTests: XCTestCase {
         }
     }
 
-    func testPollingTwentyTimesReadsNothingOnTheMainThreadAndEncodesOffIt() async throws {
-        let h = RemoteServerHarness(automations: fixture())
-        // The device list as the app builds it: the tables of the database behind `ChatDevices`.
-        ChatDevices.shared = ChatDevices(database: h.database, clients: nil, thisName: { "Studio" })
-        defer { ChatDevices.shared = nil }
+    /// The polling run: 20 polls of `/v1/automations` with the main thread watched. `leftover` runs while it waits, as a window an earlier
+    /// test left alive would.
+    private func pollTwenty(_ h: RemoteServerHarness, during leftover: (() async -> Void)? = nil) async throws {
+        // The device list as the app builds it: the tables of the database behind `ChatDevices`. The global stays nil, so other code that
+        // reads `ChatDevices.shared` on the main thread, such as a chat window left over from an earlier test, reads nothing here.
+        // `now` runs once for each device list the route reads, so the count shows the route read this `ChatDevices` and not a nil global.
+        let deviceReads = Counter()
+        h.api.automations.readDevices(from: ChatDevices(database: h.database, clients: nil, thisName: { "Studio" },
+                                                        now: { deviceReads.add(main: Thread.isMainThread); return Date() }))
         try await h.start()
         let paired = try await h.pairDevice()
         let encodes = Counter()
@@ -79,12 +83,40 @@ final class RemoteAutomationRepliesTests: XCTestCase {
         defer { RemoteServer.onEncode = nil }
         var statuses: [Int] = []
         let calls = await MainThreadIOProbe.record {
-            for _ in 0..<20 { statuses.append((try? await h.request("GET", "/v1/automations", token: paired.token))?.status ?? 0) }
+            for _ in 0..<20 {
+                statuses.append((try? await h.request("GET", "/v1/automations", token: paired.token))?.status ?? 0)
+                await leftover?()
+            }
         }
         XCTAssertEqual(statuses, Array(repeating: 200, count: 20))
+        XCTAssertEqual(deviceReads.all.count, 20, "each poll reads the device list of the test's ChatDevices once")
         XCTAssertEqual(calls, [], "polling /v1/automations touched the database on the main thread: \(calls)")
         XCTAssertEqual(encodes.all, Array(repeating: false, count: 20), "the reply is encoded once per request, off the main thread")
         await h.stop()
+    }
+
+    func testPollingTwentyTimesReadsNothingOnTheMainThreadAndEncodesOffIt() async throws {
+        try await pollTwenty(RemoteServerHarness(automations: fixture()))
+    }
+
+    /// The failure of GitHub run 52187466628: the window of a mirrored session that an earlier test left alive reads its device every 10 s
+    /// with `ChatDevices.shared?.current()`, and one such read landed in the 3.5 s the polling took on the runner. The route's reads are
+    /// the only ones the test counts.
+    func testAChatWindowLeftAliveByAnEarlierTestDoesNotCountAsThePollsReads() async throws {
+        let saved = ChatViewModel.deviceRefresh
+        ChatViewModel.deviceRefresh = .milliseconds(5)
+        defer { ChatViewModel.deviceRefresh = saved }
+        let directory = ThreadStore.directory
+        ThreadStore.directory = FileManager.default.temporaryDirectory.appendingPathComponent("leftover-window-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: ThreadStore.directory); ThreadStore.directory = directory }
+        let window = ChatHarness(session: ChatSession(restore: false, speech: SpeechPlayer()))
+        ThreadStore.save(ChatThread(id: "remote", title: "Remote", workspace: "/tmp/work", updatedAt: Date(), items: [ChatItem(kind: .user("hi"))],
+                                    agent: "claude", owner: "other-node"))
+        try await window.api.openThread("remote")
+        window.model.refreshDevice()
+        XCTAssertNotNil(window.model.sessionDevice, "the open thread belongs to another device, so the window keeps reading it")
+        try await pollTwenty(RemoteServerHarness(automations: fixture())) { try? await Task.sleep(nanoseconds: 10_000_000) }
+        withExtendedLifetime(window) {}
     }
 
     func testKeepRecordingsComesFromMemoryAfterTheFirstRead() async throws {

@@ -191,6 +191,9 @@ package final class AutomationsAPI {
     package func syncedInboxItemsArrived(_ items: [TaskSuggestion]) { service.syncedInboxItemsArrived(items) }
     /// Why the file could not be read, when it could not.
     package var error: String? { service.store.error }
+
+    /// Reads the devices from `source` and not from `ChatDevices.shared`. For tests.
+    package func readDevices(from source: ChatDevices) { service.readDevices(from: source) }
     /// The file the automations are saved in.
     package var file: URL { service.store.paths.file }
 
