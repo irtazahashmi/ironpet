@@ -61,6 +61,7 @@ impl Render for PetView {
             .as_ref()
             .map(|p| Self::row_for(&p.mood))
             .unwrap_or_else(AtlasRow::idle);
+        let waiting = state.waiting.count();
         let elapsed = self.started.elapsed().as_secs_f64();
         let mut until_next = None;
         let frame = state.sheet.as_ref().and_then(|sheet| {
@@ -85,6 +86,7 @@ impl Render for PetView {
 
         let body = div()
             .id("pet")
+            .relative()
             .size_full()
             // Windows has no `start_window_move`. It drags a window by the caption hit test, which this area answers. A click
             // without movement still reaches `on_click` as a non-client click.
@@ -112,6 +114,8 @@ impl Render for PetView {
                 this.pressed_at = None;
                 (this.on_click)(window, cx);
             }));
+        // The count of what waits for the person sits on the pet's corner, as the Mac's badge does.
+        let body = body.children(crate::waiting_view::pet_badge(waiting));
         match frame {
             Some(frame) => body.child(img(frame).w(px(PET_WIDTH)).h(px(PET_HEIGHT))),
             None => body,

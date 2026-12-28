@@ -34,6 +34,7 @@ pub mod models;
 pub mod nav;
 pub mod notifications;
 pub mod notify;
+pub mod waiting;
 pub mod onboarding_agent;
 pub mod onboarding_shell;
 pub mod onboarding_steps;

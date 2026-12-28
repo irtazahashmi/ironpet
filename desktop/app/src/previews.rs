@@ -1063,6 +1063,8 @@ impl Render for PillPreview {
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
+    /// What waits for the person, which the entry "Waiting for you" counts.
+    waiting: usize,
 }
 
 impl Render for MenuPreview {
@@ -1077,6 +1079,9 @@ impl Render for MenuPreview {
             .py_1();
         for entry in tray_menu(self.pet_visible) {
             list = match entry {
+                MenuEntry::Item { action: ironpet_shell_core::menu::MenuAction::Waiting, .. } => {
+                    list.child(div().px_4().py_1p5().child(ironpet_shell_core::waiting::tray_label(self.waiting)))
+                }
                 MenuEntry::Item { label, .. } => list.child(div().px_4().py_1p5().child(label)),
                 MenuEntry::Separator => list.child(div().my_1().h(px(1.0)).bg(rgb(0xd0d0d0))),
             };
@@ -1876,6 +1881,9 @@ enum PanelCase {
     Transcript(u8),
     /// The Notifications screen: 0 the list, 1 empty, 2 the open notification, 3 the Type menu, 4 the Source menu.
     Notifications(u8),
+    /// What waits for the person on this computer: 0 one pairing request (the banner), 1 a pairing request, two approvals and an automation
+    /// (the banner with "3 more"), 2 the same on the Notifications screen (the Waiting group).
+    Waiting(u8),
     /// A memory page open: 0 a person, 1 a project, 2 About me.
     MemoryPage(u8),
     /// The Clean up sheet with two proposals.
@@ -2058,7 +2066,46 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 155] = [
+const SHOTS: [Shot; 160] = [
+    Shot {
+        name: "main-waiting-one",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(0),
+    },
+    Shot {
+        name: "main-waiting-several",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(1),
+    },
+    Shot {
+        name: "main-waiting-group",
+        item: NavItem::Notifications,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(2),
+    },
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -3803,6 +3850,36 @@ const SHOTS: [Shot; 155] = [
 ];
 
 /// Three pets on, as the host lists them: Ghost, Bunny answering, and a pet with a long name that waits for an approval.
+/// What waits for the person: `count` things, the newest a phone's pairing request, then a chat approval, a desktop-control approval and
+/// an automation that a phone made.
+fn sample_waiting(count: usize) -> ironpet_shell_core::waiting::Waiting {
+    use ironpet_shell_core::models::{Bubble, BubbleAction};
+    let ask = |id: &str, title: &str, body: &str, yes: &str, no: &str| Bubble {
+        id: id.into(),
+        title: title.into(),
+        subtitle: None,
+        body: (!body.is_empty()).then(|| body.to_string()),
+        lines: vec![],
+        notification_id: None,
+        agent_id: None,
+        actions: vec![
+            BubbleAction { id: "allow".into(), title: yes.into(), style: Some("primary".into()) },
+            BubbleAction { id: "deny".into(), title: no.into(), style: None },
+        ],
+    };
+    // The host lists the oldest bubble first, so the pairing request comes last.
+    let bubbles = vec![
+        ask("desktop-approval:d1", "Allow ironpet to click Save in Pages?", "Desktop control asks for the Mac's screen.", "Allow", "Deny"),
+        ask("approval:t1", "Allow Bash?", "swift test", "Allow", "Deny"),
+        ask("remote-pairing:p1", "Allow Sam's iPhone to connect to Studio Mac?", "Check that the name matches your phone.", "Allow", "Deny"),
+    ];
+    let automations = vec![sample_automation("a9", "Watch the release PR", "every 10 minutes", true)];
+    let automations: Vec<Automation> = automations.into_iter().map(|a| Automation { approval: Some("pending".into()), ..a }).collect();
+    let mut waiting = ironpet_shell_core::waiting::Waiting::from_lists(&bubbles, &automations, true);
+    waiting.items.truncate(count);
+    waiting
+}
+
 fn apply_sample_pets(state: &mut AppState, cx: &mut gpui::Context<AppState>) {
     let pets: Vec<ironpet_shell_core::pet_records::PetRecord> = [
         ("agent-3", 3, "Captain Bartholomew Featherstone the Third"),
@@ -3977,6 +4054,9 @@ fn open_shot(
     });
     if matches!(shot.panel, PanelCase::PetRows) {
         state.update(cx, |s, cx| apply_sample_pets(s, cx));
+    }
+    if let PanelCase::Waiting(case) = shot.panel {
+        state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(if case == 0 { 1 } else { 4 })), cx));
     }
     let mut opts = if shot.onboarding_step.is_some() {
         options(900.0, 640.0, false)
@@ -4480,12 +4560,13 @@ pub fn run(dir: PathBuf) {
             let notifications = lists.notifications.clone();
             let sample_host = host.clone();
             let state = sample_state(cx, host, lists.clone(), ChatCase::Done, theme);
+            state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(2)), cx));
             let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
                 let state = state.clone();
                 move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
             });
-            let menu = cx.open_window(options(180.0, 164.0, false), |_, cx| {
-                cx.new(|_| MenuPreview { pet_visible: true })
+            let menu = cx.open_window(options(200.0, 192.0, false), |_, cx| {
+                cx.new(|_| MenuPreview { pet_visible: true, waiting: 2 })
             });
             let toast_height = 24.0 + 100.0 * notifications.len().max(1) as f32;
             let toast = cx.open_window(options(380.0, toast_height, false), move |_, cx| {
