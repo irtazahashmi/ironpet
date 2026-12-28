@@ -5,6 +5,7 @@
 # Environment:
 #   HOST_EXE     IronPetHost.exe
 #   DESKTOP_EXE  ironpet.exe
+#   FRONT_EXE    ironpet-front.exe, the phone front the app starts (optional; a zip without it has no phone pairing)
 #   PETS_DIR     folder of pet sprite sheets (ghost.png, ...), copied to <stage>/pets, which the host reads beside its executable
 #   ACP_DIR      folder with the built chat adapters claude.mjs, codex.mjs and pi.mjs (sidecar/out), copied to <stage>/acp, which the
 #                host reads beside its executable (ACPRuntime.adapterFile). A missing or empty adapter stops the script, because chat
@@ -39,6 +40,7 @@ rm -rf "$stage"
 mkdir -p "$stage/pets" "$stage/acp"
 cp "$HOST_EXE" "$stage/IronPetHost.exe"
 cp "$DESKTOP_EXE" "$stage/ironpet.exe"
+if [ -n "${FRONT_EXE:-}" ]; then cp "$FRONT_EXE" "$stage/ironpet-front.exe"; fi
 cp "$PETS_DIR"/*.png "$stage/pets/"
 cp "$ACP_DIR/claude.mjs" "$ACP_DIR/codex.mjs" "$ACP_DIR/pi.mjs" "$stage/acp/"
 cp "$here/IronPet.cmd" "$here/IronPet.ps1" "$here/README.txt" "$stage/"
@@ -55,6 +57,7 @@ find_dll() {
 }
 
 queue=("$stage/IronPetHost.exe" "$stage/ironpet.exe")
+if [ -f "$stage/ironpet-front.exe" ]; then queue+=("$stage/ironpet-front.exe"); fi
 missing=()
 i=0
 while [ "$i" -lt "${#queue[@]}" ]; do
