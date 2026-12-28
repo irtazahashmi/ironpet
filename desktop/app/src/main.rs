@@ -50,6 +50,8 @@ mod text_input;
 mod ui;
 mod updates;
 mod meeting_audio;
+mod meeting_panel;
+mod speaker_prompt;
 mod transcripts_view;
 mod voice_io;
 mod waiting_view;
@@ -198,6 +200,9 @@ fn main() {
             );
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
+
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            meeting_panel::start(cx, &state);
 
             #[cfg(feature = "e2e-hooks")]
             e2e::start(cx, state.clone(), windows.clone());
