@@ -215,6 +215,28 @@ A release run of `release.yml` also builds `IronPet-<version>-windows-x64-unsign
 
 To try the build without a release, run **Release Windows** from the Actions tab on any branch. It builds the zip and keeps it as the `windows-dist` artifact for 7 days.
 
+### Releasing the Linux app
+
+Every release run of `release.yml` also builds `IronPet-<version>-linux-amd64.deb` and `IronPet-<version>-linux-amd64.deb.sha256` and attaches both to the same draft. The build runs for every release, not only when a Linux path changed, so the Linux download never lags behind the Mac one.
+
+The `linux` job calls `release-linux.yml`, which builds the desktop app with `cargo build --release` on `ubuntu-24.04`, packages it with `desktop/release/linux/package_deb.sh <binary> <version> <out-dir>` and checks the package with `desktop/release/linux/check_deb.sh <deb>`. The `publish-linux` job in `release.yml` runs after `publish` and uploads the two files to the draft. It checks out nothing and refuses a release that is no longer a draft. None of the Linux jobs has a secret or an environment. Only `publish-linux` waits for `linux`, so a failed Linux build leaves the Mac and Windows files attached. When `publish-linux` fails, the release notes still have the Linux line, so whoever reviews the draft removes that line before publishing. A pull request that changes `desktop/release/linux/**` or `release-linux.yml` runs the workflow too, with the version from `VERSION`, and its `linux-dist` artifact holds the package. To try the build without a release, run **Release Linux** from the Actions tab.
+
+The package is a `.deb` and not an AppImage. Ubuntu 24.04 does not install `libfuse2`, which every AppImage needs, and `sudo apt install ./file.deb` installs the libraries the package declares, including the Vulkan driver that GPUI needs and an AppImage cannot carry. The `Depends` line has the libraries `dpkg-shlibdeps` finds in the binary and the ones the app opens with `dlopen`, which it cannot see (the list and the reason for each entry are in `package_deb.sh`). After a change to the desktop app's dependencies, find new `dlopen` libraries by running the app with `LD_DEBUG=libs` in a clean `ubuntu:24.04` container.
+
+`GGML_NATIVE=OFF` is set for the release build. whisper.cpp otherwise compiles for the CPU of the runner, which can have AVX-512, and the app then stops with an illegal instruction on a CPU without it. `check_deb.sh` fails when `objdump -d` finds a zmm register. The package needs an x86_64 CPU with AVX2.
+
+To build and check the package on your own machine (Docker is the only tool the check needs; the build container needs the packages of `linux-desktop.yml` and Rust, and `package_deb.sh` needs `dpkg-dev`, so run the build and the packaging in an `ubuntu:24.04` container too):
+
+```bash
+# in a container with the build packages, dpkg-dev and Rust, from the repository root
+(cd desktop && GGML_NATIVE=OFF cargo build --release -p ironpet-desktop --locked)
+./desktop/release/linux/package_deb.sh desktop/target/release/ironpet "$(cat VERSION)" dist
+# on the machine with Docker
+./desktop/release/linux/check_deb.sh dist/IronPet-*-linux-*.deb
+```
+
+`check_deb.sh` installs the package in a fresh `ubuntu:24.04` container and checks the files, `ldd`, the desktop entry and the zmm count (x86_64 only). It then starts the app under Xvfb with the lavapipe Vulkan driver and under `weston --backend=headless`, and fails when the app is gone after 15 seconds, prints "panicked" or has opened no window. A window is found with `xwininfo` by its `WM_CLASS` of `ai.ironpet.desktop` under Xvfb, and by `set_app_id("ai.ironpet.desktop")` in the Wayland trace under weston. An app that has no display backend (see `desktop/app/Cargo.toml`, the features of `gpui_platform`) idles with no window and would pass the first two checks, which is why the window is checked. weston's headless backend has no input device and so no `wl_seat`, which GPUI needs, so the app stops there with "does not provide wl_seat". The script says so and skips the Wayland start, and the run on a real Wayland desktop covers it. `release-linux.yml` also fails before the build when `cargo tree` does not show the `wayland` and `x11` features of `gpui_platform`. On a Mac, Docker runs `arm64` containers, so the package is an `arm64` one, which has no zmm check.
+
 ### Windows app
 
 The Windows app (the `IronPetHost` executable and the `desktop/` shell) has its own workflow, `.github/workflows/windows.yml`. It installs the Swift 6.1 toolchain for Windows with `compnerd/gha-setup-swift`, builds `IronPetCore` and runs `IronPetCoreTests` on `windows-2022`. It runs when a file the Windows app builds changes: `Sources/IronPetHost/**`, `Tests/IronPetHostTests/**`, `desktop/**`, `.github/workflows/windows.yml`, and the shared code it compiles (`Sources/IronPetCore/**`, `Sources/IronPetKit/**`, `Sources/CSQLite/**`, `Tests/IronPetCoreTests/**`, `Package.swift`, `Package.resolved`, `Vendor/**`). Pushes to `feat/271-*` run it too. A change that touches only the Windows-only paths starts no Mac or iOS job in `ci.yml`, and `build` still reports success.
