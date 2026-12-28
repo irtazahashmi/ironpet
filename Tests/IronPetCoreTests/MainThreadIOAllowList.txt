@@ -3,7 +3,6 @@
 2 Sources/IronPet/App/BenchDesktopRoutes.swift
 2 Sources/IronPet/App/BenchEndPause.swift
 1 Sources/IronPet/App/BenchSeed.swift
-1 Sources/IronPet/App/Editors.swift
 33 Sources/IronPet/App/PreviewRenderer.swift
 6 Sources/IronPet/App/PreviewVideos.swift
 1 Sources/IronPet/App/SettingsWindow.swift
