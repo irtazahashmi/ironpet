@@ -121,6 +121,8 @@ package final class RemoteServer {
     package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
     /// The one-time move of the Swift Mac app's saved keys. Set by the Mac host only. Nil answers `404`.
     package var keyImporter: (any KeyImporting)?
+    /// Wispr Flow's local history, set by the Mac host only. Nil, or a feed that is not available, answers an empty list.
+    package var wisprFeed: (any WisprFeed)?
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
     package var identityRotated: (() -> Void)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
@@ -617,6 +619,7 @@ package final class RemoteServer {
         addToolRoutes(to: router)
         addSyncRoutes(to: router)
         addKeyImportRoutes(to: router)
+        addWisprRoutes(to: router)
     }
 
     /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object. The caller names its node in
