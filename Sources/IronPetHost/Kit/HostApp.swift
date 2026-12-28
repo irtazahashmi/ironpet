@@ -81,6 +81,8 @@ package final class HostApp {
     package let jobs: JobService
     /// The first-run helpers the desktop app reaches through `/v1/onboarding/...`.
     package let firstRun: FirstRunHost
+    /// The jobs the Mac app runs on a schedule: memory learning, inbox scan, journal, brief, welcome back (`HostApp+Jobs.swift`).
+    package let hostJobs: HostJobs
     /// The kind this host reports for itself to a client: `windows` on Windows, `mac` on macOS and `cli` elsewhere.
     package nonisolated static var kind: ClientKind {
         #if os(Windows)
@@ -150,6 +152,8 @@ package final class HostApp {
         chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
         let bubbleStore = BubbleStore()
+        let signals = SignalStore()
+        let sessions = SessionStore()
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
         let automations = AutomationService(store: store, engine: engine, database: database)
@@ -157,8 +161,8 @@ package final class HostApp {
         let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
         let meetingLibrary = MeetingLibrary(root: Paths.meetings)
         api = IronPetAPI(stores: .init(
-            tasks: tasks, automations: automations, signals: SignalStore(), bubbles: bubbleStore,
-            notifications: NotificationStore(database: database), sessions: SessionStore(), chat: chat,
+            tasks: tasks, automations: automations, signals: signals, bubbles: bubbleStore,
+            notifications: NotificationStore(database: database), sessions: sessions, chat: chat,
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: meetingLibrary, config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
             usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
@@ -179,7 +183,6 @@ package final class HostApp {
             memoryStore.index.indexMeeting(folder)
         }
         api.attach(memory: { MemoryMCP.Services(store: memoryStore, index: memoryStore.index) })
-        api.attach(journal: JournalAPI(store: JournalStore(database: database)))
         let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: spawner)
         reviewer.automatic = false
         reviewer.config = { config.config.tasks }
@@ -242,6 +245,9 @@ package final class HostApp {
         }
         self.firstRun = firstRun
         api.attach(onboardingHost: firstRun)
+        hostJobs = HostJobs(.init(api: api, database: database, spawner: spawner, chat: chat, memory: memoryStore, tasks: tasks, signals: signals,
+                                  sessions: sessions, bubbles: bubbleStore, automations: automations, clients: clients, meetings: meetingLibrary,
+                                  config: config, now: now))
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
         let nodeID = NodeIdentity.nodeID(in: database)
@@ -322,7 +328,9 @@ package final class HostApp {
         try writeIdentity()
         try await bind(port: port)
         startAutomationClock()
+        hostJobs.start()
         do { try await startAgentListener() } catch {
+            hostJobs.stop()
             await server.stop()
             throw error
         }
@@ -466,6 +474,7 @@ package final class HostApp {
     }
 
     package func stop() async {
+        hostJobs.stop()
         for id in api.chats.runningAgents { api.chats.session(for: id)?.persistForRelaunch() }
         hooks.stop()
         stopSync()
