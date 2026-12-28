@@ -39,6 +39,19 @@ pub enum Pill {
     Waiting { reading: bool, heard: Option<String> },
 }
 
+impl Pill {
+    /// The words on the pill, as the Mac's `SpokenMessageRecorder.State.title` has them. The pet reading its reply is the one state the
+    /// Mac shows as waiting for the reply.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Pill::Listening => "Listening\u{2026}",
+            Pill::Transcribing => "Got it\u{2026}",
+            Pill::Waiting { reading: false, .. } => "Waiting for the reply\u{2026}",
+            Pill::Waiting { reading: true, .. } => "Reading\u{2026}",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct SpokenConversation {
     end_pause: f64,
@@ -208,6 +221,14 @@ mod tests {
                 self.run(steps);
             }
         }
+    }
+
+    #[test]
+    fn the_pill_says_what_the_mac_says() {
+        assert_eq!(Pill::Listening.title(), "Listening\u{2026}");
+        assert_eq!(Pill::Transcribing.title(), "Got it\u{2026}");
+        assert_eq!(Pill::Waiting { reading: false, heard: None }.title(), "Waiting for the reply\u{2026}");
+        assert_eq!(Pill::Waiting { reading: true, heard: None }.title(), "Reading\u{2026}");
     }
 
     #[test]

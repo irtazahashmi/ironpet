@@ -1047,6 +1047,16 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
     (Loaded { status: Ok(status), recent: Ok(recent) }, capture)
 }
 
+/// What the chat window gives the pill for a spoken conversation in state `pill`.
+fn spoken_pill(pill: ironpet_shell_core::spoken::Pill) -> crate::pill::Bar {
+    use ironpet_shell_core::spoken::Pill;
+    let (subtitle, listening) = match &pill {
+        Pill::Waiting { heard, .. } => (heard.clone(), false),
+        other => (None, matches!(other, Pill::Listening)),
+    };
+    crate::pill::Bar::Pill { title: pill.title().into(), subtitle, listening }
+}
+
 /// The dictation bar or the voice pill, as the Mac draws them over the desktop.
 struct PillPreview {
     bar: crate::pill::Bar,
@@ -2059,7 +2069,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 157] = [
+const SHOTS: [Shot; 159] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -4511,11 +4521,17 @@ pub fn run(dir: PathBuf) {
             let pill_cases = [
                 ("dictation-bar", crate::pill::Bar::Listening(vec![0.1, 0.3, 0.2, 0.6, 0.9, 0.5, 0.7, 0.3, 0.4, 0.2, 0.1, 0.0])),
                 ("dictation-transcribing", crate::pill::Bar::Transcribing),
-                ("voice-pill-listening", crate::pill::Bar::Pill { title: "Listening...".into(), subtitle: None, listening: true }),
+                ("voice-pill-listening", spoken_pill(ironpet_shell_core::spoken::Pill::Listening)),
+                ("voice-pill-transcribing", spoken_pill(ironpet_shell_core::spoken::Pill::Transcribing)),
                 (
-                    "voice-pill-transcribing",
-                    crate::pill::Bar::Pill { title: "Got it...".into(), subtitle: Some("What's going on with my jobs?".into()), listening: false },
+                    "voice-pill-waiting",
+                    spoken_pill(ironpet_shell_core::spoken::Pill::Waiting { reading: false, heard: Some("What's going on with my jobs?".into()) }),
                 ),
+                (
+                    "voice-pill-reading",
+                    spoken_pill(ironpet_shell_core::spoken::Pill::Waiting { reading: true, heard: Some("What's going on with my jobs?".into()) }),
+                ),
+                ("dictation-error", crate::pill::Bar::Note("Voice input is off.".into())),
             ];
             let pills: Vec<_> = pill_cases
                 .into_iter()

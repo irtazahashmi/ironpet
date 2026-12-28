@@ -283,13 +283,13 @@ impl ChatView {
         let reading = self.voice.reading();
         let bar = match self.voice.conversation.as_ref().map(|c| c.pill(reading)) {
             None => crate::pill::Bar::Hidden,
-            Some(Pill::Listening) => crate::pill::Bar::Pill { title: "Listening...".into(), subtitle: None, listening: true },
-            Some(Pill::Waiting { reading, heard }) => crate::pill::Bar::Pill {
-                title: if reading { "Reading...".into() } else { "Got it...".into() },
-                subtitle: heard,
-                listening: false,
-            },
-            Some(Pill::Transcribing) => crate::pill::Bar::Pill { title: "Transcribing...".into(), subtitle: None, listening: false },
+            Some(pill) => {
+                let (subtitle, listening) = match &pill {
+                    Pill::Waiting { heard, .. } => (heard.clone(), false),
+                    other => (None, matches!(other, Pill::Listening)),
+                };
+                crate::pill::Bar::Pill { title: pill.title().into(), subtitle, listening }
+            }
         };
         crate::pill::set_conversation_bar(bar);
         if crate::pill::take_cancel() && self.voice.conversation.is_some() {
