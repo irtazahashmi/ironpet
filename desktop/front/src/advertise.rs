@@ -63,23 +63,31 @@ fn host_label(name: &str) -> String {
         .collect::<String>()
         .trim_matches('-')
         .to_string();
-    if label.is_empty() { "ironpet".to_string() } else { label }
+    // A DNS label holds at most 63 bytes, and the label is ASCII here.
+    let label = label.chars().take(63).collect::<String>().trim_end_matches('-').to_string();
+    if label.is_empty() {
+        "ironpet".to_string()
+    } else {
+        label
+    }
 }
 
-/// The computer's name, for a front started without one: the `hostname` of the system.
+/// Runs a command and returns its trimmed, non-empty output.
+fn command_output(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program).args(args).output().ok()?;
+    let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// The computer's name, for a front started without one. On a Mac it is the Computer Name from System Settings, as the Swift app
+/// announces it. Elsewhere it is `COMPUTERNAME`, `HOSTNAME` or the `hostname` of the system.
 pub fn computer_name() -> String {
-    ["COMPUTERNAME", "HOSTNAME"]
-        .iter()
-        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
-        .or_else(|| {
-            std::process::Command::new("hostname")
-                .output()
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or_else(|| "IronPet".to_string())
+    let mac = if cfg!(target_os = "macos") { command_output("scutil", &["--get", "ComputerName"]) } else { None };
+    mac.or_else(|| {
+        ["COMPUTERNAME", "HOSTNAME"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+    })
+    .or_else(|| command_output("hostname", &[]))
+    .unwrap_or_else(|| "IronPet".to_string())
 }
 
 #[cfg(test)]
@@ -90,5 +98,6 @@ mod tests {
     fn host_label_keeps_letters_digits_and_hyphens() {
         assert_eq!(host_label("Aleks's Mac"), "Aleks-s-Mac");
         assert_eq!(host_label("''"), "ironpet");
+        assert_eq!(host_label(&"a".repeat(100)).len(), 63);
     }
 }

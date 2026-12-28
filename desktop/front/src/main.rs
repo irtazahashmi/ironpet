@@ -11,17 +11,19 @@
 //! The form the desktop app starts, detached. It binds exactly the address it is given and forwards to `127.0.0.1:<upstream>`. It
 //! exits when nothing has listened on the upstream port for a minute, so it stops with the server.
 //!
-//! Both forms announce the front as `_ironpet._tcp`. `--name` and `--node-id` set the service name and the TXT key `node` of the `_ironpet._tcp` announcement (the computer's name by default); `--no-announce` turns it off.
-//! `--host-port` is the host's `remote.port`. The front forwards to the port after it, where the host serves the front.
 //! The first form runs the front until the process is killed and prints one line to wait for:
 //! `front listening addr=<ADDR:PORT> fingerprint=<hex>`. The second prints the link a phone scans.
+//!
+//! Both serving forms announce the front as `_ironpet._tcp`. `--name` sets the service name (the computer's name by default),
+//! `--node-id` sets the TXT key `node`, and `--no-announce` turns the announcement off.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::exit;
 
 use ironpet_front::{
-    default_tls_folder, lan_address, phone_link, computer_name, Advertisement, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT, DEFAULT_HOST_PORT,
+    computer_name, default_tls_folder, lan_address, phone_link, Advertisement, Front, FrontConfig, Identity, DEFAULT_FRONT_PORT,
+    DEFAULT_HOST_PORT,
 };
 
 fn main() {

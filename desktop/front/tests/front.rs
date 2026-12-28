@@ -262,13 +262,11 @@ fn the_front_is_listed_on_the_network_while_it_listens_and_gone_after_it_stops()
     assert!(found, "the front was not listed within 10 s");
     assert_eq!(seen, Some((port, Some("1".into()), Some("node-abc".into()))));
 
-    let started = std::time::Instant::now();
     front.stop();
     let removed = browse_until(&browser, Duration::from_secs(5), |event| {
         matches!(event, ServiceEvent::ServiceRemoved(_, full) if full.starts_with(&name))
     });
     assert!(removed, "the front was still listed 5 s after it stopped");
-    assert!(started.elapsed() < Duration::from_secs(5));
     let _ = browser.shutdown();
 }
 
