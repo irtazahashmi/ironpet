@@ -15,9 +15,9 @@ pub const DESKTOP_ARCHIVE_PREFIX: &str = "IronPet-Desktop-";
 /// The latest published release. A draft and a prerelease are never "latest" there.
 pub const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/irtazahashmi/ironpet/releases/latest";
 
-/// The release version this build was made for (`IRONPET_APP_VERSION` at build time, set by the release workflows). A build without it
-/// is a developer build and never says that a release is newer.
-pub const RELEASE_VERSION: Option<&str> = option_env!("IRONPET_APP_VERSION");
+/// The release version this build was made for: the app's `APP_VERSION` (`IRONPET_VERSION` at build time, set by the release
+/// workflows), which the server-replace rule uses too. A developer build has none and never says that a release is newer.
+pub use crate::bundled_server::RELEASE_VERSION;
 
 /// How often the check on Windows and Linux asks GitHub.
 pub const CHECK_EVERY_SECS: u64 = 24 * 60 * 60;

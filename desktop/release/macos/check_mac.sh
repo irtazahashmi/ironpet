@@ -6,7 +6,7 @@
 # IRONPET_SWIFT_APP set (a path to IronPet.app) it must equal that app's SUPublicEDKey, while its feed and bundle id must differ.
 # With a version the bundle must carry it. With "hardened" the signature must have the hardened runtime and exactly the two
 # entitlements of IronPet-Desktop.entitlements, and the server and the front must each have the runtime, their identifier, the app's
-# team and the entitlements of their own files. The server's size and the libraries it loads are checked in every case.
+# team and the entitlements of their own files. The app's --version has to match the Info.plist. The server's size and the libraries it loads are checked in every case.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=names.sh
@@ -51,6 +51,8 @@ framework="$APP/Contents/Frameworks/Sparkle.framework"
 
 exe="$APP/Contents/MacOS/$APP_EXECUTABLE"
 [ -x "$exe" ] || fail "no executable at $exe"
+# The app was built for the version and the build in the Info.plist (`ironpet --version` prints `<version>+<build>`).
+"$here/../check_version.sh" "$exe" "$version+$(key CFBundleVersion)" || exit 1
 archs=$(lipo -archs "$exe")
 [ "$archs" = "arm64" ] || fail "the executable is $archs, want arm64"
 minos=$(otool -l "$exe" | awk '/LC_BUILD_VERSION/ {b=1} b && /minos/ {print $2; exit}')
