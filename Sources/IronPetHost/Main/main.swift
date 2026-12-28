@@ -4,6 +4,9 @@ import IronPetHostKit
 
 @main
 struct IronPetHostMain {
+    /// The lock on the data folder. The process holds it until it exits, so another ironpet on the same folder sees `.running`.
+    @MainActor static var instanceLock: SingleInstance?
+
     @MainActor
     static func main() async {
         // `IronPetHost mcp` is the stdio bridge an agent starts for ironpet's own MCP server. It talks to the running host and starts none.
@@ -24,9 +27,21 @@ struct IronPetHostMain {
             case "--name": settings.name = arguments.popFirst()
             case "--auto-allow": settings.autoAllowPairing = true
             default:
-                FileHandle.standardError.write(Data("usage: IronPetHost [--port N] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]\n".utf8))
+                FileHandle.standardError.write(Data("usage: IronPetHost [--port N | IRONPET_PORT] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]\n".utf8))
                 exit(2)
             }
+        }
+        // One ironpet per data folder, the same lock the Mac app takes. It comes before the database and every port.
+        switch SingleInstance.acquire(at: Paths.root.appendingPathComponent("instance.lock")) {
+        case .acquired(let lock): instanceLock = lock
+        case .running(let pid):
+            let holder = pid.map { " (pid \($0))" } ?? ""
+            FileHandle.standardError.write(Data("ironpet host: another ironpet holds \(Paths.root.path)\(holder)\n".utf8))
+            exit(3)
+        }
+        do { try HostTakeover.prepare(root: Paths.root) } catch {
+            FileHandle.standardError.write(Data("ironpet host: \(error.localizedDescription)\n".utf8))
+            exit(1)
         }
         #if !os(Windows)
         // Agents and node are looked up on the login shell's PATH, which a host started from a script or a service does not inherit.
