@@ -75,6 +75,11 @@ use crate::windows::{open_pet, open_target, open_target_for, Windows};
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() {
+    // `ironpet --version` prints what the build records, for the package checks: `<version>` or `<version>+<build>`.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", ironpet_shell_core::bundled_server::version_line());
+        return;
+    }
     #[cfg(feature = "previews")]
     if let Some(dir) = std::env::args()
         .skip_while(|a| a != "--render-previews")

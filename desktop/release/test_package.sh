@@ -82,3 +82,16 @@ test -f stage/ironpet-front.exe
 echo "ok   stages ironpet-front.exe and needs it"
 if grep -v '^#' stage/IronPet.ps1 | grep -q 'IronPetHost\|Get-Process'; then echo "FAIL: the launcher starts the host" >&2; exit 1; fi
 echo "ok   the launcher only starts the app"
+
+# The release version: the zip carries IronPetHost.version, and ironpet.exe has to have been built with that version.
+printf '#!/usr/bin/env bash\n[ "$1" = --version ] && echo "${FAKE_APP_VERSION-dev}"\n' > ironpet.exe; chmod +x ironpet.exe
+FAKE_APP_VERSION=0.1.16 IRONPET_VERSION=0.1.16 run 2> log || { cat log >&2; exit 1; }
+[ "$(cat stage/IronPetHost.version)" = 0.1.16 ] || { echo "FAIL: IronPetHost.version is '$(cat stage/IronPetHost.version)'" >&2; exit 1; }
+echo "ok   writes the release version to IronPetHost.version"
+if FAKE_APP_VERSION=0.1.15 IRONPET_VERSION=0.1.16 run 2> log; then echo "FAIL: an app of another version was staged" >&2; exit 1; fi
+grep -q "built as '0.1.15' but the package is '0.1.16'" log
+if FAKE_APP_VERSION=dev IRONPET_VERSION=0.1.16 run 2> log; then echo "FAIL: a dev app was staged for a release" >&2; exit 1; fi
+echo "ok   fails when ironpet.exe --version is not the package version"
+FAKE_APP_VERSION=dev run 2> log
+[ ! -e stage/IronPetHost.version ] || { echo "FAIL: a build with no IRONPET_VERSION has a version file" >&2; exit 1; }
+echo "ok   a build with no IRONPET_VERSION has no version file"

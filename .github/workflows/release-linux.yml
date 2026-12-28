@@ -28,6 +28,7 @@ on:
       - 'desktop/release/test_schema_rule.sh'
       - 'desktop/release/package.sh'
       - 'desktop/release/test_package.sh'
+      - 'desktop/release/check_version.sh'
       - '.github/workflows/release-linux.yml'
 
 permissions:
@@ -98,6 +99,7 @@ jobs:
           set -euo pipefail
           bash desktop/release/test_schema_rule.sh
           bash desktop/release/test_package.sh
+          bash desktop/release/linux/test_version.sh
 
       # The server is built first in swift:6.1-noble, the image ci.yml builds IronPetCore in, and links the Swift runtime statically. Its
       # schema number goes to the app's build (IRONPET_SCHEMA), which build_app.sh checks before it runs cargo.
@@ -122,8 +124,8 @@ jobs:
       - name: Build the desktop app and the phone front
         env:
           GGML_NATIVE: 'OFF'
-          # The release version the app compares with the latest release, to tell the person about a newer one.
-          IRONPET_APP_VERSION: ${{ steps.version.outputs.version }}
+          # The release version the app records. The update notice compares it with the latest release, and the app replaces a running server of another version.
+          IRONPET_VERSION: ${{ steps.version.outputs.version }}
         run: ./desktop/release/linux/build_app.sh ./IronPetHost.linux
 
       - name: Package

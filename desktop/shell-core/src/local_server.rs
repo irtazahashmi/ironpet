@@ -119,6 +119,7 @@ impl Local {
             log_dir: if first_open { paths.config_dir.clone() } else { paths.data_folder.clone() },
             data_folder: paths.data_folder.clone(),
             app_version: bs::APP_VERSION.to_string(),
+            app_build: bs::APP_BUILD.map(str::to_string),
             bundled_schema: bs::BUNDLED_SCHEMA.and_then(|s| s.parse().ok()),
         };
         match bs::start_server(&plain, &SystemIo { token }) {
