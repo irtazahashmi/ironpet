@@ -4,6 +4,7 @@ import CoreMedia
 import CoreVideo
 import ImageIO
 import IronPetCore
+import IronPetMacServer
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
