@@ -55,6 +55,25 @@ package final class HostApp {
     private var automationClock: Task<Void, Never>?
     /// Called after `POST /v1/server/quit` has answered. `IronPetHost` stops the host and exits there.
     package var onQuit: (() -> Void)?
+    /// What a platform adds to the host. `main.swift` registers these before `start`: on macOS `IronPetMacServer` adds its services
+    /// (speech, capture, meetings, the terminal) here, because HostKit cannot import it. Each `startup` runs once the listeners are up,
+    /// after the built-in services. Each `shutdown` runs in `stop`, before the listeners close.
+    package struct Extension {
+        package init(name: String, startup: @escaping @MainActor (HostApp) async throws -> Void = { _ in },
+                     shutdown: @escaping @MainActor (HostApp) async -> Void = { _ in }) {
+            self.name = name
+            self.startup = startup
+            self.shutdown = shutdown
+        }
+
+        package var name: String
+        package var startup: @MainActor (HostApp) async throws -> Void
+        package var shutdown: @MainActor (HostApp) async -> Void
+    }
+
+    package private(set) var extensions: [Extension] = []
+
+    package func add(_ extension: Extension) { extensions.append(`extension`) }
     package let reviewer: InboxReviewer
     /// Background jobs. The first-run pet drawing runs as one.
     package let jobs: JobService
@@ -295,6 +314,10 @@ package final class HostApp {
             await server.stop()
             throw error
         }
+        do { for item in extensions { try await item.startup(self) } } catch {
+            await stop()
+            throw error
+        }
         return server.port ?? port
     }
 
@@ -434,6 +457,7 @@ package final class HostApp {
         agentListener = nil
         if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }
         publishedPort = nil
+        for item in extensions.reversed() { await item.shutdown(self) }
         automationClock?.cancel()
         automationClock = nil
         automationService.stop()
