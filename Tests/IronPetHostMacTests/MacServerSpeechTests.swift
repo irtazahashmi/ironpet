@@ -1,6 +1,7 @@
 import AVFoundation
 import XCTest
 @testable import IronPetCore
+import IronPetHostKit
 import IronPetKit
 @testable import IronPetMacServer
 
@@ -11,6 +12,21 @@ import IronPetKit
 final class MacServerSpeechTests: XCTestCase {
     func testTheSpeechAttachmentIsRegisteredWithTheMacExtras() async throws {
         XCTAssertTrue(MacHostExtras.attachments.contains { $0.name == "speech" })
+    }
+
+    /// The host with the Mac extras installed answers the Settings, Models page and decodes the audio formats the Mac reads.
+    func testTheInstalledHostHasTheSpeechModelsAndTheDecoder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-mac-speech-\(UUID().uuidString)")
+        if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setenv("IRONPET_ROOT", root.path, 1) }
+        guard Paths.root.path.hasPrefix(FileManager.default.temporaryDirectory.path) || Paths.root.path.hasPrefix("/private/var") || Paths.root.path.hasPrefix("/var") || Paths.root.path.hasPrefix("/private/tmp") else {
+            throw XCTSkip("Paths.root is \(Paths.root.path), not a made-up folder.")
+        }
+        let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Speech host", autoAllowPairing: true))
+        MacHostExtras.install(on: app)
+        XCTAssertNotNil(app.api.speechModels)
+        XCTAssertTrue(app.api.voice.transcoder is MacAudioTranscoder)
+        XCTAssertEqual(app.api.speechModels?.supported, OnDeviceVoiceModels.isSupported)
+        AgentRegistry.live = nil
     }
 
     func testModelRowsListEveryKindWithoutAnEngine() async throws {
