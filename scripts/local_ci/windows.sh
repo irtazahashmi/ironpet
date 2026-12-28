@@ -204,7 +204,10 @@ d=\$(cygpath -u '$DIR')
 cd \"\$d/src\"
 export CI=true GITHUB_ACTIONS=true GITHUB_PATH=/dev/null
 export VCPKG_SQLITE=\"\${VCPKG_SQLITE:-\$(cygpath -w \"\$d/vcpkg/installed/x64-windows\")}\"
-export CARGO_TERM_COLOR=never"
+export CARGO_TERM_COLOR=never
+# windows-2022 starts every job with an empty %LOCALAPPDATA%, so the host tests find no earlier data folder. This machine keeps its
+# own, so each test run gets an empty one.
+fresh_data() { rm -rf \"\$d/appdata\"; mkdir -p \"\$d/appdata\"; export LOCALAPPDATA=\$(cygpath -w \"\$d/appdata\"); }"
 if [ -n "$JOBS" ]; then PRELUDE="$PRELUDE
 export CARGO_BUILD_JOBS=$JOBS SWIFT_J='-j $JOBS'"; else PRELUDE="$PRELUDE
 export SWIFT_J="; fi
@@ -260,6 +263,7 @@ cd "$d/src"
 export SWIFT_J=
 swift test --skip-build --list-tests 2> /dev/null | grep '^IronPetHostTests\.' | tr -d '\r' > "$d/host-tests.txt" || true
 while read -r t; do
+  fresh_data
   timeout $HUNG_LIMIT swift test --skip-build --filter "$t\$" -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib" > /dev/null 2>&1
   rc=$?
   if [ "$rc" -eq 124 ]; then echo "hung $t"; elif [ "$rc" -ne 0 ]; then echo "failed $t"; fi
@@ -290,6 +294,7 @@ cd "$d/src"
 FLAGS=(-Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib")
 run_prefix() {
   local mod=$1 pre=$2 out rc c
+  fresh_data
   out=$(timeout 600 swift test --skip-build --filter "^$mod\\.$pre" "${FLAGS[@]}" 2>&1); rc=$?
   if grep -q 'file name is invalid' <<< "$out" && [ "${#pre}" -lt 4 ]; then
     for c in {A..Z} {a..z} {0..9} _; do run_prefix "$mod" "$pre$c"; done
@@ -300,6 +305,7 @@ run_prefix() {
   grep -E "^Test Case .* failed|✘|Executed [0-9]+ tests" <<< "$out" | tr -d '\r'
 }
 for p in {A..Z}; do run_prefix IronPetCoreTests "$p"; done
+fresh_data
 out=$(timeout 900 swift test --skip-build --filter '^IronPetHostTests\.' $SKIPS "${FLAGS[@]}" 2>&1)
 grep -E "^Test Case .* failed|✘|Executed [0-9]+ tests" <<< "$out" | tr -d '\r'
 echo finished
@@ -336,6 +342,7 @@ if [ "$core_ok" = true ]; then
   win_step "Build the host" $L 'export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
 swift build $SWIFT_J --product IronPetHost --product IronPetStubAgent -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"' || host_ok=false
   win_step "Core tests" $L 'export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
+fresh_data
 swift test $SWIFT_J -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"' || [ "$?" -ne 124 ] || { name_hung_tests; rerun_without_hung; }
   lc_failing_from_log "$LC_LAST_LOG"
 else
@@ -357,6 +364,7 @@ fi
 
 if [ "$core_ok" = true ]; then
   win_step "Host smoke test" $L 'export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
+fresh_data
 swift test $SWIFT_J --filter "HostSmokeTests|HTTPBehaviourTests|WebSocketBackpressureTests" -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"' || [ "$?" -ne 124 ] || name_hung_tests
   lc_failing_from_log "$LC_LAST_LOG"
 else
@@ -365,6 +373,7 @@ fi
 
 if [ "$host_ok" = true ] && [ "$desk_ok" = true ]; then
   win_step "Phone pairing through the TLS front" $L 'export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
+fresh_data
 bin="$(swift build --show-bin-path)"
 ls "$bin"/IronPetHost.exe "$bin"/IronPetStubAgent.exe
 cd desktop

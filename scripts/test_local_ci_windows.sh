@@ -97,6 +97,11 @@ case "$1" in
         *) sleep 30; exit 0 ;;
       esac
     fi
+    if [ -n "${FAKE_DATA_LOG:-}" ]; then
+      mkdir -p "$LOCALAPPDATA/IronPet"
+      if [ -e "$LOCALAPPDATA/IronPet/leftover" ]; then echo "leftover $LOCALAPPDATA" >> "$FAKE_DATA_LOG"; else echo "fresh $LOCALAPPDATA" >> "$FAKE_DATA_LOG"; fi
+      : > "$LOCALAPPDATA/IronPet/leftover"
+    fi
     echo "Test Case 'FooTests.testOk' passed (0.1 seconds)"
     if [ -n "${FAKE_TEST_FAIL:-}" ]; then echo "Test Case '$FAKE_TEST_FAIL' failed (0.2 seconds)"; exit 1; fi ;;
 esac
@@ -187,6 +192,13 @@ COMMIT=$C2 run "${FAKE_ENV[@]}" FAKE_DROP_ON="cargo test --workspace"
 check "a dropped connection fails the part" test "$(status)" = failed
 check "a dropped connection says so" contains "$OUT" "connection lost"
 check "the lock is released after a drop" test ! -e "$tmp/win/lock"
+
+# ---- Every test run starts with an empty data folder, as on a fresh windows-2022 job: data left by an earlier run must not reach the host tests.
+mkdir -p "$tmp/win/appdata/IronPet"; : > "$tmp/win/appdata/IronPet/leftover"
+COMMIT=$C2 run "${FAKE_ENV[@]}" FAKE_DATA_LOG="$tmp/data.log"
+check "the data folder runs were recorded" test "$(wc -l < "$tmp/data.log" | tr -d ' ')" -ge 2
+check "no test run finds data from an earlier run" test "$(grep -c '^leftover' "$tmp/data.log")" = 0
+check "the data folder is inside the machine folder" test "$(grep -vc "^fresh $tmp/win/appdata" "$tmp/data.log")" = 0
 
 # ---- A machine without python3 fails the Toolchain step early, and the report shows the version otherwise.
 COMMIT=$C2 run "${FAKE_ENV[@]}"
