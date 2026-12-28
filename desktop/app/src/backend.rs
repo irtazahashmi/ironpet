@@ -938,6 +938,13 @@ mod tests {
         assert_eq!(kept.len(), 2);
         let kept = coalesce(vec![Command::RefreshChatOf(Some("agent-2".into())), Command::RefreshChat, Command::RefreshPets, Command::RefreshPets]);
         assert!(matches!(kept.as_slice(), [Command::RefreshChat, Command::RefreshPets]));
+        // A burst of the voice agent's events is one read of its view, and an action is never dropped.
+        let kept = coalesce(vec![
+            Command::RefreshDesktopAgent,
+            Command::DesktopAgentAct(ironpet_shell_core::desktop_agent::Action::Approve),
+            Command::RefreshDesktopAgent,
+        ]);
+        assert!(matches!(kept.as_slice(), [Command::RefreshDesktopAgent, Command::DesktopAgentAct(_)]));
     }
 
     #[test]
