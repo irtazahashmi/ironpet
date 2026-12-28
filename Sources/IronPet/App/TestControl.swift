@@ -128,7 +128,10 @@ final class TestControl {
         case ("POST", "/test/chat/stub"):
             // Answers every chat turn with `answer` and starts no agent, so a check can drive the chat without spending quota.
             let answer = body["answer"] as? String ?? "stub answer"
-            chat.turnRunner = { _, emit in
+            chat.turnRunner = { [weak chat] _, emit in
+                // A real agent starts a session, and the chat saves a thread under its id. The stub does the same on the first turn,
+                // so the history lists the thread (scripts/switch_check.py counts two).
+                if chat?.threadID == nil { emit(.session(UUID().uuidString)) }
                 emit(.assistant(answer))
                 emit(.finished(error: nil))
             }
@@ -194,6 +197,10 @@ final class TestControl {
             return Self.encode(["windowId": actions.showSettings(body["tab"] as? String, body["snapshot"] as? String)])
         case ("POST", "/test/stop"):
             chat.stop()
+        case ("POST", "/test/quit"):
+            // Quits the app as Cmd-Q does, after this answer is sent. scripts/switch_check.py closes the old app with it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+            return Self.encode(["ok": true])
         case ("POST", "/test/bench/seed"):
             // Fills the stores of a fresh root for scripts/main_thread_bench.py: counts of notifications, dashboards, memory pages and
             // meetings through the app's own APIs, and a chat thread of `thread` items.

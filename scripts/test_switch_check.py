@@ -9,6 +9,12 @@ sys.path.insert(0, os.path.dirname(__file__))
 import switch_check as sc
 
 
+class WithoutNextRunTests(unittest.TestCase):
+    def test_drops_the_key_at_any_depth(self):
+        value = {"a": 1, "next_run": 5, "b": [{"next_run": 1, "c": 2}]}
+        self.assertEqual(sc.without_next_run(value), {"a": 1, "b": [{"c": 2}]})
+
+
 class RefusalTests(unittest.TestCase):
     def test_unset_root(self):
         self.assertIn("IRONPET_ROOT is not set", sc.refusal({}, [47391]))
