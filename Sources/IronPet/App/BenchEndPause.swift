@@ -1,5 +1,6 @@
 import Foundation
 import IronPetCore
+import IronPetMacServer
 
 /// Test mode only: measures the sentence-end rule. Each WAV is fed through the real `DesktopFollowUpListener` and the real Parakeet
 /// transcriber, faster than real time, once per end pause value. The listener counts time in the audio it was fed, so no clock runs.

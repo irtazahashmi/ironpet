@@ -1,5 +1,6 @@
 import Foundation
 import IronPetCore
+import IronPetMacServer
 
 /// Live transcription for the desktop agent: Parakeet v3, the copy that voice already loaded. Each call decodes the whole clip, which
 /// takes about 40 ms for a short one, so a later word can still correct an earlier one.

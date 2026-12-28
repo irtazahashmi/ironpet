@@ -1,6 +1,7 @@
 import IronPetKit
 import IronPetCore
 import SwiftUI
+import IronPetMacServer
 
 /// The two ways to get voice in the onboarding step.
 enum VoiceChoice: Equatable {

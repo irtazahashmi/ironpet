@@ -38,6 +38,7 @@ mod desktop_control;
 mod screen_capture;
 mod screen_view;
 mod selectable_text;
+mod server_boot;
 mod settings_view;
 mod state;
 mod tasks_view;
@@ -83,8 +84,11 @@ fn main() {
     e2e::require_throwaway_keychain();
     // On macOS the files of an older build move from the shared `IronPet` folder to the app's own, before anything reads them.
     ironpet_shell_core::config_move::move_for_this_account();
+    // The server that comes with the app starts first, when the pairing allows it. A first start gives the link to pair with.
+    let found = server_boot::boot();
+    let (found_screen, found_backup) = (found.screen.clone(), found.backup.clone());
     // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
-    let (pairing, token_notice) = connect_or_pair();
+    let (pairing, token_notice) = connect_or_pair(found.link.clone());
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
     let settings_at_start = SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load();
     if let Some(pairing) = &pairing {
@@ -141,10 +145,23 @@ fn main() {
                     }
                 }
             };
-            if paired {
-                open_app(cx);
-            } else {
-                connect::open_connect_window(cx, &state, token_notice.clone(), open_app);
+            match &found_screen {
+                // A window about the server comes first. With a pairing the app opens as well and shows that it cannot reach the server.
+                Some(screen) if paired => {
+                    open_app(cx);
+                    server_boot::open_screen(cx, &state, screen, |_| {});
+                }
+                Some(screen) => server_boot::open_screen(cx, &state, screen, open_app),
+                None if paired => open_app(cx),
+                None => {
+                    connect::open_connect_window(cx, &state, token_notice.clone(), open_app);
+                }
+            }
+            if let Some(path) = &found_backup {
+                server_boot::open_backup_notice(cx, &state, path);
+            }
+            if found_screen.is_none() {
+                server_boot::supervise();
             }
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -174,6 +191,7 @@ fn main() {
                     .timer(Duration::from_millis(40))
                     .await;
                 cx.update(|cx| {
+                    server_boot::poll_events(cx, &poll_state);
                     while let Ok(update) = updates.try_recv() {
                         poll_state.update(cx, |state, cx| state.apply(update, cx));
                     }
@@ -263,8 +281,7 @@ fn main() {
             })
             .detach();
         });
-    // `run` returns when the app quits. Closing the front here ends every phone connection.
-    phone::apply(false);
+    // `run` returns when the app quits. The server and the phone front keep running: only "Quit and stop the server" stops them.
     // The tool channel closes, and every command the server's agents started on this computer stops with the app.
     ironpet_shell_core::device_tools::service::global().shutdown();
 }
@@ -292,6 +309,7 @@ fn run_action(
             }
         }
         MenuAction::Quit => cx.quit(),
+        MenuAction::QuitAndStop => server_boot::quit_and_stop(cx),
         window => {
             if let Some(target) = window.target() {
                 open_target(cx, state, windows, target);
@@ -302,7 +320,7 @@ fn run_action(
 
 /// The stored pairing, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`. With neither, the app opens its Connect window.
 /// With a pairing whose token its store cannot give, the window says so and offers Try again. That is not the same as no pairing.
-fn connect_or_pair() -> (Option<Pairing>, Option<String>) {
+fn connect_or_pair(started_link: Option<String>) -> (Option<Pairing>, Option<String>) {
     let Some(path) = PairingStore::default_path() else {
         eprintln!("ironpet: cannot find the folder for the pairing file");
         return (None, None);
@@ -313,7 +331,9 @@ fn connect_or_pair() -> (Option<Pairing>, Option<String>) {
         .iter()
         .position(|a| a == "--pair")
         .and_then(|i| args.get(i + 1).cloned())
-        .or_else(|| std::env::var("IRONPET_PAIR_LINK").ok());
+        .or_else(|| std::env::var("IRONPET_PAIR_LINK").ok())
+        // The link of the server this app just started, on the first start.
+        .or(started_link);
     match server::start(&store, link.as_deref(), &server::this_device_name(), Duration::from_secs(1), || {
         eprintln!("ironpet: waiting for you to allow this device on the host");
     }) {

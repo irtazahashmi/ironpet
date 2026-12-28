@@ -2,6 +2,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+@testable import IronPetMacServer
 
 /// The Mac transcoder against a real file: AVFoundation reads the length and streams 16 kHz mono samples in blocks.
 final class MacAudioImportTests: XCTestCase {

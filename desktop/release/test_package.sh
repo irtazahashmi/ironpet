@@ -59,3 +59,11 @@ grep -q 'e2e-hooks' log
 echo app > ironpet.exe
 run 2> log
 echo "ok   refuses a build with the e2e-hooks feature"
+
+# With the phone front given, it is staged next to the app. The launcher only starts the app.
+echo front > ironpet-front.exe
+FRONT_EXE=ironpet-front.exe run 2> log
+test -f stage/ironpet-front.exe
+echo "ok   stages ironpet-front.exe when it is given"
+if grep -v '^#' stage/IronPet.ps1 | grep -q 'IronPetHost\|Get-Process'; then echo "FAIL: the launcher starts the host" >&2; exit 1; fi
+echo "ok   the launcher only starts the app"

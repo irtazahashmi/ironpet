@@ -1,26 +1,9 @@
 import AppKit
 import IronPetCore
 import IronPetKit
+import IronPetMacServer
 import SwiftTerm
 import SwiftUI
-
-/// The argv a terminal starts. The command runs through `/usr/bin/env`, which finds it on the login shell's PATH. No shell parses it.
-struct DashboardTerminalLaunch: Equatable {
-    var executable: String
-    var arguments: [String]
-
-    init?(command: [String]) {
-        guard let first = command.first, !first.isEmpty else { return nil }
-        executable = "/usr/bin/env"
-        arguments = command
-    }
-
-    static func environment(path: String) -> [String] {
-        var variables = Terminal.getEnvironmentVariables(termName: "xterm-256color").filter { !$0.hasPrefix("PATH=") }
-        variables.append("PATH=\(path)")
-        return variables
-    }
-}
 
 /// One pseudo-terminal in a dashboard card. The view owns the process: it starts when the card appears and is hung up when the card
 /// goes away, so a closed dashboard leaves nothing running.
