@@ -11,7 +11,8 @@
 //! - `connect <link>` types the link in Settings, Devices, Connect to another server, and presses Connect.
 //! - `send <text>` sends a chat message. `set-setting <json>` patches the settings. `save-prompt first|<id> <text>` saves a prompt.
 //!   `new-automation <json>` creates an automation. `read-prompts` reads the prompts. The answer or the error goes into the next dump.
-//! - `tools-switch on|off` sets "Commands and files" through the handler the Settings toggle calls. `dump-tool-log` writes the log rows
+//! - `tools-switch on|off` sets "Commands and files", and `tools-switch <group id> on|off` sets that group (`commands`, `notifications`),
+//!   through the handler the Settings toggle calls. `dump-tool-log` writes the log rows
 //!   and the state of the tool channel into `tool-log.json`.
 //! - `unpair` tells the server to forget this app and deletes the stored pairing and its token item. The answer goes into the next dump.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`.
@@ -26,6 +27,7 @@ use std::time::Duration;
 
 use gpui::{App, Entity};
 use ironpet_shell_core::client::Client;
+use ironpet_shell_core::device_tools::groups::Group;
 use ironpet_shell_core::nav::NavItem;
 use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::pairing::PairingStore;
@@ -45,7 +47,7 @@ pub enum Command {
     SavePrompt(String, String),
     NewAutomation(Value),
     ReadPrompts,
-    ToolsSwitch(bool),
+    ToolsSwitch(Group, bool),
     DumpToolLog,
     Wait(f64),
     WaitFile(PathBuf),
@@ -126,7 +128,16 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
                 _ => return Err(at("save-prompt takes an id (or first) and a text")),
             },
             "read-prompts" if rest.is_empty() => Command::ReadPrompts,
-            "tools-switch" if rest == "on" || rest == "off" => Command::ToolsSwitch(rest == "on"),
+            "tools-switch" => {
+                let (group, state) = match rest.split_once(char::is_whitespace) {
+                    Some((id, state)) => (Group::from_id(id), state.trim()),
+                    None => (Some(Group::Commands), rest),
+                };
+                match (group, state) {
+                    (Some(group), "on" | "off") => Command::ToolsSwitch(group, state == "on"),
+                    _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications)")),
+                }
+            }
             "dump-tool-log" if rest.is_empty() => Command::DumpToolLog,
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
@@ -238,9 +249,9 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                     // The server limits requests per device, and the views read the lists again on an event. Give both a moment.
                     cx.background_executor().timer(Duration::from_millis(1500)).await;
                 }
-                Command::ToolsSwitch(on) => {
+                Command::ToolsSwitch(group, on) => {
                     // The same function the Permissions toggle calls.
-                    if let Err(e) = ironpet_shell_core::device_tools::service::global().set_switch(on) {
+                    if let Err(e) = ironpet_shell_core::device_tools::service::global().set_switch(group, on) {
                         eprintln!("ironpet e2e: cannot set the switch: {e}");
                     }
                 }
@@ -249,7 +260,7 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                     let json = json!({
                         "availability": format!("{:?}", snapshot.availability),
                         "channel": format!("{:?}", snapshot.channel),
-                        "switch_on": snapshot.switch_on,
+                        "switches": snapshot.switches.iter().map(|(group, on)| (group.id().to_string(), json!(on))).collect::<serde_json::Map<_, _>>(),
                         "public_certificate": snapshot.public_certificate,
                         "rows": snapshot.rows,
                     });
@@ -381,7 +392,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -394,8 +405,9 @@ mod tests {
                 Command::SavePrompt("first".into(), "New text here".into()),
                 Command::NewAutomation(json!({"name": "x"})),
                 Command::ReadPrompts,
-                Command::ToolsSwitch(true),
-                Command::ToolsSwitch(false),
+                Command::ToolsSwitch(Group::Commands, true),
+                Command::ToolsSwitch(Group::Commands, false),
+                Command::ToolsSwitch(Group::Notifications, true),
                 Command::DumpToolLog,
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
@@ -422,6 +434,8 @@ mod tests {
             ("save-prompt first", 1),
             ("fly", 1),
             ("tools-switch maybe", 1),
+            ("tools-switch screen on", 1),
+            ("tools-switch notifications maybe", 1),
             ("dump-tool-log now", 1),
             ("dump now now", 1),
             ("dump ../x", 1),

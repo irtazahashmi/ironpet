@@ -1929,9 +1929,9 @@ enum PagesCase {
     Shortcuts,
     /// Windows with the microphone off, for Voice and Permissions.
     MicDenied,
-    /// Permissions with "Commands and files" reached by a web address, off, and another connection having taken the channel.
+    /// Permissions with both groups off, reached by a web address, and another connection having taken the channel.
     CommandsPublic,
-    /// Permissions scrolled to the last calls of "Commands and files".
+    /// Permissions scrolled to the last calls of all tool groups.
     CommandsLog,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
@@ -3892,22 +3892,23 @@ fn open_shot(
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);
-                        view.preview_commands(commands_snapshot(true));
+                        view.preview_commands(commands_snapshot(true, true));
                     }
                     PagesCase::CommandsLog => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::Allowed);
-                        view.preview_commands(commands_snapshot(true));
+                        view.preview_commands(commands_snapshot(true, true));
                         view.preview_scroll(640.0);
                     }
                     PagesCase::CommandsPublic => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::Allowed);
-                        let mut snapshot = commands_snapshot(false);
+                        let mut snapshot = commands_snapshot(false, false);
                         snapshot.public_certificate = true;
                         snapshot.rows.clear();
                         snapshot.channel = ironpet_shell_core::device_tools::channel::Status::Replaced;
                         view.preview_commands(snapshot);
+                        view.preview_scroll(900.0);
                     }
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
@@ -4329,8 +4330,9 @@ mod window_tests {
     }
 }
 
-/// "Commands and files" with made-up names: a pinned server, the switch as given, and a few calls.
-fn commands_snapshot(on: bool) -> ironpet_shell_core::device_tools::service::Snapshot {
+/// The tool groups with made-up names: a pinned server, the two switches as given, and a few calls.
+fn commands_snapshot(commands_on: bool, notifications_on: bool) -> ironpet_shell_core::device_tools::service::Snapshot {
+    use ironpet_shell_core::device_tools::groups::Group;
     use ironpet_shell_core::device_tools::log::Row;
     use ironpet_shell_core::device_tools::{channel::Status, service::{Availability, Snapshot}};
     let server = "Harbor Studio (pin 3f9a1c7e)";
@@ -4342,11 +4344,13 @@ fn commands_snapshot(on: bool) -> ironpet_shell_core::device_tools::service::Sna
     Snapshot {
         availability: Availability::Available,
         server_label: server.into(),
-        switch_on: on,
+        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on)],
         channel: Status::Connected,
         public_certificate: false,
         rows: vec![
+            Row::new(at + 30, server, "claude", "notify").with_detail("The build on Office PC is done"),
             build,
+            Row::new(at - 30, server, "claude", "notify").with_detail("Deploy finished").refused("Notifications is off"),
             Row::new(at - 60, server, "claude", "files_edit").with_path("~/projects/lighthouse/src/beam.rs"),
             failed,
             Row::new(at - 300, server, "claude", "files_read").with_path("~/projects/lighthouse/README.md"),

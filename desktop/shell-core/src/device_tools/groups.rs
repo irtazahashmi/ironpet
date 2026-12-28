@@ -1,0 +1,65 @@
+//! The tool groups of this computer. Each group has its own switch file, its own tools and its own block on the Permissions page.
+//! The file name of a group never changes once released, because it is what an earlier version of the app wrote.
+
+/// A group of tools with one switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Group {
+    /// The shell and file tools.
+    Commands,
+    /// The notification tool.
+    Notifications,
+}
+
+impl Group {
+    /// Every group, in the order the Permissions page draws them.
+    pub const ALL: [Group; 2] = [Group::Commands, Group::Notifications];
+
+    /// The name the e2e hook and the log use for the group.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Commands => "commands",
+            Self::Notifications => "notifications",
+        }
+    }
+
+    /// The group named `id`.
+    pub fn from_id(id: &str) -> Option<Group> {
+        Self::ALL.into_iter().find(|group| group.id() == id)
+    }
+
+    /// The file in the app's config folder that holds the group's switch.
+    pub fn switch_file(self) -> &'static str {
+        match self {
+            Self::Commands => "device-tools.json",
+            Self::Notifications => "device-notify.json",
+        }
+    }
+
+    /// The title of the group's block on the Permissions page, and the name of its toggle in the texts an agent reads.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Commands => "Commands and files",
+            Self::Notifications => "Notifications",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_groups_have_fixed_ids_files_and_titles() {
+        assert_eq!(Group::ALL, [Group::Commands, Group::Notifications]);
+        assert_eq!((Group::Commands.id(), Group::Commands.switch_file(), Group::Commands.title()), ("commands", "device-tools.json", "Commands and files"));
+        assert_eq!((Group::Notifications.id(), Group::Notifications.switch_file(), Group::Notifications.title()), ("notifications", "device-notify.json", "Notifications"));
+        assert_eq!(Group::from_id("notifications"), Some(Group::Notifications));
+        assert_eq!(Group::from_id("screen"), None);
+    }
+
+    #[test]
+    fn no_two_groups_share_a_switch_file() {
+        let files: std::collections::HashSet<_> = Group::ALL.iter().map(|g| g.switch_file()).collect();
+        assert_eq!(files.len(), Group::ALL.len());
+    }
+}

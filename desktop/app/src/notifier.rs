@@ -3,6 +3,7 @@
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
+use ironpet_shell_core::device_tools::notify::Notify;
 use ironpet_shell_core::notify::{Click, NotificationRequest};
 
 /// Shows a notification. A click on it sends the window to open into the channel the notifier was built with, where the app's
@@ -54,4 +55,174 @@ pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
     Arc::new(|request: NotificationRequest| {
         eprintln!("ironpet: notification: {} {}", request.title, request.body);
     })
+}
+
+// MARK: The notification tool
+
+/// How this computer shows a notification an agent asked for with the tool `notify`. The outcome says what the system did, so the
+/// agent hears when the system would not show it.
+///
+/// - Windows: reads `ToastNotifier.Setting` for the toast's app id and refuses when it is not `Enabled`. A click opens the main chat.
+/// - macOS: hands it to the notification centre, which does not say whether it showed it.
+/// - Linux: sends it over the session D-Bus, and refuses with the D-Bus error when no notification service answers.
+pub fn tool_notifier(clicks: Sender<Click>) -> Arc<dyn Notify> {
+    let notifier: Arc<dyn Notify> = Arc::new(ToolNotifier { clicks });
+    #[cfg(feature = "e2e-hooks")]
+    let notifier: Arc<dyn Notify> = Arc::new(Recording(notifier));
+    notifier
+}
+
+/// Test-only (the `e2e-hooks` build): keeps what the app was asked to show in `notifications.jsonl` in `IRONPET_E2E_OUT`, so a run on
+/// a computer with no one at the screen can prove what went to the system. Not in a normal build.
+#[cfg(feature = "e2e-hooks")]
+struct Recording(Arc<dyn Notify>);
+
+#[cfg(feature = "e2e-hooks")]
+impl Notify for Recording {
+    fn show(&self, title: &str, body: &str) -> ironpet_shell_core::device_tools::notify::NotifyOutcome {
+        use std::io::Write;
+        if let Some(dir) = std::env::var_os("IRONPET_E2E_OUT") {
+            let line = serde_json::json!({"title": title, "body": body}).to_string();
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::Path::new(&dir).join("notifications.jsonl")) {
+                let _ = writeln!(file, "{line}");
+            }
+        }
+        self.0.show(title, body)
+    }
+}
+
+struct ToolNotifier {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    clicks: Sender<Click>,
+}
+
+#[cfg(windows)]
+impl ToolNotifier {
+    /// Windows' answer for the toast's app id.
+    fn setting() -> Result<Option<ironpet_shell_core::device_tools::notify::NotificationSetting>, String> {
+        use ironpet_shell_core::device_tools::notify::NotificationSetting;
+        use windows::core::HSTRING;
+        use windows::UI::Notifications::ToastNotificationManager;
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(tauri_winrt_notification::Toast::POWERSHELL_APP_ID))
+            .map_err(|e| e.to_string())?;
+        let setting = notifier.Setting().map_err(|e| e.to_string())?;
+        Ok(NotificationSetting::from_value(setting.0))
+    }
+}
+
+#[cfg(windows)]
+impl Notify for ToolNotifier {
+    fn show(&self, title: &str, body: &str) -> ironpet_shell_core::device_tools::notify::NotifyOutcome {
+        use ironpet_shell_core::device_tools::notify::{windows_setting_outcome, NotifyOutcome};
+        use ironpet_shell_core::device_tools::text::clean_to;
+        use tauri_winrt_notification::Toast;
+        match Self::setting() {
+            Ok(setting) => {
+                if let Some(refusal) = windows_setting_outcome(setting) {
+                    return refusal;
+                }
+            }
+            Err(error) => return NotifyOutcome::Refused(format!("Nothing was shown: Windows would not say whether notifications are on: {}", clean_to(&error, 200))),
+        }
+        // The body ends with the From line, which is the second text line of the toast. The text before it is the first.
+        let (text, from) = body.rsplit_once("\n\n").unwrap_or(("", body));
+        let click = Click { target: ironpet_shell_core::notify::Target::Chat, notification: None, agent: None };
+        let tx = self.clicks.clone();
+        let mut toast = Toast::new(Toast::POWERSHELL_APP_ID).title(title);
+        toast = if text.is_empty() { toast.text1(from) } else { toast.text1(text).text2(from) };
+        let shown = toast
+            .on_activated(move |_| {
+                let _ = tx.send(click.clone());
+                Ok(())
+            })
+            .show();
+        match shown {
+            Ok(()) => NotifyOutcome::Shown,
+            Err(e) => NotifyOutcome::Refused(format!("Nothing was shown: {}", clean_to(&e.to_string(), 200))),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Notify for ToolNotifier {
+    /// The call is bounded by `NotifyGroup`, which answers an error when this does not return (a session with no one at the screen).
+    fn show(&self, title: &str, body: &str) -> ironpet_shell_core::device_tools::notify::NotifyOutcome {
+        use ironpet_shell_core::device_tools::notify::{macos_handed, NotifyOutcome};
+        match notify_rust::Notification::new().appname("ironpet").summary(title).body(body).show() {
+            Ok(_) => macos_handed(),
+            Err(e) => NotifyOutcome::Refused(format!("Nothing was shown: {}", ironpet_shell_core::device_tools::text::clean_to(&e.to_string(), 200))),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+impl Notify for ToolNotifier {
+    fn show(&self, title: &str, body: &str) -> ironpet_shell_core::device_tools::notify::NotifyOutcome {
+        use ironpet_shell_core::device_tools::notify::dbus_outcome;
+        // Many daemons render `<b>`, `<a href>` and `<img>` in the body, and an agent must not get a link or image that way. The
+        // spec says a daemon that does not list "body-markup" shows the body as plain text, so escape only when markup may be read.
+        let markup = notify_rust::get_capabilities().map(|caps| caps.iter().any(|c| c == "body-markup")).unwrap_or(true);
+        let body = if markup { escape_markup(body) } else { body.to_string() };
+        dbus_outcome(notify_rust::Notification::new().appname("ironpet").summary(title).body(&body).show().map(|_| ()).map_err(|e| e.to_string()))
+    }
+}
+
+/// Escapes the three characters that start markup in a notification body.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(all(test, not(any(windows, target_os = "macos"))))]
+mod linux_tests {
+    #[test]
+    fn markup_in_a_body_is_escaped() {
+        assert_eq!(super::escape_markup("<a href=\"x\">a & b</a>"), "&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// The one call that only a Windows computer can answer: `ToastNotifier.Setting` for the toast's app id. The computer's own
+    /// notification settings decide the answer, and a session with no registered app id (a service account over ssh) answers an error,
+    /// so the test accepts both. A value must map as `windows_setting_outcome` says. An error must make `show` refuse, with the
+    /// message, and show nothing.
+    #[test]
+    fn the_setting_of_the_toast_app_id_is_read_and_maps_to_a_show_or_a_refusal() {
+        use ironpet_shell_core::device_tools::notify::{windows_setting_outcome, NotificationSetting, NotifyOutcome};
+        match ToolNotifier::setting() {
+            Ok(setting) => {
+                println!("ToastNotifier.Setting for PowerShell: {setting:?}");
+                let setting = setting.expect("the value is one that ironpet knows");
+                assert_eq!(windows_setting_outcome(Some(setting)).is_none(), setting == NotificationSetting::Enabled);
+            }
+            Err(error) => {
+                println!("ToastNotifier.Setting could not be read: {error}");
+                let (tx, _rx) = std::sync::mpsc::channel();
+                let outcome = tool_notifier(tx).show("ironpet test", "nothing should show");
+                assert!(matches!(&outcome, NotifyOutcome::Refused(text) if text.contains("would not say whether notifications are on") && text.contains(&error)), "{outcome:?}");
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    use super::*;
+
+    /// Needs a graphical login session: hands a real notification to the notification centre and checks the answer is the one the
+    /// agent gets on a Mac. Run by hand with `--ignored`.
+    #[test]
+    #[ignore = "needs a graphical session and shows a notification"]
+    fn the_notification_centre_takes_a_notification_in_a_graphical_session() {
+        use ironpet_shell_core::device_tools::notify::{macos_handed, NotifyOutcome};
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        let outcome = tool_notifier(tx).show("ironpet test", "Shown by the notifier test.\n\nFrom an agent on Test Server (pin 00000000).");
+        println!("outcome {outcome:?} after {:?}", started.elapsed());
+        assert!(matches!(outcome, NotifyOutcome::Handed(_)) && outcome == macos_handed(), "{outcome:?}");
+        assert!(started.elapsed() < ironpet_shell_core::device_tools::notify::SHOW_TIMEOUT);
+    }
 }

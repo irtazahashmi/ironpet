@@ -50,11 +50,15 @@ ksni = { version = "=0.3.9", features = ["blocking"] }
 ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "macros"] }
 futures-util = { version = "0.3", default-features = false }
+# The notification tool shows a notification over D-Bus (zbus 6, already in the lock for the portal and the tray), with no system library.
+notify-rust = { version = "=4.19.0", default-features = false, features = ["z"] }
 
 [target.'cfg(windows)'.dependencies]
 # Sends Ctrl+V to the app that has the cursor, for dictation into any app.
 windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 tauri-winrt-notification = "=0.8.1"
+# Reads `ToastNotifier.Setting`, which says whether Windows lets the toast show. The version tauri-winrt-notification uses.
+windows = { version = "0.62", default-features = false, features = ["UI_Notifications"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 notify-rust = { version = "=4.19.0", default-features = false }

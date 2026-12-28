@@ -39,6 +39,9 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
     pub ok: bool,
+    /// What a tool that has no path or command shows instead, such as the title of a notification. Never the text of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// Why the call was refused, for a refused call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -57,8 +60,16 @@ impl Row {
             run_id: None,
             exit_code: None,
             ok: true,
+            detail: None,
             note: None,
         }
+    }
+
+    /// A short text for the page next to the tool name. An empty one is left out.
+    pub fn with_detail(mut self, detail: &str) -> Self {
+        let detail = text::clean(detail);
+        self.detail = Some(detail).filter(|d| !d.is_empty());
+        self
     }
 
     pub fn with_path(mut self, path: &str) -> Self {
@@ -98,6 +109,7 @@ impl Row {
         clean_opt(&mut self.command);
         clean_opt(&mut self.cwd);
         clean_opt(&mut self.run_id);
+        clean_opt(&mut self.detail);
         clean_opt(&mut self.note);
         self
     }
@@ -258,6 +270,23 @@ mod tests {
         let row = &log.recent(1)[0];
         assert!(!row.ok);
         assert_eq!(row.note.as_deref(), Some("the switch is off"));
+    }
+
+    #[test]
+    fn a_detail_is_cleaned_cut_and_read_back_and_an_old_row_has_none() {
+        let (_dir, log) = log();
+        log.append(&Row::new(1, "S", "a", "notify").with_detail(&format!("Build\n\u{202E}done{}", "x".repeat(500))));
+        log.append(&Row::new(2, "S", "a", "notify").with_detail("\u{200B}"));
+        std::fs::OpenOptions::new().append(true).open(log.path()).and_then(|mut f| {
+            use std::io::Write;
+            writeln!(f, "{{\"at\":3,\"server\":\"s\",\"agent\":\"a\",\"tool\":\"t\",\"ok\":true,\"detail\":\"x\\u202ey\"}}")
+        }).unwrap();
+        let rows = log.recent(5);
+        assert_eq!(rows[0].detail.as_deref(), Some("xy"), "cleaned again when read");
+        assert_eq!(rows[1].detail, None, "an empty detail is left out");
+        let first = rows[2].detail.as_deref().unwrap();
+        assert!(first.starts_with("Build done") && first.chars().count() == 200, "{first}");
+        assert!(!std::fs::read_to_string(log.path()).unwrap().lines().nth(1).unwrap().contains("detail"));
     }
 
     #[test]
