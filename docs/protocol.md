@@ -555,7 +555,7 @@ Not yet on the wire. The assistant tools are reached through the local MCP endpo
 Not yet on the wire. A call acts on the host Mac only. Core PR 12 adds the capability routing a remote client needs (see "Clients and capabilities"), but a desktop request
 does not use it yet.
 
-### The voice agent (`desktop_agent`)
+### `desktopagent` (the voice agent, `desktop_agent`)
 
 On a Mac server the voice agent that controls the Mac runs in the server, with the Swift app's engine (`DesktopAgent` and the Live adapters). The desktop app on the same computer records the request, draws the avatar, the card and the marker, and sends the user's answers. Every route below answers 401 without a token, 403 to any caller that is not the desktop app on the server's own computer (the rule of `POST /v1/agents/:id/focus`), and 503 `unavailable` on a host with no Mac engine (Linux, Windows) or while Desktop control is off in Settings.
 
