@@ -4120,6 +4120,27 @@ impl SettingsView {
         ignore_rows.push(
             div().py_2().flex().items_center().gap_2().child(framed(self.inputs.ignore_app.clone())).child(add),
         );
+        let mut start_rows = Vec::new();
+        for (ix, entry) in self.pages.live.state.start_entries(self.pages.form.bool("meetings.enabled")).into_iter().enumerate() {
+            let app = entry.app;
+            start_rows.push(
+                div().py_2().flex().items_center().child(
+                    button(SharedString::from(format!("start-meeting-{ix}")), entry.label, ui::palette().text).on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_pages(cx, move |pages, client| {
+                            pages.live.start(client, app);
+                            pages.live.refresh(client);
+                            Effect::None
+                        });
+                    })),
+                ),
+            );
+        }
+        if let Some(error) = &self.pages.live.error {
+            start_rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(error.clone()));
+        }
+        if !start_rows.is_empty() {
+            sections.push(group(None, start_rows, None));
+        }
         sections.extend(vec![
             group(None, vec![self.toggle_row("meetings.enabled", cx)], Some(MEETINGS_NOTE.to_string())),
             group(

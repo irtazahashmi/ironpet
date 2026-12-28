@@ -100,6 +100,29 @@ impl LiveState {
     }
 }
 
+/// One way to begin a recording by hand: a button of the Meetings page. `app` is what `POST /v1/meetings/start` is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartEntry {
+    pub label: &'static str,
+    pub app: Option<&'static str>,
+}
+
+pub const ROOM_APP: &str = "room";
+
+impl LiveState {
+    /// What the Mac's pet menu offers: "Start meeting transcript" and "Record meeting in the room". Nothing when Meeting transcripts
+    /// are off, when a recording is under way, or when the server cannot record.
+    pub fn start_entries(&self, meetings_enabled: bool) -> Vec<StartEntry> {
+        if !meetings_enabled || !self.can_start() {
+            return Vec::new();
+        }
+        vec![
+            StartEntry { label: "Start meeting transcript", app: None },
+            StartEntry { label: "Record meeting in the room", app: Some(ROOM_APP) },
+        ]
+    }
+}
+
 /// What the panel reads from the host and sends to it.
 pub trait LiveHost {
     fn state(&self) -> Result<LiveState, String>;
@@ -317,6 +340,17 @@ mod tests {
         *fake.state.borrow_mut() = Ok(LiveState { phase: "done".into(), recording_supported: true, ..Default::default() });
         assert!(model.refresh(&fake));
         assert!(!model.refresh(&fake), "the next poll of the same state asks nothing");
+    }
+
+    #[test]
+    fn the_start_entries_show_only_when_the_server_can_record_and_transcripts_are_on() {
+        let idle = |supported: bool, phase: &str| LiveState { phase: phase.into(), recording_supported: supported, ..Default::default() };
+        let labels = |s: &LiveState, on: bool| s.start_entries(on).iter().map(|e| e.label).collect::<Vec<_>>();
+        assert_eq!(labels(&idle(true, "idle"), true), ["Start meeting transcript", "Record meeting in the room"]);
+        assert_eq!(idle(true, "idle").start_entries(true)[1].app, Some("room"));
+        assert!(labels(&idle(false, "idle"), true).is_empty(), "a server that cannot record offers no Start");
+        assert!(labels(&idle(true, "idle"), false).is_empty(), "transcripts off");
+        assert!(labels(&idle(true, "recording"), true).is_empty(), "already recording");
     }
 
     #[test]
