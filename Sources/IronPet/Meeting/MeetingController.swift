@@ -300,12 +300,7 @@ final class MeetingController: ObservableObject {
     /// The reader for the app being recorded, or nil for an app with none. Each call app gets its own reader.
     private static func rosterReader(for choice: AudioChoice) -> CallRosterReading? {
         guard case .app(let app) = choice else { return nil }
-        switch app.bundleID {
-        case ZoomRosterParser.bundleID: return ZoomRosterReader()
-        case TeamsRosterParser.bundleID: return TeamsRosterReader()
-        case MeetRosterParser.bundleID: return MeetRosterReader()
-        default: return nil
-        }
+        return MacServerCalls.rosterReader(bundleID: app.bundleID)
     }
 
     private func begin(mic: TrackSource, them: TrackSource?, room: Bool, appName: String, lengths: ChunkLengths,
