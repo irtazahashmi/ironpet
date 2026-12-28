@@ -299,6 +299,7 @@ fn main() {
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     tray.set_waiting(poll_state.read(cx).waiting.count());
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     while let Some(action) = tray.poll() {
                         run_action(action, cx, &poll_state, &poll_windows, &mut tray);
                     }

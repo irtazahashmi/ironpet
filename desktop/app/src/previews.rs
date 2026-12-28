@@ -3852,7 +3852,6 @@ const SHOTS: [Shot; 162] = [
     },
 ];
 
-/// Three pets on, as the host lists them: Ghost, Bunny answering, and a pet with a long name that waits for an approval.
 /// What waits for the person: `count` things, the newest a phone's pairing request, then a chat approval, a desktop-control approval and
 /// an automation that a phone made.
 fn sample_waiting(count: usize) -> ironpet_shell_core::waiting::Waiting {
@@ -3883,6 +3882,7 @@ fn sample_waiting(count: usize) -> ironpet_shell_core::waiting::Waiting {
     waiting
 }
 
+/// Three pets on, as the host lists them: Ghost, Bunny answering, and a pet with a long name that waits for an approval.
 fn apply_sample_pets(state: &mut AppState, cx: &mut gpui::Context<AppState>) {
     let pets: Vec<ironpet_shell_core::pet_records::PetRecord> = [
         ("agent-3", 3, "Captain Bartholomew Featherstone the Third"),
