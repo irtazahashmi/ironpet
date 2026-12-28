@@ -2,10 +2,11 @@
 //! avatar's. The windows let every click through, except while the pointer is on the big message's x. Marks are pink with a white halo
 //! so they read on light and dark windows.
 
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, point, px, rgb, rgba, svg, Bounds, Div, Entity, InteractiveElement as _, IntoElement, LineCap, LineJoin, ParentElement as _, PathBuilder, PathStyle,
+    canvas, div, point, App, px, rgb, rgba, svg, Bounds, Div, Entity, InteractiveElement as _, IntoElement, LineCap, LineJoin, ParentElement as _, PathBuilder, PathStyle,
     Pixels, Render, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use ironpet_shell_core::desktop_agent::{Ink, InkShape, Rect, ShapeKind};
@@ -190,76 +191,83 @@ impl InkView {
     }
 }
 
+/// The marks of one display and its message. `elapsed` is the seconds since they showed, `hover` whether the pointer is on the message, and
+/// `on_x` what the x does. The previews draw it with no window.
+pub fn layer(ink: &Ink, shown: &DisplayInk, frame: &Rect, elapsed: f64, hover: bool, on_x: Rc<dyn Fn(&mut Window, &mut App)>) -> Div {
+    let origin: Point2 = (frame.x as f32, frame.y as f32);
+    let shapes: Vec<InkShape> = shown.shapes.iter().filter_map(|&i| ink.shapes.get(i).cloned()).collect();
+    let mut layer = div().size_full().relative().child(
+        canvas(|_, _, _| (), {
+            let shapes = shapes.clone();
+            move |bounds, _, window, _| paint(&shapes, origin, bounds, window)
+        })
+        .size_full()
+        .absolute(),
+    );
+    for shape in &shapes {
+        if shape.kind == ShapeKind::Step {
+            if let Some(centre) = shape.points.first() {
+                layer = layer.child(badge(shape.number, centre, origin));
+            }
+        }
+        if !shape.label.is_empty() {
+            if let Some(at) = label_at(shape) {
+                layer = layer.child(label(&shape.label, at, origin));
+            }
+        }
+    }
+    if let (Some(text), true) = (ink.message.clone(), shown.message) {
+        let pad = message_pad(message_text_width(&text), frame.width, frame.height);
+        let closeable = ironpet_shell_core::desktop_agent_ui::message_closeable(elapsed);
+        let button = message_close_button(&pad);
+        let mut pad_div = div()
+            .absolute()
+            .left(px(pad.x as f32))
+            .top(px(pad.y as f32))
+            .w(px(pad.width as f32))
+            .h(px(pad.height as f32))
+            .opacity(message_opacity(elapsed))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(22.0))
+            .bg(rgba(0x0F0F14C7))
+            .border_3()
+            .border_color(rgba((INK << 8) | 0x8C))
+            .text_size(px(54.0))
+            .font_weight(gpui::FontWeight::EXTRA_BOLD)
+            .text_color(rgb(0xFFFFFF))
+            .overflow_hidden()
+            .text_ellipsis()
+            .whitespace_nowrap()
+            .child(text);
+        if hover && closeable {
+            pad_div = pad_div.child(
+                div()
+                    .id("desktop-agent-ink-x")
+                    .absolute()
+                    .left(px((button.x - pad.x) as f32 + 3.0))
+                    .top(px((button.y - pad.y) as f32 + 3.0))
+                    .size(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgba(0xFFFFFF33))
+                    .cursor_pointer()
+                    .child(svg().path("icons/x.svg").size(px(8.0)).text_color(rgb(0xFFFFFF)))
+                    .on_click(move |_, window, cx| on_x(window, cx)),
+            );
+        }
+        layer = layer.child(pad_div);
+    }
+    layer
+}
+
 impl Render for InkView {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let origin: Point2 = (self.frame.x as f32, self.frame.y as f32);
-        let shapes: Vec<InkShape> = self.shown.shapes.iter().filter_map(|&i| self.ink.shapes.get(i).cloned()).collect();
-        let mut layer = div().size_full().relative().child(
-            canvas(|_, _, _| (), {
-                let shapes = shapes.clone();
-                move |bounds, _, window, _| paint(&shapes, origin, bounds, window)
-            })
-            .size_full()
-            .absolute(),
-        );
-        for shape in &shapes {
-            if shape.kind == ShapeKind::Step {
-                if let Some(centre) = shape.points.first() {
-                    layer = layer.child(badge(shape.number, centre, origin));
-                }
-            }
-            if !shape.label.is_empty() {
-                if let Some(at) = label_at(shape) {
-                    layer = layer.child(label(&shape.label, at, origin));
-                }
-            }
-        }
-        if let (Some(pad), Some(text)) = (self.pad(), self.ink.message.clone()) {
-            let elapsed = self.shown_at.elapsed().as_secs_f64();
-            let closeable = ironpet_shell_core::desktop_agent_ui::message_closeable(elapsed);
-            let button = message_close_button(&pad);
-            let agent = self.agent.clone();
-            let mut pad_div = div()
-                .absolute()
-                .left(px(pad.x as f32))
-                .top(px(pad.y as f32))
-                .w(px(pad.width as f32))
-                .h(px(pad.height as f32))
-                .opacity(message_opacity(elapsed))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(22.0))
-                .bg(rgba(0x0F0F14C7))
-                .border_3()
-                .border_color(rgba((INK << 8) | 0x8C))
-                .text_size(px(54.0))
-                .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                .text_color(rgb(0xFFFFFF))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .child(text);
-            if self.hover && closeable {
-                pad_div = pad_div.child(
-                    div()
-                        .id("desktop-agent-ink-x")
-                        .absolute()
-                        .left(px((button.x - pad.x) as f32 + 3.0))
-                        .top(px((button.y - pad.y) as f32 + 3.0))
-                        .size(px(18.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(rgba(0xFFFFFF33))
-                        .cursor_pointer()
-                        .child(svg().path("icons/x.svg").size(px(8.0)).text_color(rgb(0xFFFFFF)))
-                        .on_click(move |_, _, cx| agent.update(cx, |a, cx| a.message_closed(cx))),
-                );
-            }
-            layer = layer.child(pad_div);
-        }
-        layer
+        let agent = self.agent.clone();
+        let on_x: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| agent.update(cx, |a, cx| a.message_closed(cx)));
+        layer(&self.ink, &self.shown, &self.frame, self.shown_at.elapsed().as_secs_f64(), self.hover, on_x)
     }
 }

@@ -38,7 +38,7 @@ extension RemoteServer {
             let bytes = Data(body.readableBytesView)
             if type.hasPrefix("application/json") {
                 // `{text}` is the wake word's first request: `DesktopWake` decides whether it starts the agent or goes on with the chat.
-                if let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any], let text = object["text"] as? String {
+                if let text = DesktopAgentTranscript.wakeText(in: bytes) {
                     return await Self.reply(200) { ["handled": try Self.agent(api).wake(text: text)] }
                 }
                 let words = DesktopAgentTranscript.words(in: bytes)
