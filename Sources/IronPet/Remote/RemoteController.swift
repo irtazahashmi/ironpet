@@ -5,6 +5,7 @@ import struct IronPetKit.PairingLink
 import struct IronPetKit.ServerEndpoint
 import IronPetMacServer
 import SwiftUI
+import IronPetRemoteNetwork
 
 /// Runs the remote API for the Mac app: starts and stops the server when the settings change, shows the pairing bubble, and holds what the
 /// Devices page shows. The server and service know nothing about the app, and this class is the only place that connects them.

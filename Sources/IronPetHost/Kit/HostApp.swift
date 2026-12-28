@@ -94,7 +94,7 @@ package final class HostApp {
         ThreadStore.database = database
         MeetingStore.database = database
         let config = ConfigStore.shared
-        let migration = StorageMigration.run(defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
+        let migration = StorageMigration.run(appSupport: Self.legacyAppSupport, defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }
         config.events = events
         // `restore` stays false because the host keeps nothing in `UserDefaults`, which every host on the computer shares whatever its
@@ -229,6 +229,11 @@ package final class HostApp {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }
     }
+
+    /// The folder the Swift app and the Windows desktop app keep their old files in (`~/Library/Application Support/IronPet`,
+    /// `%APPDATA%\IronPet`). The host never reads it: the migration would delete `desktop-pairing.json` and `desktop-settings.json`
+    /// there and add a `sync_peers` row, and the desktop app would then ask for a pairing link.
+    package nonisolated static let legacyAppSupport: URL? = nil
 
     package static var defaultSpawner: ProcessSpawner {
         POSIXProcessSpawner()

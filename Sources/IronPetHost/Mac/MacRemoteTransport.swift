@@ -5,6 +5,7 @@ import Network
 import NIOCore
 import NIOTransportServices
 import Security
+import IronPetRemoteNetwork
 
 /// The listeners of the Mac server: Network.framework for both, and a temporary keychain that holds the certificate it needs as a
 /// `SecIdentity`. The Mac app and `IronPetHost` on macOS share it.

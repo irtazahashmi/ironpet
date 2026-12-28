@@ -373,7 +373,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         wirePlatform()
         // Creating the models object registers the on-device engine when both models are on disk. Without this, voice
         // would report "not set up" after a restart until Settings, Voice was opened.
-        OnDeviceVoiceModels.shared.engineReady = { WakeWordController.shared.speechModelReady() }
+        let voiceModels = OnDeviceVoiceModels.shared
+        voiceModels.engineReady = { WakeWordController.shared.speechModelReady() }
+        // The models object registers the engine while it is made, before this closure exists, so the wake word is told here.
+        if OnDeviceSpeech.shared.engine != nil { WakeWordController.shared.speechModelReady() }
         warmOnDeviceVoice()
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }

@@ -1,4 +1,9 @@
+#if canImport(Darwin) || canImport(Glibc)
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import IronPetCore
 
@@ -73,10 +78,11 @@ package enum RemoteNetwork {
         for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
             let entry = pointer.pointee
             guard let address = entry.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET) else { continue }
-            let flags = Int32(entry.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0 else { continue }
+            // IFF_UP and IFF_LOOPBACK, which have the same values on macOS and Linux.
+            let flags = UInt32(truncatingIfNeeded: entry.ifa_flags)
+            guard flags & 0x1 != 0, flags & 0x8 == 0 else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            let result = getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            let result = getnameinfo(address, socklen_t(MemoryLayout<sockaddr_in>.size), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
             guard result == 0 else { continue }
             let ip = String(cString: host)
             guard !ip.hasPrefix("169.254.") else { continue }
@@ -174,3 +180,5 @@ package enum RemoteNetwork {
         return .front(url: "https://\(text)")
     }
 }
+
+#endif
