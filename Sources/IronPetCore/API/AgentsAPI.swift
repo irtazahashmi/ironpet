@@ -23,6 +23,15 @@ package final class AgentsAPI {
         ]
     }
 
+    /// Folds a hook event the agent's hook script posted into the sessions, as the Mac app does.
+    package func ingest(_ event: HookEvent, trackAgents: Bool) { store.ingest(event, trackAgents: trackAgents) }
+
+    /// Drops sessions whose agent went quiet without a closing event.
+    package func sweep() { store.sweep() }
+
+    /// Finds the app that owns an agent's process, so a session's button opens that app.
+    package func attach(appInfo: AppInfo) { store.appInfo = appInfo }
+
     /// Sessions that are not idle, most urgent first.
     package var sessions: [AgentSession] { store.ordered }
     /// The most urgent status and how many sessions share it.

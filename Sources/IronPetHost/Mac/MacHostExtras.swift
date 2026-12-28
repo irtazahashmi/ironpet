@@ -21,6 +21,7 @@ package enum MacHostExtras {
     /// Runs before the host listens, in this order. One line each, for example `.init("speech", MacServerSpeech.attach(to:))`.
     package static var attachments: [Attachment] {
         [
+            .init("speech", MacServerSpeech.attach(to:)),
         ]
     }
 
