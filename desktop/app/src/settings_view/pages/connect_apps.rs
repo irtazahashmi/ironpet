@@ -4,7 +4,10 @@
 //! draws them and wires the clicks. The host runs each sign-in and keeps each secret, and this app opens the pages the host names.
 
 use gpui::{div, prelude::*, px, rgb, Context, Div, Entity};
-use ironpet_shell_core::connections::{Control as TileControl, CustomServerForm, EnvRow, FlowState, FormAuth, FormKind, Outcome, Route, Tile, FOOTER};
+use ironpet_shell_core::connections::{
+    Control as TileControl, CustomServerForm, EnvRow, FlowState, FormAuth, FormKind, LocalState,
+    Outcome, Route, Tile, FOOTER, LOCAL_EMPTY, LOCAL_TITLE,
+};
 
 use super::{button, framed, glyph, heading, id, line, muted, segment, segmented, text_line};
 use crate::settings_view::{Effect, SettingsView};
@@ -350,7 +353,10 @@ impl SettingsView {
         if !self.pages.connections.loaded() {
             return vec![muted("Loading\u{2026}")];
         }
-        vec![self.apps_section(cx), div().pt_2().child(muted(FOOTER))]
+        let mut sections = vec![self.apps_section(cx)];
+        sections.extend(self.local_section(cx));
+        sections.push(div().pt_2().child(muted(FOOTER)));
+        sections
     }
 
     /// The Composio step: what Composio is, then "Continue with Composio" or an API key. After the Composio sign-in the flow goes on to
@@ -660,6 +666,160 @@ impl SettingsView {
         list
     }
 
+    /// The group "On this computer": the local commands of this computer, which the server's agents use once "Connections on this
+    /// computer" is on under Permissions. Shown only while the server is on another computer.
+    fn local_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let p = ui::palette();
+        let model = &self.pages.connections;
+        let local = model.local()?;
+        let mut body = div().flex().flex_col().child(muted(local.note()));
+        if let Some(text) = local.omitted_text() {
+            body = body.child(
+                div()
+                    .pt_1()
+                    .text_size(px(11.5))
+                    .text_color(rgb(p.warn))
+                    .child(text),
+            );
+        }
+        if local.servers.is_empty() {
+            body = body.child(div().py_2().child(muted(LOCAL_EMPTY)));
+        }
+        for row in &local.servers {
+            let (toggle_id, edit_id, remove_id) = (row.id.clone(), row.id.clone(), row.id.clone());
+            let enabled = row.enabled;
+            let asking = model.local_removing() == Some(row.id.as_str());
+            let warn = matches!(row.state, LocalState::Stopped(_));
+            let mut details = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(div().text_size(px(12.0)).child(row.name.clone()))
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_family(crate::chat_view::MONO)
+                        .text_color(rgb(p.muted))
+                        .whitespace_normal()
+                        .child(row.command_line.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(rgb(if warn { p.warn } else { p.muted }))
+                        .whitespace_normal()
+                        .child(row.state_text.clone()),
+                );
+            if !row.environment_names.is_empty() {
+                details = details.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(
+                    format!(
+                        "Environment: {} (values saved)",
+                        row.environment_names.join(", ")
+                    ),
+                ));
+            }
+            let mut item = div().flex().flex_col().gap_1p5().py_2().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(28.0))
+                            .flex_none()
+                            .rounded(px(7.0))
+                            .bg(rgb(p.field_bg))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.0))
+                            .text_color(rgb(p.muted))
+                            .child(">_"),
+                    )
+                    .child(details)
+                    .child(
+                        button(id("local-toggle", &row.id), row.toggle_title(), p.text).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let id = toggle_id.clone();
+                                this.run_pages(cx, move |pages, client| {
+                                    pages.connections.set_local_enabled(client, &id, !enabled);
+                                    Effect::None
+                                })
+                            }),
+                        ),
+                    )
+                    .child(button(id("local-edit", &row.id), "Edit", p.text).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_local_form(edit_id.clone(), cx)
+                        }),
+                    ))
+                    .child(
+                        button(id("local-remove", &row.id), "Remove", p.text).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.pages.connections.ask_remove_local(Some(&remove_id));
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            );
+            if asking {
+                let confirm_id = row.id.clone();
+                item = item.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(11.5))
+                                .child(format!("Remove {} and delete its saved values?", row.name)),
+                        )
+                        .child(button("local-remove-cancel", "Cancel", p.text).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.pages.connections.ask_remove_local(None);
+                                cx.notify();
+                            }),
+                        ))
+                        .child(button("local-remove-confirm", "Remove", p.bad).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let id = confirm_id.clone();
+                                this.run_pages(cx, move |pages, client| {
+                                    pages.connections.remove_local(client, &id);
+                                    Effect::None
+                                })
+                            }),
+                        )),
+                );
+            }
+            body = body.child(item);
+        }
+        body = body.child(div().py_2().flex().child(
+            button("add-local", "Add local command", p.accent).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.open_form(None, cx);
+                    this.edit_form(cx, |form| form.kind = FormKind::Command);
+                },
+            )),
+        ));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(heading(LOCAL_TITLE))
+                .child(body),
+        )
+    }
+
+    fn open_local_form(&mut self, id: String, cx: &mut Context<Self>) {
+        self.pages.connections.open_local_form(&id);
+        self.inputs.connect.asking = false;
+        self.load_form_inputs(cx);
+        cx.notify();
+    }
+
     /// The form for adding or editing a custom server: Test shows the tools or the error, Save stays off until the fields as they are
     /// now passed the test, and a command shows its full line and asks before it first runs.
     fn custom_form(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -679,7 +839,9 @@ impl SettingsView {
         let kinds = [FormKind::Remote, FormKind::Command].map(|kind| {
             segment(id("custom-kind", kind.title()), kind.title(), form.kind == kind, true).on_click(cx.listener(move |this, _, _, cx| this.edit_form(cx, |f| f.kind = kind)))
         });
-        card = card.child(line("Connect by", None, segmented(kinds.into())));
+        if !form.is_editing_local() {
+            card = card.child(line("Connect by", None, segmented(kinds.into())));
+        }
         if form.kind == FormKind::Remote {
             card = card.child(labelled("Address", &inputs.address));
             let auths = FormAuth::CHOICES.map(|auth| {
@@ -709,20 +871,34 @@ impl SettingsView {
                         .child(button(id("custom-env-remove", &ix.to_string()), "Remove", p.text).on_click(cx.listener(move |this, _, _, cx| this.remove_environment_row(ix, cx)))),
                 );
             }
-            card = card.child(div().flex().child(button("custom-env-add", "Add environment value", p.text).on_click(cx.listener(|this, _, _, cx| this.add_environment_row(cx)))));
-            if let Some(command_line) = form.command_line().filter(|_| !form.command.trim().is_empty()) {
-                card = card.child(muted("ironpet will run:")).child(
-                    div()
-                        .p_2()
-                        .rounded_md()
-                        .bg(crate::ui::field_fill())
-                        .font_family(crate::chat_view::MONO)
-                        .text_size(px(11.5))
-                        .whitespace_normal()
-                        .child(command_line),
-                );
+            card = card.child(
+                div().flex().child(
+                    button("custom-env-add", "Add environment value", p.text)
+                        .on_click(cx.listener(|this, _, _, cx| this.add_environment_row(cx))),
+                ),
+            );
+            if let Some(command_line) = form
+                .command_line()
+                .filter(|_| !form.command.trim().is_empty())
+            {
+                card = card
+                    .child(muted(if form.is_local() {
+                        "ironpet will run, on this computer:"
+                    } else {
+                        "ironpet will run:"
+                    }))
+                    .child(
+                        div()
+                            .p_2()
+                            .rounded_md()
+                            .bg(crate::ui::field_fill())
+                            .font_family(crate::chat_view::MONO)
+                            .text_size(px(11.5))
+                            .whitespace_normal()
+                            .child(command_line),
+                    );
             }
-            card = card.child(muted("Environment values go to the host's secret store. Only you can add a command: no agent can."));
+            card = card.child(muted(form.environment_note()));
         }
         // Test
         if inputs.asking {
@@ -731,8 +907,15 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Run this command on the host?"))
-                    .child(muted("It runs with your user's permissions, once now to list its tools."))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(form.confirm_title()),
+                    )
+                    .child(muted(
+                        "It runs with your user's permissions, once now to list its tools.",
+                    ))
                     .child(
                         div()
                             .flex()

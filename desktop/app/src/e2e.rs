@@ -11,10 +11,13 @@
 //! - `connect <link>` types the link in Settings, Devices, Connect to another server, and presses Connect.
 //! - `send <text>` sends a chat message. `set-setting <json>` patches the settings. `save-prompt first|<id> <text>` saves a prompt.
 //!   `new-automation <json>` creates an automation. `read-prompts` reads the prompts. The answer or the error goes into the next dump.
-//! - `tools-switch on|off` sets "Commands and files", and `tools-switch <group id> on|off` sets that group (`commands`, `notifications`, `screen`),
-//!   through the handler the Settings toggle calls. `dump-tool-log` writes the log rows
-//!   and the state of the tool channel into `tool-log.json`.
+//! - `tools-switch on|off` sets "Commands and files", and `tools-switch <group id> on|off` sets that group (`commands`, `notifications`, `screen`,
+//!   `connections`), through the handler the Settings toggle calls. `dump-tool-log` writes the log rows, the state of the tool channel
+//!   and the local servers into `tool-log.json`.
 //! - `unpair` tells the server to forget this app and deletes the stored pairing and its token item. The answer goes into the next dump.
+//! - `add-local-server <json>` adds a local-command server under Connections, On this computer, through the function the form's Save
+//!   calls (the person's own action, for the check on two computers). The JSON is the form's draft: `name`, `command`, `arguments`,
+//!   `environment`.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -48,6 +51,7 @@ pub enum Command {
     NewAutomation(Value),
     ReadPrompts,
     ToolsSwitch(Group, bool),
+    AddLocalServer(Value),
     DumpToolLog,
     Wait(f64),
     WaitFile(PathBuf),
@@ -135,9 +139,10 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
                 };
                 match (group, state) {
                     (Some(group), "on" | "off") => Command::ToolsSwitch(group, state == "on"),
-                    _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications, screen)")),
+                    _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications, screen, connections)")),
                 }
             }
+            "add-local-server" => Command::AddLocalServer(json_of(rest)?),
             "dump-tool-log" if rest.is_empty() => Command::DumpToolLog,
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
@@ -255,6 +260,12 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         eprintln!("ironpet e2e: cannot set the switch: {e}");
                     }
                 }
+                Command::AddLocalServer(draft) => {
+                    // The same function the form's Save calls.
+                    if let Err(e) = ironpet_shell_core::device_tools::service::global().local_save(&draft) {
+                        eprintln!("ironpet e2e: cannot add the local server: {e}");
+                    }
+                }
                 Command::DumpToolLog => {
                     let snapshot = ironpet_shell_core::device_tools::service::global().snapshot(100);
                     // The Screen Recording row as the Permissions page draws it on this system, from the real probes.
@@ -278,6 +289,12 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         "channel": format!("{:?}", snapshot.channel),
                         "switches": snapshot.switches.iter().map(|(group, on)| (group.id().to_string(), json!(on))).collect::<serde_json::Map<_, _>>(),
                         "public_certificate": snapshot.public_certificate,
+                        "local_servers": ironpet_shell_core::device_tools::service::global()
+                            .local_snapshot()
+                            .servers
+                            .iter()
+                            .map(|s| json!({"name": s.name, "enabled": s.enabled, "state": s.state_text, "tools": s.tools}))
+                            .collect::<Vec<_>>(),
                         "rows": snapshot.rows,
                     });
                     let path = out.join("tool-log.json");
@@ -408,7 +425,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -425,6 +442,8 @@ mod tests {
                 Command::ToolsSwitch(Group::Commands, false),
                 Command::ToolsSwitch(Group::Notifications, true),
                 Command::ToolsSwitch(Group::Screen, true),
+                Command::ToolsSwitch(Group::Connections, true),
+                Command::AddLocalServer(json!({"name": "Files", "command": "python3"})),
                 Command::DumpToolLog,
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
@@ -452,6 +471,7 @@ mod tests {
             ("fly", 1),
             ("tools-switch maybe", 1),
             ("tools-switch weather on", 1),
+            ("add-local-server {oops", 1),
             ("tools-switch notifications maybe", 1),
             ("dump-tool-log now", 1),
             ("dump now now", 1),

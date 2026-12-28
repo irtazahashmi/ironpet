@@ -10,11 +10,13 @@ pub enum Group {
     Notifications,
     /// The screen capture tool.
     Screen,
+    /// The tools of the local-command MCP servers that the person added under Settings, Connections, On this computer.
+    Connections,
 }
 
 impl Group {
     /// Every group, in the order the Permissions page draws them.
-    pub const ALL: [Group; 3] = [Group::Commands, Group::Notifications, Group::Screen];
+    pub const ALL: [Group; 4] = [Group::Commands, Group::Notifications, Group::Screen, Group::Connections];
 
     /// The name the e2e hook and the log use for the group.
     pub fn id(self) -> &'static str {
@@ -22,6 +24,7 @@ impl Group {
             Self::Commands => "commands",
             Self::Notifications => "notifications",
             Self::Screen => "screen",
+            Self::Connections => "connections",
         }
     }
 
@@ -36,6 +39,7 @@ impl Group {
             Self::Commands => "device-tools.json",
             Self::Notifications => "device-notify.json",
             Self::Screen => "device-screen.json",
+            Self::Connections => "device-connections-switch.json",
         }
     }
 
@@ -45,6 +49,7 @@ impl Group {
             Self::Commands => "Commands and files",
             Self::Notifications => "Notifications",
             Self::Screen => "Screen",
+            Self::Connections => "Connections on this computer",
         }
     }
 }
@@ -55,9 +60,11 @@ mod tests {
 
     #[test]
     fn the_groups_have_fixed_ids_files_and_titles() {
-        assert_eq!(Group::ALL, [Group::Commands, Group::Notifications, Group::Screen]);
+        assert_eq!(Group::ALL, [Group::Commands, Group::Notifications, Group::Screen, Group::Connections]);
         assert_eq!((Group::Commands.id(), Group::Commands.switch_file(), Group::Commands.title()), ("commands", "device-tools.json", "Commands and files"));
         assert_eq!((Group::Notifications.id(), Group::Notifications.switch_file(), Group::Notifications.title()), ("notifications", "device-notify.json", "Notifications"));
+        assert_eq!((Group::Connections.id(), Group::Connections.switch_file(), Group::Connections.title()), ("connections", "device-connections-switch.json", "Connections on this computer"));
+        assert_eq!(Group::from_id("connections"), Some(Group::Connections));
         assert_eq!(Group::from_id("notifications"), Some(Group::Notifications));
         assert_eq!((Group::Screen.id(), Group::Screen.switch_file(), Group::Screen.title()), ("screen", "device-screen.json", "Screen"));
         assert_eq!(Group::from_id("screen"), Some(Group::Screen));

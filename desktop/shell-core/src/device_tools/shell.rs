@@ -116,7 +116,7 @@ impl Run {
 // MARK: Killing
 
 /// What stops a run and everything it started.
-struct Killer {
+pub(super) struct Killer {
     #[cfg(unix)]
     pid: i32,
     #[cfg(windows)]
@@ -143,7 +143,7 @@ impl Drop for JobHandle {
 
 impl Killer {
     /// Asks the run to end: SIGTERM to its process group, SIGKILL after `grace` when something is left. Windows ends the tree at once.
-    fn terminate(&self, grace: Duration) {
+    pub(super) fn terminate(&self, grace: Duration) {
         #[cfg(unix)]
         {
             let pid = self.pid;
@@ -180,7 +180,7 @@ impl Killer {
     }
 
     /// True while something of the run still lives.
-    fn alive(&self) -> bool {
+    pub(super) fn alive(&self) -> bool {
         #[cfg(unix)]
         {
             Self::group_alive(self.pid)
@@ -192,7 +192,7 @@ impl Killer {
     }
 
     /// Kills now, for a quit that cannot wait for a timer thread.
-    fn kill_now(&self) {
+    pub(super) fn kill_now(&self) {
         #[cfg(unix)]
         Self::kill_group(self.pid);
         #[cfg(windows)]
@@ -205,30 +205,58 @@ impl Killer {
 
 // MARK: Spawning
 
-struct Spawned {
-    child: std::process::Child,
-    killer: Killer,
+pub(super) struct Spawned {
+    pub(super) child: std::process::Child,
+    pub(super) killer: Killer,
 }
 
-#[cfg(unix)]
-fn spawn_process(command: &str, cwd: &str) -> std::io::Result<Spawned> {
-    use std::os::unix::process::CommandExt;
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|s| !s.is_empty() && std::path::Path::new(s).is_file())
-        .unwrap_or_else(|| "/bin/sh".to_string());
-    let mut process = Command::new(shell);
-    process.arg("-c").arg(command).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
-    if std::env::var_os("TERM").is_none() {
-        process.env("TERM", "dumb");
+/// What to start. Shared by `shell_run` (a shell with the user's environment, stdin on the null device) and the local MCP servers (a
+/// program with a built environment and piped stdin).
+pub(super) struct SpawnSpec<'a> {
+    pub program: &'a std::ffi::OsStr,
+    pub args: &'a [std::ffi::OsString],
+    pub cwd: &'a str,
+    /// Variables set on the child. With `env_only` they are all it gets, otherwise they are added to this process's own.
+    pub env: &'a [(String, String)],
+    pub env_only: bool,
+    /// stdin is a pipe the caller writes to. Otherwise it is the null device.
+    pub stdin_piped: bool,
+}
+
+fn command_of(spec: &SpawnSpec) -> Command {
+    let mut process = Command::new(spec.program);
+    process.args(spec.args).current_dir(spec.cwd);
+    if spec.env_only {
+        process.env_clear();
     }
+    for (name, value) in spec.env {
+        process.env(name, value);
+    }
+    process
+        .stdin(if spec.stdin_piped {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    process
+}
+
+/// Starts the program in its own process group. stdout and stderr are pipes.
+#[cfg(unix)]
+pub(super) fn spawn_with(spec: &SpawnSpec) -> std::io::Result<Spawned> {
+    use std::os::unix::process::CommandExt;
+    let mut process = command_of(spec);
+    process.process_group(0);
     let child = process.spawn()?;
     let pid = child.id() as i32;
     Ok(Spawned { child, killer: Killer { pid } })
 }
 
+/// Starts the program inside a Job Object that ends the whole tree. stdout and stderr are pipes.
 #[cfg(windows)]
-fn spawn_process(command: &str, cwd: &str) -> std::io::Result<Spawned> {
+pub(super) fn spawn_with(spec: &SpawnSpec) -> std::io::Result<Spawned> {
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::JobObjects::{
@@ -257,14 +285,7 @@ fn spawn_process(command: &str, cwd: &str) -> std::io::Result<Spawned> {
     if set == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let child = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", command])
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()?;
+    let child = command_of(spec).creation_flags(CREATE_NO_WINDOW).spawn()?;
     // SAFETY: both handles are open.
     if unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle() as _) } == 0 {
         let mut child = child;
@@ -272,6 +293,48 @@ fn spawn_process(command: &str, cwd: &str) -> std::io::Result<Spawned> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(Spawned { child, killer: Killer { job } })
+}
+
+/// `shell_run`'s process: the user's shell (macOS, Linux) or PowerShell (Windows) running `command`.
+#[cfg(unix)]
+fn spawn_process(command: &str, cwd: &str) -> std::io::Result<Spawned> {
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| !s.is_empty() && std::path::Path::new(s).is_file())
+        .unwrap_or_else(|| "/bin/sh".to_string());
+    let args = [
+        std::ffi::OsString::from("-c"),
+        std::ffi::OsString::from(command),
+    ];
+    let term = if std::env::var_os("TERM").is_none() {
+        vec![("TERM".to_string(), "dumb".to_string())]
+    } else {
+        Vec::new()
+    };
+    spawn_with(&SpawnSpec {
+        program: std::ffi::OsStr::new(&shell),
+        args: &args,
+        cwd,
+        env: &term,
+        env_only: false,
+        stdin_piped: false,
+    })
+}
+
+#[cfg(windows)]
+fn spawn_process(command: &str, cwd: &str) -> std::io::Result<Spawned> {
+    let args: Vec<std::ffi::OsString> = ["-NoProfile", "-NonInteractive", "-Command", command]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    spawn_with(&SpawnSpec {
+        program: std::ffi::OsStr::new("powershell.exe"),
+        args: &args,
+        cwd,
+        env: &[],
+        env_only: false,
+        stdin_piped: false,
+    })
 }
 
 // MARK: The registry

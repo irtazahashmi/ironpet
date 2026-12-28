@@ -165,6 +165,9 @@ pub const COMMANDS_TITLE: &str = "Commands and files";
 pub const COMMANDS_HELP: &str = "Off until you turn it on here. With it on, agents on the server can run any command and read or change any file this user account can, with no approval for each one and no limits from ironpet. Anyone who can make those agents act (chat, automations, Telegram) can use it. They can also change the log below, so it records what ran but cannot prove it.";
 pub const SCREEN_HELP: &str = "With this on, agents on this server can take a picture of this computer's screen at any time, with no approval. The picture shows whatever is open, including passwords and messages. It is off until you turn it on here.";
 pub const SCREEN_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to record the screen yet. Turning this on asks macOS. Allow it in System Settings, Privacy & Security, Screen Recording, then restart ironpet.";
+pub const CONNECTIONS_TITLE: &str = "Connections on this computer";
+/// The help under the toggle of Connections on this computer.
+pub const CONNECTIONS_HELP: &str = "With this on, agents on this server can use the tools of the connections under Settings, Connections, On this computer, with any arguments and no approval. Those programs run here as you. It is off until you turn it on here.";
 pub const NOTIFICATIONS_TITLE: &str = "Notifications";
 /// The help under the toggle of Notifications.
 pub const NOTIFICATIONS_HELP: &str = "With this on, agents on this server can show a notification here with any title and text, with no approval. Each one ends with a line that names the server. It is off until you turn it on here.";
@@ -252,6 +255,7 @@ fn toggle_label(group: Group, server: &str) -> String {
         Group::Commands => format!("Let agents on {server} run commands and change files on this computer"),
         Group::Notifications => format!("Let agents on {server} show notifications on this computer"),
         Group::Screen => format!("Let agents on {server} see this computer's screen"),
+        Group::Connections => format!("Let agents on {server} use the connections on this computer"),
     }
 }
 
@@ -260,6 +264,7 @@ fn help_of(group: Group) -> &'static str {
         Group::Commands => COMMANDS_HELP,
         Group::Notifications => NOTIFICATIONS_HELP,
         Group::Screen => SCREEN_HELP,
+        Group::Connections => CONNECTIONS_HELP,
     }
 }
 
@@ -605,7 +610,7 @@ mod commands_tests {
         Snapshot {
             availability,
             server_label: "Studio Mac (pin aabbccdd)".into(),
-            switches: vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false)],
+            switches: vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false)],
             channel: ChannelStatus::Connected,
             public_certificate: false,
             rows: Vec::new(),
@@ -620,7 +625,7 @@ mod commands_tests {
     #[test]
     fn a_server_on_another_computer_shows_one_block_for_each_group_with_its_toggle_and_help() {
         let section = tools_section(&snapshot(Availability::Available));
-        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen")]);
+        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen"), (Group::Connections, "Connections on this computer")]);
         let toggle = commands(&section).toggle.clone().unwrap();
         assert_eq!(toggle.label, "Let agents on Studio Mac (pin aabbccdd) run commands and change files on this computer");
         assert!(!toggle.on);
@@ -633,6 +638,14 @@ mod commands_tests {
         assert_eq!(screen.toggle.clone().unwrap().label, "Let agents on Studio Mac (pin aabbccdd) see this computer's screen");
         assert_eq!(screen.help, [SCREEN_HELP]);
         assert!(SCREEN_HELP.contains("at any time, with no approval") && SCREEN_HELP.contains("passwords and messages") && SCREEN_HELP.contains("off until you turn it on here"));
+        let connections = &section.groups[3];
+        assert_eq!(connections.title, "Connections on this computer");
+        assert_eq!(connections.toggle.clone().unwrap().label, "Let agents on Studio Mac (pin aabbccdd) use the connections on this computer");
+        assert!(!connections.toggle.clone().unwrap().on);
+        assert_eq!(connections.help.len(), 1);
+        for phrase in ["Settings, Connections, On this computer", "any arguments", "no approval", "run here as you", "off until you turn it on here"] {
+            assert!(connections.help[0].contains(phrase), "{phrase}");
+        }
         assert_eq!(section.channel.public_certificate, None);
         assert_eq!(section.channel.notes, ["Connected to Studio Mac (pin aabbccdd)."]);
     }
@@ -659,10 +672,12 @@ mod commands_tests {
     fn each_toggle_shows_its_own_switch() {
         let mut shown = snapshot(Availability::Available);
         let ons = |s: &ToolsSection| s.groups.iter().map(|g| g.toggle.clone().unwrap().on).collect::<Vec<_>>();
-        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false)];
-        assert_eq!(ons(&tools_section(&shown)), [false, true, false]);
-        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true)];
-        assert_eq!(ons(&tools_section(&shown)), [true, false, true]);
+        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false), (Group::Connections, false)];
+        assert_eq!(ons(&tools_section(&shown)), [false, true, false, false]);
+        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true), (Group::Connections, false)];
+        assert_eq!(ons(&tools_section(&shown)), [true, false, true, false]);
+        shown.switches = vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, true)];
+        assert_eq!(ons(&tools_section(&shown)), [false, false, false, true]);
     }
 
     #[test]

@@ -162,6 +162,8 @@ pub struct SettingsView {
     /// The "Use my own API key" disclosure of Connections is open, and the sign-in is being waited for.
     composio_key_open: bool,
     composio_poll: bool,
+    /// A refresh of the states of the local servers on the Connections page is running.
+    local_poll: bool,
     /// The link a phone scans, made from the host's pairing code, or why there is none.
     phone_link: Option<Result<String, String>>,
     pairing_busy: bool,
@@ -344,6 +346,7 @@ impl SettingsView {
             models_poll: false,
             composio_key_open: false,
             composio_poll: false,
+            local_poll: false,
             phone_link: None,
             pairing_busy: false,
             server: Default::default(),
@@ -410,6 +413,7 @@ impl SettingsView {
             models_poll: false,
             composio_key_open: false,
             composio_poll: false,
+            local_poll: false,
             phone_link: None,
             pairing_busy: false,
             server: Default::default(),
@@ -737,6 +741,41 @@ impl SettingsView {
         .detach();
     }
 
+    /// While the Connections tab shows the group "On this computer", reads the states of its servers every two seconds, so Starting
+    /// becomes Running and a server that stopped shows why.
+    fn poll_local(&mut self, cx: &mut Context<Self>) {
+        let showing = |this: &Self| {
+            this.tab == SettingsTab::Connections && this.pages.connections.local().is_some()
+        };
+        if self.local_poll || !showing(self) {
+            return;
+        }
+        self.local_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    let keep = showing(this);
+                    if keep {
+                        this.run_pages(cx, |pages, client| {
+                            pages.connections.refresh_local(client);
+                            Effect::None
+                        });
+                    } else {
+                        this.local_poll = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// While a browser sign-in waits (Composio's, an app's own, or a custom server's), checks it every two seconds. It stops when
     /// nothing waits, or when the tab changes.
     fn poll_composio(&mut self, cx: &mut Context<Self>) {
@@ -854,6 +893,7 @@ impl SettingsView {
                 cx.notify();
                 this.poll_models(cx);
                 this.poll_composio(cx);
+                this.poll_local(cx);
                 this.ensure_pairing(cx);
                 this.pump(cx);
             });

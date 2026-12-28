@@ -1598,6 +1598,22 @@ fn sample_pages(case: PagesCase) -> PagesModel {
             form.environment = vec![EnvRow { name: "NOTES_TOKEN".into(), value: "sample-value".into() }];
             connections.with_form(form)
         }
+        PagesCase::ConnectLocal => connections
+            .with_view("", Vec::new(), true)
+            .with_local(sample_local()),
+        PagesCase::CustomLocalCommand => {
+            let mut form = CustomServerForm::new();
+            form.name = "Project files".into();
+            form.kind = FormKind::Command;
+            form.command = "npx".into();
+            form.arguments = "-y @modelcontextprotocol/server-filesystem ~/Projects".into();
+            form.environment = vec![EnvRow {
+                name: "FILES_TOKEN".into(),
+                value: "sample-value".into(),
+            }];
+            form.local_offered = true;
+            connections.with_local(sample_local()).with_form(form)
+        }
         PagesCase::ConnectCategory => {
             let mut model = connections;
             model.set_category(Some("Docs and files"));
@@ -1939,6 +1955,8 @@ enum PagesCase {
     ScreenMacBlock,
     /// Permissions on Wayland with no desktop portal: the Screen block says why and has no toggle.
     ScreenNoPortal,
+    /// Permissions scrolled to the block "Connections on this computer".
+    ConnectionsSwitch,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
     /// No Composio account. Direct apps and custom servers still list and connect.
@@ -1959,6 +1977,10 @@ enum PagesCase {
     CustomForm,
     /// The form for a local command, with its full command line and an environment value.
     CustomCommand,
+    /// The connected list with the group "On this computer" below it: servers running, starting, stopped and off, with the switch on.
+    ConnectLocal,
+    /// The form for a local command when the server is on another computer: it runs, saves and keeps its values on this computer.
+    CustomLocalCommand,
     /// One category chip on, which shows every tile of it.
     ConnectCategory,
     /// Meetings scrolled down to Keep recordings, the summary and the Start or stop shortcut.
@@ -2010,7 +2032,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 146] = [
+const SHOTS: [Shot; 149] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2714,6 +2736,32 @@ const SHOTS: [Shot; 146] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-connections-local",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::ConnectLocal,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-local-command",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::CustomLocalCommand,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-connections-category",
         item: NavItem::Settings,
         collapsed: false,
@@ -2841,6 +2889,19 @@ const SHOTS: [Shot; 146] = [
         open_tools: &[],
         settings_tab: SettingsTab::Permissions,
         pages: PagesCase::ScreenNoPortal,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-connections",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::ConnectionsSwitch,
         panel: PanelCase::None,
     },
     Shot {
@@ -3937,18 +3998,18 @@ fn open_shot(
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);
-                        view.preview_commands(commands_snapshot(true, true, true));
+                        view.preview_commands(commands_snapshot(true, true, true, true));
                     }
                     PagesCase::CommandsLog => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::Allowed);
-                        view.preview_commands(commands_snapshot(true, true, true));
+                        view.preview_commands(commands_snapshot(true, true, true, true));
                         view.preview_scroll(640.0);
                     }
                     PagesCase::ScreenMac | PagesCase::ScreenMacBlock => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_screen_recording(Kind::Mac, Status::Allowed, Status::NotAllowed);
-                        let mut snapshot = commands_snapshot(false, false, true);
+                        let mut snapshot = commands_snapshot(false, false, true, false);
                         snapshot.screen.permission = ironpet_shell_core::device_tools::screen::ScreenPermission::NotAllowed;
                         view.preview_commands(snapshot);
                         if case_pages == PagesCase::ScreenMacBlock {
@@ -3958,7 +4019,7 @@ fn open_shot(
                     PagesCase::ScreenNoPortal => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::LinuxWayland, Status::Unknown);
-                        let mut snapshot = commands_snapshot(true, true, false);
+                        let mut snapshot = commands_snapshot(true, true, false, false);
                         snapshot.screen = ironpet_shell_core::device_tools::service::ScreenState {
                             unavailable: Some(match ironpet_shell_core::device_tools::screen::linux_support(true, false) {
                                 ironpet_shell_core::device_tools::screen::Support::Unavailable(reason) => reason,
@@ -3969,16 +4030,23 @@ fn open_shot(
                         view.preview_commands(snapshot);
                         view.preview_scroll(240.0);
                     }
+                    PagesCase::ConnectionsSwitch => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::Windows, Status::Allowed);
+                        view.preview_commands(commands_snapshot(true, false, false, true));
+                        view.preview_scroll(520.0);
+                    }
                     PagesCase::CommandsPublic => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::Allowed);
-                        let mut snapshot = commands_snapshot(false, false, false);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
                         snapshot.public_certificate = true;
                         snapshot.rows.clear();
                         snapshot.channel = ironpet_shell_core::device_tools::channel::Status::Replaced;
                         view.preview_commands(snapshot);
                         view.preview_scroll(900.0);
                     }
+                    PagesCase::ConnectLocal => view.preview_scroll(750.0),
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
                         view.preview_scroll(420.0);
@@ -4002,13 +4070,15 @@ fn open_shot(
                         status.apply(Ok(DeviceMe { name: "OFFICE-PC".into(), full_control: false, same_machine: !remote }));
                         view.preview_server(status);
                         if !remote {
-                            view.preview_scroll(700.0);
+                            view.preview_scroll(520.0);
                         }
                     }
                     PagesCase::SignedOutKey => view.preview_composio_key(),
                     PagesCase::ConnectGrid => view.preview_scroll(240.0),
                     PagesCase::ConnectSearch => view.preview_apps_search("a", cx),
-                    PagesCase::CustomForm | PagesCase::CustomCommand => {
+                    PagesCase::CustomForm
+                    | PagesCase::CustomCommand
+                    | PagesCase::CustomLocalCommand => {
                         view.preview_connect_form(cx);
                         view.preview_scroll(if matches!(case_pages, PagesCase::CustomForm) { 200.0 } else { 160.0 });
                     }
@@ -4400,7 +4470,12 @@ mod window_tests {
 }
 
 /// The tool groups with made-up names: a pinned server, the two switches as given, and a few calls.
-fn commands_snapshot(commands_on: bool, notifications_on: bool, screen_on: bool) -> ironpet_shell_core::device_tools::service::Snapshot {
+fn commands_snapshot(
+    commands_on: bool,
+    notifications_on: bool,
+    screen_on: bool,
+    connections_on: bool,
+) -> ironpet_shell_core::device_tools::service::Snapshot {
     use ironpet_shell_core::device_tools::groups::Group;
     use ironpet_shell_core::device_tools::log::Row;
     use ironpet_shell_core::device_tools::{channel::Status, service::{Availability, Snapshot}};
@@ -4413,7 +4488,7 @@ fn commands_snapshot(commands_on: bool, notifications_on: bool, screen_on: bool)
     Snapshot {
         availability: Availability::Available,
         server_label: server.into(),
-        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on)],
+        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on), (Group::Connections, connections_on)],
         channel: Status::Connected,
         public_certificate: false,
         screen: ironpet_shell_core::device_tools::service::ScreenState {
@@ -4429,8 +4504,105 @@ fn commands_snapshot(commands_on: bool, notifications_on: bool, screen_on: bool)
             Row::new(at - 30, server, "claude", "notify").with_detail("Deploy finished").refused("Notifications is off"),
             Row::new(at - 60, server, "claude", "files_edit").with_path("~/projects/lighthouse/src/beam.rs"),
             failed,
-            Row::new(at - 300, server, "claude", "files_read").with_path("~/projects/lighthouse/README.md"),
-            Row::new(at - 3600, server, "claude", "files_write").with_path("~/notes/plan.txt").refused("Commands and files is off"),
+            Row::new(at - 300, server, "claude", "files_read")
+                .with_path("~/projects/lighthouse/README.md"),
+            Row::new(at + 10, server, "claude", "project_files_read_file")
+                .with_detail("Project files"),
+            Row::new(at - 90, server, "claude", "build_watcher_status")
+                .with_detail("Build watcher")
+                .refused("Build watcher on OFFICE-PC stopped: exited with code 1"),
+            Row::new(at - 3600, server, "claude", "files_write")
+                .with_path("~/notes/plan.txt")
+                .refused("Commands and files is off"),
         ],
     }
+}
+
+/// The group "On this computer" with made-up servers: one running, one starting, one that stopped, one turned off.
+fn sample_local() -> ironpet_shell_core::connections::LocalSnapshot {
+    use ironpet_shell_core::connections::{LocalSnapshot, LocalState};
+    use ironpet_shell_core::device_tools::connections_group::{GroupStatus, ServerStatus};
+    use ironpet_shell_core::device_tools::local_servers::LocalServer;
+    let server = |id: &str,
+                  name: &str,
+                  command: &str,
+                  arguments: &[&str],
+                  variables: &[&str],
+                  enabled: bool| LocalServer {
+        id: id.into(),
+        name: name.into(),
+        command: command.into(),
+        arguments: arguments.iter().map(|a| a.to_string()).collect(),
+        environment_names: variables.iter().map(|v| v.to_string()).collect(),
+        enabled,
+        created: 1,
+        updated: 1,
+    };
+    let servers = vec![
+        server(
+            "a",
+            "Project files",
+            "npx",
+            &[
+                "-y",
+                "@modelcontextprotocol/server-filesystem",
+                "~/Projects",
+            ],
+            &[],
+            true,
+        ),
+        server(
+            "b",
+            "Notes search",
+            "uvx",
+            &["notes-mcp", "--folder", "~/Notes"],
+            &["NOTES_KEY"],
+            true,
+        ),
+        server(
+            "c",
+            "Build watcher",
+            "node",
+            &["~/tools/build-watch.js"],
+            &[],
+            true,
+        ),
+        server(
+            "d",
+            "Old docs",
+            "python3",
+            &["~/tools/docs_server.py"],
+            &[],
+            false,
+        ),
+    ];
+    let status = GroupStatus {
+        servers: vec![
+            ServerStatus {
+                id: "a".into(),
+                state: LocalState::Running,
+                tools: 11,
+            },
+            ServerStatus {
+                id: "b".into(),
+                state: LocalState::Starting,
+                tools: 0,
+            },
+            ServerStatus {
+                id: "c".into(),
+                state: LocalState::Stopped(
+                    "exited with code 1. Its last output on stderr:\nError: cannot read ~/builds"
+                        .into(),
+                ),
+                tools: 0,
+            },
+            ServerStatus {
+                id: "d".into(),
+                state: LocalState::Disabled,
+                tools: 0,
+            },
+        ],
+        omitted: 0,
+    };
+    LocalSnapshot::build(true, "OFFICE-PC", true, &servers, &status)
 }

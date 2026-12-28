@@ -13,6 +13,9 @@
 //! - Screen: with a fake `ScreenSource`, the agent's `screen_capture` call gets a text block and an image block that is the one the
 //!   client sent, byte for byte, and follows its own switch.
 //! - S7: the connection drops during a call, the command keeps running, and `shell_output` reads it after the reconnect.
+//! - Connections on this computer: a local-command MCP server (the fixture in `tests/fixtures/`) is listed as `<device>__<slug>_<tool>`
+//!   with "Runs on <device>.", its tools run with the arguments unchanged and its image and `isError` come back, a closed channel
+//!   fails a call at once and runs nothing after it reopens, and with the switch off nothing is listed and no process is left.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -193,6 +196,18 @@ impl Rig {
             .send_json(body)
             .expect("the agent listener answers");
         answer.into_json().unwrap()
+    }
+
+    /// The `result` of an MCP `tools/call` as the host's agent gets it.
+    fn call_raw(&self, name: &str, arguments: Value) -> Value {
+        self.mcp("tools/call", json!({"name": name, "arguments": arguments}))["result"].clone()
+    }
+
+    fn tools(&self) -> Vec<Value> {
+        self.mcp("tools/list", json!({}))["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .clone()
     }
 
     fn tool_names(&self) -> Vec<String> {
@@ -460,5 +475,154 @@ fn the_agent_gets_the_picture_the_client_sent_as_an_image_block_and_screen_follo
     // Off again.
     client.service.set_switch(Group::Screen, false).unwrap();
     assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")));
+    drop(client.config);
+}
+
+#[cfg(unix)]
+fn process_alive(pid: i32) -> bool {
+    extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe { kill(pid, 0) == 0 }
+}
+
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+#[cfg(unix)]
+fn a_local_mcp_server_is_offered_to_the_agent_as_a_tool_of_the_client_and_follows_the_channel_and_the_switch(
+) {
+    let rig = Rig::start();
+    let client = rig.client("Test PC");
+    let work = tempfile::tempdir().unwrap();
+    let record = work.path().join("record.txt");
+    let fixture = format!(
+        "{}/tests/fixtures/mcp_fixture.py",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    client
+        .service
+        .local_save(&json!({
+            "name": "Files",
+            "command": "python3",
+            "arguments": ["-I", fixture],
+            "environment": {"FIXTURE_RECORD": record.to_str().unwrap(), "PATH": std::env::var("PATH").unwrap()},
+        }))
+        .unwrap();
+    client.open();
+    let mine = |rig: &Rig| {
+        rig.tool_names()
+            .into_iter()
+            .filter(|n| n.starts_with("test_pc__"))
+            .collect::<Vec<_>>()
+    };
+    let starts = || {
+        text_of(&record)
+            .lines()
+            .filter(|l| l.starts_with("start "))
+            .count()
+    };
+    let calls = || {
+        text_of(&record)
+            .lines()
+            .filter(|l| l.starts_with("call "))
+            .count()
+    };
+
+    // Switch off: nothing is listed, no server runs, and a call by name runs nothing.
+    assert!(mine(&rig).is_empty(), "{:?}", mine(&rig));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(starts(), 0, "no local server runs while the switch is off");
+    let result = rig.call_raw("test_pc__files_echo", json!({"text": "x"}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(calls(), 0);
+
+    // S1: with it on, the tools are listed as `<device>__<slug>_<tool>` with "Runs on <device>." and the server's description.
+    client.service.set_switch(Group::Connections, true).unwrap();
+    wait_until("the local server's tools", 40, || {
+        mine(&rig).iter().any(|n| n == "test_pc__files_echo")
+    });
+    let tools = rig.tools();
+    let echo = tools
+        .iter()
+        .find(|t| t["name"] == "test_pc__files_echo")
+        .unwrap();
+    let description = echo["description"].as_str().unwrap();
+    assert!(description.starts_with("Runs on Test PC"), "{description}");
+    assert!(
+        description.contains("Files on this computer: Fixture tool echo"),
+        "{description}"
+    );
+    let arguments = json!({"text": "hello", "nested": {"list": [1, 2, 3]}});
+    let result = rig.call_raw("test_pc__files_echo", arguments.clone());
+    assert_ne!(result["isError"], true, "{result}");
+    let echoed: Value =
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        echoed, arguments,
+        "the server's own tool got the arguments unchanged"
+    );
+    assert!(text_of(&record).contains("call echo "));
+    // The server passes the image block of the result on to the agent.
+    let result = rig.call_raw("test_pc__files_image", json!({}));
+    assert_eq!(result["content"][0]["text"], "a pixel", "{result}");
+    assert_eq!(result["content"][1]["type"], "image", "{result}");
+    assert_eq!(
+        rig.call_raw("test_pc__files_fail", json!({}))["isError"],
+        true
+    );
+    let log = std::fs::read_to_string(client.service.log().path()).unwrap();
+    assert!(
+        log.contains("\"tool\":\"files_echo\"") && log.contains("\"detail\":\"Files\""),
+        "{log}"
+    );
+    assert!(
+        !log.contains("hello"),
+        "the log has no arguments or results"
+    );
+
+    // S2: with the channel closed the tools are gone and a call fails at once. Nothing runs after the channel opens again.
+    client.service.close();
+    wait_until("the host to see the channel close", 20, || {
+        mine(&rig).is_empty()
+    });
+    let before = calls();
+    let started = Instant::now();
+    let result = rig.call_raw("test_pc__files_echo", json!({"text": "late"}));
+    assert_eq!(result["isError"], true);
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("not reachable"),
+        "{result}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    client.open();
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        calls(),
+        before,
+        "the call that failed did not run after the reconnect"
+    );
+    assert!(!text_of(&record).contains("late"));
+
+    // S3: turning it off again stops every server with its processes and lists nothing.
+    wait_until("the local server to start again", 40, || {
+        mine(&rig).iter().any(|n| n == "test_pc__files_echo")
+    });
+    let pids: Vec<i32> = text_of(&record)
+        .lines()
+        .filter_map(|l| l.strip_prefix("start ").and_then(|p| p.trim().parse().ok()))
+        .collect();
+    assert!(pids.iter().any(|pid| process_alive(*pid)));
+    client
+        .service
+        .set_switch(Group::Connections, false)
+        .unwrap();
+    assert!(mine(&rig).is_empty());
+    wait_until("every local server to stop", 10, || {
+        pids.iter().all(|pid| !process_alive(*pid))
+    });
     drop(client.config);
 }

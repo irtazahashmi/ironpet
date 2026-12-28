@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+pub use crate::device_tools::connections_group::ServerState as LocalState;
 use crate::pages::PagesHost;
 
 /// Where Composio removes a connected app when the host cannot do it, as the Mac opens it.
@@ -217,6 +218,129 @@ impl CustomRow {
         } else {
             "Turn on"
         }
+    }
+}
+
+/// A local-command MCP server in the "On this computer" group: one that runs on this computer when the app is paired with a server on
+/// another computer, and that server's agents use once "Connections on this computer" is on under Permissions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalRow {
+    pub id: String,
+    pub name: String,
+    /// The command and its arguments, and the whole line as it runs.
+    pub command: String,
+    pub arguments: Vec<String>,
+    pub command_line: String,
+    /// The variables the server gets. Their values are never shown.
+    pub environment_names: Vec<String>,
+    pub enabled: bool,
+    pub state: LocalState,
+    /// How many of its tools the server's agents can see.
+    pub tools: usize,
+    /// The state as the page words it.
+    pub state_text: String,
+}
+
+impl LocalRow {
+    pub fn toggle_title(&self) -> &'static str {
+        if self.enabled {
+            "Turn off"
+        } else {
+            "Turn on"
+        }
+    }
+}
+
+/// The "On this computer" group as the page draws it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LocalSnapshot {
+    /// The group is shown: the app is paired with a server on another computer (or still asking).
+    pub offered: bool,
+    pub device_name: String,
+    /// "Connections on this computer" under Permissions is on for this pairing.
+    pub switch_on: bool,
+    pub servers: Vec<LocalRow>,
+    /// Tools left out because more than 100 are offered.
+    pub omitted: usize,
+}
+
+pub const LOCAL_TITLE: &str = "On this computer";
+pub const LOCAL_EMPTY: &str =
+    "No local command is added. A server added here runs on this computer, never on the server.";
+pub const LOCAL_SWITCH_OFF: &str = "Nothing here runs yet. Turn on \"Connections on this computer\" under Settings, Permissions to let this server's agents use these tools.";
+pub const LOCAL_SWITCH_ON: &str = "These run on this computer as you. The server's agents use their tools with any arguments and no approval.";
+
+impl LocalSnapshot {
+    /// The rows for the stored `servers` and what the group reports of them.
+    pub fn build(
+        offered: bool,
+        device_name: &str,
+        switch_on: bool,
+        servers: &[crate::device_tools::local_servers::LocalServer],
+        status: &crate::device_tools::connections_group::GroupStatus,
+    ) -> Self {
+        let rows = servers
+            .iter()
+            .map(|server| {
+                let found = status.servers.iter().find(|s| s.id == server.id);
+                let state = found.map(|s| s.state.clone()).unwrap_or(LocalState::Waiting);
+                let tools = found.map(|s| s.tools).unwrap_or(0);
+                let state_text = match &state {
+                    LocalState::Disabled => "Off".to_string(),
+                    LocalState::Waiting if !switch_on => "Not running. \"Connections on this computer\" is off under Settings, Permissions.".to_string(),
+                    LocalState::Waiting => "Waiting for the connection to the server".to_string(),
+                    LocalState::Starting => "Starting\u{2026}".to_string(),
+                    LocalState::Running => format!("Running, {tools} {}", if tools == 1 { "tool" } else { "tools" }),
+                    LocalState::Stopped(reason) => {
+                        let first = reason.lines().next().unwrap_or("");
+                        format!("Stopped: {}", crate::device_tools::text::clean_to(first, 160))
+                    }
+                };
+                LocalRow {
+                    id: server.id.clone(),
+                    name: server.name.clone(),
+                    command: server.command.clone(),
+                    arguments: server.arguments.clone(),
+                    command_line: server.command_line(),
+                    environment_names: server.environment_names.clone(),
+                    enabled: server.enabled,
+                    state,
+                    tools,
+                    state_text,
+                }
+            })
+            .collect();
+        Self {
+            offered,
+            device_name: device_name.to_string(),
+            switch_on,
+            servers: rows,
+            omitted: status.omitted,
+        }
+    }
+
+    /// The line under the group's title.
+    pub fn note(&self) -> &'static str {
+        if self.switch_on {
+            LOCAL_SWITCH_ON
+        } else {
+            LOCAL_SWITCH_OFF
+        }
+    }
+
+    /// The line that says how many tools the group leaves out, when it does.
+    pub fn omitted_text(&self) -> Option<String> {
+        (self.omitted > 0).then(|| {
+            format!(
+                "{} {} left out: the server's agents see at most 100 tools from this computer.",
+                self.omitted,
+                if self.omitted == 1 {
+                    "tool is"
+                } else {
+                    "tools are"
+                }
+            )
+        })
     }
 }
 
@@ -430,6 +554,10 @@ pub struct ConnectionsModel {
     /// The custom server whose Remove asks first.
     removing: Option<String>,
     form: Option<CustomServerForm>,
+    /// The "On this computer" group.
+    local: LocalSnapshot,
+    /// The local server whose Remove asks first.
+    local_removing: Option<String>,
 }
 
 impl ConnectionsModel {
@@ -481,6 +609,12 @@ impl ConnectionsModel {
     }
 
     /// A model with the custom server form open, for previews.
+    /// A model with the group "On this computer" filled in, for previews.
+    pub fn with_local(mut self, local: LocalSnapshot) -> Self {
+        self.local = local;
+        self
+    }
+
     pub fn with_form(mut self, form: CustomServerForm) -> Self {
         self.form = Some(form);
         self
@@ -553,7 +687,52 @@ impl ConnectionsModel {
             }
             Err(e) => notice = notice.or(Some(e)),
         }
+        self.refresh_local(host);
         self.notice = notice;
+    }
+
+    // MARK: On this computer
+
+    /// Reads the "On this computer" group again: the servers, their states and the switch.
+    pub fn refresh_local(&mut self, host: &dyn PagesHost) {
+        self.local = host.local_connections();
+        if self
+            .local_removing
+            .as_ref()
+            .is_some_and(|id| !self.local.servers.iter().any(|s| &s.id == id))
+        {
+            self.local_removing = None;
+        }
+    }
+
+    /// The group, or none while the server is on this computer (a local command added then goes to the server).
+    pub fn local(&self) -> Option<&LocalSnapshot> {
+        self.local.offered.then_some(&self.local)
+    }
+
+    pub fn local_removing(&self) -> Option<&str> {
+        self.local_removing.as_deref()
+    }
+
+    pub fn ask_remove_local(&mut self, id: Option<&str>) {
+        self.local_removing = id.map(str::to_string);
+    }
+
+    pub fn set_local_enabled(&mut self, host: &dyn PagesHost, id: &str, enabled: bool) {
+        match host.local_set_enabled(id, enabled) {
+            Ok(()) => self.notice = None,
+            Err(e) => self.notice = Some(e),
+        }
+        self.refresh_local(host);
+    }
+
+    pub fn remove_local(&mut self, host: &dyn PagesHost, id: &str) {
+        self.local_removing = None;
+        match host.local_remove(id) {
+            Ok(()) => self.notice = None,
+            Err(e) => self.notice = Some(e),
+        }
+        self.refresh_local(host);
     }
 
     fn take_list(&mut self, list: ConnectionList, checked: bool) {
@@ -1196,10 +1375,28 @@ impl ConnectionsModel {
 
     /// Opens the form to add a server, or to edit the custom server `editing`.
     pub fn open_form(&mut self, editing: Option<&str>) {
-        self.form = match editing {
-            Some(id) => self.connections.iter().find(|c| c.id == id && c.route == "custom").map(CustomServerForm::editing),
+        let mut form = match editing {
+            Some(id) => self
+                .connections
+                .iter()
+                .find(|c| c.id == id && c.route == "custom")
+                .map(CustomServerForm::editing),
             None => Some(CustomServerForm::new()),
         };
+        if let Some(form) = form.as_mut() {
+            form.local_offered = self.local.offered && editing.is_none();
+        }
+        self.form = form;
+    }
+
+    /// Opens the form to change a server of the "On this computer" group.
+    pub fn open_local_form(&mut self, id: &str) {
+        self.form = self
+            .local
+            .servers
+            .iter()
+            .find(|s| s.id == id)
+            .map(CustomServerForm::editing_local);
     }
 
     pub fn close_form(&mut self) {
@@ -1215,6 +1412,7 @@ impl ConnectionsModel {
             SaveResult::Saved => {
                 self.form = None;
                 self.reload_connections(host);
+                self.refresh_local(host);
                 None
             }
             SaveResult::SignIn { id, url } => {
@@ -1259,6 +1457,10 @@ pub struct CustomServerForm {
     saved_secret: bool,
     /// The environment names that have a saved value on the host.
     saved_environment: Vec<String>,
+    /// The app is paired with a server on another computer, so a local command goes to this computer's own store.
+    pub local_offered: bool,
+    /// The form changes a server of the "On this computer" group.
+    editing_local: bool,
     /// The sign-in and address of the connection as saved, to know when a saved secret no longer applies.
     saved_auth: Option<(String, FormAuth)>,
 }
@@ -1389,7 +1591,75 @@ impl CustomServerForm {
             tested_fields: None,
             saved_secret: false,
             saved_environment: Vec::new(),
+            local_offered: false,
+            editing_local: false,
             saved_auth: None,
+        }
+    }
+
+    /// The form of a server of the "On this computer" group. Its values are not in the row: a saved one shows as saved and a blank
+    /// field keeps it.
+    pub fn editing_local(row: &LocalRow) -> Self {
+        let mut form = Self::new();
+        form.editing = Some(row.id.clone());
+        form.name = row.name.clone();
+        form.kind = FormKind::Command;
+        form.auth = FormAuth::None;
+        form.command = row.command.clone();
+        form.arguments = row
+            .arguments
+            .iter()
+            .map(|a| {
+                if a.chars().any(char::is_whitespace) {
+                    format!("\"{a}\"")
+                } else {
+                    a.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        form.saved_environment = row.environment_names.clone();
+        form.environment = row
+            .environment_names
+            .iter()
+            .map(|n| EnvRow {
+                name: n.clone(),
+                value: String::new(),
+            })
+            .collect();
+        form.local_offered = true;
+        form.editing_local = true;
+        form
+    }
+
+    /// True when Test and Save go to this computer's own store and client: a local command, with the app paired with a server on
+    /// another computer, that is new or already local.
+    pub fn is_local(&self) -> bool {
+        self.local_offered
+            && self.kind == FormKind::Command
+            && (self.editing.is_none() || self.editing_local)
+    }
+
+    /// The form changes a server of the "On this computer" group.
+    pub fn is_editing_local(&self) -> bool {
+        self.editing_local
+    }
+
+    /// The question before the first run of the command.
+    pub fn confirm_title(&self) -> &'static str {
+        if self.is_local() {
+            "Run this command on this computer?"
+        } else {
+            "Run this command on the host?"
+        }
+    }
+
+    /// Where the saved values go, in the words under the fields.
+    pub fn environment_note(&self) -> &'static str {
+        if self.is_local() {
+            "Environment values stay on this computer, protected the way the pairing token is. Only you can add a command: no agent can."
+        } else {
+            "Environment values go to the host's secret store. Only you can add a command: no agent can."
         }
     }
 
@@ -1597,7 +1867,13 @@ impl CustomServerForm {
         }
         let fields = self.fingerprint();
         self.outcome = Outcome::Testing;
-        self.outcome = match host.connections_test(&self.draft(self.kind == FormKind::Command)) {
+        let draft = self.draft(self.kind == FormKind::Command);
+        let answer = if self.is_local() {
+            host.local_test(&draft)
+        } else {
+            host.connections_test(&draft)
+        };
+        self.outcome = match answer {
             Ok(tools) => Outcome::Tools(tools),
             Err(e) => Outcome::Failed(e),
         };
@@ -1612,9 +1888,15 @@ impl CustomServerForm {
         self.saving = true;
         self.save_error = None;
         let draft = self.draft(false);
-        let answer = match &self.editing {
-            Some(id) => host.connections_update(id, &draft).map(|_| AddAnswer::default()),
-            None => host.connections_add(&draft),
+        let answer = if self.is_local() {
+            host.local_save(&draft).map(|()| AddAnswer::default())
+        } else {
+            match &self.editing {
+                Some(id) => host
+                    .connections_update(id, &draft)
+                    .map(|_| AddAnswer::default()),
+                None => host.connections_add(&draft),
+            }
         };
         self.saving = false;
         match answer {
@@ -2471,5 +2753,274 @@ mod tests {
         model.load(&host, false);
         assert_eq!(model.disconnect(&host, "gmail", Route::Composio), None);
         assert_eq!(model.connected_count(), 0);
+    }
+    // MARK: On this computer
+
+    fn local_server(
+        id: &str,
+        name: &str,
+        enabled: bool,
+    ) -> crate::device_tools::local_servers::LocalServer {
+        crate::device_tools::local_servers::LocalServer {
+            id: id.into(),
+            name: name.into(),
+            command: "npx".into(),
+            arguments: vec![
+                "-y".into(),
+                "@example/files server".into(),
+                "~/Projects".into(),
+            ],
+            environment_names: vec!["API_KEY".into()],
+            enabled,
+            created: 1,
+            updated: 1,
+        }
+    }
+
+    fn snapshot_of(
+        offered: bool,
+        switch_on: bool,
+        states: Vec<(&str, LocalState, usize)>,
+        omitted: usize,
+    ) -> LocalSnapshot {
+        use crate::device_tools::connections_group::{GroupStatus, ServerStatus};
+        let servers: Vec<_> = states
+            .iter()
+            .map(|(id, _, _)| local_server(id, &format!("Server {id}"), true))
+            .collect();
+        let status = GroupStatus {
+            servers: states
+                .into_iter()
+                .map(|(id, state, tools)| ServerStatus {
+                    id: id.into(),
+                    state,
+                    tools,
+                })
+                .collect(),
+            omitted,
+        };
+        LocalSnapshot::build(offered, "Test PC", switch_on, &servers, &status)
+    }
+
+    fn command_form(host: &FakePages, model: &mut ConnectionsModel) {
+        model.open_form(None);
+        let form = model.form_mut().unwrap();
+        form.name = "Files".into();
+        form.kind = FormKind::Command;
+        form.command = "npx".into();
+        form.arguments = "-y @example/server ~/Projects".into();
+        form.environment = vec![EnvRow {
+            name: "API_KEY".into(),
+            value: "sk-secret-value".into(),
+        }];
+        let _ = host;
+    }
+
+    #[test]
+    fn with_the_server_on_another_computer_the_group_is_shown_and_a_local_command_goes_to_this_computer(
+    ) {
+        let host = FakePages::new();
+        *host.local.borrow_mut() = snapshot_of(true, true, vec![("a", LocalState::Running, 3)], 0);
+        *host.tools.borrow_mut() = vec![Tool {
+            name: "read".into(),
+            description: None,
+        }];
+        let mut model = model_with(&host);
+        let local = model.local().expect("the group is shown");
+        assert_eq!(local.servers.len(), 1);
+        command_form(&host, &mut model);
+        let form = model.form_mut().unwrap();
+        assert!(form.is_local());
+        assert_eq!(
+            form.command_line().as_deref(),
+            Some("npx -y @example/server ~/Projects"),
+            "the full command line shows"
+        );
+        assert_eq!(form.confirm_title(), "Run this command on this computer?");
+        assert!(form.environment_note().contains("stay on this computer"));
+        // Nothing runs before the person agrees, and then the test goes to this computer's client, not to the server.
+        assert!(form.needs_confirmation());
+        form.test(&host);
+        assert!(host.local_drafts.borrow().is_empty());
+        form.confirm_command();
+        form.test(&host);
+        assert_eq!(sent(&host, "local_test"), 1);
+        assert_eq!(sent(&host, "connections_test"), 0);
+        assert_eq!(host.local_drafts.borrow()[0]["confirmed"], true);
+        assert!(model.form().unwrap().can_save());
+        assert!(model.save_form(&host).is_none());
+        assert_eq!(
+            (sent(&host, "local_save"), sent(&host, "connections_add")),
+            (1, 0),
+            "it saved to On this computer"
+        );
+        let saved = host.local_drafts.borrow().last().unwrap().clone();
+        assert_eq!(
+            (saved["command"].as_str(), saved["confirmed"].clone()),
+            (Some("npx"), json!(false))
+        );
+        assert!(model.form().is_none());
+    }
+
+    #[test]
+    fn with_the_server_on_this_computer_there_is_no_group_and_a_local_command_goes_to_the_server() {
+        let host = FakePages::new();
+        // `Availability::SameComputer` makes the service report the group as not offered.
+        *host.local.borrow_mut() = snapshot_of(false, false, vec![], 0);
+        *host.tools.borrow_mut() = vec![Tool {
+            name: "read".into(),
+            description: None,
+        }];
+        let mut model = model_with(&host);
+        assert!(model.local().is_none());
+        command_form(&host, &mut model);
+        let form = model.form_mut().unwrap();
+        assert!(!form.is_local());
+        assert_eq!(form.confirm_title(), "Run this command on the host?");
+        form.confirm_command();
+        form.test(&host);
+        assert_eq!(
+            (sent(&host, "connections_test"), sent(&host, "local_test")),
+            (1, 0)
+        );
+        assert!(model.save_form(&host).is_none());
+        assert_eq!(
+            (sent(&host, "connections_add"), sent(&host, "local_save")),
+            (1, 0),
+            "it went to the server, as before"
+        );
+    }
+
+    #[test]
+    fn the_service_offers_the_group_only_while_the_server_is_on_another_computer() {
+        use crate::device_tools::service::ToolService;
+        use crate::pairing::Pairing;
+        let pairing = |url: &str| Pairing {
+            base_url: url.into(),
+            token: "token-123456".into(),
+            device_id: "dev-1".into(),
+            node_id: None,
+            host_name: Some("Studio".into()),
+            fingerprint: None,
+            pairing_id: Some("p1".into()),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        assert!(!service.local_snapshot().offered, "no pairing");
+        service.start(&pairing("http://127.0.0.1:47800"));
+        assert!(
+            !service.local_snapshot().offered,
+            "a server on this computer (S8)"
+        );
+        service.start(&pairing("https://192.0.2.1:9"));
+        assert!(
+            service.local_snapshot().offered,
+            "a server on another computer"
+        );
+        service.local_save(&json!({"name": "Files", "command": "npx", "arguments": ["-y"], "environment": {"API_KEY": "sk-1"}})).unwrap();
+        let snapshot = service.local_snapshot();
+        assert_eq!(snapshot.servers.len(), 1);
+        assert!(!snapshot.switch_on);
+        assert!(
+            snapshot.servers[0]
+                .state_text
+                .contains("is off under Settings, Permissions"),
+            "{}",
+            snapshot.servers[0].state_text
+        );
+        service.close();
+    }
+
+    #[test]
+    fn each_server_shows_its_name_command_line_state_and_tool_count_and_never_a_value() {
+        let snapshot = snapshot_of(
+            true,
+            true,
+            vec![
+                ("a", LocalState::Running, 3),
+                ("b", LocalState::Starting, 0),
+                (
+                    "c",
+                    LocalState::Stopped(
+                        "exited with code 1. Its last output on stderr:\nboom".into(),
+                    ),
+                    0,
+                ),
+                ("d", LocalState::Disabled, 0),
+            ],
+            0,
+        );
+        let texts: Vec<_> = snapshot
+            .servers
+            .iter()
+            .map(|s| s.state_text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "Running, 3 tools",
+                "Starting\u{2026}",
+                "Stopped: exited with code 1. Its last output on stderr:",
+                "Off"
+            ]
+        );
+        assert_eq!(
+            snapshot.servers[0].command_line,
+            "npx -y \"@example/files server\" ~/Projects"
+        );
+        assert_eq!(snapshot.servers[0].environment_names, ["API_KEY"]);
+        assert!(
+            !format!("{snapshot:?}").contains("sk-"),
+            "no value is in the page model"
+        );
+        assert_eq!(snapshot.servers[0].toggle_title(), "Turn off");
+        let one = snapshot_of(true, true, vec![("a", LocalState::Running, 1)], 0);
+        assert_eq!(one.servers[0].state_text, "Running, 1 tool");
+        let off = snapshot_of(true, false, vec![("a", LocalState::Waiting, 0)], 0);
+        assert!(off.servers[0]
+            .state_text
+            .contains("\"Connections on this computer\" is off"));
+        assert_eq!(off.note(), LOCAL_SWITCH_OFF);
+        assert_eq!(snapshot.note(), LOCAL_SWITCH_ON);
+        assert!(LOCAL_SWITCH_ON.contains("no approval") && LOCAL_SWITCH_ON.contains("as you"));
+        let many = snapshot_of(true, true, vec![("a", LocalState::Running, 100)], 30);
+        assert_eq!(many.omitted_text().as_deref(), Some("30 tools are left out: the server's agents see at most 100 tools from this computer."));
+        assert_eq!(snapshot.omitted_text(), None);
+    }
+
+    #[test]
+    fn enabling_removing_and_editing_a_local_server_go_to_this_computer() {
+        let host = FakePages::new();
+        *host.local.borrow_mut() = snapshot_of(true, true, vec![("a", LocalState::Running, 3)], 0);
+        let mut model = model_with(&host);
+        model.set_local_enabled(&host, "a", false);
+        assert_eq!(sent(&host, "local_set_enabled a false"), 1);
+        model.ask_remove_local(Some("a"));
+        assert_eq!(model.local_removing(), Some("a"));
+        model.remove_local(&host, "a");
+        assert_eq!(
+            (sent(&host, "local_remove a"), model.local_removing()),
+            (1, None)
+        );
+        model.open_local_form("a");
+        let form = model.form().unwrap();
+        assert!(form.is_local() && form.is_editing_local());
+        assert_eq!(
+            (form.command.as_str(), form.arguments.as_str()),
+            ("npx", "-y \"@example/files server\" ~/Projects")
+        );
+        assert!(
+            form.keeps_environment("API_KEY"),
+            "a saved value is kept while its field stays blank"
+        );
+        assert_eq!(
+            form.environment[0].value, "",
+            "the value is never in the form"
+        );
+        model.close_form();
+        // A failure shows as the notice and does not hide the group.
+        *host.fail_call.borrow_mut() = Some(("local_remove".into(), "could not save".into()));
+        model.remove_local(&host, "a");
+        assert_eq!(model.problem(), Some("could not save"));
     }
 }
