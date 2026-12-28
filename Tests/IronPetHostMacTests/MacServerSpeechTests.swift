@@ -18,15 +18,14 @@ final class MacServerSpeechTests: XCTestCase {
     func testTheInstalledHostHasTheSpeechModelsAndTheDecoder() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-mac-speech-\(UUID().uuidString)")
         if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil { setenv("IRONPET_ROOT", root.path, 1) }
-        guard Paths.root.path.hasPrefix(FileManager.default.temporaryDirectory.path) || Paths.root.path.hasPrefix("/private/var") || Paths.root.path.hasPrefix("/var") || Paths.root.path.hasPrefix("/private/tmp") else {
-            throw XCTSkip("Paths.root is \(Paths.root.path), not a made-up folder.")
-        }
+        let realRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ironpet").standardizedFileURL.path
+        guard Paths.root.standardizedFileURL.path != realRoot else { throw XCTSkip("Paths.root is the real \(realRoot).") }
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Speech host", autoAllowPairing: true))
         MacHostExtras.install(on: app)
+        defer { AgentRegistry.live = nil }
         XCTAssertNotNil(app.api.speechModels)
         XCTAssertTrue(app.api.voice.transcoder is MacAudioTranscoder)
         XCTAssertEqual(app.api.speechModels?.supported, OnDeviceVoiceModels.isSupported)
-        AgentRegistry.live = nil
     }
 
     func testModelRowsListEveryKindWithoutAnEngine() async throws {
@@ -57,6 +56,7 @@ final class MacServerSpeechTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ironpet.test.macserverspeech.real.\(UUID().uuidString)"))
         let models = OnDeviceVoiceModels(defaults: defaults, engine: FluidSpeechEngine())
         guard models.totalBytesOnDisk == 0 else { throw XCTSkip("The models are already on this Mac, and the test removes them at the end.") }
+        addTeardownBlock { @MainActor in await models.removeAll() }
         models.downloadAll()
         await models.waitForDownloads()
         XCTAssertTrue(models.isReady)
@@ -72,6 +72,5 @@ final class MacServerSpeechTests: XCTestCase {
         let audio = try await Synthesizer(baseURL: "", model: "", voice: "am_puck", onDevice: OnDeviceSpeech.shared, onDeviceModel: .kokoro).speak("The build finished.")
         XCTAssertEqual(audio.prefix(4), Data("RIFF".utf8))
         XCTAssertGreaterThan(WAV.duration(of: audio) ?? 0, 0.5)
-        await models.removeAll()
     }
 }
