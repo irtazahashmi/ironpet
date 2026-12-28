@@ -186,6 +186,18 @@ final class HostKeyImportTests: XCTestCase {
         XCTAssertEqual(try own.get(service: "s", account: "k"), Data("a".utf8))
     }
 
+    func testAnOwnItemThatFailsForAnotherReasonIsNotDeleted() async throws {
+        let source = InMemorySecretStore()
+        let failing = HostKeychainSecretStore(keychain: server.keychain, copyMatching: { _, _ in errSecNotAvailable })
+        let own = CombinedSecretStore(backing: failing, service: Self.serverService, account: "secrets")
+        let reset = MarkBox()
+        let importer = HostKeyImport(source: source, sourceService: Self.swiftService, sourceAccount: "secrets", legacyServices: [], destination: own,
+                                     ownName: "own", resetDestination: { reset.value = true }, isDone: { false }, markDone: {})
+        let report = await offMain { importer.run() }
+        XCTAssertFalse(reset.value)
+        XCTAssertEqual(report.refused, ["own"])
+    }
+
     // MARK: S3
 
     func testAnOwnItemThatAsksForTheUserThrowsInteractionNeededAtOnce() throws {

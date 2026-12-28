@@ -47,6 +47,12 @@ final class HostKeyImport: KeyImporting, @unchecked Sendable { // `done` is touc
         do { _ = try destination.entries(allowingPrompt: false); return true } catch { return false }
     }
 
+    /// True only when the server's own item asks for the user, which a change of signature does. Any other failure (a locked keychain
+    /// file, a damaged payload) is not a reason to delete the item.
+    private func ownItemNeedsUser() -> Bool {
+        do { _ = try destination.entries(allowingPrompt: false); return false } catch SecretStoreError.interactionNeeded { return true } catch { return false }
+    }
+
     /// The legacy items still in the Swift app that the server's item does not hold. Listing reads attributes only, so it shows no dialog.
     private func legacyItems(skipping owned: Set<String>) -> [(service: String, account: String)] {
         var items: [(String, String)] = []
@@ -77,6 +83,11 @@ final class HostKeyImport: KeyImporting, @unchecked Sendable { // `done` is touc
             owned = Set(((try? destination.entries(allowingPrompt: false)) ?? []).map(\.name))
         } else {
             // The server's own item asks for the user, which a change of signature does. Its content cannot be read, so it starts again.
+            // Any other failure leaves the item alone.
+            guard ownItemNeedsUser() else {
+                report.refused = [ownName]
+                return report
+            }
             do { try resetDestination() } catch {
                 report.refused = [ownName]
                 return report
