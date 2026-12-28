@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,15 @@ def diff(before, after, allowed=None, path=""):
     return [p for p in found if not any(_matches(p, pat) for pat in allowed)]
 
 
+def without_next_run(value):
+    """`value` with every `next_run` key removed, at any depth."""
+    if isinstance(value, dict):
+        return {k: without_next_run(v) for k, v in value.items() if k != "next_run"}
+    if isinstance(value, list):
+        return [without_next_run(v) for v in value]
+    return value
+
+
 def contains(after, before_part):
     """True when everything in `before_part` is still in `after`: dicts by key, lists by element, scalars by equality."""
     if isinstance(before_part, dict):
@@ -169,7 +179,6 @@ def http(method, base, path, body=None, token=None, headers=None, timeout=10):
 
 
 def free_port():
-    import socket
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -202,7 +211,6 @@ class Proc:
 def port_is_bindable(port):
     """True when a new listener can take 127.0.0.1:`port`. Right after a server stopped, connections it closed first keep the port in
     TIME_WAIT for up to 30 s, and the Swift app's listener (no SO_REUSEADDR) fails with "Address already in use"."""
-    import socket
     with socket.socket() as s:
         try:
             s.bind(("127.0.0.1", port))
@@ -318,8 +326,7 @@ class Check:
         proc = self.spawn(name, [exe, "--test-mode"], DYLD_FRAMEWORK_PATH=os.path.dirname(frameworks))
         ok = wait(lambda: os.path.exists(f"{self.root}/port") and os.path.exists(f"{self.root}/token"), 40)
         expect(ok, f"the Swift app wrote no port and token file, see {name}.log")
-        expect(wait(lambda: self.control("GET", "/test/remote").get("running"), 30),
-               f"the Swift app's remote API is not listening: {self.control('GET', '/test/remote').get('status')}")
+        expect(wait(lambda: self.control("GET", "/test/remote").get("running"), 30), "the Swift app's remote API is not listening")
         return proc
 
     def quit_swift(self, proc):
@@ -416,9 +423,9 @@ class Check:
                           "action": {"type": "bubble", "title": name, "body": f"{name} time"}}
             expect(self.api("POST", "/v1/automations", definition)[0] == 201, f"automation {name} was refused")
         expect(self.api("POST", "/v1/automations/water/pause", {})[0] == 200, "pausing the second automation failed")
-        # Memory, a dashboard, a changed setting. These go through the desktop client's routes.
-        self.desktop("POST", "/v1/memory/facts", {"page": "Switch check", "text": "The switch check keeps this fact."})
-        self.desktop("POST", "/test/dashboards", {"id": "switch-check", "title": "Switch check", "html": "<p>kept</p>"})
+        # A memory page and a dashboard, through the bench seed route (no phone route writes them), and a changed setting.
+        seeded = self.control("POST", "/test/bench/seed", {"dashboards": 1, "memory": 1})
+        expect(seeded.get("ok") is True, f"the memory and dashboard seed answered {seeded}")
         self.api("PATCH", "/v1/settings", {"pet": {"name": "Switch Pet"}})
         # A custom pet sheet: a one-pixel PNG under pets/, as the pet importer would store it.
         os.makedirs(f"{self.root}/pets/switch-pet", exist_ok=True)
@@ -476,7 +483,6 @@ class Check:
         backup = self.backup = os.path.join(os.path.dirname(self.root), backups[0])
         missing = [f for f in self.before_files if not os.path.exists(os.path.join(backup, f))]
         expect(not missing, f"the backup lacks {missing[:5]}")
-        marker = json.load(open(f"{self.root}/server-opened.json"))
         expect(wait(lambda: json.load(open(f"{self.root}/server-opened.json")).get("keys_imported"), 60), "server-opened.json does not record the key import")
         expect(self.keychain_item(SERVER_SERVICE), "the server's own Keychain item was not written")
         # The API now answers from the server, on the same port.
@@ -516,8 +522,7 @@ class Check:
         json.dump(back, open(f"{self.art}/back.json", "w"), indent=2, sort_keys=True)
         for section in ("chat_threads", "inbox", "automations", "memory", "dashboards", "settings"):
             # An interval automation counts from the start of the process that runs it, so next_run is not data.
-            drop = lambda v: {k: drop(x) for k, x in v.items() if k != "next_run"} if isinstance(v, dict) else [drop(x) for x in v] if isinstance(v, list) else v
-            expect(contains(drop(back[section]), drop(self.after[section])), f"the Swift app lost data in {section}")
+            expect(contains(without_next_run(back[section]), without_next_run(self.after[section])), f"the Swift app lost data in {section}")
         self.quit_swift(self.swift)
 
     def run(self):
@@ -541,7 +546,7 @@ class Check:
                     os.kill(int(pid), signal.SIGTERM)
                 except OSError:
                     pass
-        subprocess.run(["security", "delete-keychain", self.keychain], capture_output=True)
+            subprocess.run(["security", "delete-keychain", self.keychain], capture_output=True)
         print(f"artefacts: {self.art}")
         if code == 0 and not self.args.keep:
             shutil.rmtree(self.tmp, ignore_errors=True)
