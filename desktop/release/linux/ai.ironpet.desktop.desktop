@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=IronPet
+Comment=Your desktop pet
+Exec=ironpet
+Icon=ai.ironpet.desktop
+Terminal=false
+Categories=Utility;
+StartupWMClass=ai.ironpet.desktop

@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 import Observation
 
 /// IronPet Macs announced on the local network as `_ironpet._tcp` (issue 704). A Mac announces its name and port only. Pairing with one
@@ -9,6 +10,9 @@ final class MacBrowser: NSObject {
         var id: String { name }
         var name: String
         var baseURL: URL
+        /// The TXT key `node` of the announcement, when the Mac sends one.
+        var nodeID: String?
+        var service: FoundService { FoundService(name: name, baseURL: baseURL, nodeID: nodeID) }
     }
 
     private(set) var macs: [Found] = []
@@ -52,7 +56,9 @@ final class MacBrowser: NSObject {
         parts.scheme = "https"; parts.host = host; parts.port = service.port
         guard let url = parts.url else { return }
         macs.removeAll { $0.name == service.name }
-        macs.append(Found(name: service.name, baseURL: url))
+        let txt = service.txtRecordData().map { NetService.dictionary(fromTXTRecord: $0) } ?? [:]
+        let node = txt["node"].flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0.isEmpty ? nil : $0 }
+        macs.append(Found(name: service.name, baseURL: url, nodeID: node))
         macs.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 }
@@ -73,5 +79,16 @@ extension MacBrowser: NetServiceBrowserDelegate, NetServiceDelegate {
 
     nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
         Task { @MainActor in self.resolved(sender) }
+    }
+}
+
+extension MacBrowser {
+    /// Browses for at most `seconds` and returns what resolved. For finding a paired Mac again after its address changed.
+    func browse(for seconds: Double) async -> [FoundService] {
+        start()
+        try? await Task.sleep(for: .seconds(seconds))
+        let all = macs.map(\.service)
+        stop()
+        return all
     }
 }

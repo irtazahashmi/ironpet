@@ -103,6 +103,17 @@ final class AppModel {
         phase = device.map(Phase.paired) ?? .unpaired
     }
 
+    /// The Mac paired as `deviceID` was found at `baseURL` with its node id and certificate. Only its address changes in the Keychain.
+    /// The sync loops and the tabs read the new address from `pairings`.
+    @discardableResult
+    func moveEndpoint(deviceID: String, to baseURL: URL) -> Bool {
+        var devices = store.loadAll()
+        guard devices.moveEndpoint(deviceID: deviceID, to: baseURL), (try? store.saveAll(devices)) != nil else { return false }
+        pairings = devices
+        if case .paired(let current) = phase, current.deviceID == deviceID, let moved = devices.devices.first(where: { $0.deviceID == deviceID }) { phase = .paired(moved) }
+        return true
+    }
+
     /// A sync named the node id of the Mac paired as `deviceID`, which a pairing made before node ids were exchanged lacks. It is kept
     /// with the pairing in the Keychain.
     func learnedNode(_ nodeID: String, deviceID: String) {

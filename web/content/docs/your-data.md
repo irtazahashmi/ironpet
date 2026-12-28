@@ -45,9 +45,19 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 - **The activity log** behind the welcome back summary: 30 days. It records what ironpet announced, with an agent's one-line summary or waiting request, but never your prompt. It's kept whether or not the summary is on, read only on this Mac, and never sent anywhere.
 - **Meeting recordings**: until you delete them.
 
+## After the switch to IronPet Desktop
+
+On a Mac the desktop app's server opens `~/.ironpet` in place, so the table above applies unchanged. It adds two things next to the folder and inside it:
+
+- `~/.ironpet-backup-<date>-<time>`, a verified copy of the whole folder made before the first open. It holds every file except `instance.lock`, `port` and `token`, and holds no Keychain item. See [Switch from the Mac app](/docs/switch-from-the-mac-app/).
+- `server-opened.json`, which records the version, the database schema, the date, the backup path and whether the saved keys were imported.
+
+On Windows the server keeps the same files in `%LOCALAPPDATA%\IronPet`. A desktop app paired with a server on another computer keeps its own settings and pairing in its app folder and the data on the server.
+
 ## Outside `~/.ironpet`
 
 - **Agent configs**, only for the agents you chose to watch, with the originals backed up as `*.ironpet-backup`. See [Agents](/docs/agents/#how-watching-works).
+- **IronPet Desktop's server** keeps the keys it imported in its own Keychain item (`ai.ironpet.server`, account `secrets`) and never changes the old item.
 - **One Keychain item** (`ironpet`, account `secrets`) for every token and key you save: API keys, the Telegram bot token, a Composio key or sign-in, the ChatGPT sign-in, speaker-recognition and sync tokens. Items that earlier versions saved one by one move into it and are then deleted. `ironpet.sentry` stays separate, because the Sentry setup script reads it.
 - **Voiceprints**, when speaker recognition is on, stored in `ironpet.db` (`known_voices`) with each centroid encrypted using a Keychain key (`ironpet.voiceprints`). They sync to your paired devices and nowhere else. The sync log in `ironpet.db` holds each one only encrypted under the same Keychain key.
 - **The login item**, if you left Launch at login on.

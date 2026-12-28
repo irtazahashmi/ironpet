@@ -3,7 +3,8 @@
 //! another), and sends each press to `poll`. Dropping `Portal` closes the session, which releases the bindings.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use crate::signal::{wake_channel, Tx};
+use std::sync::mpsc::Receiver;
 
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
@@ -22,7 +23,7 @@ pub struct Portal {
 impl Portal {
     /// Starts the portal thread and returns at once. The answer of the portal reaches Settings through `shortcut_status`.
     pub fn start(requests: Vec<(Shortcut, Hotkey)>) -> Self {
-        let (tx, presses) = channel();
+        let (tx, presses) = wake_channel();
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new().name("ironpet-portal".into()).spawn(move || {
             let ids: Vec<&'static str> = requests.iter().map(|(s, _)| portal_id(*s)).collect();
@@ -65,7 +66,7 @@ impl Drop for Portal {
 async fn run(
     requests: Vec<(Shortcut, Hotkey)>,
     ids: Vec<&'static str>,
-    tx: Sender<Pressed>,
+    tx: Tx<Pressed>,
     mut stopped: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<(), ashpd::Error> {
     // The proxy fails when the desktop has no GlobalShortcuts portal.
@@ -101,7 +102,7 @@ async fn run(
     Ok(())
 }
 
-fn send(tx: &Sender<Pressed>, id: &str, down: bool) {
+fn send(tx: &Tx<Pressed>, id: &str, down: bool) {
     let pressed = match from_portal_id(id) {
         Some(Shortcut::OpenChat) if down => Pressed::Chat,
         Some(Shortcut::OpenChat) | None => return,

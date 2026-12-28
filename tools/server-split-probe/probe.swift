@@ -5,13 +5,19 @@
 //                the client loop, the update test. Usage: probe app <command> [args] --out <file>
 //   server mode  (`--server`, or a helper app whose bundle id ends in .helper): a line protocol on 127.0.0.1.
 //   tool mode    (`tool <command>`, run from the shell): socket requests, window list, responsible pid, signature.
+//   permission mode (1289, `measure.sh --probe-1289`): a small AppKit app (bundle id dev.ironpet.test1289.probe) starts the server
+//                (`--perm1289-server`, a detached child) and both ask for Microphone, Screen Recording and Accessibility, one at a time.
 //
 // The probe never touches the login keychain. Items live in a keychain file of its own in the work folder, which is not on the
 // keychain search list. Every read uses kSecUseAuthenticationUIFail, so a prompt shows up as errSecInteractionNotAllowed.
 
+import AppKit
+import ApplicationServices
+import AVFoundation
 import CoreGraphics
 import Darwin
 import Foundation
+import ScreenCaptureKit
 import Security
 import ServiceManagement
 
@@ -556,6 +562,126 @@ func runTool(_ rest: [String]) {
     }
 }
 
+// MARK: Permission mode (1289)
+
+/// The question for the bundled server: which name does macOS show, and which process does it hold responsible, when the server
+/// (started by the app as a detached child) asks for a permission? The server and the app run the same three requests, one at a
+/// time with a pause between them, and log the pid and the responsible process before each. Nobody answers the dialogs.
+let work1289 = opt("--work") ?? "/private/tmp/ironpet-test1289-\(getuid())"
+let perm1289Pause: UInt32 = 6
+let perm1289Wait: Double = 10
+
+/// Runs `body`, which calls its `done` closure when the system answers. Returns nil when nothing answered in `perm1289Wait` seconds.
+func perm1289Await(_ body: (@escaping (String) -> Void) -> Void) -> String? {
+    let sem = DispatchSemaphore(value: 0)
+    let lock = NSLock()
+    var answer: String?
+    body { text in
+        lock.lock(); answer = text; lock.unlock(); sem.signal()
+    }
+    guard sem.wait(timeout: .now() + perm1289Wait) == .success else { return nil }
+    lock.lock(); defer { lock.unlock() }
+    return answer
+}
+
+func perm1289Request(_ step: String) -> [String: Any] {
+    switch step {
+    case "microphone":
+        let before = AVCaptureDevice.authorizationStatus(for: .audio).rawValue
+        let answer = perm1289Await { done in AVCaptureDevice.requestAccess(for: .audio) { done($0 ? "granted" : "denied") } }
+        return ["statusBefore": before, "answer": answer ?? "no answer in \(Int(perm1289Wait)) s (dialog pending)"]
+    case "screen":
+        let before = CGPreflightScreenCaptureAccess()
+        let direct = CGRequestScreenCaptureAccess()
+        let read = perm1289Await { done in
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+                if let content { done("read \(content.windows.count) windows") } else { done("error: \((error as NSError?).map { "\($0.domain) \($0.code)" } ?? "none")") }
+            }
+        }
+        return ["preflightBefore": before, "requestAccessReturned": direct, "shareableContent": read ?? "no answer in \(Int(perm1289Wait)) s"]
+    case "accessibility":
+        let before = AXIsProcessTrusted()
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        return ["trustedBefore": before, "promptReturned": AXIsProcessTrustedWithOptions(options)]
+    default:
+        return ["error": "unknown step"]
+    }
+}
+
+func perm1289Steps(who: String, log: String) {
+    for step in ["microphone", "screen", "accessibility"] {
+        let pid = getpid()
+        let resp = responsiblePid(pid)
+        appendLine(jsonString(["ts": nowMs(), "ev": "before", "who": who, "step": step, "pid": Int(pid), "ppid": Int(getppid()),
+                               "exe": Bundle.main.executablePath ?? "?", "responsiblePid": resp, "responsibleExe": processName(resp)]), to: log)
+        var after = perm1289Request(step)
+        after["ts"] = nowMs(); after["ev"] = "after"; after["who"] = who; after["step"] = step
+        appendLine(jsonString(after), to: log)
+        sleep(perm1289Pause)
+    }
+}
+
+func runPerm1289Server() -> Never {
+    try? FileManager.default.createDirectory(atPath: work1289, withIntermediateDirectories: true)
+    let log = work1289 + "/perm1289-server.jsonl"
+    try? FileManager.default.removeItem(atPath: log)
+    try? FileManager.default.removeItem(atPath: work1289 + "/perm1289-server.done")
+    var start = selfFacts()
+    start["ts"] = nowMs(); start["ev"] = "start"; start["who"] = "server"; start["sid"] = Int(getsid(0)); start["pgid"] = Int(getpgrp())
+    appendLine(jsonString(start), to: log)
+    DispatchQueue.global().async {
+        perm1289Steps(who: "server", log: log)
+        appendLine(jsonString(["ts": nowMs(), "ev": "done", "who": "server"]), to: log)
+        FileManager.default.createFile(atPath: work1289 + "/perm1289-server.done", contents: Data())
+        sleep(60) // stay up a while, so a dialog that is still open belongs to a live process
+        exit(0)
+    }
+    RunLoop.main.run()
+    exit(0)
+}
+
+final class Perm1289Delegate: NSObject, NSApplicationDelegate {
+    var window: NSWindow?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let label = NSTextField(wrappingLabelWithString: "IronPet Probe 1289. A test app: it asks macOS for Microphone, Screen Recording and Accessibility, first from its server process, then itself. Results: \(work1289)/perm1289-*.jsonl")
+        label.frame = NSRect(x: 16, y: 16, width: 448, height: 88)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 120), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = "IronPet Probe 1289"
+        w.contentView?.addSubview(label)
+        w.center(); w.makeKeyAndOrderFront(nil)
+        window = w
+        try? FileManager.default.createDirectory(atPath: work1289, withIntermediateDirectories: true)
+        let log = work1289 + "/perm1289-app.jsonl"
+        try? FileManager.default.removeItem(atPath: log)
+        var start = selfFacts()
+        start["ts"] = nowMs(); start["ev"] = "start"; start["who"] = "app"
+        appendLine(jsonString(start), to: log)
+        DispatchQueue.global().async {
+            // The server first, as a detached child (own session), the way the desktop app starts its server.
+            if let exe = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("IronPetHost").path,
+               let pid = spawnDetached(exe, ["--perm1289-server", "--work", work1289]) {
+                appendLine(jsonString(["ts": nowMs(), "ev": "spawned", "serverPid": Int(pid), "responsibleOfServer": responsiblePid(pid)]), to: log)
+            } else {
+                appendLine(jsonString(["ts": nowMs(), "ev": "spawn-failed"]), to: log)
+            }
+            let end = Date().addingTimeInterval(120)
+            while !FileManager.default.fileExists(atPath: work1289 + "/perm1289-server.done"), Date() < end { sleep(1) }
+            perm1289Steps(who: "app", log: log)
+            appendLine(jsonString(["ts": nowMs(), "ev": "done", "who": "app"]), to: log)
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+func runPerm1289App() -> Never {
+    let delegate = Perm1289Delegate()
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.delegate = delegate
+    app.run()
+    exit(0)
+}
+
 // MARK: Entry
 
 /// The probe reads no ironpet data. Still, a run never gets near the real ~/.ironpet: the variables name a throwaway folder in the work
@@ -577,6 +703,8 @@ func guardIronpetRoot() {
 if !(args.count > 1 && args[1] == "tool") { guardIronpetRoot() }
 
 setvbuf(stdout, nil, _IOLBF, 0)
+if args.contains("--perm1289-server") { runPerm1289Server() }
+if Bundle.main.bundleIdentifier == "dev.ironpet.test1289.probe" { runPerm1289App() }
 if args.count > 1, args[1] == "tool" {
     runTool(Array(args.dropFirst(2)))
     exit(0)
