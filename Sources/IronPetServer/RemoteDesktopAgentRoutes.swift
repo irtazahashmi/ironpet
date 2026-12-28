@@ -34,7 +34,7 @@ extension RemoteServer {
             let body = try await request.body.collect(upTo: context.maxUploadSize)
             let bytes = Data(body.readableBytesView)
             if type.hasPrefix("application/json") {
-                let words = ((try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any])?["transcript"] as? String ?? ""
+                let words = DesktopAgentTranscript.words(in: bytes)
                 return await Self.reply(202) { try Self.agent(api).start(transcript: words); return ["started": true] }
             }
             let mime = type.isEmpty ? "audio/wav" : String(type.split(separator: ";").first ?? "audio/wav")

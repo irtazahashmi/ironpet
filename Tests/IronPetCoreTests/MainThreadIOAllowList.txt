@@ -10,7 +10,6 @@
 7 Sources/IronPet/Chat/ChatBackground.swift
 1 Sources/IronPet/Chat/MarkdownView.swift
 1 Sources/IronPet/Desktop/DesktopAgentController.swift
-1 Sources/IronPet/Desktop/LiveDesktopAppLauncher.swift
 9 Sources/IronPet/Meeting/MeetingController.swift
 1 Sources/IronPet/Pet/IronPetPanel.swift
 1 Sources/IronPet/Pet/MemorySection.swift
