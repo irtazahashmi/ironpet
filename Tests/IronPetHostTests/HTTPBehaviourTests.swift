@@ -270,7 +270,7 @@ final class HTTPBehaviourTests: XCTestCase {
         for _ in 0..<40 {
             do {
                 let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: token)
-                socket.drop()
+                await socket.dropAndSettle()
             } catch let refused as TestSocket.Refused {
                 statuses.append(refused.status)
             }
@@ -354,14 +354,30 @@ final class RawClient: @unchecked Sendable {
         self.state = state
     }
 
+    /// A connect that takes longer than this fails with `TimedOut` instead of hanging.
+    static let connectTimeout = TimeAmount.seconds(10)
+
+    struct TimedOut: Error, CustomStringConvertible {
+        var step: String
+        var seconds: Int64
+        var description: String { "RawClient: \(step) did not finish within \(seconds) s" }
+    }
+
+    // A test that closes a `RawClient` and opens the next one at once can hit the SwiftNIO Windows selector bug described at
+    // `TestSocket.closeAndSettle` (https://github.com/apple/swift-nio/issues/3832, https://github.com/apple/swift-nio/pull/3835,
+    // https://github.com/apple/swift-nio/pull/3706). The tests here keep the connections of one test apart, so none does it yet.
     static func connect(port: Int) async throws -> RawClient {
         let state = State()
-        var bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).channelInitializer { $0.pipeline.addHandler(state) }
+        var bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).connectTimeout(connectTimeout).channelInitializer { $0.pipeline.addHandler(state) }
         #if os(Windows)
         bootstrap = bootstrap.channelOption(ChannelOptions.maxMessagesPerRead, value: 1) // see HostTransport
         #endif
-        let channel = try await bootstrap.connect(host: "127.0.0.1", port: port).get()
-        return RawClient(channel: channel, state: state)
+        do {
+            let channel = try await bootstrap.connect(host: "127.0.0.1", port: port).get()
+            return RawClient(channel: channel, state: state)
+        } catch let error as ChannelError where error == .connectTimeout(connectTimeout) {
+            throw TimedOut(step: "the TCP connect to 127.0.0.1:\(port)", seconds: connectTimeout.nanoseconds / 1_000_000_000)
+        }
     }
 
     func send(_ text: String) {

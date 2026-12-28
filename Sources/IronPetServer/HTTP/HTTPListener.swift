@@ -50,11 +50,17 @@ final class HTTPListener: @unchecked Sendable {
             automaticErrorHandling: true,
             shouldUpgrade: { channel, head in
                 let request = HTTPListener.request(head, body: RequestBody())
-                guard let route = router.socket(path: request.uri.path),
-                      case .upgrade = route.shouldUpgrade(request, RemoteContext()) else {
+                guard let route = router.socket(path: request.uri.path) else { return channel.eventLoop.makeSucceededFuture(nil) }
+                switch route.shouldUpgrade(request, RemoteContext()) {
+                case .upgrade:
+                    return channel.eventLoop.makeSucceededFuture(HTTPHeaders())
+                case .dontUpgrade:
+                    return channel.eventLoop.makeSucceededFuture(nil)
+                case .refuse(let response):
+                    // The pipeline hands this request to `connection` next, on this event loop.
+                    connection.refuse(with: response)
                     return channel.eventLoop.makeSucceededFuture(nil)
                 }
-                return channel.eventLoop.makeSucceededFuture(HTTPHeaders())
             },
             upgradePipelineHandler: { channel, head in
                 let request = HTTPListener.request(head, body: RequestBody())
@@ -108,6 +114,10 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
     private static let trace = ProcessInfo.processInfo.environment["IRONPET_HTTP_TRACE"] != nil
 
     private let forwarded: Bool
+    /// The answer to a refused upgrade request, set by the upgrade check and used for the request that follows it on this connection.
+    private var refusal: Response?
+
+    func refuse(with response: Response) { refusal = response }
 
     init(router: Router, forwarded: Bool = false) {
         self.router = router
@@ -172,8 +182,11 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
         let loop = context.eventLoop
         let bound = NIOLoopBound(context, eventLoop: loop)
         let version = head.version
+        let refusal = refusal
+        self.refusal = nil
         Task {
-            let response = await router.respond(request, fromLoopback: loopback)
+            let response: Response
+            if let refusal { response = refusal } else { response = await router.respond(request, fromLoopback: loopback) }
             loop.execute {
                 let done = Self.write(response, version: version, keepAlive: keepAlive, closeNow: keepAlive == false && !exceeded, isHead: isHead, context: bound.value)
                 guard exceeded else { return }

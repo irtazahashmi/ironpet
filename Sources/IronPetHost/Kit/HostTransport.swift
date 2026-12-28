@@ -22,6 +22,12 @@ package enum HostTransport {
                 // that second read can find nothing and closes the connection. One read per readiness event never reads blind.
                 bootstrap = bootstrap.childChannelOption(ChannelOptions.maxMessagesPerRead, value: 1)
                 #endif
+                // Known bug, not worked around here: SwiftNIO 2.105's Windows poll selector removes the poll entry of a closed socket at the
+                // next poll that returns events. If a new socket takes the same handle number before that, the cleanup deletes the new
+                // socket's registration. Its events are dropped (a connection that never answers) and the event loop later spins on the
+                // stale entry. A close and an accept in one loop tick can trigger it. Upstream: https://github.com/apple/swift-nio/issues/3832,
+                // fixes proposed in https://github.com/apple/swift-nio/pull/3835 and https://github.com/apple/swift-nio/pull/3706. Update
+                // SwiftNIO once one is released. The test clients wait after a close, see `TestSocket.closeAndSettle`.
                 return bootstrap.bind(host: host, port: port)
             })
     }

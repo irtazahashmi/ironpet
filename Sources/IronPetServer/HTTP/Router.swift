@@ -11,7 +11,11 @@ protocol RouterMiddleware: Sendable {
 /// What a socket route answers to an upgrade request.
 enum ShouldUpgrade {
     case upgrade(HTTPFields)
+    /// No upgrade, and the router answers the request as it would a plain GET (a missing or wrong token, answered 401).
     case dontUpgrade
+    /// No upgrade, and the listener answers the request with this response. The router is not asked again: a second look at the same
+    /// limits can come out differently when a socket closed or the rate window moved in between (the answer was 426 instead of 429).
+    case refuse(Response)
 }
 
 /// Routes by method and path. A path segment `:name` matches any one segment and fills a parameter. A fixed segment beats a
