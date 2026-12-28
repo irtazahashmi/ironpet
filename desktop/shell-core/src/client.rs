@@ -406,6 +406,21 @@ impl Client {
         self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
     }
 
+    /// `GET /v1/reply-draft`: what the overlay of a reply draft shows.
+    pub fn reply_draft(&self) -> Result<crate::reply_draft::Status, ClientError> {
+        self.get("/v1/reply-draft")
+    }
+
+    /// `POST /v1/reply-draft/press`: the shortcut went down. The server starts a draft, or cancels the one that runs.
+    pub fn reply_draft_press(&self) -> Result<crate::reply_draft::Status, ClientError> {
+        self.post("/v1/reply-draft/press", json!({}))
+    }
+
+    /// `POST /v1/reply-draft/cancel`: Esc while the draft is made.
+    pub fn reply_draft_cancel(&self) -> Result<crate::reply_draft::Status, ClientError> {
+        self.post("/v1/reply-draft/cancel", json!({}))
+    }
+
     /// `GET /v1/wispr`: the dictations Wispr Flow addressed to `app` since `after`. Without `after` the answer is the newest row and no text.
     pub fn wispr(&self, app: &str, after: Option<i64>) -> Result<crate::wispr::Answer, ClientError> {
         let mut path = format!("/v1/wispr?app={app}");
@@ -1907,6 +1922,20 @@ mod tests {
                 "GET /v1/automations/file HTTP/1.1",
             ]
         );
+    }
+
+    #[test]
+    fn the_reply_draft_routes_are_asked_in_order() {
+        let ok = r#"{"seq":1,"state":"working","anchor":null}"#;
+        let fake = serve(vec![(200, ok), (200, ok), (200, r#"{"seq":2,"state":"idle","anchor":null}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.reply_draft_press().unwrap().state, "working");
+        assert_eq!(client.reply_draft().unwrap().state, "working");
+        assert_eq!(client.reply_draft_cancel().unwrap().state, "idle");
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/reply-draft/press HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/reply-draft HTTP/1.1");
+        assert_eq!(seen[2].line, "POST /v1/reply-draft/cancel HTTP/1.1");
     }
 
     #[test]

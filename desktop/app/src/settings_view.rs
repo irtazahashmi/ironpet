@@ -249,6 +249,7 @@ struct PageInputs {
     shortcut_dictation: Synced,
     shortcut_spoken: Synced,
     shortcut_meeting: Synced,
+    shortcut_reply_draft: Synced,
     /// The name typed for each unnamed speaker of the last meeting, by the speaker's id, and the new name of a stored voice.
     speaker_names: HashMap<i64, Entity<TextInput>>,
     voice_rename: Entity<TextInput>,
@@ -1387,7 +1388,7 @@ mod tests {
         window.update(cx, |v, _, _| assert_eq!(v.shortcut_input(Shortcut::OpenChat).last, Shortcut::OpenChat.default_text())).unwrap();
 
         type_shortcut(&window, cx, Shortcut::Voice, "Ctrl+Alt+K");
-        type_shortcut(&window, cx, Shortcut::Meeting, "Ctrl+Alt+R");
+        type_shortcut(&window, cx, Shortcut::Meeting, "Ctrl+Alt+N");
         state.update(cx, |s, _| s.shortcuts_changed = false);
         // The first press of Reset all only asks. Nothing is reset until the answer.
         window.update(cx, |v, _, cx| {

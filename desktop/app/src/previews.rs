@@ -4587,6 +4587,21 @@ pub fn run(dir: PathBuf) {
                 .into_iter()
                 .map(|(name, bar)| (name, cx.open_window(options(crate::pill::WIDTH + 40.0, crate::pill::HEIGHT + 24.0, false), move |_, cx| cx.new(|_| PillPreview { bar }))))
                 .collect();
+            #[cfg(target_os = "macos")]
+            let replies: Vec<_> = {
+                use ironpet_shell_core::reply_draft::{Overlay, Rect};
+                let field = Some(Rect { x: 0.0, y: 0.0, width: 320.0, height: 44.0 });
+                [
+                    ("reply-draft-working", Overlay::Working { anchor: field }, (326.0, 50.0)),
+                    ("reply-draft-working-mark", Overlay::Working { anchor: None }, (36.0, 36.0)),
+                    ("reply-draft-message", Overlay::Message { text: "No text field has focus, so there is nowhere to write.".into(), anchor: field }, (300.0, 44.0)),
+                ]
+                .into_iter()
+                .map(|(name, overlay, (w, h))| {
+                    (name, cx.open_window(options(w, h, false), move |_, cx| cx.new(|_| crate::reply_overlay::OverlayView::new(overlay))))
+                })
+                .collect()
+            };
             // The small window an app with no pairing opens.
             let connect_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
             let connect_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
@@ -4662,6 +4677,16 @@ pub fn run(dir: PathBuf) {
                     ("notifications".into(), shoot(cx, toast)),
                 ];
                 for (name, task) in pills {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                for (name, task) in replies {
                     match task.await {
                         Ok(handle) => images.push((name.into(), shoot(cx, handle))),
                         Err(e) => {
