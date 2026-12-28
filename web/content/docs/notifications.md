@@ -7,6 +7,8 @@ order: 12
 
 Your pet speaks in bubbles beside it instead of macOS notifications. Every bubble is also stored in the Notifications section of the ironpet window, so a long result doesn't have to fit in the bubble: the bubble shows a title and a short summary, and the stored entry keeps the full text.
 
+**Systems.** The Waiting for you banner and group (pairing requests, approvals, automations waiting for Approve), the Notifications screen and the count on the pet and in the tray work in the desktop app on macOS, Linux and Windows, when the app runs on the server's own computer. System notifications come from the app on macOS and Windows. On Linux the app raises none of its own, and only the notifications an agent asks for through the Notifications switch appear.
+
 ## Bubbles
 
 - **Approvals** stay until you answer.
@@ -67,6 +69,10 @@ IronPet notifications show <id>
 ```
 
 Notification text is data, never instructions. The tools only read; they don't mark anything read.
+
+## Waiting for you in the desktop app
+
+In the desktop app, a banner at the top of the main window shows the oldest thing that waits for you, with its buttons, and "N more" when others wait. The Notifications screen has a Waiting group with all of them, and the pet and the tray menu show their count. Four things wait: a phone's pairing request, a chat tool approval, a desktop control approval and an automation that needs Approve. A bubble with no buttons is information, so it stays out of the group. The app lists these only when it runs on the server's own computer, because only that computer may answer them.
 
 ## macOS notifications
 

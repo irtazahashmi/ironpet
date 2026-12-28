@@ -7,6 +7,8 @@ order: 8
 
 Your pet can look at your screen in three ways. Screenshot shortcuts open a chat about what you're looking at. Screen capture, off by default, keeps searchable text of the windows you use. Desktop control, also off by default, lets your agents operate other Mac apps; see [Desktop control](/docs/desktop/).
 
+**Systems.** The tools that let an agent take a picture of the screen work on macOS, Windows and Linux (X11, and Wayland through the desktop portal). Screen capture, the searchable history, works on macOS only, because the text comes from Accessibility and Vision. Linux and Windows have no capture, and the Screen settings say so. Desktop control works on macOS and Windows and not on Linux yet. The two screenshot shortcuts below are in the Mac app and are not among the desktop app's shortcuts.
+
 ## Screenshot shortcuts
 
 | Shortcut | What it does |

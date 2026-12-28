@@ -7,6 +7,8 @@ order: 9.5
 
 Each day ironpet writes a short journal entry about what you did, so you can scroll back through your days, open one, and ask about it. You write nothing. The entry is built from data ironpet already keeps on this Mac: screen captures (when screen capture is on), meetings and their summaries, Inbox items you added or finished, agent turns that ended, automations that ran and what you said to your pet.
 
+**Systems.** The server writes the journal on macOS, Linux and Windows. On macOS an entry also uses the screen text and the time per project from screen capture. Linux and Windows have no screen capture, so an entry there comes from chats, meetings, agents and the Inbox, and says that it has no screen text.
+
 An entry has a few sections, one per project or area, with a handful of bullets each. The bullets say what you did ("Reviewed PR #217 for the Node types update"), not what was on the screen. PRs, issues and documents are links that open in your browser.
 
 ## The Timeline

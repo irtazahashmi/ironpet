@@ -7,6 +7,8 @@ order: 8.5
 
 Desktop control lets the agents you run in ironpet read and operate other Mac apps: read a window, press a button, fill a field, pick an option, press a key, click and scroll. It works through Accessibility, so there's nothing to install and no separate permission. It uses the Accessibility access ironpet already has.
 
+**Systems.** The Mac app and the server of the desktop app on a Mac have all of it: the desktop tools, the voice agent with its avatar, card, marker, drawing overlay, flame drag and task chip. Windows has the desktop tools through the desktop app's UI Automation switch, and no voice agent. Linux has neither yet.
+
 It's off by default. Turn it on under **Settings → Screen → Desktop control**. macOS asks for Accessibility if ironpet doesn't have it yet. While Accessibility is not allowed, Settings → Screen and Settings → Desktop agent show a line with a link to Settings → Permissions. The Desktop agent page also lists Microphone and Screen Recording there.
 
 | Setting | Key | Notes |
@@ -503,3 +505,15 @@ For "where do I change this?", "show me" and "what is this" questions the agent 
 The drawing is IronPet pink (`#FF1C75`) with a white edge, so it reads on light and dark windows. It animates in unless Reduce Motion is on. Each display has its own transparent panel, one window level under the helper, so the helper flies over its own marks, and every mark lands on the display it belongs to at that display's resolution. The panels ignore the mouse, except the big message while the pointer is on it, and never take focus, so you click through them, and nothing is drawn into the app or document. The agent's own screenshots leave them out.
 
 It appears when the answer starts, stays until the request ends and for about 5 seconds after. Marks fade out over 0.8 seconds. They clear when your next request starts (a new `draw` call replaces them at once), on Esc, when desktop mode turns off, when you scroll, and when their window moves, resizes, closes or is no longer in front. Esc is taken from other apps only while marks show or a task runs. One Esc with marks showing and no task only clears the marks. Drawing never pauses listening. Nothing is drawn over a password field or over the confirmation pill. Drawing changes nothing on your Mac, so it asks for no approval.
+
+## The voice agent in IronPet Desktop
+
+IronPet Desktop on a Mac draws the voice agent the server runs. The server holds the engine, which listens, thinks and acts. The app draws what the server reports: the avatar, the card with its buttons, the marker where the agent acts, the ink of the `draw` tool on each display, the task chip and the flame. A server on another computer or on Linux or Windows answers that it has no voice agent, and the app draws nothing.
+
+- **Ink.** Each mark goes to the display it is on, and the message goes to the display of its window. A click away from the message passes to the app below. The x on the message clears the ink.
+- **Task chip.** While a task runs, a chip shows the task and the time. Its x stops the task and leaves desktop mode on.
+- **Flame.** You drag the flame only while no task runs. A move under 4 points is a click. The app saves the spot where you drop it as fractions of its display.
+- **Wake phrase.** The pet's own phrase opens the chat and the companion's phrase starts the agent, and both work only while the wake word listener is on. When the agent declines the request, the chat gets it.
+- **Esc.** Esc twice drops a recording, which the server's input monitor reads. One Esc does not, because a bare Esc cannot be a global shortcut.
+
+The avatar sits at a fixed spot at the bottom right until you move the flame. Open settings on the card opens Settings, Integrations. macOS asks for Accessibility, Screen Recording, Microphone and Input Monitoring for IronPet Desktop, once. The [privacy page](/docs/privacy/) lists every prompt.

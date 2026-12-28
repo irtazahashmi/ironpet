@@ -7,6 +7,8 @@ order: 4
 
 Your pet watches the coding agents you start yourself and shows you which ones need you. Sessions report to it through hooks, and the Agents section of the ironpet window lists every one, most urgent first.
 
+**Systems.** Hooks for the agents you choose are installed by the Mac app and by the server on macOS and Linux, so sessions show on the pet. Windows has no hooks, because the hook script is a shell script, so the pet does not show agent sessions there. Jumping to a session's terminal works on macOS only, for iTerm2 and Terminal.
+
 ## Which agents
 
 ironpet can watch Cursor (IDE and CLI), Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi. Only the agents installed on your Mac are offered. You choose them in the welcome window on first launch, and you can change them later in Settings → General.

@@ -44,9 +44,13 @@ When the keys are in, the screen switches the old app's login item off and remov
 | Settings this version does not know | Kept in `config.json` when the server saves it, so a newer old app still finds them |
 | Saved keys | Read once from the old Keychain item (above) |
 | Paired iPhones | They keep working with no new pairing. The desktop app uses the same certificate (`~/.ironpet/remote/identity.key`), the same device tokens and the same address and port the old app listened on |
-| Agent hooks and the login item | Removed by the take-over when you leave the switch on. The old app puts its hooks back when you open it again |
+| Agent hooks and the login item | The take-over removes the old app's login item and hooks when you leave the switch on. The server installs hooks for the agents you track, as the old app did, so the pet shows their sessions. The old app puts its own hooks back when you open it again |
 
-A phone finds the Mac again after its address changes only through Bonjour, which the old app advertised. The desktop app does not advertise yet, so a phone that stored an address keeps using it, and a new phone pairs by scanning the code.
+The desktop app's phone front announces the computer on the local network as the old app did, so a new phone lists it under Pair a computer and a paired phone finds it again after its address changes. macOS asks once whether the app may use the local network.
+
+## What the desktop app does on a Mac
+
+The desktop app has the features of the Mac app, with the differences on each feature's page in its Systems line. The server holds the Mac engines (on-device speech, screen history, meeting recording, the voice agent, the terminal), so they keep running when you close the window. macOS asks for each permission again, once, under the name IronPet Desktop, because a grant given to the old app does not carry over. [What macOS asks for in IronPet Desktop](/docs/privacy/#what-macos-asks-for-in-ironpet-desktop) lists them.
 
 ## Telegram
 
