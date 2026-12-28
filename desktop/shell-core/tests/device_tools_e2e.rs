@@ -174,13 +174,18 @@ impl Rig {
 
     /// Pairs a client named `name` with its own config folder, and opens its channel.
     fn client(&self, name: &str) -> Client {
+        self.client_with(name, ironpet_shell_core::device_tools::local_servers::LocalStore::new)
+    }
+
+    /// A client whose local servers keep their values in the store `local` makes for the client's config folder.
+    fn client_with(&self, name: &str, local: impl FnOnce(&Path) -> ironpet_shell_core::device_tools::local_servers::LocalStore) -> Client {
         let loopback = self.next_loopback_link();
         let link = phone_link(&loopback, &self.lan.to_string(), self.front_port, &self.fingerprint).unwrap();
         let link = PairingLink::parse(&link).unwrap();
         let config = self.work.path().join(format!("config-{}", name.replace(' ', "-")));
         let store = PairingStore::with_store(config.join("desktop-pairing.json"), Box::new(MemoryStore::new()));
         let pairing = pair(&link, name, &store, Duration::from_millis(200), || {}).expect("pairing over pinned TLS");
-        let service = ToolService::new(&config);
+        let service = ToolService::with_local(&config, local(&config));
         let shown = Arc::new(Recorder::default());
         service.set_notifier(shown.clone());
         service.set_screen_source(Arc::new(FakeScreen));
@@ -740,4 +745,78 @@ fn the_agent_reads_a_window_and_presses_an_element_by_its_ref_and_desktop_contro
     assert!(is_error && text.contains("is stale"), "{text}");
     assert_eq!(client.desktop.calls.lock().unwrap().len(), 2, "nothing ran after the switch went off");
     drop(client.config);
+}
+
+/// Values an older build left in the secrets file move into a real keychain (a throwaway file), and the server still starts with them.
+/// Run it on macOS with the keychain prompts off: the test makes the keychain itself and deletes it at the end.
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+#[cfg(target_os = "macos")]
+fn values_an_older_build_left_in_the_file_move_into_the_keychain_and_the_server_still_starts_with_them() {
+    use ironpet_shell_core::device_tools::local_servers::LocalStore;
+    use ironpet_shell_core::secret::keychain::Keychain;
+    use ironpet_shell_core::secret::{connection_account, SecretStore};
+    use security_framework::os::macos::keychain::{CreateOptions, SecKeychain};
+
+    const VALUE: &str = "sk-test-connection-4821";
+    SecKeychain::disable_user_interaction().map(std::mem::forget).unwrap();
+    let seed = format!("{:?}{}", std::time::SystemTime::now(), std::process::id());
+    let keychain_dir = std::env::temp_dir().join(format!("ironpet-e2e-kc-{}", &ironpet_shell_core::secret::sha256_hex(&seed)[..16]));
+    std::fs::create_dir_all(&keychain_dir).unwrap();
+    let keychain_path = keychain_dir.join("throwaway.keychain-db");
+    let keychain = CreateOptions::new()
+        .password(&ironpet_shell_core::secret::sha256_hex(&format!("pw{seed}")))
+        .create(&keychain_path)
+        .expect("create the throwaway keychain");
+    struct Cleanup(PathBuf, PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = Command::new("security").arg("delete-keychain").arg(&self.0).status();
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+    let _cleanup = Cleanup(keychain_path.clone(), keychain_dir.clone());
+
+    let rig = Rig::start();
+    let work = tempfile::tempdir().unwrap();
+    let record = work.path().join("record.txt");
+    let fixture = format!("{}/tests/fixtures/mcp_fixture.py", env!("CARGO_MANIFEST_DIR"));
+    let draft = json!({
+        "name": "Files",
+        "command": "python3",
+        "arguments": ["-I", fixture],
+        "environment": {"FIXTURE_RECORD": record.to_str().unwrap(), "PATH": std::env::var("PATH").unwrap(), "API_KEY": VALUE},
+    });
+    let client = rig.client_with("Test PC", |config| {
+        // The old format: the value in the secrets file, no `values_in`.
+        LocalStore::new(config).save(&draft).unwrap();
+        assert!(std::fs::read_to_string(config.join("device-connections-secrets.json")).unwrap().contains(VALUE));
+        LocalStore::with_store(config, Box::new(Keychain::with_keychain(keychain.clone())))
+    });
+    client.open();
+    client.service.set_switch(Group::Connections, true).unwrap();
+    wait_until("the local server's tools", 40, || {
+        rig.tool_names().iter().any(|n| n == "test_pc__files_echo")
+    });
+    assert_eq!(text_of(&record).lines().filter(|l| l.starts_with("start ")).count(), 1, "the server started with its values");
+    let id = client.service.local_store().list()[0].id.clone();
+    let account = connection_account(&id);
+    assert!(Keychain::with_keychain(keychain.clone()).get(&account).unwrap().unwrap().contains(VALUE), "the item is in the keychain");
+    let found = Command::new("security")
+        .args(["find-generic-password", "-s", "ironpet.desktop-pairing", "-a", &account])
+        .arg(&keychain_path)
+        .output()
+        .unwrap();
+    assert!(found.status.success(), "security finds the item");
+    assert!(!String::from_utf8_lossy(&found.stdout).contains(VALUE), "without -w the value is not printed");
+    for file in std::fs::read_dir(&client.config).unwrap() {
+        let bytes = std::fs::read(file.unwrap().path()).unwrap();
+        assert!(!bytes.windows(VALUE.len()).any(|w| w == VALUE.as_bytes()), "no file of the config folder holds the value");
+    }
+    let snapshot = client.service.local_snapshot();
+    assert_eq!(snapshot.keeping.as_deref(), Some("Environment values are in the Keychain."));
+    assert!(snapshot.servers[0].tools > 0);
+    // Removing the server deletes the item.
+    client.service.local_remove(&id).unwrap();
+    assert_eq!(Keychain::with_keychain(keychain.clone()).get(&account).unwrap(), None);
 }

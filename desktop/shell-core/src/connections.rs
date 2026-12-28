@@ -262,6 +262,8 @@ pub struct LocalSnapshot {
     pub servers: Vec<LocalRow>,
     /// Tools left out because more than 100 are offered.
     pub omitted: usize,
+    /// Where the environment values are kept (`TokenKeeping::values_description`), once the store is known.
+    pub keeping: Option<String>,
 }
 
 pub const LOCAL_TITLE: &str = "On this computer";
@@ -316,6 +318,7 @@ impl LocalSnapshot {
             switch_on,
             servers: rows,
             omitted: status.omitted,
+            keeping: None,
         }
     }
 
@@ -2774,6 +2777,7 @@ mod tests {
             enabled,
             created: 1,
             updated: 1,
+            values_in: None,
         }
     }
 

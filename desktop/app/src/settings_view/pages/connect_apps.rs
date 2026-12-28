@@ -673,6 +673,9 @@ impl SettingsView {
         let model = &self.pages.connections;
         let local = model.local()?;
         let mut body = div().flex().flex_col().child(muted(local.note()));
+        if let Some(keeping) = &local.keeping {
+            body = body.child(div().pt_1().child(muted(keeping.clone())));
+        }
         if let Some(text) = local.omitted_text() {
             body = body.child(
                 div()

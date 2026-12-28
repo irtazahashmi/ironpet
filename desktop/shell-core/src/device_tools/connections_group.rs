@@ -27,6 +27,9 @@ use super::log::{Log, Row};
 use super::mcp_stdio::{self, McpClient, McpError, McpTool, CALL_TIMEOUT, INIT_TIMEOUT};
 use super::notify::NOTIFY;
 use super::switch::SwitchStore;
+use crate::secret::StoreError;
+#[cfg(test)]
+use crate::secret::{FileReason, FileStore};
 use super::text;
 
 /// The longest name of a tool this computer offers. The server's `<device>__` prefix is at most 24 characters and the whole name 64.
@@ -426,10 +429,30 @@ impl Inner {
             entry.last_start = Some(Instant::now());
             (entry.server.clone(), self.generation.load(Ordering::SeqCst))
         };
+        let environment = match self.store.environment(&server.id) {
+            Ok(environment) => environment,
+            Err(error) => {
+                // The values are in a store that cannot be read now. Starting without them would run the command with fewer
+                // variables than it was saved with, so it does not start. The next pass tries again after `restart_after`.
+                let store = self.store.store_name();
+                let message = match &error {
+                    StoreError::Locked(r) | StoreError::Refused(r) => format!("Its environment values are in the {store}, which is locked or refused access: {r}."),
+                    StoreError::Unavailable(r) => format!("Its environment values are in the {store}, which cannot be read: {r}."),
+                };
+                let mut state = self.lock();
+                if let Some(entry) = state.entries.get_mut(id).filter(|e| fingerprint(&e.server) == fingerprint(&server)) {
+                    entry.starting = false;
+                    entry.phase = Phase::Stopped(message.clone());
+                    entry.client = None;
+                }
+                Self::rebuild(&mut state);
+                return Err(message);
+            }
+        };
         let launch = mcp_stdio::Launch {
             command: server.command.clone(),
             arguments: server.arguments.clone(),
-            environment: self.store.environment(&server.id),
+            environment,
         };
         // Nothing starts once the switch is off or everything was stopped since this start began.
         let still_wanted = || generation == self.generation.load(Ordering::SeqCst) && self.is_on();
@@ -715,6 +738,11 @@ impl ConnectionsGroup {
         let handle = std::thread::Builder::new()
             .name("ironpet.local-servers".into())
             .spawn(move || {
+                // On this thread and not the UI thread: the first call of a system store can wait for the session bus or an unlock.
+                let moved = inner.store.migrate_once();
+                if moved.moved + moved.failed > 0 {
+                    eprintln!("ironpet: environment values of connections on this computer: {} moved into the secret store, {} could not move", moved.moved, moved.failed);
+                }
                 while !inner.retired.load(Ordering::SeqCst) {
                     inner.tick();
                     std::thread::sleep(TICK);
@@ -1050,8 +1078,12 @@ mod tests {
 
     fn setup(settings: &[(&str, &str)]) -> Setup {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(LocalStore::new(dir.path()));
+        let store = Arc::new(LocalStore::with_store(dir.path(), Box::new(FileStore::plain(FileReason::Plain))));
         store.save(&draft("Files", settings)).unwrap();
+        setup_in(dir, store)
+    }
+
+    fn setup_in(dir: tempfile::TempDir, store: Arc<LocalStore>) -> Setup {
         let switch = SwitchStore::new(dir.path().join("switch.json"));
         switch.set(KEY, true).unwrap();
         let log = Arc::new(Log::in_dir(dir.path()));
@@ -1187,6 +1219,46 @@ mod tests {
         for hidden in ["sk-do-not-log-me-123", "it failed", "secret"] {
             assert!(!file.contains(hidden), "{hidden} is in the log: {file}");
         }
+        setup.group.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_whose_values_are_in_a_locked_store_does_not_start_and_says_why() {
+        use crate::secret::MemoryStore;
+        let dir = tempfile::tempdir().unwrap();
+        let memory = Arc::new(MemoryStore::new());
+        let store = Arc::new(LocalStore::with_store(dir.path(), Box::new(memory.clone())));
+        let record = dir.path().join("record.txt");
+        let value = record.to_str().unwrap().to_string();
+        store.save(&draft("Files", &[("FIXTURE_RECORD", &value)])).unwrap();
+        assert_eq!(memory.accounts().len(), 1, "the values are in the store");
+        memory.fail_with(Some(StoreError::Locked("the keychain is locked".into())));
+        let setup = setup_in(dir, store);
+        let first = setup.store.list()[0].id.clone();
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut reason = String::new();
+        while Instant::now() < end && reason.is_empty() {
+            setup.group.tick();
+            reason = setup
+                .group
+                .status()
+                .servers
+                .iter()
+                .find(|s| s.id == first)
+                .and_then(|s| match &s.state {
+                    crate::connections::LocalState::Stopped(r) => Some(r.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        assert_eq!(
+            reason,
+            "Its environment values are in the Keychain, which is locked or refused access: the keychain is locked."
+        );
+        assert!(started_pids(&setup).is_empty(), "the command did not run without its values");
+        assert!(setup.group.list().is_empty());
         setup.group.shutdown();
     }
 
@@ -1456,7 +1528,7 @@ mod tests {
     #[test]
     fn a_server_that_cannot_start_shows_why_and_a_call_says_so() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(LocalStore::new(dir.path()));
+        let store = Arc::new(LocalStore::with_store(dir.path(), Box::new(FileStore::plain(FileReason::Plain))));
         store.save(&json!({"name": "Broken", "command": "no-such-program-for-ironpet", "arguments": [], "environment": {}})).unwrap();
         let switch = SwitchStore::new(dir.path().join("switch.json"));
         switch.set(KEY, true).unwrap();
@@ -1624,6 +1696,7 @@ mod tests {
             enabled: true,
             created: 1,
             updated: 1,
+            values_in: None,
         };
         let one = slugs(&[mk("a1", "My Files"), mk("b2", "Notes")]);
         assert_eq!(
