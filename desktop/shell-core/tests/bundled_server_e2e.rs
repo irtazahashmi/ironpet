@@ -136,6 +136,10 @@ fn s1_a_first_start_runs_the_server_detached_pairs_on_loopback_and_chats_with_th
     assert!(pairing.is_same_computer());
     let client = Client::for_pairing(&pairing);
     client.check_token().expect("the token works");
+    // The announcement of the phone front takes its name and node id from this answer.
+    let info = version_of(port, &pairing.token);
+    assert!(info.machine_name.as_deref().is_some_and(|n| !n.is_empty()), "GET /v1/server answers machineName: {info:?}");
+    assert!(info.node_id.as_deref().is_some_and(|n| !n.is_empty()), "GET /v1/server answers nodeId: {info:?}");
     // A chat with the stub agent.
     client.send_message("hello", "6f1d2a40-5b0c-4a53-9c55-0d6a1f7e2b11", &[], None).expect("the message was sent");
     wait_until("the stub agent's reply", 60, || format!("{:?}", client.chat(None, None)).contains("stub reply"));
@@ -334,7 +338,7 @@ fn s5_quit_and_stop_leaves_no_server_front_or_agent_process() {
         std::fs::copy(fixtures.join(name), tls.join(name)).unwrap();
     }
     let listen = ([127, 0, 0, 1], free_port()).into();
-    let plan = bs::FrontPlan { tls_folder: tls, listen, upstream: port + 1 };
+    let plan = bs::FrontPlan { tls_folder: tls, listen, upstream: port + 1, name: None, node_id: None };
     let front = FrontFile::new(&rig.dir.path().join("config"));
     front.ensure(&env_path("IRONPET_FRONT_EXE"), &plan, &rig.dir.path().join("config").join("front.log")).unwrap();
     wait_until("the front to listen", 10, || TcpStream::connect(listen).is_ok());

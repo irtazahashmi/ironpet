@@ -12,6 +12,11 @@ pub trait AutomationsApi {
     fn set_automation_enabled(&self, id: &str, enabled: bool) -> Result<(), ClientError>;
     fn run_automation_now(&self, id: &str) -> Result<(), ClientError>;
     fn automation_log(&self, id: &str) -> Result<Vec<AutomationLog>, ClientError>;
+    /// Approve and Reject answer only the app on the server's own computer. Anywhere else the host refuses them.
+    fn approve_automation(&self, id: &str) -> Result<(), ClientError>;
+    fn reject_automation(&self, id: &str) -> Result<(), ClientError>;
+    /// Whether this app runs on the server's own computer, so the screen may offer Approve and Reject.
+    fn on_server_computer(&self) -> bool;
 }
 
 impl AutomationsApi for Client {
@@ -27,6 +32,15 @@ impl AutomationsApi for Client {
     fn automation_log(&self, id: &str) -> Result<Vec<AutomationLog>, ClientError> {
         Client::automation_log(self, id)
     }
+    fn approve_automation(&self, id: &str) -> Result<(), ClientError> {
+        Client::approve_automation(self, id)
+    }
+    fn reject_automation(&self, id: &str) -> Result<(), ClientError> {
+        Client::reject_automation(self, id)
+    }
+    fn on_server_computer(&self) -> bool {
+        self.device_me().map(|me| me.same_machine).unwrap_or(false)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +48,10 @@ pub enum AutomationCommand {
     Refresh,
     SetEnabled { id: String, enabled: bool },
     RunNow(String),
+    /// The person pressed Approve on an automation that waits.
+    Approve(String),
+    /// The person pressed Reject on an automation that waits. The host turns it off.
+    Reject(String),
     /// Reads one automation's log, for the detail view.
     Logs(String),
 }
@@ -44,6 +62,8 @@ pub struct AutomationsOutcome {
     pub change_error: Option<String>,
     /// The log a `Logs` command read, with the automation it belongs to.
     pub log: Option<(String, Result<Vec<AutomationLog>, String>)>,
+    /// This app is on the server's own computer, so a waiting automation shows Approve and Reject.
+    pub on_server_computer: bool,
 }
 
 /// Runs one command and reads the list again. A failed change still reads the list.
@@ -58,16 +78,22 @@ pub fn run_automation_command(
             api.set_automation_enabled(&id, enabled).err()
         }
         AutomationCommand::RunNow(id) => api.run_automation_now(&id).err(),
+        AutomationCommand::Approve(id) => api.approve_automation(&id).err(),
+        AutomationCommand::Reject(id) => api.reject_automation(&id).err(),
         AutomationCommand::Logs(id) => {
             let entries = api.automation_log(&id).map_err(|e| e.to_string());
             log = Some((id, entries));
             None
         }
     };
+    let automations = api.automations().map_err(|e| e.to_string());
+    // Only a list with an automation that waits needs to know where the server is, so the other reads make no extra request.
+    let waiting = automations.as_ref().is_ok_and(|list| list.iter().any(|a| a.approval.as_deref() == Some("pending")));
     AutomationsOutcome {
-        automations: api.automations().map_err(|e| e.to_string()),
+        automations,
         change_error: failure.map(|e| e.to_string()),
         log,
+        on_server_computer: waiting && api.on_server_computer(),
     }
 }
 
@@ -93,6 +119,8 @@ pub struct AutomationRow {
     pub action: Option<RowAction>,
     /// The switch is on: the automation is enabled and waits for nothing.
     pub enabled: bool,
+    /// Approve and Reject are on the row: it waits for approval and this app is on the server's own computer.
+    pub decide: bool,
 }
 
 pub fn row(automation: &Automation) -> AutomationRow {
@@ -136,7 +164,19 @@ pub fn row(automation: &Automation) -> AutomationRow {
         runs: runs.join(" · "),
         action,
         enabled: automation.enabled && automation.approval.is_none(),
+        decide: false,
     }
+}
+
+/// `row` for an app that may answer an approval: a waiting row has Approve and Reject, and its state line no longer sends the person
+/// to the host.
+pub fn row_for(automation: &Automation, on_server_computer: bool) -> AutomationRow {
+    let mut row = row(automation);
+    if on_server_computer && automation.approval.as_deref() == Some("pending") {
+        row.decide = true;
+        row.state = "Waiting for your approval".into();
+    }
+    row
 }
 
 /// The line under a name, as the Mac words it: the schedule, then the next run as a relative time. A schedule that counts keyboard
@@ -162,6 +202,7 @@ pub struct AutomationsModel {
     loaded: bool,
     error: Option<String>,
     logs: HashMap<String, Result<Vec<AutomationLog>, String>>,
+    on_server_computer: bool,
 }
 
 impl AutomationsModel {
@@ -171,6 +212,7 @@ impl AutomationsModel {
 
     pub fn apply(&mut self, outcome: AutomationsOutcome) {
         self.error = outcome.change_error;
+        self.on_server_computer = outcome.on_server_computer;
         if let Some((id, entries)) = outcome.log {
             self.logs.insert(id, entries);
         }
@@ -184,7 +226,7 @@ impl AutomationsModel {
     }
 
     pub fn rows(&self) -> Vec<AutomationRow> {
-        self.automations.iter().map(row).collect()
+        self.automations.iter().map(|a| row_for(a, self.on_server_computer)).collect()
     }
 
     /// The rows whose name or schedule contains the search text, without regard to case.
@@ -197,7 +239,7 @@ impl AutomationsModel {
                     || a.name.to_lowercase().contains(&query)
                     || a.trigger.to_lowercase().contains(&query)
             })
-            .map(row)
+            .map(|a| row_for(a, self.on_server_computer))
             .collect()
     }
 
@@ -252,6 +294,7 @@ mod tests {
         list: RefCell<Vec<Automation>>,
         calls: RefCell<Vec<String>>,
         fail: bool,
+        local: bool,
     }
 
     impl AutomationsApi for FakeApi {
@@ -278,6 +321,25 @@ mod tests {
             self.calls.borrow_mut().push(format!("run {id}"));
             Ok(())
         }
+        fn approve_automation(&self, id: &str) -> Result<(), ClientError> {
+            self.calls.borrow_mut().push(format!("approve {id}"));
+            for a in self.list.borrow_mut().iter_mut().filter(|a| a.id == id) {
+                a.approval = None;
+            }
+            Ok(())
+        }
+        fn reject_automation(&self, id: &str) -> Result<(), ClientError> {
+            self.calls.borrow_mut().push(format!("reject {id}"));
+            for a in self.list.borrow_mut().iter_mut().filter(|a| a.id == id) {
+                a.approval = Some("rejected".into());
+                a.enabled = false;
+            }
+            Ok(())
+        }
+        fn on_server_computer(&self) -> bool {
+            self.calls.borrow_mut().push("where".into());
+            self.local
+        }
         fn automation_log(&self, id: &str) -> Result<Vec<AutomationLog>, ClientError> {
             self.calls.borrow_mut().push(format!("log {id}"));
             Ok(vec![AutomationLog {
@@ -294,7 +356,49 @@ mod tests {
             list: RefCell::new(vec![automation("a1", true), automation("a2", false)]),
             calls: RefCell::new(Vec::new()),
             fail,
+            local: false,
         }
+    }
+
+    fn waiting_fake(local: bool) -> FakeApi {
+        let mut waiting = automation("w1", true);
+        waiting.approval = Some("pending".into());
+        FakeApi { list: RefCell::new(vec![automation("a1", true), waiting]), calls: RefCell::new(Vec::new()), fail: false, local }
+    }
+
+    #[test]
+    fn a_waiting_row_has_approve_and_reject_only_on_the_server_computer() {
+        let mut model = AutomationsModel::new();
+        model.apply(run_automation_command(&waiting_fake(true), AutomationCommand::Refresh));
+        let rows = model.rows();
+        assert!(!rows[0].decide);
+        assert!(rows[1].decide);
+        assert_eq!(rows[1].state, "Waiting for your approval");
+        let mut elsewhere = AutomationsModel::new();
+        elsewhere.apply(run_automation_command(&waiting_fake(false), AutomationCommand::Refresh));
+        assert!(!elsewhere.rows()[1].decide);
+        assert_eq!(elsewhere.rows()[1].state, "Waiting for approval on the host");
+    }
+
+    #[test]
+    fn approve_and_reject_send_the_call_and_read_the_list_again() {
+        let api = waiting_fake(true);
+        let mut model = AutomationsModel::new();
+        model.apply(run_automation_command(&api, AutomationCommand::Approve("w1".into())));
+        assert_eq!(api.calls.borrow()[0], "approve w1");
+        assert!(!model.rows()[1].decide);
+        assert_eq!(model.rows()[1].state, "Active");
+        let api = waiting_fake(true);
+        model.apply(run_automation_command(&api, AutomationCommand::Reject("w1".into())));
+        assert_eq!(api.calls.borrow()[0], "reject w1");
+        assert_eq!(model.rows()[1].state, "Rejected on the host");
+    }
+
+    #[test]
+    fn a_list_with_nothing_waiting_does_not_ask_where_the_server_is() {
+        let api = fake(false);
+        run_automation_command(&api, AutomationCommand::Refresh);
+        assert!(!api.calls.borrow().contains(&"where".to_string()));
     }
 
     #[test]

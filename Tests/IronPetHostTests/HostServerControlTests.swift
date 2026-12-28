@@ -59,6 +59,10 @@ final class HostServerControlTests: XCTestCase {
         let phone = try XCTUnwrap(info.body["phone"] as? [String: Any])
         XCTAssertNotNil(phone["enabled"] as? Bool)
         XCTAssertEqual(phone["port"] as? Int, ConfigStore.shared.config.remote.port)
+        // The name and node id the phone matches the Bonjour announcement with.
+        XCTAssertEqual(info.body["machineName"] as? String, app.settings.name ?? HostName.resolve(saved: ConfigStore.shared.config.remote.machineName))
+        XCTAssertEqual(info.body["nodeId"] as? String, NodeIdentity.nodeID(in: app.database))
+        XCTAssertFalse((info.body["nodeId"] as? String ?? "").isEmpty)
 
         let quit = try await call("POST", "/v1/server/quit", port: port, token: device.token)
         XCTAssertEqual(quit.status, 202)

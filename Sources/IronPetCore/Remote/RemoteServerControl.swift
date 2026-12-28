@@ -33,7 +33,7 @@ package struct RemoteServerControl {
         return hooks
     }
 
-    /// `{version, build, schema, pid, phone: {enabled, address, port}}`.
+    /// `{version, build, schema, pid, phone: {enabled, address, port}, machineName, nodeId}`.
     package func info() async throws -> [String: Any] {
         await try allowed().info()
     }

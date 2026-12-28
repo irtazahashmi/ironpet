@@ -180,18 +180,20 @@ impl Local {
             return FrontStatus::Off;
         };
         let port = self.port(&paths);
-        let phone = match bs::server_info(port, Some(&pairing.token)) {
-            bs::Existing::Server(info) => info.phone,
-            _ => None,
+        let (phone, machine_name, node_id) = match bs::server_info(port, Some(&pairing.token)) {
+            bs::Existing::Server(info) => (info.phone, info.machine_name, info.node_id),
+            _ => (None, None, None),
         };
         let tls = self.tls_folder.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| paths.data_folder.join("tls"));
         let detected = crate::local_server::lan_address();
         let front_port = std::env::var("IRONPET_FRONT_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(port.saturating_add(2));
         let plan = bs::front_plan(phone.as_ref(), switch, cfg!(target_os = "macos"), detected, port, front_port, tls);
-        let Some(plan) = plan else {
+        let Some(mut plan) = plan else {
             front.stop();
             return FrontStatus::Off;
         };
+        plan.name = machine_name;
+        plan.node_id = node_id;
         let Some(exe) = self.binaries.front.clone() else {
             return FrontStatus::Failed("This app has no ironpet-front next to it.".into());
         };

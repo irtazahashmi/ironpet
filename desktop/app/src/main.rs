@@ -122,6 +122,7 @@ fn main() {
     }
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
+    let press_commands = backend.commands.clone();
     let updates = backend.updates;
 
     gpui_platform::application()
@@ -213,6 +214,11 @@ fn main() {
                         poll_state.update(cx, |state, cx| state.apply(update, cx));
                     }
                     while let Ok(click) = clicks_rx.try_recv() {
+                        // A button of a notification sends its press and opens nothing.
+                        if let Some(press) = click.press {
+                            let _ = press_commands.send(backend::Command::Press(press));
+                            continue;
+                        }
                         if click.notification.is_some() {
                             poll_state.update(cx, |s, _| s.pending_notification = click.notification);
                         }

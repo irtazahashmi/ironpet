@@ -354,6 +354,34 @@ pub struct Bubble {
     /// The pet whose chat raised the bubble. Absent for the first pet's chat, for a bubble that belongs to no chat, and on an older host.
     #[serde(default)]
     pub agent_id: Option<String>,
+    /// The buttons the host lists for this app. A bubble with a decision only the server's computer may answer has them only for the
+    /// app on that computer, so a list that is not empty means this app may press them.
+    #[serde(default)]
+    pub actions: Vec<BubbleAction>,
+}
+
+/// One button of a bubble. `style` is `primary`, `destructive` or absent.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct BubbleAction {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub style: Option<String>,
+}
+
+/// One folder permission of the server process, from `GET /v1/settings/permissions`. `state` is `granted`, `denied`, `not_asked` or `unknown`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ServerPermission {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct ServerPermissionList {
+    pub permissions: Vec<ServerPermission>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

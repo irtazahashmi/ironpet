@@ -13,6 +13,11 @@ struct IronPetHostMain {
 
     @MainActor
     static func main() async {
+        // The release scripts read this to tell the desktop app which database schema this server writes. It opens nothing.
+        if CommandLine.arguments.contains("--schema-version") {
+            print(AppMigrations.latestVersion)
+            exit(0)
+        }
         // `IronPetHost mcp` is the stdio bridge an agent starts for ironpet's own MCP server. It talks to the running host and starts none.
         if CommandLine.arguments.dropFirst().first == "mcp" {
             exit(AutomationCLI.stdioBridge(path: MCPEndpoint.path(forScope: ProcessInfo.processInfo.environment[MCPEndpoint.scopeVariable])))

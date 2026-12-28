@@ -24,23 +24,25 @@ final class HostProcessLifeTests: XCTestCase {
         folders.forEach { try? FileManager.default.removeItem(at: $0) }
     }
 
-    private func pkill(_ pattern: String) {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        task.arguments = ["-f", pattern]
-        try? task.run()
-        task.waitUntilExit()
-    }
-
-    private func pgrep(_ pattern: String) -> Bool {
+    /// The pids whose whole command line is exactly `pattern`, so a shell or another agent's command that only mentions it never matches.
+    private func pids(_ pattern: String) -> [Int32] {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        task.arguments = ["-f", pattern]
-        task.standardOutput = FileHandle.nullDevice
+        task.arguments = ["-fx", pattern]
+        let pipe = Pipe()
+        task.standardOutput = pipe
         try? task.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
-        return task.terminationStatus == 0
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { Int32($0) }
     }
+
+    /// Ends the leftover sleeps of an earlier run, each by its own pid.
+    private func pkill(_ pattern: String) {
+        for pid in pids(pattern) { kill(pid, SIGKILL) }
+    }
+
+    private func pgrep(_ pattern: String) -> Bool { !pids(pattern).isEmpty }
 
     private func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
@@ -86,6 +88,7 @@ final class HostProcessLifeTests: XCTestCase {
         func call(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> (status: Int, json: Any) {
             var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
             request.httpMethod = method
+            request.timeoutInterval = 15
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             if let body {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)

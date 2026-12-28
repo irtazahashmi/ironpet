@@ -40,7 +40,8 @@ final class HostProcess {
         for pipe in [out, err] {
             pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 let data = handle.availableData
-                guard !data.isEmpty, let self else { return }
+                // At end of file the handler stops, or it would spin on empty reads.
+                guard !data.isEmpty, let self else { handle.readabilityHandler = nil; return }
                 self.lock.lock(); self.output += String(decoding: data, as: UTF8.self); self.lock.unlock()
             }
         }
@@ -74,10 +75,24 @@ final class HostProcess {
         return Int(text[range.upperBound...].prefix { $0.isNumber })
     }
 
-    func kill9() { if process.isRunning { Foundation.kill(process.processIdentifier, SIGKILL); process.waitUntilExit() } }
+    /// Polls instead of `waitUntilExit`, which has no limit. The child is killed by its own pid and the wait ends after `seconds`.
+    private func waitForExit(_ seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while process.isRunning, Date() < end { usleep(20_000) }
+    }
+
+    func kill9() {
+        guard process.isRunning else { return }
+        Foundation.kill(process.processIdentifier, SIGKILL)
+        waitForExit(10)
+    }
 
     func stop() {
-        if process.isRunning { process.terminate(); process.waitUntilExit() }
+        if process.isRunning {
+            process.terminate()
+            waitForExit(10)
+            if process.isRunning { Foundation.kill(process.processIdentifier, SIGKILL); waitForExit(5) }
+        }
         out.fileHandleForReading.readabilityHandler = nil
         err.fileHandleForReading.readabilityHandler = nil
     }
