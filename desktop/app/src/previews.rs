@@ -4446,8 +4446,11 @@ pub fn run(dir: PathBuf) {
                 let notice = ironpet_shell_core::secret::StoreError::Locked("the unlock prompt was dismissed or not answered".into()).start_notice("Secret Service");
                 cx.new(|cx| crate::connect::ConnectView::token_locked(service_state, notice, Box::new(|_| {}), cx))
             });
+            // `IRONPET_PREVIEW_ONLY_SMALL_WINDOWS=1` skips the screen shots, which take minutes in a debug build.
+            let skip_shots = std::env::var_os("IRONPET_PREVIEW_ONLY_SMALL_WINDOWS").is_some();
             let shots: Vec<_> = SHOTS
                 .iter()
+                .filter(|_| !skip_shots)
                 .map(|shot| {
                     let host = host_args.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
                     // Every shot has its own state: the windows draw after all of them are opened, so a shared one would show the last shot's settings.
