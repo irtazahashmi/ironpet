@@ -61,7 +61,7 @@ final class HostTerminalTests: XCTestCase {
         try await socket.send(binary: Data("\r".utf8))
         try await waitFor(socket, "40 120")
         XCTAssertTrue(running("sleep 83.79"))
-        socket.drop()
+        try await socket.close(code: .goingAway)
         for _ in 0..<80 where running("sleep 83.79") { try await Task.sleep(nanoseconds: 100_000_000) }
         XCTAssertFalse(running("sleep 83.79"), "no process is left after the socket closed")
     }

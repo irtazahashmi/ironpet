@@ -66,10 +66,14 @@ private final class PosixPty: @unchecked Sendable {
     }
 
     static func start(command: [String], cols: Int, rows: Int) -> PosixPty? {
-        let master = posix_openpt(O_RDWR | O_NOCTTY)
+        // Glibc's Swift module does not import `posix_openpt` and its companions. The multiplexer device and two ioctls do the same:
+        // TIOCSPTLCK (0x40045431) unlocks the slave and TIOCGPTN (0x80045430) gives its number. The devpts mount needs no `grantpt`.
+        let master = open("/dev/ptmx", O_RDWR | O_NOCTTY)
         guard master >= 0 else { return nil }
-        guard grantpt(master) == 0, unlockpt(master) == 0, let name = ptsname(master) else { close(master); return nil }
-        let slave = String(cString: name)
+        var unlock: Int32 = 0
+        var number: UInt32 = 0
+        guard ioctl(master, 0x4004_5431, &unlock) == 0, ioctl(master, 0x8004_5430, &number) == 0 else { close(master); return nil }
+        let slave = "/dev/pts/\(number)"
         _ = fcntl(master, F_SETFD, FD_CLOEXEC)
         setSize(master, cols: cols, rows: rows)
 
@@ -254,10 +258,12 @@ private enum PosixHangup {
         guard !snapshot.isEmpty else { return }
         killpg(group, SIGHUP)
         for member in snapshot { kill(member.pid, SIGHUP) }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) {
+        let killer = Thread {
+            Thread.sleep(forTimeInterval: grace)
             let live = Set(processes().map(\.member))
             for member in snapshot where live.contains(member) { kill(member.pid, SIGKILL) }
         }
+        killer.start()
     }
 }
 #endif
