@@ -1683,14 +1683,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The approval bubble for an action an agent wants to take. An action that runs on another device says "Runs on: <device>".
     static func desktopApprovalNotice(_ request: DesktopApproval, decide: @escaping (Bool) -> Void) -> AutomationNotice {
-        AutomationNotice(
-            id: desktopApprovalID(request), symbol: SharedSymbols.approval, tint: .warn, title: request.title,
-            subtitle: request.runsOn.map { "Runs on: \($0)" } ?? "An agent wants to act on your Mac.", body: request.detail,
-            buttons: [.init(title: "Approve", primary: true) { decide(true) }, .init(title: "Reject", destructive: true) { decide(false) }],
-            systemNotification: true, macOnly: true)
+        BubbleBuilders.desktopApprovalNotice(request, decide: decide)
     }
 
-    private static func desktopApprovalID(_ request: DesktopApproval) -> String { "desktop-approval:\(request.id.uuidString)" }
+    private static func desktopApprovalID(_ request: DesktopApproval) -> String { BubbleBuilders.desktopApprovalID(request) }
 
     @objc private func showScreenSection() { pet.showWindow(.screen) }
 
