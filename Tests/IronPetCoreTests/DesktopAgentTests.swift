@@ -11,6 +11,9 @@ final class FakeScreen: DesktopScreen {
     /// CHANGE55: whether the field the last edit went into is still on screen and may hold an uncommitted value, and what the agent asked.
     var windowChange: Bool?
     func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? { windowChange }
+    /// The front window the `draw` tool's marks watch.
+    var frontProbe: DesktopFrontProbe?
+    func frontWindowProbe() async -> DesktopFrontProbe? { frontProbe }
     var openEditOpen = false
     var openEditAsked: [Int?] = []
     var openEditCause = ""

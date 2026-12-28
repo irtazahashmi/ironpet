@@ -124,6 +124,7 @@ package final class RPCDispatcher {
         var fields: [String: RemoteJSON] = ["seq": .int(event.seq), "at": .string(isoFormatter.string(from: event.at))]
         if let id = event.id { fields["id"] = .string(id) }
         if let agent = event.agentId { fields["agentId"] = .string(agent) }
+        if let part = event.part { fields["part"] = .string(part) }
         return JSONRPCNotification(method: event.kind.rawValue, params: .object(fields))
     }
 

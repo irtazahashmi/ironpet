@@ -148,6 +148,73 @@ final class DesktopAgentRunnerTests: XCTestCase {
         XCTAssertEqual(runner.view.flame, DesktopPoint(x: 5, y: 6))
     }
 
+    func testTheDrawToolsMarksArePublishedAsTheInkPartAndTheMessageXClearsThem() async throws {
+        var parts: [String] = []
+        runner.onChange = { [unowned self] view in views.append(view); parts.append(runner.lastPart) }
+        let box = DesktopDrawShape(kind: .box, rect: DesktopRect(x: 10, y: 20, width: 100, height: 40), label: "Here")
+        runner.drawing([box], message: "Look here", window: DesktopRect(x: 0, y: 0, width: 800, height: 600), app: "Notes")
+        XCTAssertEqual(parts, ["ink"])
+        let ink = try XCTUnwrap(runner.view.ink)
+        XCTAssertEqual(ink.shapes, [box])
+        XCTAssertEqual(ink.message, "Look here")
+        // The ink part is read alone, with the revision, and the state part leaves it out.
+        let wire = runner.view.json(part: "ink")
+        XCTAssertEqual(wire["revision"] as? Int, runner.view.revision)
+        let shapes = try XCTUnwrap((wire["ink"] as? [String: Any])?["shapes"] as? [[String: Any]])
+        XCTAssertEqual(shapes.first?["kind"] as? String, "box")
+        XCTAssertEqual((shapes.first?["rect"] as? [String: Any])?["width"] as? Double, 100)
+        XCTAssertNil(runner.view.json(part: "state")["ink"])
+        XCTAssertNotNil(runner.view.json["ink"])
+
+        // The x on the message with marks left removes the message only.
+        runner.clearInk(reason: "the x", messageOnly: true)
+        XCTAssertNil(runner.view.ink?.message)
+        XCTAssertEqual(runner.view.ink?.shapes.count, 1)
+        // The x with no marks, or a clear, ends the ink.
+        runner.clearInk(reason: "the x")
+        XCTAssertNil(runner.view.ink)
+        XCTAssertTrue(runner.view.json(part: "ink")["ink"] is NSNull)
+        XCTAssertEqual(parts, ["ink", "ink", "ink"])
+        runner.clearInk()
+        XCTAssertEqual(parts.count, 3, "clearing nothing publishes nothing")
+    }
+
+    func testTheInkClearsWhenTheWindowMovesAndWhenANewRequestStarts() async throws {
+        let window = DesktopRect(x: 0, y: 0, width: 800, height: 600)
+        runner.drawing([DesktopDrawShape(kind: .arrow, points: [DesktopPoint(x: 1, y: 1), DesktopPoint(x: 50, y: 50)])], message: nil, window: window, app: "Notes")
+        screen.frontProbe = DesktopFrontProbe(app: "Notes", frame: window)
+        await runner.checkInk()
+        XCTAssertNotNil(runner.view.ink, "the window is where it was")
+        screen.frontProbe = DesktopFrontProbe(app: "Notes", frame: DesktopRect(x: 200, y: 0, width: 800, height: 600))
+        await runner.checkInk()
+        XCTAssertNil(runner.view.ink, "the window moved")
+
+        runner.drawing([DesktopDrawShape(kind: .box, rect: window)], message: nil, window: window, app: "Notes")
+        provider = FakeProvider([[done()]])
+        let task = try XCTUnwrap(runner.start(transcript: "next"))
+        XCTAssertNil(runner.view.ink, "a new request clears the drawing")
+        await task.value
+    }
+
+    func testTheRunningTaskIsTheChipAndTheXStopsIt() async throws {
+        provider = FakeProvider([[call("press", ["id": 2, "needs_confirmation": true])], [done("Done.")]])
+        var parts: [String] = []
+        runner.onChange = { [unowned self] view in views.append(view); parts.append(runner.lastPart) }
+        let task = try XCTUnwrap(runner.start(clip: Data("cancel the review".utf8), mime: "audio/wav"))
+        try await waitUntil("the question shows") { self.runner.view.mode == .asking }
+        let chip = try XCTUnwrap(runner.view.chip)
+        XCTAssertEqual(chip.title, "cancel the review")
+        XCTAssertFalse(chip.showTime)
+        XCTAssertTrue(parts.contains("chip"))
+        XCTAssertNotNil(runner.view.json(part: "chip")["chip"] as? [String: Any])
+        XCTAssertNil(runner.view.json(part: "state")["chip"])
+        // The chip's x stops the task.
+        runner.stop(reason: "the task chip", by: .taskX)
+        await task.value
+        XCTAssertNil(runner.view.chip, "the chip goes with the task")
+        XCTAssertTrue(screen.performed.isEmpty)
+    }
+
     func testTheChatsDesktopDoReturnsHowTheRequestEnded() async throws {
         provider = FakeProvider([[call("press", ["id": 2])], [done("Pressed it.")]])
         let result = await runner.runForChat("press cancel")

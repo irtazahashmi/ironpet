@@ -2145,6 +2145,7 @@ package final class RemoteServer {
         var object: [String: Any] = ["seq": event.seq, "at": ISO8601Formats.string(from: event.at), "kind": event.kind.rawValue]
         if let id = event.id { object["id"] = id }
         if let agent = event.agentId { object["agentId"] = agent }
+        if let part = event.part { object["part"] = part }
         return object
     }
 

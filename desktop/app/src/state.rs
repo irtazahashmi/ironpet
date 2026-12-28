@@ -123,6 +123,27 @@ impl AppState {
         let _ = self.commands.send(Command::DesktopAgentAct(action));
     }
 
+    /// The x on the big message of the drawing.
+    pub fn desktop_agent_clear_ink(&self, message_only: bool) {
+        let _ = self.commands.send(Command::DesktopAgentClearInk { message_only });
+    }
+
+    /// The x on the task chip: the task stops and the agent stays on.
+    pub fn desktop_agent_stop_task(&self) {
+        let _ = self.commands.send(Command::DesktopAgentStopTask);
+    }
+
+    /// The flame was dropped at a new resting spot. It is used at once and saved on the server.
+    pub fn desktop_agent_drop(&mut self, home: ironpet_shell_core::desktop_agent::FlameHome) {
+        self.desktop_agent.set_flame_home(Some(home.clone()));
+        let _ = self.commands.send(Command::DesktopAgentFlameHome(Some(home)));
+    }
+
+    /// "Hey <companion>" with the words after it, for the desktop agent.
+    pub fn desktop_agent_wake(&self, text: String) {
+        let _ = self.commands.send(Command::DesktopAgentWake(text));
+    }
+
     /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
     pub fn press(&self, press: ironpet_shell_core::notify::Press) {
         let _ = self.commands.send(Command::Press(press));
@@ -157,8 +178,8 @@ impl AppState {
             Update::Unpaired => self.unpaired = true,
             Update::Tasks(outcome) => self.tasks.apply(outcome),
             Update::Automations(outcome) => self.automations.apply(outcome),
-            Update::DesktopAgent(view) => {
-                self.desktop_agent.apply(view);
+            Update::DesktopAgent(part, view) => {
+                self.desktop_agent.apply_part(part, view);
             }
             Update::Waiting(waiting) => self.waiting = waiting,
         }

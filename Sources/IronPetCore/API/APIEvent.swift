@@ -20,18 +20,20 @@ package enum APIEventKind: String, Codable, CaseIterable {
     case assetsChanged = "assets.changed"
     /// A dashboard was added, edited, approved, removed, or its saved data changed. The event carries the dashboard id.
     case dashboardsChanged = "dashboards.changed"
-    /// The voice agent's avatar, card or marker changed. The id is the revision of the new view. Only the desktop app on the server's own computer
-    /// reads the view (`GET /v1/desktop-agent`).
+    /// The voice agent's avatar, card or marker changed. The id is the revision of the new view and `part` is `state`, `ink` (the `draw`
+    /// tool's marks) or `chip` (the running task). Only the desktop app on the server's own computer reads the view
+    /// (`GET /v1/desktop-agent`, with `?part=` to read one part).
     case desktopAgentChanged = "desktop_agent.changed"
 }
 
 package struct APIEvent: Codable, Equatable {
-    package init(seq: Int, at: Date, kind: APIEventKind, id: String?, agentId: String? = nil) {
+    package init(seq: Int, at: Date, kind: APIEventKind, id: String?, agentId: String? = nil, part: String? = nil) {
         self.seq = seq
         self.at = at
         self.kind = kind
         self.id = id
         self.agentId = agentId
+        self.part = part
     }
 
     /// Counts up from 1 for the life of the app. A client that reconnects passes the last `seq` it saw.
@@ -42,6 +44,8 @@ package struct APIEvent: Codable, Equatable {
     package let id: String?
     /// The agent a chat event is about. Nil for agent 1 and for every event that is not about one agent's chat.
     package let agentId: String?
+    /// Which part of the area changed, for an area a client reads in parts. `desktop_agent.changed` names `state`, `ink` or `chip`.
+    package let part: String?
 }
 
 /// The one event stream. Stores publish into it, and clients subscribe to it. It keeps the last `capacity` events so a client
@@ -93,10 +97,10 @@ package final class APIEventBus {
         self.now = now
     }
 
-    package func publish(_ kind: APIEventKind, id: String? = nil, agentId: String? = nil) {
+    package func publish(_ kind: APIEventKind, id: String? = nil, agentId: String? = nil, part: String? = nil) {
         lastSeq += 1
         if kind == .chatItem || kind == .chatState { chatVersion += 1 }
-        let event = APIEvent(seq: lastSeq, at: now(), kind: kind, id: id, agentId: agentId)
+        let event = APIEvent(seq: lastSeq, at: now(), kind: kind, id: id, agentId: agentId, part: part)
         // Streamed text changes one message hundreds of times. A client only needs to know that it changed since it last looked, so
         // the buffer keeps the newest event for each message (and for each part of the chat state) instead of every one.
         // Live subscribers still get every event. Without this a few seconds of streaming would push every other event out.

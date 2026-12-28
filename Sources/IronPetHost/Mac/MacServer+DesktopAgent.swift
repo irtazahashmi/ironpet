@@ -127,6 +127,11 @@ package final class MacServerDesktopAgent {
 
         let runner = DesktopAgentRunner(agent: agent, config: { config.config })
         holder.runner = runner
+        // The `draw` tool's marks go to the runner, which publishes them for the desktop app to draw. They keep out of the app's card.
+        screen.drawSink = { [weak runner] shapes, message, window, app in
+            MainActor.assumeIsolated { runner?.drawing(shapes, message: message, window: window, app: app) }
+        }
+        screen.drawAvoid = { [weak runner] in MainActor.assumeIsolated { runner?.areas ?? [] } }
         runner.transcribe = dependencies.transcribe ?? { [secrets = host.secretStore] clip, _ in
             try await Self.transcribe(clip, config: config.config.desktopControl, voiceKey: VoiceKey(store: secrets))
         }

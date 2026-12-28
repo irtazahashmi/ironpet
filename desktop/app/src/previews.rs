@@ -1096,27 +1096,53 @@ struct AgentPreview {
 
 impl Render for AgentPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        use crate::desktop_agent::views::{avatar, card, marker, AVATAR_H, AVATAR_W};
+        use crate::desktop_agent::chip::{chip, chip_height, CHIP_W};
+        use crate::desktop_agent::views::{avatar, card, card_height, marker, AVATAR_H, AVATAR_W, CARD_W, CIRCLE_AT};
+        use ironpet_shell_core::desktop_agent::Rect;
+        use ironpet_shell_core::desktop_agent_ui as ui;
         crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        let (w, h) = (560.0_f64, 380.0_f64);
         let mut root = div().size_full().relative().bg(rgb(0x5b6b7a));
         if let Some(shown) = self.model.marker() {
             root = root.child(marker(&shown));
         }
+        // The same placement as the windows: the dragged spot, else the bottom right, and the chip and the card stacked beside it.
+        let display = Rect { x: 0.0, y: 0.0, width: w, height: h };
+        let home = self.model.flame_home().and_then(|home| {
+            home.resolve(&[ui::Display { id: home.display_id.clone(), visible: display, is_main: true }])
+        });
+        let avatar_rect = match home {
+            Some(point) => ui::avatar_rect(point, (AVATAR_W as f64, AVATAR_H as f64), CIRCLE_AT, &display),
+            None => Rect { x: w - 24.0 - AVATAR_W as f64, y: h - 24.0 - AVATAR_H as f64, width: AVATAR_W as f64, height: AVATAR_H as f64 },
+        };
+        let (shown_card, shown_chip) = (self.model.card(), self.model.chip().map(|c| c.lines(c.started_at + 12.0 * 60.0)));
+        let mut sizes = Vec::new();
+        if let Some(lines) = &shown_chip {
+            sizes.push((CHIP_W as f64, chip_height(lines) as f64));
+        }
+        if let Some(shown) = &shown_card {
+            sizes.push((CARD_W as f64, card_height(shown) as f64));
+        }
+        let mut stack = ui::stack_beside(&avatar_rect, &display, &sizes, 12.0).into_iter();
         if self.model.avatar_visible() {
             root = root.child(
-                div().absolute().right(px(24.0)).bottom(px(24.0)).w(px(AVATAR_W)).h(px(AVATAR_H)).child(avatar(
+                div().absolute().left(px(avatar_rect.x as f32)).top(px(avatar_rect.y as f32)).w(px(AVATAR_W)).h(px(AVATAR_H)).child(avatar(
                     self.model.avatar_style(),
                     self.model.label(),
                     |_, _| {},
                 )),
             );
         }
-        if let Some(shown) = self.model.card() {
-            root = root.child(div().absolute().right(px(24.0)).bottom(px(24.0 + AVATAR_H + 12.0)).child(card(
-                &shown,
-                !crate::ui::is_light(),
-                std::rc::Rc::new(|_, _, _| {}),
-            )));
+        let at = |rect: Rect| div().absolute().left(px(rect.x as f32)).top(px(rect.y as f32));
+        if let (Some(lines), Some(rect)) = (&shown_chip, shown_chip.as_ref().and_then(|_| stack.next())) {
+            root = root.child(at(rect).child(chip(lines, !crate::ui::is_light(), |_, _| {})));
+        }
+        if let (Some(shown), Some(rect)) = (&shown_card, shown_card.as_ref().and_then(|_| stack.next())) {
+            root = root.child(at(rect).child(card(shown, !crate::ui::is_light(), std::rc::Rc::new(|_, _, _| {}))));
+        }
+        if let Some(ink) = self.model.ink() {
+            let shown = ui::split_by_display(ink, &[display]).remove(0);
+            root = root.child(div().absolute().size_full().child(crate::desktop_agent::ink::layer(ink, &shown, &display, 1.0, self.model.view().mode == ironpet_shell_core::desktop_agent::Mode::Finished, std::rc::Rc::new(|_, _| {}))));
         }
         root
     }
@@ -1149,6 +1175,22 @@ fn sample_agent_views() -> Vec<(&'static str, ironpet_shell_core::desktop_agent:
         (
             "marker-outline",
             r#"{"revision":10,"mode":"working","target":{"shape":"outline","frame":{"x":80,"y":70,"width":240,"height":90},"label":"Compose","effect":"none"}}"#,
+        ),
+        (
+            "chip",
+            r#"{"revision":12,"mode":"working","look":"thinking","label":"Reading the Mail window","chip":{"id":"1","title":"Reply to Ana about the invoice","started_at":1000,"until":null,"show_time":true}}"#,
+        ),
+        (
+            "chip-with-card",
+            r#"{"revision":13,"mode":"asking","look":"asking","label":"Waiting for you","chip":{"id":"1","title":"Reply to Ana about the invoice","started_at":1000,"until":"I send it","show_time":true},"card":{"kind":"question","text":"Send this message to Ana in Slack?","buttons":[{"title":"Yes","role":"yes"},{"title":"No","role":"no"}]}}"#,
+        ),
+        (
+            "flame-dragged",
+            r#"{"revision":14,"mode":"finished","look":"done","label":"Done","flame_home":{"display_id":"AA","x":0.25,"y":0.7}}"#,
+        ),
+        (
+            "ink",
+            r#"{"revision":15,"mode":"finished","look":"done","label":"Done","ink":{"id":1,"message":"Click here","shapes":[{"kind":"box","rect":{"x":60,"y":70,"width":150,"height":50},"label":"Name"},{"kind":"circle","rect":{"x":260,"y":80,"width":60,"height":40}},{"kind":"arrow","points":[{"x":120,"y":220},{"x":220,"y":160}],"label":"Save"},{"kind":"step","points":[{"x":330,"y":220}],"number":2,"label":"Then this"},{"kind":"underline","rect":{"x":60,"y":260,"width":160,"height":20},"label":"Total"}]}}"#,
         ),
         (
             "marker-ring",

@@ -80,6 +80,16 @@ pub enum Command {
     RefreshDesktopAgent,
     /// The person pressed Yes, No, Stop or Resume of the voice agent. The view that follows arrives as an event.
     DesktopAgentAct(ironpet_shell_core::desktop_agent::Action),
+    /// A `desktop_agent.changed` event named a part: read that part alone (`state`, `ink` or `chip`).
+    RefreshDesktopAgentPart(&'static str),
+    /// The x on the big message of the drawing. With `message_only` the marks stay.
+    DesktopAgentClearInk { message_only: bool },
+    /// The x on the task chip.
+    DesktopAgentStopTask,
+    /// The flame was dropped at a new spot, or the spot was reset (`None`).
+    DesktopAgentFlameHome(Option<ironpet_shell_core::desktop_agent::FlameHome>),
+    /// "Hey <companion>" with a first request: the server decides whether the agent takes it.
+    DesktopAgentWake(String),
     /// Read what waits for the person (`waiting::read`).
     RefreshWaiting,
 }
@@ -95,6 +105,9 @@ impl Command {
             Command::RefreshPets => Some(4),
             Command::RefreshDesktopAgent => Some(5),
             Command::RefreshWaiting => Some(6),
+            Command::RefreshDesktopAgentPart("ink") => Some(7),
+            Command::RefreshDesktopAgentPart("chip") => Some(8),
+            Command::RefreshDesktopAgentPart(_) => Some(9),
             _ => None,
         }
     }
@@ -108,7 +121,7 @@ impl Command {
 /// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
 /// dozens of identical requests, enough to pass the host's limit of 5 requests a second per device.
 pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
-    let mut seen = [false; 7];
+    let mut seen = [false; 10];
     // A read of every chat covers the read of one pet's.
     let all = commands.iter().any(|c| matches!(c, Command::RefreshChat));
     let mut of: Vec<Option<String>> = Vec::new();
@@ -194,7 +207,8 @@ pub enum Update {
     Tasks(TasksOutcome),
     Automations(AutomationsOutcome),
     /// The voice agent's view, as the Mac server published it.
-    DesktopAgent(ironpet_shell_core::desktop_agent::View),
+    /// With the part it was read as: `ink`, `chip`, `state` or none for all of it.
+    DesktopAgent(Option<&'static str>, ironpet_shell_core::desktop_agent::View),
     /// What waits for the person, read again.
     Waiting(ironpet_shell_core::waiting::Waiting),
 }
@@ -338,6 +352,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                 let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                 let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                 let _ = commands.send(Command::RefreshWaiting);
+                let _ = commands.send(Command::RefreshDesktopAgent);
                 loop {
                     // A stream of a server the app has left must not feed the new one's commands.
                     if stop.load(Ordering::SeqCst) {
@@ -354,8 +369,9 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                             let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                             let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                             let _ = commands.send(Command::RefreshWaiting);
+                            let _ = commands.send(Command::RefreshDesktopAgent);
                         }
-                        Ok(Some(Event::Changed { seq, kind, id, agent_id })) => {
+                        Ok(Some(Event::Changed { seq, kind, id, agent_id, part })) => {
                             if let Some(epoch) = &epoch {
                                 last = Some((seq, epoch.clone()));
                             }
@@ -369,7 +385,15 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                                 let _ =
                                     commands.send(Command::Automations(AutomationCommand::Refresh));
                             } else if kind == "desktop_agent.changed" {
-                                let _ = commands.send(Command::RefreshDesktopAgent);
+                                let _ = commands.send(match part.as_deref() {
+                                    Some("ink") => Command::RefreshDesktopAgentPart("ink"),
+                                    Some("chip") => Command::RefreshDesktopAgentPart("chip"),
+                                    Some("state") => Command::RefreshDesktopAgentPart("state"),
+                                    _ => Command::RefreshDesktopAgent,
+                                });
+                            } else if kind == "settings.changed" {
+                                // The flame's saved spot and the wake phrase are settings the view carries.
+                                let _ = commands.send(Command::RefreshDesktopAgentPart("state"));
                             }
                             if ironpet_shell_core::waiting::event_refreshes(&kind) {
                                 let _ = commands.send(Command::RefreshWaiting);
@@ -567,9 +591,29 @@ fn run_worker(
                     // A server that is not a Mac, or has the agent off, answers 503 or 403. That shows nothing.
                     if cfg!(target_os = "macos") {
                         if let Ok(view) = client.desktop_agent() {
-                            let _ = updates.send(Update::DesktopAgent(view));
+                            let _ = updates.send(Update::DesktopAgent(None, view));
                         }
                     }
+                }
+                Command::RefreshDesktopAgentPart(part) => {
+                    if cfg!(target_os = "macos") {
+                        if let Ok(view) = client.desktop_agent_part(part) {
+                            let _ = updates.send(Update::DesktopAgent(Some(part), view));
+                        }
+                    }
+                }
+                Command::DesktopAgentClearInk { message_only } => {
+                    let _ = client.desktop_agent_clear_ink(message_only);
+                }
+                Command::DesktopAgentStopTask => {
+                    let _ = client.desktop_agent_stop_task();
+                }
+                Command::DesktopAgentFlameHome(home) => {
+                    let _ = client.desktop_agent_set_flame_home(home.as_ref());
+                }
+                Command::DesktopAgentWake(text) => {
+                    // False keeps nothing for the chat: the phrase is listened for again, as on the Mac.
+                    let _ = client.desktop_agent_wake(&text);
                 }
                 Command::DesktopAgentAct(action) => {
                     let _ = client.desktop_agent_act(action);
