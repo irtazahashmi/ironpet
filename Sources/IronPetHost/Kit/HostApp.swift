@@ -174,6 +174,7 @@ package final class HostApp {
         let secrets = injectedSecrets ?? FileSecretStore.host()
         secretStore = secrets
         server.secrets = secrets
+        server.permissionProbe = HostServerPermissionProbe.make()
         #if os(macOS)
         server.keyImporter = HostMacSecrets.shared.importer
         #endif
