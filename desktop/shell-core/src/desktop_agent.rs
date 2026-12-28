@@ -66,6 +66,21 @@ pub struct Rect {
     pub height: f64,
 }
 
+impl Rect {
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+
+    pub fn center(&self) -> Point {
+        Point { x: self.x + self.width / 2.0, y: self.y + self.height / 2.0 }
+    }
+
+    /// The rectangle grown by `by` on every side (shrunk when negative).
+    pub fn grown(&self, by: f64) -> Rect {
+        Rect { x: self.x - by, y: self.y - by, width: self.width + 2.0 * by, height: self.height + 2.0 * by }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CardButton {
     pub title: String,
@@ -100,6 +115,82 @@ pub struct Target {
     pub effect: String,
 }
 
+/// What an ink shape is, as the `draw` tool names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShapeKind {
+    Box,
+    Circle,
+    Arrow,
+    Underline,
+    Line,
+    Text,
+    Highlight,
+    Step,
+    /// A kind this app does not know draws nothing.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+/// One mark of the `draw` tool, in screen points (y down from the first display's top left corner).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct InkShape {
+    #[serde(default)]
+    pub kind: ShapeKind,
+    /// Box, circle, underline and highlight: the area.
+    #[serde(default)]
+    pub rect: Option<Rect>,
+    /// Arrow: from and to. Line: the path. Text and step: the anchor.
+    #[serde(default)]
+    pub points: Vec<Point>,
+    #[serde(default)]
+    pub label: String,
+    /// Step: the number in the badge.
+    #[serde(default)]
+    pub number: i64,
+}
+
+/// The marks the agent's `draw` tool drew, and the big message.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Ink {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub shapes: Vec<InkShape>,
+    #[serde(default)]
+    pub message: Option<String>,
+    /// The window the marks are on. The message goes to the display holding its centre.
+    #[serde(default)]
+    pub window: Option<Rect>,
+}
+
+/// The running task, for the chip by the avatar.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Chip {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    /// Seconds since 1970 when the task began.
+    #[serde(default)]
+    pub started_at: f64,
+    /// The end the model stated, such as "game over".
+    #[serde(default)]
+    pub until: Option<String>,
+    /// `desktopControl.showTaskTime`.
+    #[serde(default)]
+    pub show_time: bool,
+}
+
+/// The flame's saved resting spot: a display (its UUID, upper case) and fractions of its visible frame from the left and from the bottom.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct FlameHome {
+    pub display_id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
 /// `GET /v1/desktop-agent`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct View {
@@ -127,6 +218,17 @@ pub struct View {
     pub can_resume: bool,
     #[serde(default)]
     pub companion: Companion,
+    /// The `draw` tool's marks. Read with `?part=ink`, so a stroke does not re-read the rest.
+    #[serde(default)]
+    pub ink: Option<Ink>,
+    /// The running task. Read with `?part=chip`.
+    #[serde(default)]
+    pub chip: Option<Chip>,
+    #[serde(default)]
+    pub flame_home: Option<FlameHome>,
+    /// The phrase "Hey <name>" that wakes the agent, when the wake word is on for it.
+    #[serde(default)]
+    pub wake_name: Option<String>,
 }
 
 /// What a press on the card, the x or the shortcut asks of the agent.
@@ -212,6 +314,57 @@ impl AgentModel {
         }
         self.view = view;
         true
+    }
+
+    /// Takes one part of the view. `ink` and `chip` replace only that part, `state` everything but those two, and no part (a read of
+    /// the whole view, or an event of an older server) everything. False when nothing changed.
+    pub fn apply_part(&mut self, part: Option<&str>, view: View) -> bool {
+        match part {
+            Some("ink") => {
+                let changed = self.view.ink != view.ink;
+                self.view.ink = view.ink;
+                changed
+            }
+            Some("chip") => {
+                let changed = self.view.chip != view.chip;
+                self.view.chip = view.chip;
+                changed
+            }
+            Some("state") => {
+                let mut next = view;
+                next.ink = self.view.ink.take();
+                next.chip = self.view.chip.take();
+                self.apply(next)
+            }
+            _ => self.apply(view),
+        }
+    }
+
+    pub fn ink(&self) -> Option<&Ink> {
+        self.view.ink.as_ref().filter(|ink| !ink.shapes.is_empty() || ink.message.is_some())
+    }
+
+    pub fn chip(&self) -> Option<&Chip> {
+        self.view.chip.as_ref()
+    }
+
+    pub fn flame_home(&self) -> Option<&FlameHome> {
+        self.view.flame_home.as_ref()
+    }
+
+    /// The phrase that wakes the agent, or None when its wake word is off.
+    pub fn wake_name(&self) -> Option<&str> {
+        self.view.wake_name.as_deref().filter(|n| !n.is_empty())
+    }
+
+    /// Whether the flame may be dragged: it shows, and no task runs. The Mac's `canDrag(taskRunning:)`.
+    pub fn can_drag(&self) -> bool {
+        self.avatar_visible() && !self.busy() && self.view.chip.is_none()
+    }
+
+    /// The remembered resting spot after a drop, until the server's own read replaces it.
+    pub fn set_flame_home(&mut self, home: Option<FlameHome>) {
+        self.view.flame_home = home;
     }
 
     pub fn view(&self) -> &View {
@@ -310,6 +463,37 @@ impl Client {
     /// `POST /v1/desktop-agent/start` with the recording as a WAV. The answer comes at once, and the states follow as events.
     pub fn desktop_agent_start_clip(&self, wav: &[u8]) -> Result<(), ClientError> {
         self.post_bytes::<serde_json::Value>("/v1/desktop-agent/start", "audio/wav", wav).map(|_| ())
+    }
+
+    /// `GET /v1/desktop-agent?part=`: `ink`, `chip` or `state`, so a stroke of ink does not re-read the card and the avatar.
+    pub fn desktop_agent_part(&self, part: &str) -> Result<View, ClientError> {
+        self.get(&format!("/v1/desktop-agent?part={part}"))
+    }
+
+    /// `POST /v1/desktop-agent/ink/clear`: the x on the big message. With `message_only` and marks left, only the message goes.
+    pub fn desktop_agent_clear_ink(&self, message_only: bool) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/desktop-agent/ink/clear", json!({ "message_only": message_only })).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/task/stop`: the x on the task chip.
+    pub fn desktop_agent_stop_task(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/desktop-agent/task/stop", json!({})).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/flame-home`: where the flame was dropped, or `None` for beside the pet.
+    pub fn desktop_agent_set_flame_home(&self, home: Option<&FlameHome>) -> Result<(), ClientError> {
+        let body = match home {
+            Some(h) => json!({ "display_id": h.display_id, "x": h.x, "y": h.y }),
+            None => json!({ "clear": true }),
+        };
+        self.post::<serde_json::Value>("/v1/desktop-agent/flame-home", body).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/start` with the wake word's first request. The server decides as the Mac's `DesktopWake` does: true when
+    /// the agent took it (or the mode is on already), false when the chat keeps it, for example with Desktop control off.
+    pub fn desktop_agent_wake(&self, text: &str) -> Result<bool, ClientError> {
+        let reply: serde_json::Value = self.post("/v1/desktop-agent/start", json!({ "text": text }))?;
+        Ok(reply.get("handled").and_then(|h| h.as_bool()).unwrap_or(false))
     }
 
     /// `POST /v1/desktop-agent/start` with words instead of a recording.
@@ -533,6 +717,66 @@ mod tests {
         let parsed = crate::voice::parse_wav(&wav).expect("the voice reader parses it");
         assert_eq!(parsed.rate, 16_000);
         assert_eq!(parsed.channels, 1);
+    }
+
+    #[test]
+    fn a_part_of_the_view_replaces_only_that_part() {
+        let mut model = AgentModel::new();
+        model.apply(view(r#"{"revision":1,"mode":"working","look":"thinking","ink":{"id":1,"shapes":[{"kind":"box","rect":{"x":1,"y":2,"width":3,"height":4}}]},"chip":{"id":"7","title":"Open Notes"}}"#));
+        assert_eq!(model.ink().unwrap().shapes[0].kind, ShapeKind::Box);
+        assert_eq!(model.chip().unwrap().title, "Open Notes");
+        // The state part keeps the ink and the chip it has.
+        assert!(model.apply_part(Some("state"), view(r#"{"revision":2,"mode":"asking","look":"asking"}"#)));
+        assert_eq!(model.view().mode, Mode::Asking);
+        assert!(model.ink().is_some() && model.chip().is_some());
+        // The ink part changes the ink alone, and a null clears it.
+        assert!(model.apply_part(Some("ink"), view(r#"{"revision":3,"ink":null}"#)));
+        assert!(model.ink().is_none());
+        assert_eq!(model.view().mode, Mode::Asking);
+        assert!(!model.apply_part(Some("ink"), view(r#"{"revision":4,"ink":null}"#)), "the same part twice changes nothing");
+        assert!(model.apply_part(Some("chip"), view(r#"{"revision":5,"chip":null}"#)));
+        assert!(model.chip().is_none());
+        // A whole read replaces everything.
+        assert!(model.apply_part(None, view(r#"{"revision":6,"look":"done","wake_name":"Flame","flame_home":{"display_id":"AB","x":0.5,"y":0.25}}"#)));
+        assert_eq!(model.wake_name(), Some("Flame"));
+        assert_eq!(model.flame_home().unwrap().display_id, "AB");
+        // An unknown shape draws nothing.
+        assert_eq!(view(r#"{"ink":{"shapes":[{"kind":"blob"}]}}"#).ink.unwrap().shapes[0].kind, ShapeKind::Unknown);
+    }
+
+    #[test]
+    fn the_x_the_chip_the_spot_and_the_wake_word_have_their_routes() {
+        let fake = serve(vec![
+            (200, r#"{"cleared":true}"#),
+            (200, r#"{"cleared":true}"#),
+            (200, r#"{"stopped":true}"#),
+            (200, r#"{"saved":true}"#),
+            (200, r#"{"saved":true}"#),
+            (200, r#"{"handled":true}"#),
+            (200, r#"{"handled":false}"#),
+            (200, r#"{"revision":3,"ink":null}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.desktop_agent_clear_ink(true).unwrap();
+        client.desktop_agent_clear_ink(false).unwrap();
+        client.desktop_agent_stop_task().unwrap();
+        client.desktop_agent_set_flame_home(Some(&FlameHome { display_id: "AB".into(), x: 0.5, y: 0.25 })).unwrap();
+        client.desktop_agent_set_flame_home(None).unwrap();
+        assert!(client.desktop_agent_wake("open my calendar").unwrap());
+        assert!(!client.desktop_agent_wake("open my calendar").unwrap(), "the chat keeps it when the server says so");
+        client.desktop_agent_part("ink").unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/desktop-agent/ink/clear HTTP/1.1");
+        assert!(seen[0].body.contains(r#""message_only":true"#));
+        assert!(seen[1].body.contains(r#""message_only":false"#));
+        assert_eq!(seen[2].line, "POST /v1/desktop-agent/task/stop HTTP/1.1");
+        assert_eq!(seen[3].line, "POST /v1/desktop-agent/flame-home HTTP/1.1");
+        assert!(seen[3].body.contains(r#""display_id":"AB""#));
+        assert!(seen[4].body.contains(r#""clear":true"#));
+        assert_eq!(seen[5].line, "POST /v1/desktop-agent/start HTTP/1.1");
+        assert_eq!(seen[5].header("content-type"), Some("application/json"));
+        assert!(seen[5].body.contains(r#""text":"open my calendar""#));
+        assert_eq!(seen[7].line, "GET /v1/desktop-agent?part=ink HTTP/1.1");
     }
 
     #[test]

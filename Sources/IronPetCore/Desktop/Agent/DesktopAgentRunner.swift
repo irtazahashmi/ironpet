@@ -20,7 +20,30 @@ package struct DesktopAgentView: Equatable {
         package var effect: String
     }
 
+    /// The marks of the `draw` tool and the big message. The desktop app draws them on one window per display.
+    package struct Ink: Equatable {
+        package var id: Int
+        package var shapes: [DesktopDrawShape]
+        package var message: String?
+        /// The frame of the window the marks are on, in screen points. The message goes to the display that holds its centre.
+        package var window: DesktopRect?
+    }
+
+    /// The running task, for the chip by the avatar. `title` is cut to one line, as the Swift app's chip cuts it.
+    package struct Chip: Equatable {
+        package var id: String
+        package var title: String
+        /// Seconds since 1970 when the task began, so the app counts the running time itself.
+        package var startedAt: Double
+        /// The end the model stated ("until the game is over"), or nil.
+        package var until: String?
+        /// Whether `desktopControl.showTaskTime` is on.
+        package var showTime: Bool
+    }
+
     package var revision = 0
+    package var ink: Ink?
+    package var chip: Chip?
     package var mode = Mode.idle
     package var look = DesktopAvatarLook.off
     package var title = ""
@@ -35,8 +58,11 @@ package struct DesktopAgentView: Equatable {
 
     package init() {}
 
-    /// The JSON the routes and the desktop app use. Keys are snake case, as the rest of the remote API.
-    package var json: [String: Any] {
+    /// The JSON the routes and the desktop app use. Keys are snake case, as the rest of the remote API. `part` is nil for everything,
+    /// `state` for all but the ink and the chip, and `ink` or `chip` for that part alone with the revision.
+    package func json(part: String? = nil) -> [String: Any] {
+        if part == "ink" { return ["revision": revision, "ink": ink.map(Self.wire) ?? NSNull()] }
+        if part == "chip" { return ["revision": revision, "chip": chip.map(Self.wire) ?? NSNull()] }
         var object: [String: Any] = ["revision": revision, "mode": mode.rawValue, "look": look.rawValue, "title": title, "detail": detail,
                                      "thinking": thinking, "can_resume": canResume, "companion": companion.rawValue]
         if let label { object["label"] = label }
@@ -48,10 +74,36 @@ package struct DesktopAgentView: Equatable {
         if let flame { object["flame"] = ["x": flame.x, "y": flame.y] }
         if let target {
             var wire: [String: Any] = ["shape": target.shape, "label": target.label, "effect": target.effect]
-            if let frame = target.frame { wire["frame"] = ["x": frame.x, "y": frame.y, "width": frame.width, "height": frame.height] }
+            if let frame = target.frame { wire["frame"] = Self.wire(frame) }
             if let point = target.point { wire["point"] = ["x": point.x, "y": point.y] }
             object["target"] = wire
         }
+        if part == nil {
+            if let ink { object["ink"] = Self.wire(ink) }
+            if let chip { object["chip"] = Self.wire(chip) }
+        }
+        return object
+    }
+
+    package var json: [String: Any] { json(part: nil) }
+
+    private static func wire(_ rect: DesktopRect) -> [String: Any] { ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height] }
+
+    private static func wire(_ ink: Ink) -> [String: Any] {
+        let shapes: [[String: Any]] = ink.shapes.map { shape in
+            var item: [String: Any] = ["kind": shape.kind.rawValue, "points": shape.points.map { ["x": $0.x, "y": $0.y] }, "label": shape.label, "number": shape.number]
+            if let rect = shape.rect { item["rect"] = wire(rect) }
+            return item
+        }
+        var object: [String: Any] = ["id": ink.id, "shapes": shapes]
+        if let message = ink.message { object["message"] = message }
+        if let window = ink.window { object["window"] = wire(window) }
+        return object
+    }
+
+    private static func wire(_ chip: Chip) -> [String: Any] {
+        var object: [String: Any] = ["id": chip.id, "title": chip.title, "started_at": chip.startedAt, "show_time": chip.showTime]
+        if let until = chip.until { object["until"] = until }
         return object
     }
 }
@@ -70,6 +122,8 @@ package final class DesktopAgentRunner {
     package private(set) var history: [DesktopAgentView] = []
     /// Called after each change, with the new view.
     package var onChange: (DesktopAgentView) -> Void = { _ in }
+    /// The part the last published change was about: `state`, `ink` or `chip`. It is set before `onChange` runs.
+    package private(set) var lastPart = "state"
     /// Turns a recording into words. Throws a sentence for the card.
     package var transcribe: (Data, String) async throws -> String = { _, _ in throw DesktopAgentRunnerError.noSpeech }
     package var config: () -> Config
@@ -205,6 +259,7 @@ package final class DesktopAgentRunner {
     @discardableResult
     package func closeHelper() -> Bool {
         let was = isActive || pending != nil || view.mode != .idle
+        clearInk(reason: "the helper was closed")
         if agent.isRunning || pending != nil { agent.stop(reason: "the helper was closed", by: .helperX) }
         resolve(false, ended: true)
         if !agent.isRunning { settle(after: 0) }
@@ -238,7 +293,15 @@ package final class DesktopAgentRunner {
     }
 
     /// The user's own key or mouse, from the Mac's event monitor. Two Esc presses stop the task, other input pauses it.
-    package func receive(_ event: DesktopInputGuard.Event, userData: Int64 = 0) { agent.receive(event, userData: userData) }
+    package func receive(_ event: DesktopInputGuard.Event, userData: Int64 = 0) {
+        // Marks sit on a picture that moves when the user scrolls, so a scroll of his own clears them.
+        if case .scroll = event, userData != DesktopInputGuard.ownEventMarker, var life = inkLife {
+            life.scrolled()
+            inkLife = life
+            clearInk(reason: DesktopDrawLife.Reason.scrolled.rawValue)
+        }
+        agent.receive(event, userData: userData)
+    }
 
     /// The shortcut while a request is paused continues it.
     package func resume() { agent.resume() }
@@ -258,6 +321,7 @@ package final class DesktopAgentRunner {
             view.target = highlight.map(Self.target)
             publish()
         }
+        agent.onTask = { [weak self] task in self?.taskChanged(task) }
         agent.onStatus = { [weak self] status in
             guard let self, view.mode == .working || view.mode == .paused else { return }
             view.title = status
@@ -360,6 +424,8 @@ package final class DesktopAgentRunner {
     // MARK: The end
 
     private func begin(title: String, detail: String) {
+        // A drawing clears when the next request starts.
+        clearInk(reason: "a new request")
         stepPresence = nil
         endResult = nil
         statusStep = nil
@@ -422,6 +488,7 @@ package final class DesktopAgentRunner {
         view.target = nil
         view.flame = nil
         publish()
+        if inkLife != nil { inkFinishedAt = now() }
         settle(after: silent ? 0 : DesktopAvatarHold.seconds(ended), cardHold: hold)
     }
 
@@ -445,9 +512,91 @@ package final class DesktopAgentRunner {
         }
     }
 
+    // MARK: The draw tool's ink
+
+    private var inkLife: DesktopDrawLife?
+    private var inkWatch: Task<Void, Never>?
+    private var inkFinishedAt: Date?
+    private var inkCount = 0
+
+    /// The `draw` tool ran: show the shapes and the message, or clear them when `shapes` is nil, and watch the window they are on. A new
+    /// call replaces the marks. Drawing never touches the request.
+    package func drawing(_ shapes: [DesktopDrawShape]?, message: String?, window: DesktopRect?, app: String) {
+        guard let shapes else { return clearInk(reason: "draw clear") }
+        inkCount += 1
+        view.ink = DesktopAgentView.Ink(id: inkCount, shapes: shapes, message: message, window: window)
+        inkLife = DesktopDrawLife(window: window, app: app)
+        inkFinishedAt = isActive ? nil : now()
+        writeLog("drawing shown: \(shapes.count) shapes\(message == nil ? "" : " and a message")")
+        publish(part: "ink")
+        inkWatch?.cancel()
+        inkWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, !Task.isCancelled else { return }
+                await self.checkInk()
+            }
+        }
+    }
+
+    /// The marks end when the window they are on moves, closes or leaves the front, and a few seconds after the answer.
+    package func checkInk(at date: Date? = nil) async {
+        guard var life = inkLife else { return }
+        let date = date ?? now()
+        // The hold starts 1.5 s after the request ended.
+        if let ended = inkFinishedAt, !isActive, date.timeIntervalSince(ended) > 1.5 {
+            life.answerEnded(at: date)
+            inkLife = life
+            inkFinishedAt = nil
+        }
+        let probe = await agent.screen.frontWindowProbe()
+        guard inkLife != nil, let reason = life.check(window: probe?.frame, frontApp: probe?.app, at: date) else { return }
+        clearInk(reason: reason.rawValue)
+    }
+
+    /// The x on the big message, or the app's clear. With `messageOnly` and marks left, only the message goes and the marks keep their
+    /// life rules. Otherwise all the ink goes.
+    package func clearInk(reason: String = "cleared", messageOnly: Bool = false) {
+        guard var ink = view.ink else {
+            inkLife = nil
+            inkWatch?.cancel()
+            inkWatch = nil
+            return
+        }
+        if messageOnly, !ink.shapes.isEmpty {
+            ink.message = nil
+            view.ink = ink
+        } else {
+            view.ink = nil
+            inkLife = nil
+            inkWatch?.cancel()
+            inkWatch = nil
+            inkFinishedAt = nil
+        }
+        writeLog("drawing cleared: \(reason)")
+        publish(part: "ink")
+    }
+
+    // MARK: The task chip
+
+    /// The running task changed or ended. The chip shows while a task runs and goes with it.
+    private func taskChanged(_ task: DesktopTask?) {
+        var next: DesktopAgentView.Chip?
+        if let task, task.isRunning {
+            let chip = DesktopTaskChip.make(task: task, now: now(), showTime: false)
+            next = DesktopAgentView.Chip(id: String(Int(task.startedAt.timeIntervalSince1970 * 1000)), title: chip.task,
+                                         startedAt: task.startedAt.timeIntervalSince1970, until: task.activeEnd.map(DesktopTaskChip.clipEnd),
+                                         showTime: config().desktopControl.showTaskTime)
+        }
+        guard next != view.chip else { return }
+        view.chip = next
+        publish(part: "chip")
+    }
+
     // MARK: Publishing
 
-    private func publish() {
+    private func publish(part: String = "state") {
+        lastPart = part
         let presenceMode: DesktopPresence.Mode
         switch view.mode {
         case .idle, .listening: presenceMode = .listening
@@ -475,6 +624,9 @@ extension DesktopAgentView {
         var view = DesktopAgentView()
         view.revision = previous.revision
         view.companion = previous.companion
+        // The marks and the chip have their own life. Settling the avatar does not end them.
+        view.ink = previous.ink
+        view.chip = previous.chip
         return view
     }
 }

@@ -15,10 +15,13 @@ extension RemoteServer {
             }
             return nil
         }
-        router.get("/v1/desktop-agent") { [self] _, context in
+        // `?part=ink` or `?part=chip` reads that part alone, `?part=state` all but those two, and no part everything.
+        router.get("/v1/desktop-agent") { [self] request, context in
             if let refused = gate(context) { return refused }
             let api = api
-            return await Self.reply(200) { try Self.agent(api).state().json }
+            let part = Self.query(request)["part"]?.first
+            guard [nil, "state", "ink", "chip"].contains(part) else { return Self.error(400, "invalid", "part is state, ink or chip") }
+            return await Self.reply(200) { try Self.agent(api).json(part: part) }
         }
         // The recording began: the avatar shows Listening.
         router.post("/v1/desktop-agent/listening") { [self] _, context in
@@ -34,6 +37,10 @@ extension RemoteServer {
             let body = try await request.body.collect(upTo: context.maxUploadSize)
             let bytes = Data(body.readableBytesView)
             if type.hasPrefix("application/json") {
+                // `{text}` is the wake word's first request: `DesktopWake` decides whether it starts the agent or goes on with the chat.
+                if let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any], let text = object["text"] as? String {
+                    return await Self.reply(200) { ["handled": try Self.agent(api).wake(text: text)] }
+                }
                 let words = DesktopAgentTranscript.words(in: bytes)
                 return await Self.reply(202) { try Self.agent(api).start(transcript: words); return ["started": true] }
             }
@@ -65,6 +72,33 @@ extension RemoteServer {
                 return DesktopRect(x: x, y: y, width: width, height: height)
             }
             return await Self.reply(200) { try Self.agent(api).areas(Array(areas)); return ["areas": areas.count] }
+        }
+        router.post("/v1/desktop-agent/ink/clear") { [self] request, context in
+            if let refused = gate(context) { return refused }
+            let api = api
+            let body = (try? await Self.object(request, context)) ?? [:]
+            let messageOnly = body["message_only"] as? Bool ?? false
+            return await Self.reply(200) { try Self.agent(api).clearInk(messageOnly: messageOnly); return ["cleared": true] }
+        }
+        router.post("/v1/desktop-agent/task/stop") { [self] _, context in
+            if let refused = gate(context) { return refused }
+            let api = api
+            return await Self.reply(200) { try Self.agent(api).stopTask(); return ["stopped": true] }
+        }
+        // The flame's resting spot: `{display_id, x, y}` as fractions of the display's visible frame, or `{clear: true}` for beside the pet.
+        router.post("/v1/desktop-agent/flame-home") { [self] request, context in
+            if let refused = gate(context) { return refused }
+            let api = api
+            let body = try await Self.object(request, context)
+            var home: DesktopFlameHome?
+            if body["clear"] as? Bool != true {
+                func number(_ key: String) -> Double? { (body[key] as? Double) ?? (body[key] as? Int).map(Double.init) }
+                guard let id = body["display_id"] as? String, !id.isEmpty, let x = number("x"), let y = number("y"), x.isFinite, y.isFinite else {
+                    return Self.error(400, "invalid", "give display_id, x and y, or clear")
+                }
+                home = DesktopFlameHome(displayID: id, x: min(max(x, 0), 1), y: min(max(y, 0), 1))
+            }
+            return await Self.reply(200) { try Self.agent(api).setFlameHome(home); return ["saved": true] }
         }
         router.post("/v1/desktop-agent/resume") { [self] _, context in
             if let refused = gate(context) { return refused }

@@ -124,6 +124,92 @@ final class MacServerDesktopAgentTests: XCTestCase {
         XCTAssertEqual(reply.status, 400, "\(reply.json)")
     }
 
+    // MARK: Ink, chip, flame spot and wake
+
+    func testTheInkAndTheChipAreReadAsPartsAndTheXRoutesClearAndStop() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        var parts: [String] = []
+        let subscription = app.api.events.subscribe { event in
+            if event.kind == .desktopAgentChanged, let part = event.part { parts.append(part) }
+        }
+        defer { subscription.cancel() }
+        let runner = try XCTUnwrap(app.api.desktopAgent?.runner)
+        runner.drawing([DesktopDrawShape(kind: .box, rect: DesktopRect(x: 1, y: 2, width: 30, height: 40))], message: "Here",
+                       window: DesktopRect(x: 0, y: 0, width: 500, height: 400), app: "Notes")
+        XCTAssertEqual(parts, ["ink"])
+        let ink = try await call(app, desktop, "GET", "/v1/desktop-agent?part=ink")
+        XCTAssertEqual((ink.json["ink"] as? [String: Any])?["message"] as? String, "Here")
+        XCTAssertNil(ink.json["mode"], "the ink part holds nothing else")
+        let state = try await call(app, desktop, "GET", "/v1/desktop-agent?part=state")
+        XCTAssertEqual(state.json["mode"] as? String, "idle")
+        XCTAssertNil(state.json["ink"], "the state part leaves the ink out")
+        let all = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        XCTAssertNotNil(all.json["ink"])
+        let bad = try await call(app, desktop, "GET", "/v1/desktop-agent?part=nope")
+        XCTAssertEqual(bad.status, 400)
+
+        // The x on the message with a mark left removes the message. Without marks left the ink ends.
+        let message = try await call(app, desktop, "POST", "/v1/desktop-agent/ink/clear", body: Data("{\"message_only\":true}".utf8), type: "application/json")
+        XCTAssertEqual(message.status, 200)
+        XCTAssertNil(runner.view.ink?.message)
+        XCTAssertNotNil(runner.view.ink)
+        let cleared = try await call(app, desktop, "POST", "/v1/desktop-agent/ink/clear")
+        XCTAssertEqual(cleared.status, 200)
+        XCTAssertNil(runner.view.ink)
+        XCTAssertEqual(parts, ["ink", "ink", "ink"])
+
+        // The chip's x stops the task through its own route.
+        let stopped = try await call(app, desktop, "POST", "/v1/desktop-agent/task/stop")
+        XCTAssertEqual(stopped.status, 200)
+        let phone = try await token(app, kind: .phone)
+        for path in ["/v1/desktop-agent/ink/clear", "/v1/desktop-agent/task/stop", "/v1/desktop-agent/flame-home"] {
+            let refused = try await call(app, phone, "POST", path)
+            XCTAssertEqual(refused.status, 403, path)
+        }
+    }
+
+    func testTheFlamesRestingSpotIsSavedInTheSettingAndReadBack() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let saved = try await call(app, desktop, "POST", "/v1/desktop-agent/flame-home",
+                                   body: Data("{\"display_id\":\"AAAA-1\",\"x\":0.25,\"y\":1.5}".utf8), type: "application/json")
+        XCTAssertEqual(saved.status, 200, "\(saved.json)")
+        XCTAssertEqual(ConfigStore.shared.config.desktopControl.flameHome, DesktopFlameHome(displayID: "AAAA-1", x: 0.25, y: 1))
+        let read = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        let home = try XCTUnwrap(read.json["flame_home"] as? [String: Any])
+        XCTAssertEqual(home["display_id"] as? String, "AAAA-1")
+        XCTAssertEqual(home["y"] as? Double, 1)
+        let invalid = try await call(app, desktop, "POST", "/v1/desktop-agent/flame-home", body: Data("{\"x\":0.5}".utf8), type: "application/json")
+        XCTAssertEqual(invalid.status, 400)
+        let cleared = try await call(app, desktop, "POST", "/v1/desktop-agent/flame-home", body: Data("{\"clear\":true}".utf8), type: "application/json")
+        XCTAssertEqual(cleared.status, 200)
+        XCTAssertNil(ConfigStore.shared.config.desktopControl.flameHome)
+    }
+
+    func testTheWakeWordsFirstRequestStartsTheAgentOnlyWhenDesktopWakeSaysSo() async throws {
+        ConfigStore.shared.update { $0.desktopControl = Config.DesktopControl(enabled: true, wakeWord: true) }
+        let app = try await start()
+        let desktop = try await token(app)
+        let post = { (text: String) in
+            try await self.call(app, desktop, "POST", "/v1/desktop-agent/start", body: try JSONSerialization.data(withJSONObject: ["text": text]), type: "application/json")
+        }
+        let started = try await post("open my calendar")
+        XCTAssertEqual(started.status, 200, "\(started.json)")
+        XCTAssertEqual(started.json["handled"] as? Bool, true)
+        let run = try XCTUnwrap(app.api.desktopAgent?.currentRun)
+        await run.value
+        // Only the phrase: the mode is on, and nothing starts.
+        let bare = try await post("  ")
+        XCTAssertEqual(bare.json["handled"] as? Bool, true)
+        // Desktop control off: a refusal, and the caller goes on with the chat.
+        ConfigStore.shared.update { $0.desktopControl.enabled = false }
+        app.api.desktopAgent?.runner.closeHelper()
+        let refused = try await post("open my calendar")
+        XCTAssertEqual(refused.status, 200)
+        XCTAssertEqual(refused.json["handled"] as? Bool, false)
+    }
+
     // MARK: S4
 
     func testTheServersAgentsGetTheDesktopToolsUnderTheSwiftAppsNames() async throws {
