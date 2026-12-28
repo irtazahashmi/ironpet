@@ -6,8 +6,8 @@ import IronPetKit
 /// journal, the morning brief and recap bubbles, "welcome back", the today and alert logs, the record links and the word list.
 /// `AppDelegate.setUpMemory`, `setUpInboxScan`, `setUpJournal`, `setUpBrief` and `setUpWelcomeBack` are the reference.
 ///
-/// Every job that reads other devices' text or starts an agent asks `api.runsJobs` first (the job host, `JobHostAPI`), so a server that
-/// is not the job host starts none of them. Screen text is empty until the server can capture the screen.
+/// The memory digest, the inbox scan and the journal ask `api.runsJobs` first (the job host, `JobHostAPI`), so a server that is not the
+/// job host starts none of them. The brief and welcome back are not gated, as in the Mac app. Screen text is empty until the server can capture the screen.
 @MainActor
 package final class HostJobs {
     /// What the jobs need from the host that builds them.
@@ -41,7 +41,7 @@ package final class HostJobs {
     private var polls: [RepeatingJob] = []
     private var firstTicks: [Task<Void, Never>] = []
 
-    /// Wires the jobs. Nothing runs until `start()`.
+    /// Wires the jobs. The memory migration, backfill and seeding run here. The timers start with `start()`.
     package init(_ parts: Parts) {
         self.parts = parts
         let api = parts.api, database = parts.database, config = parts.config, now = parts.now
@@ -64,6 +64,7 @@ package final class HostJobs {
         let activity = ActivityLog(database: database, now: now)
         self.activity = activity
         parts.tasks.onDone = { [weak activity] item in activity?.record(.taskDone(item)) }
+        parts.tasks.onAdded = { [weak automations = parts.automations] items in automations?.inboxItemsAdded(items) }
 
         let gate: () -> Bool = { [weak api] in api?.runsJobs ?? true }
 

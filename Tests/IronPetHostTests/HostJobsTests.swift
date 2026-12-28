@@ -197,6 +197,7 @@ final class HostJobsTests: XCTestCase {
         let today = JournalDay.key(clock.date, calendar: .current)
         let entry = try XCTUnwrap(app.api.journal?.entry(day: today), "the journal wrote no entry for \(today): \(app.api.journal?.lastError ?? "no error")")
         XCTAssertTrue(entry.body.contains(marker))
+        XCTAssertGreaterThan(prompts(containing: "Let us finish \(marker)"), 0, "the journal prompt did not hold the chat line")
         XCTAssertFalse(entry.screenRecorded, "no screen text while capture is off")
         XCTAssertGreaterThan(spawner.spawned, 0)
         let days = try await get(app, paired.token, "/v1/journal/days")
