@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 
 /// The reply hotkey: reads the frontmost window once, asks the active agent for what the user would type in the focused field, and
 /// writes it there. A reply in a chat or mail box is one case, a search query or a form value another. An empty field gets that text, text without a selection is an instruction the reply replaces, and a selection is

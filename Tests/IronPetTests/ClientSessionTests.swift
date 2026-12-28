@@ -1,5 +1,6 @@
 import XCTest
 @testable import IronPet
+@testable import IronPetMacServer
 @testable import IronPetCore
 
 /// S1 on the Mac: the app registers as the local client with the capabilities of its platform adapters, a paired phone is a session while
