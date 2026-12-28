@@ -1088,9 +1088,26 @@ impl Render for PillPreview {
     }
 }
 
+/// The recording panel in one state, on the desktop colour the pill previews use.
+struct MeetingPanelPreview {
+    light: bool,
+    panel: ironpet_shell_core::meeting_live::Panel,
+}
+
+impl Render for MeetingPanelPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).child(
+            div().w(px(crate::meeting_panel::WIDTH)).child(crate::meeting_panel::card(&self.panel, None, |_, _| {})),
+        )
+    }
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
+    /// What waits for the person, which the entry "Waiting for you" counts.
+    waiting: usize,
 }
 
 impl Render for MenuPreview {
@@ -1105,6 +1122,9 @@ impl Render for MenuPreview {
             .py_1();
         for entry in tray_menu(self.pet_visible) {
             list = match entry {
+                MenuEntry::Item { action: ironpet_shell_core::menu::MenuAction::Waiting, .. } => {
+                    list.child(div().px_4().py_1p5().child(ironpet_shell_core::waiting::tray_label(self.waiting)))
+                }
                 MenuEntry::Item { label, .. } => list.child(div().px_4().py_1p5().child(label)),
                 MenuEntry::Separator => list.child(div().my_1().h(px(1.0)).bg(rgb(0xd0d0d0))),
             };
@@ -1708,7 +1728,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), screen_extras: sample_screen_extras() }
+    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras() }
 }
 
 /// Last skipped and the desktop actions the Screen page lists.
@@ -1904,6 +1924,9 @@ enum PanelCase {
     Transcript(u8),
     /// The Notifications screen: 0 the list, 1 empty, 2 the open notification, 3 the Type menu, 4 the Source menu.
     Notifications(u8),
+    /// What waits for the person on this computer: 0 one pairing request (the banner), 1 a pairing request, two approvals and an automation
+    /// (the banner with "3 more"), 2 the same on the Notifications screen (the Waiting group).
+    Waiting(u8),
     /// A memory page open: 0 a person, 1 a project, 2 About me.
     MemoryPage(u8),
     /// The Clean up sheet with two proposals.
@@ -2089,7 +2112,46 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 160] = [
+const SHOTS: [Shot; 163] = [
+    Shot {
+        name: "main-waiting-one",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(0),
+    },
+    Shot {
+        name: "main-waiting-several",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(1),
+    },
+    Shot {
+        name: "main-waiting-group",
+        item: NavItem::Notifications,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(2),
+    },
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -3848,6 +3910,36 @@ const SHOTS: [Shot; 160] = [
     },
 ];
 
+/// What waits for the person: `count` things, the newest a phone's pairing request, then a chat approval, a desktop-control approval and
+/// an automation that a phone made.
+fn sample_waiting(count: usize) -> ironpet_shell_core::waiting::Waiting {
+    use ironpet_shell_core::models::{Bubble, BubbleAction};
+    let ask = |id: &str, title: &str, body: &str, yes: &str, no: &str| Bubble {
+        id: id.into(),
+        title: title.into(),
+        subtitle: None,
+        body: (!body.is_empty()).then(|| body.to_string()),
+        lines: vec![],
+        notification_id: None,
+        agent_id: None,
+        actions: vec![
+            BubbleAction { id: "allow".into(), title: yes.into(), style: Some("primary".into()) },
+            BubbleAction { id: "deny".into(), title: no.into(), style: None },
+        ],
+    };
+    // The host lists the oldest bubble first, so the pairing request comes last.
+    let bubbles = vec![
+        ask("desktop-approval:d1", "Allow ironpet to click Save in Pages?", "Desktop control asks for the Mac's screen.", "Allow", "Deny"),
+        ask("approval:t1", "Allow Bash?", "swift test", "Allow", "Deny"),
+        ask("remote-pairing:p1", "Allow Sam's iPhone to connect to Studio Mac?", "Check that the name matches your phone.", "Allow", "Deny"),
+    ];
+    let automations = vec![sample_automation("a9", "Watch the release PR", "every 10 minutes", true)];
+    let automations: Vec<Automation> = automations.into_iter().map(|a| Automation { approval: Some("pending".into()), ..a }).collect();
+    let mut waiting = ironpet_shell_core::waiting::Waiting::from_lists(&bubbles, &automations, true);
+    waiting.items.truncate(count);
+    waiting
+}
+
 /// Three pets on, as the host lists them: Ghost, Bunny answering, and a pet with a long name that waits for an approval.
 fn apply_sample_pets(state: &mut AppState, cx: &mut gpui::Context<AppState>) {
     let pets: Vec<ironpet_shell_core::pet_records::PetRecord> = [
@@ -4035,6 +4127,9 @@ fn open_shot(
     });
     if matches!(shot.panel, PanelCase::PetRows) {
         state.update(cx, |s, cx| apply_sample_pets(s, cx));
+    }
+    if let PanelCase::Waiting(case) = shot.panel {
+        state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(if case == 0 { 1 } else { 4 })), cx));
     }
     let mut opts = if shot.onboarding_step.is_some() {
         options(900.0, 640.0, false)
@@ -4545,12 +4640,13 @@ pub fn run(dir: PathBuf) {
             let notifications = lists.notifications.clone();
             let sample_host = host.clone();
             let state = sample_state(cx, host, lists.clone(), ChatCase::Done, theme);
+            state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(2)), cx));
             let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
                 let state = state.clone();
                 move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
             });
-            let menu = cx.open_window(options(180.0, 164.0, false), |_, cx| {
-                cx.new(|_| MenuPreview { pet_visible: true })
+            let menu = cx.open_window(options(220.0, 250.0, false), |_, cx| {
+                cx.new(|_| MenuPreview { pet_visible: true, waiting: 2 })
             });
             let toast_height = 24.0 + 100.0 * notifications.len().max(1) as f32;
             let toast = cx.open_window(options(380.0, toast_height, false), move |_, cx| {
@@ -4571,6 +4667,41 @@ pub fn run(dir: PathBuf) {
                 .into_iter()
                 .map(|(name, bar)| (name, cx.open_window(options(crate::pill::WIDTH + 40.0, crate::pill::HEIGHT + 24.0, false), move |_, cx| cx.new(|_| PillPreview { bar }))))
                 .collect();
+            let meeting_cases = [
+                (
+                    "meeting-panel-recording",
+                    ironpet_shell_core::meeting_live::Panel::Recording {
+                        title: "Zoom".into(),
+                        elapsed: "03:05".into(),
+                        speaker: Some("Sam Lee".into()),
+                        levels: vec![0.4, 0.9],
+                    },
+                ),
+                ("meeting-panel-working", ironpet_shell_core::meeting_live::Panel::Working { text: "Summarizing\u{2026}" }),
+            ];
+            let meeting_panels: Vec<_> = meeting_cases
+                .into_iter()
+                .map(|(name, panel)| {
+                    (name, cx.open_window(options(crate::meeting_panel::WIDTH + 40.0, crate::meeting_panel::HEIGHT + 40.0, false), move |_, cx| cx.new(|_| MeetingPanelPreview { light: theme == ThemeChoice::Light, panel })))
+                })
+                .collect();
+            let prompt_state: ironpet_shell_core::meeting_page::MeetingState = serde_json::from_value(serde_json::json!({
+                "recording_supported": true, "names": ["Sam Lee", "Samira"],
+                "speakers": [
+                    {"id": 1, "name": "Speaker 1", "seconds": 185.0, "line": "Can we move the review to Thursday?", "suggestion": "Sam Lee", "has_clip": true},
+                    {"id": 2, "name": "Speaker 2", "seconds": 42.0, "line": "I will send the notes today.", "has_clip": true}
+                ]
+            }))
+            .expect("the sample state parses");
+            let prompt_light = theme == ThemeChoice::Light;
+            let speaker_prompt = cx.open_window(options(420.0, 340.0, false), move |_, cx| {
+                crate::ui::set_mode(if prompt_light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+                cx.new(|cx| {
+                    let mut prompt = crate::speaker_prompt::SpeakerPrompt::new(prompt_state);
+                    prompt.sync_inputs(cx);
+                    prompt
+                })
+            });
             // The small window an app with no pairing opens.
             let connect_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
             let connect_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
@@ -4645,6 +4776,22 @@ pub fn run(dir: PathBuf) {
                     ("tray-menu".into(), shoot(cx, menu)),
                     ("notifications".into(), shoot(cx, toast)),
                 ];
+                match speaker_prompt.await {
+                    Ok(handle) => images.push(("speaker-prompt".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the speaker prompt window did not open: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                for (name, task) in meeting_panels {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
                 for (name, task) in pills {
                     match task.await {
                         Ok(handle) => images.push((name.into(), shoot(cx, handle))),

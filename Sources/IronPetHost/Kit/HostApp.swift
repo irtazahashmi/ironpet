@@ -70,9 +70,11 @@ package final class HostApp {
     /// The agents the chat can start. A test points agent 1 at the stub CLI through it.
     package let registry: AgentRegistry
     package let server: RemoteServer
-    /// The tools of the devices with an open tool channel (phones and desktop apps), offered to this host's agents. Channel devices ask
-    /// no approval, so its approver always declines.
+    /// The tools of the devices with an open tool channel (phones and desktop apps), offered to this host's agents. A call that needs
+    /// approval waits on `desktopApprovals`.
     package let deviceTools: DeviceTools
+    /// Desktop-control, settings and device-tool approvals. Each shows as a bubble and waits for Allow, Deny or 120 s.
+    package let desktopApprovals: DesktopApprovals
     package let database: Database
     package let settings: HostSettings
     package let spawner: ProcessSpawner
@@ -178,7 +180,11 @@ package final class HostApp {
         chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
         let bubbleStore = BubbleStore()
+        let approvals = Self.makeDesktopApprovals(on: bubbleStore)
+        desktopApprovals = approvals
         let signals = SignalStore()
+        // Permission requests from background jobs. They wait for an answer for as long as the Mac app lets them.
+        let permissions = BackgroundPermissions(signals: signals, timeout: { TimeInterval(ConfigStore.shared.config.jobs.permissionTimeoutMinutes * 60) })
         let sessions = SessionStore()
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
@@ -191,7 +197,7 @@ package final class HostApp {
             notifications: NotificationStore(database: database), sessions: sessions, chat: chat,
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: meetingLibrary, config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
-            usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
+            usage: UsageStore.shared, permissions: permissions, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
             spawner: spawner, writingStyle: writingStyle), events: events, clients: clients)
         api.chats.makeSession = { [spawner, chatState] id in
             let session = ChatSession(restore: false, agentID: id, openThreads: chatState)
@@ -217,6 +223,7 @@ package final class HostApp {
         self.reviewer = reviewer
         let jobService = JobService(database: database)
         jobService.spawner = spawner
+        jobService.permissions = permissions
         jobService.currentAgent = { [weak chat] in chat.map { ($0.agent, $0.model) } }
         jobs = jobService
         let name = settings.name ?? HostName.resolve(saved: config.config.remote.machineName)
@@ -232,7 +239,7 @@ package final class HostApp {
         Self.installTerminalSpawner(on: server)
         let channels = server.toolChannels
         let paired = service
-        let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { _, _, _ in false }, paired: { [paired] in
+        let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { title, detail, runsOn in await approvals.ask(DesktopApproval(title: title, detail: detail, runsOn: runsOn.isEmpty ? nil : runsOn)) }, paired: { [paired] in
             paired.store.devices().map { (id: $0.id, name: $0.name) }
         }, targets: {
             channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: ChannelDeviceRemote(channels: channels, device: $0)) }
@@ -323,6 +330,8 @@ package final class HostApp {
             let servers = MCPEndpoint.defaultServers(executable: executable, isolatedRoot: Paths.isIsolated ? Paths.root.path : nil)
             ACPBackend.defaultMCPServers = { servers }
         }
+        showPairingBubbles(on: bubbleStore)
+        raiseBubbles(on: bubbleStore, signals: signals, sessions: sessions, permissions: permissions)
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }
@@ -441,7 +450,7 @@ package final class HostApp {
         if let caller { headers[MCPEndpoint.callerHeader] = caller }
         if let agent { headers[MCPEndpoint.agentHeader] = agent }
         let request = HTTPRequest(method: "POST", path: path, headers: headers, body: body)
-        let api = api, composio = composio, apps = apps, devices = deviceTools
+        let api = api, composio = composio, apps = apps, devices = deviceTools, approvals = desktopApprovals
         return await withCheckedContinuation { continuation in
             MCPEndpoint.route(request, automations: { api.automations }, tasks: { api.tasks }, screen: { api.screen },
                               desktop: { api.desktop }, memory: { api.memory }, assistant: { api.assistant },
@@ -450,7 +459,7 @@ package final class HostApp {
                               apps: { apps }, settings: {
                                   SettingsMCP.Services(api: api, composio: composio) { approval in
                                       if let override = DesktopService.approver { return await override(approval) }
-                                      return false
+                                      return await approvals.ask(approval)
                                   }
                               },
                               respond: { continuation.resume(returning: ($0, $1)) })

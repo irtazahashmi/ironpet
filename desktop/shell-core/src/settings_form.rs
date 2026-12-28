@@ -618,6 +618,34 @@ mod tests {
     use super::*;
     use crate::pages::fake::FakePages;
 
+    /// The coding keys of `Config.Meetings` in `Sources/IronPetCore/Support/Config.swift`, and whether the Swift settings window shows
+    /// the key. Copy this list again when the Swift struct changes.
+    const SWIFT_MEETINGS_KEYS: &[(&str, bool)] = &[
+        ("enabled", true),
+        ("lastApp", false),
+        ("summaryAgent", true),
+        ("summaryModel", true),
+        ("autoSummary", true),
+        ("offerToRecordCalls", true),
+        ("suggestRoomRecordings", true),
+        ("ignoredMicApps", true),
+        ("recogniseSpeakers", true),
+        ("transcriptCharacters", false),
+    ];
+
+    #[test]
+    fn every_meetings_key_the_swift_settings_show_is_a_field_and_no_field_is_unknown() {
+        let fields: Vec<&str> = FIELDS.iter().map(|f| f.key).filter(|k| k.starts_with("meetings.")).collect();
+        for (key, shown) in SWIFT_MEETINGS_KEYS {
+            let full = format!("meetings.{key}");
+            assert_eq!(fields.contains(&full.as_str()), *shown, "{full}");
+        }
+        for field in fields {
+            let name = field.trim_start_matches("meetings.");
+            assert!(SWIFT_MEETINGS_KEYS.iter().any(|(k, _)| *k == name), "{field} is not a key of Config.Meetings");
+        }
+    }
+
     fn sample() -> Value {
         json!({
             "memory": {"digestMinutes": 60, "learnFromMeetings": false, "learnFromScreen": false, "reflect": true,

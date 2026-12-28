@@ -50,8 +50,11 @@ mod text_input;
 mod ui;
 mod updates;
 mod meeting_audio;
+mod meeting_panel;
+mod speaker_prompt;
 mod transcripts_view;
 mod voice_io;
+mod waiting_view;
 mod windows;
 
 use std::cell::RefCell;
@@ -198,6 +201,9 @@ fn main() {
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
 
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            meeting_panel::start(cx, &state);
+
             #[cfg(feature = "e2e-hooks")]
             e2e::start(cx, state.clone(), windows.clone());
 
@@ -307,6 +313,8 @@ fn main() {
                         }
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                    tray.set_waiting(poll_state.read(cx).waiting.count());
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     while let Some(action) = tray.poll() {
                         run_action(action, cx, &poll_state, &poll_windows, &mut tray);
                     }
@@ -398,6 +406,8 @@ mod tray {
         _icon: TrayIcon,
         items: Vec<(MenuId, MenuAction)>,
         toggle: MenuItem,
+        waiting: MenuItem,
+        waiting_count: usize,
     }
 
     impl Tray {
@@ -410,6 +420,7 @@ mod tray {
             let menu = Menu::new();
             let mut items = Vec::new();
             let mut toggle = None;
+            let mut waiting = None;
             for entry in tray_menu(pet_visible) {
                 match entry {
                     MenuEntry::Item { action, label } => {
@@ -418,6 +429,8 @@ mod tray {
                         items.push((item.id().clone(), action));
                         if action == MenuAction::TogglePet {
                             toggle = Some(item);
+                        } else if action == MenuAction::Waiting {
+                            waiting = Some(item);
                         }
                     }
                     MenuEntry::Separator => {
@@ -435,6 +448,8 @@ mod tray {
                 _icon: icon,
                 items,
                 toggle: toggle.expect("the menu has a pet toggle"),
+                waiting: waiting.expect("the menu has a waiting entry"),
+                waiting_count: 0,
             }
         }
 
@@ -450,6 +465,14 @@ mod tray {
                 .iter()
                 .find(|(id, _)| *id == event.id)
                 .map(|(_, action)| *action)
+        }
+
+        /// Shows how many things wait for the person in the entry that opens them.
+        pub fn set_waiting(&mut self, count: usize) {
+            if count != self.waiting_count {
+                self.waiting_count = count;
+                self.waiting.set_text(ironpet_shell_core::waiting::tray_label(count));
+            }
         }
 
         pub fn set_pet_visible(&mut self, visible: bool) {

@@ -17,13 +17,15 @@ package enum BubbleBuilders {
 
     /// The Allow and Deny bubble of a chat tool request. Only the Mac answers it.
     package static func approvalBubble(id: UUID, heading: String, detail: String, decide: @escaping (Bool) -> Void, openChat: @escaping () -> Void,
-                                       open: (() -> Void)?, agentID: String? = nil) -> BubbleDraft {
-        BubbleDraft(id: approvalID(id), symbol: SharedSymbols.approval, tint: .orange, title: heading, body: String(detail.prefix(240)),
-               actions: [
-                   .init("allow", "Allow", style: .primary) { decide(true) },
-                   .init("deny", "Deny", style: .destructive) { decide(false) },
-                   .init("open-chat", "Open chat", run: openChat),
-               ], onTap: open, macOnly: true, agentID: agentID)
+                                       open: (() -> Void)?, agentID: String? = nil, offersChat: Bool = true) -> BubbleDraft {
+        var actions: [BubbleDraft.Button] = [
+            .init("allow", "Allow", style: .primary) { decide(true) },
+            .init("deny", "Deny", style: .destructive) { decide(false) },
+        ]
+        // The server has no window to open, so it leaves the button out.
+        if offersChat { actions.append(.init("open-chat", "Open chat", run: openChat)) }
+        return BubbleDraft(id: approvalID(id), symbol: SharedSymbols.approval, tint: .orange, title: heading, body: String(detail.prefix(240)),
+                           actions: actions, onTap: open, macOnly: true, agentID: agentID)
     }
 
     // MARK: Meeting summary
@@ -117,5 +119,35 @@ package enum BubbleBuilders {
         BubbleDraft(id: "remote:blocked", symbol: "exclamationmark.shield", tint: .orange, title: "Remote API: blocked requests",
                body: "Several requests without a valid device token arrived. The remote API ignores unauthenticated requests for five minutes.",
                expires: Date().addingTimeInterval(60))
+    }
+
+    // MARK: Notices with no buttons (the server's; the Mac app builds its own, which also open windows)
+
+    /// A turn finished or a question waits. Clicking it opens the chat of the pet named by `agentID`, which is the client's job.
+    package static func chatBubble(_ title: String, detail: String = "Click to open the chat.", agentID: String? = nil) -> BubbleDraft {
+        BubbleDraft(id: "chat", symbol: "bubble.left.fill", tint: .accent, title: title, body: detail, expires: Date().addingTimeInterval(20), agentID: agentID)
+    }
+
+    /// An alert from a watcher, a job or an agent. A done alert goes away sooner.
+    package static func signalBubble(_ signal: Signal, notificationID: String? = nil) -> BubbleDraft {
+        let quiet = signal.mood == .done
+        return BubbleDraft(id: "signal:\(signal.id)", symbol: signal.symbol, tint: quiet ? .green : signal.mood == .failed ? .red : .orange,
+                           title: signal.label, subtitle: signal.subtitle, body: signal.title,
+                           expires: Date().addingTimeInterval(quiet ? 15 : 40), notificationID: notificationID)
+    }
+
+    /// A coding agent's session needs the person, failed or finished.
+    package static func sessionBubble(_ session: AgentSession) -> BubbleDraft {
+        let tint: BubbleTint, symbol: String
+        switch session.status {
+        case .needsInput: tint = .orange; symbol = SharedSymbols.approval
+        case .failed: tint = .red; symbol = "xmark.octagon.fill"
+        case .done: tint = .green; symbol = SharedSymbols.done
+        case .running: tint = .accent; symbol = "circle.dotted"
+        case .idle: tint = .secondary; symbol = "circle"
+        }
+        let body = session.status == .needsInput ? (session.detail ?? session.prompt) : (session.summary ?? session.prompt)
+        return BubbleDraft(id: "session:\(session.id)", symbol: symbol, tint: tint, title: "\(session.workspaceName): \(session.status.label)",
+                           subtitle: session.source.displayName, body: body, expires: Date().addingTimeInterval(session.status == .done ? 15 : 45))
     }
 }
