@@ -199,6 +199,18 @@ class Proc:
         self.log.close()
 
 
+def port_is_bindable(port):
+    """True when a new listener can take 127.0.0.1:`port`. Right after a server stopped, connections it closed first keep the port in
+    TIME_WAIT for up to 30 s, and the Swift app's listener (no SO_REUSEADDR) fails with "Address already in use"."""
+    import socket
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
 def matching_processes(ps_output, markers, skip_pid):
     """PIDs of the `ps -axo pid=,command=` lines that run one of the markers (built executable paths), except `skip_pid`."""
     found = []
@@ -291,7 +303,7 @@ class Check:
 
     def write_config(self, extra=None):
         os.makedirs(self.root, exist_ok=True)
-        config = {"remote": {"enabled": True, "port": self.port, "address": "127.0.0.1"}, UNKNOWN_KEY: {"keep": True}, **(extra or {})}
+        config = {"remote": {"enabled": True, "port": self.port, "address": "127.0.0.1"}, **(extra or {})}
         json.dump(config, open(f"{self.root}/config.json", "w"))
 
     def start_swift(self, name):
@@ -306,7 +318,8 @@ class Check:
         proc = self.spawn(name, [exe, "--test-mode"], DYLD_FRAMEWORK_PATH=os.path.dirname(frameworks))
         ok = wait(lambda: os.path.exists(f"{self.root}/port") and os.path.exists(f"{self.root}/token"), 40)
         expect(ok, f"the Swift app wrote no port and token file, see {name}.log")
-        expect(wait(lambda: self.control("GET", "/test/remote").get("running")), "the Swift app's remote API is not listening")
+        expect(wait(lambda: self.control("GET", "/test/remote").get("running"), 30),
+               f"the Swift app's remote API is not listening: {self.control('GET', '/test/remote').get('status')}")
         return proc
 
     def quit_swift(self, proc):
@@ -423,6 +436,13 @@ class Check:
 
     def step_close_old_app(self):
         self.quit_swift(self.swift)
+        # A key no version knows, written into the closed app's config.json: the Swift app rewrites the file without keys it does
+        # not know, so the check adds it after the Swift app has quit and expects the server to leave it alone.
+        config = json.load(open(f"{self.root}/config.json"))
+        config[UNKNOWN_KEY] = {"keep": True}
+        json.dump(config, open(f"{self.root}/config.json", "w"))
+        self.before["config_keys"] = key_names(config)
+        json.dump(self.before, open(f"{self.art}/before.json", "w"), indent=2, sort_keys=True)
         # What the backup must hold: every file of the closed app, except the ones that only a running app has.
         self.before_files = [os.path.relpath(os.path.join(d, f), self.root) for d, _, fs in os.walk(self.root) for f in fs
                              if f not in ("port", "token", "instance.lock", "ironpet.db-wal", "ironpet.db-shm")]  # the backup folds the WAL into ironpet.db
@@ -489,12 +509,15 @@ class Check:
         expect(wait(lambda: not self.leftover(), 30), f"processes left: {self.leftover()}")
 
     def step_back_to_swift(self):
+        expect(wait(lambda: port_is_bindable(self.port), 90, 1), f"port {self.port} stays taken after the server stopped")
         self.swift = self.start_swift("swift-3")
         expect(wait(lambda: self.api("GET", "/v1/suggestions")[0] == 200, 20), "the old phone token no longer works in the Swift app")
         back = self.snapshot()
         json.dump(back, open(f"{self.art}/back.json", "w"), indent=2, sort_keys=True)
         for section in ("chat_threads", "inbox", "automations", "memory", "dashboards", "settings"):
-            expect(contains(back[section], self.after[section]), f"the Swift app lost data in {section}")
+            # An interval automation counts from the start of the process that runs it, so next_run is not data.
+            drop = lambda v: {k: drop(x) for k, x in v.items() if k != "next_run"} if isinstance(v, dict) else [drop(x) for x in v] if isinstance(v, list) else v
+            expect(contains(drop(back[section]), drop(self.after[section])), f"the Swift app lost data in {section}")
         self.quit_swift(self.swift)
 
     def run(self):
