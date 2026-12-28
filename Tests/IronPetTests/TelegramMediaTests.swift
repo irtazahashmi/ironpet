@@ -2,6 +2,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+@testable import IronPetMacServer
 
 private final class VoiceServer: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var requests: [(contentType: String, body: Data)] = []

@@ -3,27 +3,27 @@ import IronPetCore
 import Network
 
 /// Minimal loopback HTTP endpoint that receives `POST /event` from the hook script.
-final class EventServer {
+package final class EventServer {
     private let token: String
     private let onEvent: (HookEvent) -> Void
     /// Answers `GET /status`, for debugging. It calls `respond` once, from any thread, so the answer can be built on the main thread
     /// without the server's queue waiting for it.
-    var status: (@escaping (Data) -> Void) -> Void = { $0(Data("{}".utf8)) }
+    package var status: (@escaping (Data) -> Void) -> Void = { $0(Data("{}".utf8)) }
     /// `/test/*` control endpoints; only set when the app runs with `--test-mode`.
-    var onTest: ((HTTPRequest, @escaping (Data) -> Void) -> Void)?
+    package var onTest: ((HTTPRequest, @escaping (Data) -> Void) -> Void)?
     /// `POST /mcp` (MCP tools for agents), `POST /automations`, `POST /tasks` and `POST /notifications` (the CLI). Answers with a status line and a body.
-    var onAgentAPI: ((HTTPRequest, @escaping (String, Data) -> Void) -> Void)?
+    package var onAgentAPI: ((HTTPRequest, @escaping (String, Data) -> Void) -> Void)?
     private let queue = DispatchQueue(label: "ironpet.event-server")
     private var listener: NWListener?
-    private(set) var port: UInt16 = 0
+    package private(set) var port: UInt16 = 0
 
-    init(token: String, onEvent: @escaping (HookEvent) -> Void) {
+    package init(token: String, onEvent: @escaping (HookEvent) -> Void) {
         self.token = token
         self.onEvent = onEvent
     }
 
     /// Binds to 127.0.0.1 on the first free port starting at `preferredPort`.
-    func start(preferredPort: UInt16 = 47321) throws {
+    package func start(preferredPort: UInt16 = 47321) throws {
         var lastError: Error?
         for candidate in preferredPort..<(preferredPort + 20) {
             do {
@@ -119,13 +119,13 @@ private final class RequestReader {
     private let completion: (HTTPRequest?) -> Void
     private var buffer = Data()
 
-    init(connection: NWConnection, queue: DispatchQueue, completion: @escaping (HTTPRequest?) -> Void) {
+    package init(connection: NWConnection, queue: DispatchQueue, completion: @escaping (HTTPRequest?) -> Void) {
         self.connection = connection
         self.queue = queue
         self.completion = completion
     }
 
-    func start() {
+    package func start() {
         connection.start(queue: queue)
         read()
     }

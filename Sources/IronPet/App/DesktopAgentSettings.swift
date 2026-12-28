@@ -1,6 +1,7 @@
 import AppKit
 import IronPetCore
 import SwiftUI
+import IronPetMacServer
 
 /// Settings → Desktop agent: the shortcut, the model, speech to text and how the agent listens and answers. The switch for the
 /// `desktop_*` tools and the list of recent actions stay under Screen → Desktop control.

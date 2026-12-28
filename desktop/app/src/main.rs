@@ -22,6 +22,7 @@ mod paste;
 #[cfg(any(target_os = "linux", test))]
 mod sni;
 mod shortcut_status;
+mod signal;
 mod wake;
 mod whisper;
 mod pill;
@@ -34,10 +35,12 @@ mod pet_view;
 mod phone;
 #[cfg(feature = "previews")]
 mod previews;
+mod calendar;
 mod desktop_control;
 mod screen_capture;
 mod screen_view;
 mod selectable_text;
+mod server_boot;
 mod settings_view;
 mod state;
 mod tasks_view;
@@ -51,7 +54,6 @@ mod windows;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -66,6 +68,9 @@ use ironpet_shell_core::server::{self, Start};
 
 use crate::state::{AppState, Setup};
 use crate::windows::{open_pet, open_target, open_target_for, Windows};
+
+/// How long the main loop sleeps when nothing rings it. Every source of work rings, so this is only a safety net.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() {
     #[cfg(feature = "previews")]
@@ -82,8 +87,11 @@ fn main() {
     e2e::require_throwaway_keychain();
     // On macOS the files of an older build move from the shared `IronPet` folder to the app's own, before anything reads them.
     ironpet_shell_core::config_move::move_for_this_account();
+    // The server that comes with the app starts first, when the pairing allows it. A first start gives the link to pair with.
+    let found = server_boot::boot();
+    let (found_screen, found_backup) = (found.screen.clone(), found.backup.clone());
     // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
-    let (pairing, token_notice) = connect_or_pair();
+    let (pairing, token_notice) = connect_or_pair(found.link.clone());
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
     let settings_at_start = SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load();
     if let Some(pairing) = &pairing {
@@ -91,7 +99,7 @@ fn main() {
     }
     phone::apply(settings_at_start.remote_enabled);
     // A click on a notification arrives on another thread. The loop below opens the window it names.
-    let (clicks_tx, clicks_rx) = channel();
+    let (clicks_tx, clicks_rx) = signal::wake_channel();
     let setup = Setup {
         // A client for nothing, until the Connect window gives the app a pairing.
         client: Arc::new(match &pairing {
@@ -109,8 +117,12 @@ fn main() {
     if let Some(source) = desktop_control::system_source() {
         ironpet_shell_core::device_tools::service::global().set_desktop_source(source);
     }
+    if let Some(source) = calendar::system_source() {
+        ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
+    }
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
+    let press_commands = backend.commands.clone();
     let updates = backend.updates;
 
     gpui_platform::application()
@@ -140,10 +152,23 @@ fn main() {
                     }
                 }
             };
-            if paired {
-                open_app(cx);
-            } else {
-                connect::open_connect_window(cx, &state, token_notice.clone(), open_app);
+            match &found_screen {
+                // A window about the server comes first. With a pairing the app opens as well and shows that it cannot reach the server.
+                Some(screen) if paired => {
+                    open_app(cx);
+                    server_boot::open_screen(cx, &state, screen, |_| {});
+                }
+                Some(screen) => server_boot::open_screen(cx, &state, screen, open_app),
+                None if paired => open_app(cx),
+                None => {
+                    connect::open_connect_window(cx, &state, token_notice.clone(), open_app);
+                }
+            }
+            if let Some(path) = &found_backup {
+                server_boot::open_backup_notice(cx, &state, path);
+            }
+            if found_screen.is_none() {
+                server_boot::supervise();
             }
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -168,15 +193,32 @@ fn main() {
 
             let poll_state = state.clone();
             let poll_windows = windows.clone();
+            // The loop sleeps until a thread rings (`signal`), a state or the dictation bar changes, or the timeout passes. Only a listener
+            // that holds the microphone needs the short timeout, to pump its audio.
+            let mut bell = signal::install();
+            cx.observe(&state, |_, _| signal::ring()).detach();
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            cx.observe(&dictator, |_, _| signal::ring()).detach();
             cx.spawn(async move |cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(40))
-                    .await;
+                let timeout = if wake_controller.needs_ticks() { Duration::from_millis(40) } else { IDLE_TIMEOUT };
+                {
+                    use futures::StreamExt;
+                    let rung = bell.next();
+                    let timer = cx.background_executor().timer(timeout);
+                    futures::pin_mut!(rung);
+                    futures::future::select(rung, timer).await;
+                }
                 cx.update(|cx| {
+                    server_boot::poll_events(cx, &poll_state);
                     while let Ok(update) = updates.try_recv() {
                         poll_state.update(cx, |state, cx| state.apply(update, cx));
                     }
                     while let Ok(click) = clicks_rx.try_recv() {
+                        // A button of a notification sends its press and opens nothing.
+                        if let Some(press) = click.press {
+                            let _ = press_commands.send(backend::Command::Press(press));
+                            continue;
+                        }
                         if click.notification.is_some() {
                             poll_state.update(cx, |s, _| s.pending_notification = click.notification);
                         }
@@ -262,8 +304,7 @@ fn main() {
             })
             .detach();
         });
-    // `run` returns when the app quits. Closing the front here ends every phone connection.
-    phone::apply(false);
+    // `run` returns when the app quits. The server and the phone front keep running: only "Quit and stop the server" stops them.
     // The tool channel closes, and every command the server's agents started on this computer stops with the app.
     ironpet_shell_core::device_tools::service::global().shutdown();
 }
@@ -291,6 +332,7 @@ fn run_action(
             }
         }
         MenuAction::Quit => cx.quit(),
+        MenuAction::QuitAndStop => server_boot::quit_and_stop(cx),
         window => {
             if let Some(target) = window.target() {
                 open_target(cx, state, windows, target);
@@ -301,7 +343,7 @@ fn run_action(
 
 /// The stored pairing, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`. With neither, the app opens its Connect window.
 /// With a pairing whose token its store cannot give, the window says so and offers Try again. That is not the same as no pairing.
-fn connect_or_pair() -> (Option<Pairing>, Option<String>) {
+fn connect_or_pair(started_link: Option<String>) -> (Option<Pairing>, Option<String>) {
     let Some(path) = PairingStore::default_path() else {
         eprintln!("ironpet: cannot find the folder for the pairing file");
         return (None, None);
@@ -312,7 +354,9 @@ fn connect_or_pair() -> (Option<Pairing>, Option<String>) {
         .iter()
         .position(|a| a == "--pair")
         .and_then(|i| args.get(i + 1).cloned())
-        .or_else(|| std::env::var("IRONPET_PAIR_LINK").ok());
+        .or_else(|| std::env::var("IRONPET_PAIR_LINK").ok())
+        // The link of the server this app just started, on the first start.
+        .or(started_link);
     match server::start(&store, link.as_deref(), &server::this_device_name(), Duration::from_secs(1), || {
         eprintln!("ironpet: waiting for you to allow this device on the host");
     }) {
@@ -338,6 +382,8 @@ mod tray {
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+    static CLICKS: std::sync::Mutex<Vec<MenuEvent>> = std::sync::Mutex::new(Vec::new());
+
     pub struct Tray {
         _icon: TrayIcon,
         items: Vec<(MenuId, MenuAction)>,
@@ -346,6 +392,11 @@ mod tray {
 
     impl Tray {
         pub fn new(pet_visible: bool) -> Self {
+            // A click is queued and the main loop is woken, so the loop does not look for clicks on a timer.
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(|event: MenuEvent| {
+                CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(event);
+                crate::signal::ring();
+            })));
             let menu = Menu::new();
             let mut items = Vec::new();
             let mut toggle = None;
@@ -378,7 +429,13 @@ mod tray {
         }
 
         pub fn poll(&mut self) -> Option<MenuAction> {
-            let event = MenuEvent::receiver().try_recv().ok()?;
+            let event = {
+                let mut clicks = CLICKS.lock().unwrap_or_else(|e| e.into_inner());
+                if clicks.is_empty() {
+                    return None;
+                }
+                clicks.remove(0)
+            };
             self.items
                 .iter()
                 .find(|(id, _)| *id == event.id)

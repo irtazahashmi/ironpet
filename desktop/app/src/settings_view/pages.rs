@@ -691,7 +691,11 @@ impl SettingsView {
     /// Shows what was saved and asks the loop that owns the OS registrations to register the shortcuts again.
     fn shortcuts_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_shortcut_inputs(cx);
-        self.state.update(cx, |s, _| s.shortcuts_changed = true);
+        // The notify wakes the main loop, which would otherwise sleep until its timeout.
+        self.state.update(cx, |s, cx| {
+            s.shortcuts_changed = true;
+            cx.notify();
+        });
     }
 
     /// Closes the open field without saving and shows the saved combination again.
@@ -1918,6 +1922,28 @@ impl SettingsView {
         }
         for note in page.notes {
             sections.push(muted(note));
+        }
+        // The server's own folder permissions, for a server on this Mac. Nothing shows for a server on another computer.
+        let on_this_computer = self.server.status.as_ref().and_then(|s| s.same_machine) == Some(true);
+        if let Some(server) = ironpet_shell_core::permissions::server_group(self.permissions.kind(), on_this_computer, &self.server.permissions) {
+            let mut rows = Vec::new();
+            for (ix, row) in server.rows.iter().enumerate() {
+                let colour = match row.status {
+                    Status::Allowed => p.good,
+                    Status::NotAllowed => p.bad,
+                    Status::Unknown => p.muted,
+                };
+                let url = row.button.url;
+                let control = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(pill(row.status.text(), colour))
+                    .child(button(("open-server-permission", ix), row.button.label, p.text).on_click(cx.listener(move |_, _, _, _| crate::paste::open_system_settings(url))));
+                rows.push(line(row.label.clone(), None, control));
+            }
+            sections.push(group(Some(server.title), rows, None));
+            sections.push(muted(server.note));
         }
         sections.extend(self.commands_sections(cx));
         sections

@@ -272,6 +272,7 @@ impl AutomationsView {
                 });
             let name_id = id.clone();
             let menu_id = id.clone();
+            let (approve_id, reject_id) = (id.clone(), id.clone());
             let mut menu_cell = div().relative().flex_none().child(
                 div()
                     .id(("more", ix))
@@ -373,6 +374,20 @@ impl AutomationsView {
                                     }),
                             ),
                     )
+                    .when(row.decide, |r| {
+                        r.child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .gap_1p5()
+                                .child(small_button(("approve", ix), "Approve", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.read(cx).approve_automation(&approve_id)
+                                })))
+                                .child(small_button(("reject", ix), "Reject", p.bad).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.read(cx).reject_automation(&reject_id)
+                                }))),
+                        )
+                    })
                     .child(menu_cell),
             );
         }

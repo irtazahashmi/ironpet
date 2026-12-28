@@ -84,6 +84,8 @@ final class HostJobsTests: XCTestCase {
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Jobs host", autoAllowPairing: true),
                               spawner: spawner, now: { clock.date })
         try await app.start()
+        // The tests tick the jobs themselves on the fake clock, so the real timers stay off.
+        app.hostJobs.stop()
         _ = try app.registry.update(AgentRegistry.chatAgentID, AgentRecordPatch(agentCli: "cursor"))
         app.api.chat.chatSession.attach(registry: app.registry)
         host = app
@@ -134,6 +136,8 @@ final class HostJobsTests: XCTestCase {
         try answer(#"{"notes":[{"scope":"me","text":"Prefers \#(marker) over npm.","replaces":[]}],"links":[]}"#)
         let app = try await startHost()
         let memory = try XCTUnwrap(app.api.memory)
+        // The notes go in the data folder that the other host tests share, so they are forgotten at the end.
+        defer { for claim in memory.claims(of: "me") where claim.text.contains(marker) { _ = memory.forgetClaim(claim.id) } }
         saveThread("jobs-memory-\(marker)", "I always use \(marker), never npm")
         app.hostJobs.reflector.tick()
         await wait { memory.claims(of: "me").contains { $0.text.contains(marker) } }
@@ -162,7 +166,7 @@ final class HostJobsTests: XCTestCase {
         app.hostJobs.scanner.tick()
         await wait(seconds: 10) { app.api.tasks.suggestions.contains { $0.title == title } }
         XCTAssertTrue(app.api.tasks.suggestions.contains { $0.title == title }, "outcome: \(String(describing: app.hostJobs.scanner.lastOutcome?.error)) skipped: \(String(describing: app.hostJobs.scanner.lastOutcome?.skipped))")
-        XCTAssertEqual(prompts(containing: marker), 1)
+        XCTAssertEqual(prompts(containing: "User: I will send the \(marker)"), 1)
         XCTAssertGreaterThan(spawner.spawned, 0)
 
         // A new message waits for the next scan, which comes `tasks.inboxScanMinutes` later.

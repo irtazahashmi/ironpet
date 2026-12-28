@@ -77,6 +77,30 @@ pub fn move_old_mac_folder(old: &Path, new: &Path) -> MoveReport {
     report
 }
 
+/// The Swift app deletes `desktop-pairing.json` from the old folder at each start and keeps a copy in
+/// `~/.ironpet/.migration-backup/pr1-<stamp>/`. When neither folder has a pairing, this copies the newest backup into `new`. The backup
+/// is never moved or changed, and a pairing that exists is never replaced. Returns the file it copied from.
+pub fn recover_pairing(home: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    if new.join(PAIRING).exists() || old.join(PAIRING).exists() {
+        return None;
+    }
+    let backups = home.join(".ironpet").join(".migration-backup");
+    let mut stamps: Vec<PathBuf> = std::fs::read_dir(backups)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("pr1-")) && p.join(PAIRING).is_file())
+        .collect();
+    // The stamp is `yyyyMMdd-HHmmss`, so the name order is the time order.
+    stamps.sort();
+    let from = stamps.pop()?.join(PAIRING);
+    std::fs::create_dir_all(new).ok()?;
+    let temp = new.join(format!("{PAIRING}.recover"));
+    std::fs::copy(&from, &temp).ok()?;
+    std::fs::rename(&temp, new.join(PAIRING)).ok()?;
+    Some(from)
+}
+
 /// Runs the move for this account on macOS and prints one line when something moved or could not. Does nothing elsewhere and when
 /// `IRONPET_DESKTOP_CONFIG` names the folder.
 pub fn move_for_this_account() {
@@ -85,6 +109,9 @@ pub fn move_for_this_account() {
     }
     let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from) else { return };
     let report = move_old_mac_folder(&old_mac_folder(&home), &mac_folder(&home));
+    if let Some(from) = recover_pairing(&home, &old_mac_folder(&home), &mac_folder(&home)) {
+        eprintln!("ironpet: restored the pairing from {}", from.display());
+    }
     if !report.moved.is_empty() {
         eprintln!("ironpet: moved {} into {}", report.moved.join(", "), mac_folder(&home).display());
     }
@@ -104,6 +131,33 @@ mod tests {
 
     fn read(dir: &Path, name: &str) -> String {
         std::fs::read_to_string(dir.join(name)).unwrap()
+    }
+
+    #[test]
+    fn the_newest_backup_pairing_is_copied_when_no_pairing_exists_and_the_backups_stay() {
+        let home = tempfile::tempdir().unwrap();
+        let (old, new) = (old_mac_folder(home.path()), mac_folder(home.path()));
+        let backups = home.path().join(".ironpet").join(".migration-backup");
+        write(&backups.join("pr1-20261201-100000"), "desktop-pairing.json", "older");
+        write(&backups.join("pr1-20261215-100000"), "desktop-pairing.json", "newer");
+        assert_eq!(recover_pairing(home.path(), &old, &new), Some(backups.join("pr1-20261215-100000").join("desktop-pairing.json")));
+        assert_eq!(read(&new, "desktop-pairing.json"), "newer");
+        assert_eq!(read(&backups.join("pr1-20261201-100000"), "desktop-pairing.json"), "older");
+        assert_eq!(read(&backups.join("pr1-20261215-100000"), "desktop-pairing.json"), "newer");
+        // With a pairing in the new folder nothing is copied.
+        write(&backups.join("pr1-20261220-100000"), "desktop-pairing.json", "newest");
+        assert_eq!(recover_pairing(home.path(), &old, &new), None);
+        assert_eq!(read(&new, "desktop-pairing.json"), "newer");
+    }
+
+    #[test]
+    fn no_backup_is_copied_while_the_old_folder_still_has_a_pairing() {
+        let home = tempfile::tempdir().unwrap();
+        let (old, new) = (old_mac_folder(home.path()), mac_folder(home.path()));
+        write(&old, "desktop-pairing.json", "live");
+        write(&home.path().join(".ironpet/.migration-backup/pr1-20261201-100000"), "desktop-pairing.json", "b");
+        assert_eq!(recover_pairing(home.path(), &old, &new), None);
+        assert!(!new.join("desktop-pairing.json").exists());
     }
 
     #[test]

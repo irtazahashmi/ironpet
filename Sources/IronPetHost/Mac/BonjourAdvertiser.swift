@@ -3,14 +3,16 @@ import Foundation
 /// Announces the remote API on the local network as `_ironpet._tcp`, so a phone can list this Mac under "Pair a computer" (issue 704).
 /// The announcement holds the Mac's name and port and nothing secret. A phone that finds it still needs the user to press Allow here.
 @MainActor
-final class BonjourAdvertiser {
-    static let serviceType = "_ironpet._tcp."
+package final class BonjourAdvertiser {
+    package static let serviceType = "_ironpet._tcp."
 
     private var service: NetService?
-    private(set) var advertisedPort: Int?
+    package private(set) var advertisedPort: Int?
+
+    package init() {}
 
     /// Starts announcing `name` on `port`, or stops when `port` is nil. Calling it again with the same values changes nothing.
-    func update(name: String, port: Int?) {
+    package func update(name: String, port: Int?) {
         if let port, port == advertisedPort, service?.name == name { return }
         stop()
         guard let port else { return }
@@ -21,7 +23,7 @@ final class BonjourAdvertiser {
         advertisedPort = port
     }
 
-    func stop() {
+    package func stop() {
         service?.stop()
         service = nil
         advertisedPort = nil

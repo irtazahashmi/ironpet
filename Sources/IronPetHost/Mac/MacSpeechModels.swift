@@ -3,16 +3,16 @@ import IronPetKit
 
 /// The Mac's on-device models, served to the desktop app through `IronPetAPI.speechModels`.
 @MainActor
-final class MacSpeechModels: SpeechModelsControl {
+package final class MacSpeechModels: SpeechModelsControl {
     private let models: OnDeviceVoiceModels
 
-    init(models: OnDeviceVoiceModels = .shared) { self.models = models }
+    package init(models: OnDeviceVoiceModels = .shared) { self.models = models }
 
-    var supported: Bool { OnDeviceVoiceModels.isSupported }
-    var unsupportedMessage: String { OnDeviceVoiceModels.unsupportedMessage }
-    var preparing: Bool { models.whisperPreparing }
+    package var supported: Bool { OnDeviceVoiceModels.isSupported }
+    package var unsupportedMessage: String { OnDeviceVoiceModels.unsupportedMessage }
+    package var preparing: Bool { models.whisperPreparing }
 
-    var rows: [SpeechModelRow] {
+    package var rows: [SpeechModelRow] {
         models.refresh()
         return OnDeviceVoiceModels.Kind.allCases.map { kind in
             var row = SpeechModelRow(id: kind.rawValue, title: kind.title, modelName: kind.modelName, state: "notDownloaded",
@@ -28,18 +28,23 @@ final class MacSpeechModels: SpeechModelsControl {
         }
     }
 
-    var engines: [(id: String, name: String)] {
-        OnDeviceVoiceSection.availableEngines(whisperReady: models.state(.whisper) == .ready).map { ($0.rawValue, SpeechModelCatalog.model($0).name) }
+    package var engines: [(id: String, name: String)] {
+        Self.availableEngines(whisperReady: models.state(.whisper) == .ready).map { ($0.rawValue, SpeechModelCatalog.model($0).name) }
     }
 
-    func download(_ id: String?) {
+    /// The engines that are downloaded. Parakeet is always listed first, since the wake word and the desktop agent run on it.
+    package static func availableEngines(whisperReady: Bool, largeV3Ready: Bool = false) -> [SpeechModelID] {
+        [.parakeetUltra] + (whisperReady ? [.whisperTurbo] : []) + (largeV3Ready ? [.whisperLargeV3] : [])
+    }
+
+    package func download(_ id: String?) {
         guard let id else { return models.downloadAll() }
         if let kind = OnDeviceVoiceModels.Kind(rawValue: id) { models.download(kind) }
     }
 
-    func cancel() { models.cancel() }
+    package func cancel() { models.cancel() }
 
-    func remove(_ id: String?) async {
+    package func remove(_ id: String?) async {
         if id == OnDeviceVoiceModels.Kind.whisper.rawValue {
             // The choice keeps naming Whisper, so dictation says "not set up" and Settings → Models offers the download.
             await models.removeWhisper()
@@ -48,7 +53,7 @@ final class MacSpeechModels: SpeechModelsControl {
         }
     }
 
-    func warmUp(engine: String) async {
+    package func warmUp(engine: String) async {
         guard let id = SpeechModelID(rawValue: engine) else { return }
         await models.warmUp(model: id)
     }

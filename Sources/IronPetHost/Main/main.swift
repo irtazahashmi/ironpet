@@ -1,11 +1,23 @@
 import Foundation
 import IronPetCore
 import IronPetHostKit
+#if os(macOS)
+import IronPetMacServer
+#endif
 
 @main
 struct IronPetHostMain {
+    /// The lock on the data folder. The process holds it until it exits, so another ironpet on the same folder sees `.running`.
+    @MainActor static var instanceLock: SingleInstance?
+    @MainActor static var signalSources: [DispatchSourceSignal] = []
+
     @MainActor
     static func main() async {
+        // The release scripts read this to tell the desktop app which database schema this server writes. It opens nothing.
+        if CommandLine.arguments.contains("--schema-version") {
+            print(AppMigrations.latestVersion)
+            exit(0)
+        }
         // `IronPetHost mcp` is the stdio bridge an agent starts for ironpet's own MCP server. It talks to the running host and starts none.
         if CommandLine.arguments.dropFirst().first == "mcp" {
             exit(AutomationCLI.stdioBridge(path: MCPEndpoint.path(forScope: ProcessInfo.processInfo.environment[MCPEndpoint.scopeVariable])))
@@ -24,15 +36,26 @@ struct IronPetHostMain {
             case "--name": settings.name = arguments.popFirst()
             case "--auto-allow": settings.autoAllowPairing = true
             default:
-                FileHandle.standardError.write(Data("usage: IronPetHost [--port N] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]\n".utf8))
+                FileHandle.standardError.write(Data("usage: IronPetHost [--port N | IRONPET_PORT] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]\n".utf8))
                 exit(2)
             }
+        }
+        // One ironpet per data folder, the same lock the Mac app takes. It comes before the database and every port.
+        switch SingleInstance.acquire(at: Paths.root.appendingPathComponent("instance.lock")) {
+        case .acquired(let lock): instanceLock = lock
+        case .running(let pid):
+            let holder = pid.map { " (pid \($0))" } ?? ""
+            FileHandle.standardError.write(Data("ironpet host: another ironpet holds \(Paths.root.path)\(holder)\n".utf8))
+            exit(3)
         }
         #if !os(Windows)
         // Agents and node are looked up on the login shell's PATH, which a host started from a script or a service does not inherit.
         // Only the executable does this: `prepare` caches the PATH for the whole process, which would freeze it across host tests.
         LoginShell.prepare(spawner: HostApp.defaultSpawner)
         #endif
+        // The backup opens the database, and even a read-only open of a WAL database can touch `-shm` and `-wal`. The lock above keeps the
+        // Swift app out of the folder while it does, so the order is checked here and not left to whoever edits this file next.
+        precondition(instanceLock != nil, "HostTakeover.prepare must run after the host holds instance.lock")
         // Before anything opens the folder: refuse newer data, and back up an existing folder the server has not opened before.
         do {
             if let backup = try HostTakeover.prepare(root: Paths.root) { print("backup \(backup.path)"); fflush(stdout) }
@@ -47,6 +70,18 @@ struct IronPetHostMain {
             // A setting a newer app wrote stays in `config.json` when the server saves.
             ConfigStore.shared.keepsUnknownKeys = true
             let host = try HostApp(settings: settings)
+            #if os(macOS)
+            MacHostExtras.install(on: host)
+            #endif
+            // A quit from the desktop app and SIGTERM end the host the same way: stop the agents, then exit 0.
+            host.onQuit = { Task { @MainActor in await host.stop(); exit(0) } }
+            for signalNumber in [SIGTERM, SIGINT] {
+                signal(signalNumber, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
+                source.setEventHandler { host.onQuit?() }
+                source.resume()
+                Self.signalSources.append(source)
+            }
             HostTakeover.markOpened(root: Paths.root)
             let listening = try await host.start()
             // The front listener is on the port after this one. Without it phones cannot pair, so the reason comes first.
