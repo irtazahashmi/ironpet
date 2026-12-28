@@ -20,7 +20,8 @@ for arg in "${@:2}"; do
 done
 PLIST="$APP/Contents/Info.plist"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-key() { plutil -extract "$1" raw -o - "$PLIST" 2>/dev/null || true; }
+# Some macOS versions print the "no value at that key path" error on stdout, so a missing key counts as empty only through the exit status.
+key() { local v; v=$(plutil -extract "$1" raw -o - "$PLIST" 2>/dev/null) && printf '%s' "$v" || true; }
 
 [ -f "$PLIST" ] || fail "no Info.plist in $APP"
 [ "$(key CFBundleIdentifier)" = "$APP_BUNDLE_ID" ] || fail "CFBundleIdentifier is '$(key CFBundleIdentifier)', want $APP_BUNDLE_ID"

@@ -81,8 +81,11 @@ final class HostSmokeTests: XCTestCase {
         XCTAssertNil(app.api.screen)
         XCTAssertFalse(app.api.meetings.recordingSupported)
         // The memory is the host's own database: a fact written through the API is there to read.
-        if case .failure(let failure) = app.api.memory!.addClaim("Likes tea", to: "me") { XCTFail(failure.message) }
-        XCTAssertEqual(app.api.memory?.claims(of: "me").map(\.text), ["Likes tea"])
+        // The data folder is shared by every host test in this process, so the check names its own note and does not expect the folder to hold nothing else.
+        let note = "Likes tea \(UUID().uuidString.prefix(8).lowercased())"
+        if case .failure(let failure) = app.api.memory!.addClaim(note, to: "me") { XCTFail(failure.message) }
+        defer { for claim in app.api.memory?.claims(of: "me") ?? [] where claim.text == note { _ = app.api.memory?.forgetClaim(claim.id) } }
+        XCTAssertEqual(app.api.memory?.claims(of: "me").map(\.text).filter { $0 == note }, [note])
     }
 
     func testAutoAllowIsRefusedForANetworkAddress() async throws {

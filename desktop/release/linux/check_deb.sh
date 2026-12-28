@@ -95,9 +95,21 @@ if [ "${1:-}" = "--inside" ]; then
 
   note "AVX-512"
   if [ "$(uname -m)" = x86_64 ]; then
-    zmm="$(objdump -d /usr/bin/ironpet | grep -c zmm || true)"
-    echo "zmm lines in the disassembly: $zmm"
-    if [ "$zmm" != 0 ]; then bad "the binary uses zmm registers (AVX-512)"; fi
+    # A zmm register is allowed only inside the two Rust functions that pick it at run time, after a CPU feature check:
+    #   aes::backends::x86_vaes512 (the RustCrypto `aes` crate, reached through oo7's CBC decrypt): lib.rs tests the cpufeatures token
+    #   features_vaes512 ("avx512f", "vaes") before it calls the backend.
+    #   crc32fast ...::pclmulqdq::calculate_avx512: chosen only when is_x86_feature_detected!("avx512f") and "vpclmulqdq" hold.
+    # Anything else with a zmm register (ggml built for the build machine, a dependency compiled with target-cpu) fails, and the
+    # offending symbols are listed. An AVX-512 build would crash on a CPU without it.
+    objdump -d /usr/bin/ironpet | awk '
+      /^[0-9a-f]+ <.*>:$/ { sym = $2 }
+      /zmm/ { if (sym ~ /x86_vaes512/ || sym ~ /pclmulqdq.*calculate_avx512/) gated++; else { other++; bad[sym]++ } }
+      END {
+        printf "zmm lines in runtime-gated functions: %d\n", gated
+        printf "zmm lines elsewhere: %d\n", other
+        n = 0; for (k in bad) { if (n++ < 20) printf "  %d %s\n", bad[k], substr(k, 1, 160) }
+        exit (other > 0)
+      }' | tee /tmp/zmm.out || bad "the binary uses zmm registers (AVX-512) outside the functions that check the CPU first"
   else
     echo "skipped: $(uname -m) has no zmm registers"
   fi
