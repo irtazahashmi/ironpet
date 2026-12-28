@@ -136,6 +136,10 @@ fn s1_a_first_start_runs_the_server_detached_pairs_on_loopback_and_chats_with_th
     assert!(pairing.is_same_computer());
     let client = Client::for_pairing(&pairing);
     client.check_token().expect("the token works");
+    // The announcement of the phone front takes its name and node id from this answer.
+    let info = version_of(port, &pairing.token);
+    assert!(info.machine_name.as_deref().is_some_and(|n| !n.is_empty()), "GET /v1/server answers machineName: {info:?}");
+    assert!(info.node_id.as_deref().is_some_and(|n| !n.is_empty()), "GET /v1/server answers nodeId: {info:?}");
     // A chat with the stub agent.
     client.send_message("hello", "6f1d2a40-5b0c-4a53-9c55-0d6a1f7e2b11", &[], None).expect("the message was sent");
     wait_until("the stub agent's reply", 60, || format!("{:?}", client.chat(None, None)).contains("stub reply"));
