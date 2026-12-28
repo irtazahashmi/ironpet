@@ -2369,11 +2369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func handle(_ event: HookEvent) {
-        // With tracking off, a hook that is still installed (an agent started before the hooks were removed) is ignored.
-        guard config.config.integrations.trackAgents else { return }
-        // Cursor replays its events through Claude Code hooks too; keep only the Cursor copy.
-        if event.source == .claude, event.payload["cursor_version"] != nil { return }
-        store.apply(event)
+        store.ingest(event, trackAgents: config.config.integrations.trackAgents)
     }
 
     private func loadToken() throws -> String {

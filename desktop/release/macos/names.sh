@@ -8,3 +8,12 @@ APP_BUNDLE_ID="ai.ironpet.desktop"
 APP_FILE_PREFIX="${APP_NAME// /-}"
 # The program inside the bundle.
 APP_EXECUTABLE="ironpet"
+# The programs next to it. The desktop app finds both by these file names (shell-core/src/bundled_server.rs).
+SERVER_EXECUTABLE="IronPetHost"
+FRONT_EXECUTABLE="ironpet-front"
+# The code-signing identifiers of the nested programs. The server's own Keychain item trusts its identifier and the team, so the
+# identifier must not change between releases.
+SERVER_IDENTIFIER="ai.ironpet.desktop.server"
+FRONT_IDENTIFIER="ai.ironpet.desktop.front"
+# The server links FluidAudio and WhisperKit for on-device speech, so it is as large as the Swift app's executable (limit 90 MB).
+SERVER_MAX_MB=90

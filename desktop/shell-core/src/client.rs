@@ -406,6 +406,12 @@ impl Client {
         self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
     }
 
+    /// `POST /v1/agents/:id/focus`: the server brings the session's terminal or editor to the front. Only the app on the server's own
+    /// computer may ask, and a server that cannot open windows (Linux) answers 503.
+    pub fn focus_agent(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/agents/{}/focus", path_segment(id)), json!({})).map(|_| ())
+    }
+
     pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
         Ok(self.get::<crate::browse::AgentList>("/v1/agents")?.agents)
     }

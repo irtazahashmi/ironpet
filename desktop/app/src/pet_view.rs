@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use gpui::{
-    div, img, prelude::*, px, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    div, img, prelude::*, px, rgb, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, SharedString,
     Point, Window, WindowControlArea,
 };
 use ironpet_shell_core::atlas::AtlasRow;
@@ -47,6 +47,7 @@ impl PetView {
             "working" | "running" | "busy" => AtlasRow::running(),
             "waiting" | "needsInput" | "attention" => AtlasRow::waiting(),
             "failed" | "error" => AtlasRow::failed(),
+            "done" => AtlasRow::jumping(),
             "review" => AtlasRow::review(),
             _ => AtlasRow::idle(),
         }
@@ -112,8 +113,33 @@ impl Render for PetView {
                 this.pressed_at = None;
                 (this.on_click)(window, cx);
             }));
-        match frame {
+        let badge = state.pet.as_ref().and_then(|p| p.badge_label().map(|label| (label, p.mood != "done")));
+        let body = match frame {
             Some(frame) => body.child(img(frame).w(px(PET_WIDTH)).h(px(PET_HEIGHT))),
+            None => body,
+        };
+        // The count of sessions that wait for the user, as the Mac pet's badge: a red dot at the pet's top right.
+        match badge {
+            Some((label, urgent)) => {
+                let colour = if urgent { 0xE5484D } else { 0x30A46C };
+                body.relative().child(
+                    div()
+                        .absolute()
+                        .top(px(4.0))
+                        .right(px(4.0))
+                        .min_w(px(18.0))
+                        .h(px(18.0))
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(rgb(colour))
+                        .text_size(px(11.0))
+                        .text_color(rgb(0xFFFFFF))
+                        .child(SharedString::from(label)),
+                )
+            }
             None => body,
         }
     }
