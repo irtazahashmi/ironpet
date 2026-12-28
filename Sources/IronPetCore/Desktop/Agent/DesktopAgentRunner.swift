@@ -427,7 +427,7 @@ package final class DesktopAgentRunner {
     private func settle(after seconds: TimeInterval, cardHold: TimeInterval = 0) {
         settleTask?.cancel()
         let quiet = { [weak self] in
-            guard let self, !isActive else { return }
+            guard let self, !agent.isRunning, pending == nil else { return }
             endResult = nil
             view = DesktopAgentView.idle(after: view)
             publish()

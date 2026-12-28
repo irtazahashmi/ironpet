@@ -53,4 +53,5 @@ package final class DesktopAgentAPI {
     package func approve() { runner.approve() }
     package func deny() { runner.deny() }
     package func resume() { runner.resume() }
+    package func areas(_ rects: [DesktopRect]) { runner.areas = rects }
 }

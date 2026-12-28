@@ -209,6 +209,7 @@ event for each id.
 | `automations.changed` | An automation was added, changed or removed. | `automations.list` |
 | `automation.needsApproval` | An automation waits for Approve. `id` is the automation. No buttons are sent. | `automations.get`, then `automations.approve` or `automations.reject` |
 | `dashboards.changed` | A dashboard was added, edited, approved, removed or fed new data. `id` is the dashboard. | `dashboards.list`, `dashboards.view` |
+| `desktop_agent.changed` | The voice agent's avatar, card or marker changed. `id` is the revision of the new view. The event has no text. | `GET /v1/desktop-agent` (the desktop app on the server's own computer only) |
 | `meetings.changed` | A meeting was recorded, changed or deleted. | `meetings.list` |
 | `settings.changed` | `config.json` changed. | `settings.get` |
 | `pet.mood` | The pet's mood or badge changed. | `pet.state` (not yet on the wire, `GET /v1/pet`) |
@@ -553,6 +554,31 @@ Not yet on the wire. The assistant tools are reached through the local MCP endpo
 
 Not yet on the wire. A call acts on the host Mac only. Core PR 12 adds the capability routing a remote client needs (see "Clients and capabilities"), but a desktop request
 does not use it yet.
+
+### The voice agent (`desktop_agent`)
+
+On a Mac server the voice agent that controls the Mac runs in the server, with the Swift app's engine (`DesktopAgent` and the Live adapters). The desktop app on the same computer records the request, draws the avatar, the card and the marker, and sends the user's answers. Every route below answers 401 without a token, 403 to any caller that is not the desktop app on the server's own computer (the rule of `POST /v1/agents/:id/focus`), and 503 `unavailable` on a host with no Mac engine (Linux, Windows) or while Desktop control is off in Settings.
+
+| Route | Does |
+|---|---|
+| `GET /v1/desktop-agent` | The view to draw now. |
+| `POST /v1/desktop-agent/listening` | The recording began: the avatar shows Listening. |
+| `POST /v1/desktop-agent/start` | The recording ended. The body is the clip (`audio/wav`, 16 kHz mono) or JSON `{"transcript": "..."}`. Answers 202 `{"started": true}` at once and 409 `conflict` while another request runs. The request's states follow as events. |
+| `POST /v1/desktop-agent/stop` | Stops what runs and answers a waiting question no. |
+| `POST /v1/desktop-agent/approve`, `POST /v1/desktop-agent/deny` | The Yes and No of the card. With no question waiting they do nothing. |
+| `POST /v1/desktop-agent/resume` | Continues a paused request. |
+| `POST /v1/desktop-agent/areas` | Body `{"areas": [{"x","y","width","height"}]}`: the screen frames of the desktop app's own avatar and card, so a click of the agent never lands on them. |
+
+The view is `{revision, mode, look, title, detail, thinking, can_resume, companion, label?, card?, flame?, target?}`.
+
+- `mode`: `idle`, `listening`, `working`, `paused`, `asking`, `finished` or `failed`.
+- `look` is the avatar: `off` (hidden, inside the pet), `listening`, `hearing`, `gotIt`, `thinking`, `actingClick`, `actingTyping`, `asking`, `done`, `failed` or `stopped`.
+- `card` is `{kind, text, buttons: [{title, role}], hint?}`. `kind` is `approval`, `question`, `failure`, `notice` or `task`. A `role` is `yes`, `no` or `settings`.
+- `flame` is `{x, y}`, the point the flame flies to, in screen points with the origin at the top left. Absent while it rests.
+- `target` is the element the next action touches: `{shape: "outline"|"ring", frame?: {x,y,width,height}, point?: {x,y}, label, effect: "none"|"click"|"typing"|"drag"}`.
+- `label` is the words under the flame (`DesktopStatusModel`), absent when the setting is off.
+
+The order of the views follows the Swift app's avatar: `working` with the look `gotIt`, then `working` with `thinking` or an acting look, `asking` with an approval card while a risky step waits, `working` again after the answer, then `finished` or `failed` with the end look and card, and `idle` with the look `off` after the hold (1.4 s for done, 1.0 s for stopped, 6 s for a failure). Two Esc presses within 1.5 s stop the request. The server reads the user's own keys and mouse itself, with a listen-only event tap, and a key or a move of the mouse pauses the request. The Esc and the shortcut are therefore not routes.
 
 ### `pet`
 

@@ -55,6 +55,17 @@ extension RemoteServer {
             let api = api
             return await Self.reply(200) { try Self.agent(api).deny(); return ["denied": true] }
         }
+        router.post("/v1/desktop-agent/areas") { [self] request, context in
+            if let refused = gate(context) { return refused }
+            let api = api
+            let body = try await Self.object(request, context)
+            let areas = (body["areas"] as? [[String: Any]] ?? []).prefix(16).compactMap { item -> DesktopRect? in
+                func number(_ key: String) -> Double? { (item[key] as? Double) ?? (item[key] as? Int).map(Double.init) }
+                guard let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height") else { return nil }
+                return DesktopRect(x: x, y: y, width: width, height: height)
+            }
+            return await Self.reply(200) { try Self.agent(api).areas(Array(areas)); return ["areas": areas.count] }
+        }
         router.post("/v1/desktop-agent/resume") { [self] _, context in
             if let refused = gate(context) { return refused }
             let api = api
