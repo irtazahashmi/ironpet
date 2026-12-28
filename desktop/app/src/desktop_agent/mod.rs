@@ -574,9 +574,21 @@ impl Agent {
     }
 
     /// The person began to drag the avatar window. The platform moves it until the mouse goes up.
-    pub fn drag_began(&mut self) {
+    pub fn drag_began(&mut self, cx: &mut Context<Self>) {
         self.dragging = true;
         self.drag_bounds = None;
+        // A press with no move leaves nothing to drop. Without this the next move of the window, made by `sync`, would count as a drop.
+        self.drag_gen = self.drag_gen.wrapping_add(1);
+        let generation = self.drag_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |this, _| {
+                if this.drag_gen == generation && this.drag_bounds.is_none() {
+                    this.dragging = false;
+                }
+            });
+        })
+        .detach();
     }
 
     /// The avatar window moved. While it is dragged, the drop is the moment the moves stop for a third of a second.

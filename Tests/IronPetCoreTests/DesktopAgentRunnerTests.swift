@@ -206,7 +206,7 @@ final class DesktopAgentRunnerTests: XCTestCase {
         XCTAssertEqual(chip.title, "cancel the review")
         XCTAssertFalse(chip.showTime)
         XCTAssertTrue(parts.contains("chip"))
-        XCTAssertEqual(runner.view.json(part: "chip")["chip"] as? [String: Any] == nil, false)
+        XCTAssertNotNil(runner.view.json(part: "chip")["chip"] as? [String: Any])
         XCTAssertNil(runner.view.json(part: "state")["chip"])
         // The chip's x stops the task.
         runner.stop(reason: "the task chip", by: .taskX)

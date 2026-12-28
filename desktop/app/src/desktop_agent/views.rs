@@ -205,7 +205,7 @@ impl Render for AvatarView {
                 let (dx, dy): (f32, f32) = ((event.position.x - start.x).into(), (event.position.y - start.y).into());
                 if f64::from(dx.hypot(dy)) >= ironpet_shell_core::desktop_agent_ui::Drag::THRESHOLD && this.agent.read(cx).can_drag(cx) {
                     this.pressed = None;
-                    this.agent.update(cx, |a, _| a.drag_began());
+                    this.agent.update(cx, |a, cx| a.drag_began(cx));
                     window.start_window_move();
                 }
             }))

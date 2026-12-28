@@ -51,8 +51,8 @@ package final class DesktopAgentAPI {
     }
 
     /// "Hey <companion>" with a first request, from the desktop app's wake word. `DesktopWake` decides as it does in the Swift app: the
-    /// first request starts the agent unless it already runs, and a refusal (Desktop control off) reports false so the caller goes on
-    /// with the chat.
+    /// first request starts the agent unless it already runs, and a refusal (Desktop control off) reports false so the caller listens
+    /// for the phrase again, as the Mac does. The text does not go to the chat.
     package func wake(text: String) -> Bool {
         var on = runner.isActive
         return DesktopWake.handle(firstRequest: text, isOn: { on }, turnOn: { on = enabled }, start: { try? start(transcript: $0) })
