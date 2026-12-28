@@ -1,6 +1,7 @@
 import Foundation
 import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 /// A voice note or dictation that takes its samples from the wake phrase's open microphone instead of opening a second one.
 /// Opening a second microphone on a Bluetooth headset makes macOS wait for seconds. The wake microphone already delivers 16 kHz

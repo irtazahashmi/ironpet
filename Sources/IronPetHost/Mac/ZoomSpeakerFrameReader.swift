@@ -4,18 +4,22 @@ import IronPetKit
 import IronPetMacServer
 
 /// Whether Screen Recording is on, asked without a prompt.
-struct SystemScreenRecordingPermission: ScreenRecordingPermission {
-    var isGranted: Bool { CGPreflightScreenCaptureAccess() }
+package struct SystemScreenRecordingPermission: ScreenRecordingPermission {
+    package init() {}
+
+    package var isGranted: Bool { CGPreflightScreenCaptureAccess() }
 }
 
 /// Finds the participant tile Zoom outlines in green. It captures the Zoom meeting window with the capture path the window tools
 /// already use, reads edge pixels from the picture in memory, and drops the picture. Nothing is written to a file or sent anywhere.
-struct ZoomSpeakerFrameReader {
+package struct ZoomSpeakerFrameReader {
+    package init() {}
+
     /// The picture is refused above this many pixels, so a huge window cannot spend memory on a one-second sample.
     private static let maxPixels = 40_000_000
 
     /// The name of the framed tile, or nil. Blocks the calling thread, so it must not be the main one.
-    func framedTile(in roster: CallRoster) -> String? {
+    package func framedTile(in roster: CallRoster) -> String? {
         guard let window = roster.windowFrame,
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: ZoomRosterParser.bundleID).first, !app.isTerminated,
               let id = Self.windowID(ownedBy: app.processIdentifier, matching: window),
@@ -25,7 +29,7 @@ struct ZoomSpeakerFrameReader {
     }
 
     /// The meeting window among the process's windows: the on-screen one whose rectangle is the one Accessibility reported.
-    static func windowID(ownedBy pid: pid_t, matching frame: CallFrame) -> CGWindowID? {
+    package static func windowID(ownedBy pid: pid_t, matching frame: CallFrame) -> CGWindowID? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
         let matches = list.compactMap { info -> CGWindowID? in
             guard (info[kCGWindowOwnerPID as String] as? Int32) == pid, (info[kCGWindowLayer as String] as? Int) == 0,

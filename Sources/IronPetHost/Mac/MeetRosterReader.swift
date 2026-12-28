@@ -14,8 +14,8 @@ import IronPetMacServer
 /// Chrome builds a page tree only for a client that asks. The first three dumps of the real call were readable before anything set
 /// `AXManualAccessibility`, but another app may have set it, so the reader sets that one flag, and only when the Meet page it found
 /// has no content. It never sets `AXEnhancedUserInterface`.
-final class MeetRosterReader: CallRosterReading {
-    var bundleID: String { MeetRosterParser.bundleID }
+package final class MeetRosterReader: CallRosterReading {
+    package var bundleID: String { MeetRosterParser.bundleID }
 
     /// What one read may spend. A call with a few people is a few hundred elements, and the People panel and chat add some.
     private static let maxNodes = 4_000
@@ -24,10 +24,12 @@ final class MeetRosterReader: CallRosterReading {
     private static let skippedForPage: Set<String> = ["AXTabGroup", "AXToolbar", "AXTextField", "AXTextArea", "AXMenuBar"]
     private var askedForTree = false
 
+    package init() {}
+
     /// The state of one tile while its subtree is walked. `known` turns true when a button's title gives the name.
     private final class TileScope { var known = false }
 
-    func read() -> CallRoster? {
+    package func read() -> CallRoster? {
         guard AXIsProcessTrusted(),
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first, !app.isTerminated else { return nil }
         let element = AXUIElementCreateApplication(app.processIdentifier)

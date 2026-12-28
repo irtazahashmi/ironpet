@@ -2,6 +2,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 /// A microphone whose `start` blocks until the test lets it return, like AVAudioEngine on a Bluetooth headset.
 private final class SlowSource: AudioSource, @unchecked Sendable {

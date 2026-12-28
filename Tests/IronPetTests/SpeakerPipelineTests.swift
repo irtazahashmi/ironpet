@@ -3,6 +3,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 import IronPetKit
+import IronPetMacServer
 
 private final class SegmentsStub: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }

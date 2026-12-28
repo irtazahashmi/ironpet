@@ -3,6 +3,7 @@ import AVFoundation
 @testable import IronPetCore
 @testable import IronPetKit
 import XCTest
+import IronPetMacServer
 
 /// A `ConversationEngine` fake that records which thread each engine method ran on, and can hold `start()` on a semaphore
 /// to simulate a Bluetooth headset taking several seconds to switch profiles.

@@ -4,6 +4,7 @@ import SwiftUI
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetMacServer
 
 @MainActor
 final class IronPetWindowTests: XCTestCase {

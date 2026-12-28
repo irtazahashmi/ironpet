@@ -105,6 +105,12 @@ package final class BubblesAPI {
         ]
     }
 
+    /// Shows a bubble a host engine raised, such as the offer to record a call. The desktop app reads it with `list` and answers through the bubble routes.
+    package func show(_ draft: BubbleDraft) { store.show(draft) }
+
+    /// Removes a bubble a host engine raised, when there is none to remove it does nothing.
+    package func remove(_ id: String) { store.dismiss(id) }
+
     /// The bubbles for the view that draws them. A bubble with live content has a `contentKind` the view draws itself, so a client that cannot draw it uses `list`.
     package var bubbles: [Bubble] { store.bubbles }
     package var petOnLeft: Bool { store.petOnLeft }
