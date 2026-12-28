@@ -4,6 +4,7 @@
 # Order: IronPetHost first, because the desktop app records the schema of the database that server writes (IRONPET_SCHEMA, read in
 # shell-core/src/bundled_server.rs) and compares it with the data it finds. The schema comes from `IronPetHost --schema-version`;
 # the build stops before `cargo build` with a one-line reason when IRONPET_SCHEMA is set to anything else.
+# <version> and <build-number> are exported as IRONPET_VERSION and IRONPET_BUILD for `cargo build`.
 # IRONPET_TARGET (default aarch64-apple-darwin) is the Rust target. IRONPET_SWIFT_WRAPPER is a command put in front of swift build
 # (a developer machine runs it as `buildslot --`).
 set -euo pipefail
@@ -30,6 +31,10 @@ SERVER="$bin_path/$SERVER_EXECUTABLE"
 # line, before cargo, when the server prints no positive integer or a set IRONPET_SCHEMA is not that number.
 schema=$("$here/../check_schema.sh" "$SERVER")
 export IRONPET_SCHEMA="$schema"
+# The app and the server it bundles report the same release version: the app from these two (APP_VERSION and APP_BUILD in
+# shell-core/src/bundled_server.rs), the server from the bundle's Info.plist, which package_mac.sh writes from the same arguments.
+export IRONPET_VERSION="$VERSION"
+export IRONPET_BUILD="$BUILD"
 
 (cd desktop && cargo build --release --target "$TARGET" -p ironpet-desktop -p ironpet-front --locked)
 release="desktop/target/$TARGET/release"
