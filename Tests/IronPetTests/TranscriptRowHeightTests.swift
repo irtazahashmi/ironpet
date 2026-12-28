@@ -186,4 +186,83 @@ final class TranscriptRowHeightTests: XCTestCase {
         XCTAssertGreaterThan(fitting, collapsed, "the find did not open the tool run: the test does not drive the row")
         XCTAssertEqual(rowHeight(table, row), fitting, accuracy: 1)
     }
+
+    /// Every row in the viewport has a cell with its SwiftUI content, not an empty one the table made while it resolved heights.
+    private func assertViewportShowsContent(_ table: NSTableView, _ clip: NSClipView, _ when: String) {
+        let range = table.rows(in: clip.bounds)
+        XCTAssertGreaterThan(range.length, 0, "no rows in the viewport \(when)")
+        for row in range.location..<(range.location + range.length) {
+            let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell
+            XCTAssertNotNil(cell?.rowID, "row \(row) is empty \(when)")
+            XCTAssertGreaterThan(cell?.host.fittingSize.height ?? 0, 1, "row \(row) has no content \(when)")
+        }
+    }
+
+    /// A reply streams into a thread of 3,000 rows after the reader scrolled through it. NSTableView resolves the heights of a long
+    /// table lazily, and when the last row grows it can walk 1,500 rows and ask for a view of each one. Each view is a SwiftUI
+    /// hosting view that the display cycle then lays out, which blocked the main thread for seconds.
+    func testViewportShowsContentAfterAStreamAndAScrollInALongThread() async throws {
+        let harness = ChatHarness()
+        harness.session.items = (0..<3000).map { i in
+            .init(kind: i % 2 == 0 ? .user("Question \(i)") : .assistant(String(repeating: "Answer line \(i). ", count: 1 + i % 5)))
+        }
+        harness.session.items.append(.init(kind: .assistant("")))
+        await harness.model.settle()
+        let window = await open(harness)
+        defer { window.orderOut(nil) }
+        let table = try XCTUnwrap(table(in: try XCTUnwrap(window.contentView)))
+        let clip = try XCTUnwrap(table.enclosingScrollView?.contentView)
+        // The reader scrolls from the top to the end, so the table has resolved the heights along the way.
+        for step in 0...10 {
+            let range = max(0, table.frame.height - clip.bounds.height)
+            clip.scroll(to: NSPoint(x: 0, y: range * Double(step) / 10))
+            table.enclosingScrollView?.reflectScrolledClipView(clip)
+            await spin(0.05)
+        }
+        await spin(0.3)
+        let before = TranscriptCell.hostsMadeForTesting
+        let streaming = harness.session.items.count - 1
+        var text = ""
+        for step in 0..<1200 {
+            text += step % 40 == 39 ? "word\n\n" : "word "
+            harness.session.items[streaming].kind = .assistant(text)
+            await harness.model.settle()
+            if step % 10 == 0 { await spin(0.002) }
+        }
+        await spin(0.3)
+        let made = TranscriptCell.hostsMadeForTesting - before
+        XCTAssertLessThan(made, 300, "the stream made \(made) SwiftUI row views for a viewport of about 20 rows")
+        assertViewportShowsContent(table, clip, "after the stream")
+        // The reader scrolls up and back down: every row that comes into the viewport shows its content.
+        for fraction in [0.5, 0.2, 0.9, 1.0] {
+            clip.scroll(to: NSPoint(x: 0, y: max(0, table.frame.height - clip.bounds.height) * fraction))
+            table.enclosingScrollView?.reflectScrolledClipView(clip)
+            await spin(0.3)
+            assertViewportShowsContent(table, clip, "after a scroll to \(fraction)")
+        }
+    }
+
+    /// While the table resolves heights for a change we told it, it asks for a view of each row it walks past. Those get no
+    /// SwiftUI view, and the rows in the viewport get theirs afterwards. This is the seam of the 1,500-view pass that blocked the
+    /// main thread for seconds; the table's own walk is not deterministic enough for a test.
+    func testRowsTheTableWalksPastWhileResolvingHeightsGetNoSwiftUIView() async throws {
+        let harness = ChatHarness()
+        harness.session.items = (0..<400).map { i in .init(kind: i % 2 == 0 ? .user("Question \(i)") : .assistant("Answer \(i).")) }
+        await harness.model.settle()
+        let window = await open(harness)
+        defer { window.orderOut(nil) }
+        let table = try XCTUnwrap(table(in: try XCTUnwrap(window.contentView)))
+        let coordinator = try XCTUnwrap(table.delegate as? TranscriptCoordinator)
+        let clip = try XCTUnwrap(table.enclosingScrollView?.contentView)
+        let before = TranscriptCell.hostsMadeForTesting
+        coordinator.resolvingHeights += 1
+        for row in 100..<300 {
+            let cell = try XCTUnwrap(coordinator.tableView(table, viewFor: nil, row: row) as? TranscriptCell)
+            XCTAssertNil(cell.rowID, "row \(row) got content while the table resolved heights")
+        }
+        coordinator.resolvingHeights -= 1
+        XCTAssertLessThan(TranscriptCell.hostsMadeForTesting - before, 5, "200 rows made SwiftUI views while the table resolved heights")
+        coordinator.fillVisibleCells()
+        assertViewportShowsContent(table, clip, "after the heights were resolved")
+    }
 }

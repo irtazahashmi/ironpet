@@ -344,6 +344,12 @@ def run_scenario(name, args):
         run.seed(with_thread=name != "open")
         # Let the seeding settle, so the window holds only the scenario.
         time.sleep(args.settle)
+        if name == "stream" and args.scroll_first:
+            # A reader who scrolled through the whole thread before the reply starts. Not counted in the window.
+            for step in range(0, 11):
+                run.call("POST", "/test/scroll", {"fraction": step / 10})
+                time.sleep(0.4)
+            time.sleep(2)
         started = time.time()
         with pb.LoadWatch() as load:
             drive(run, name)
@@ -386,6 +392,8 @@ def main():
     parser.add_argument("--json", help="also write the numbers to this file")
     parser.add_argument("--sample-seconds", type=int, default=SAMPLE_SECONDS,
                         help="how long `sample` watches the main thread, from the start of the scenario (default %(default)s)")
+    parser.add_argument("--scroll-first", action="store_true",
+                        help="stream scenario: scroll through the whole thread (top to end) before the reply starts")
     parser.add_argument("--keep-samples", help="a folder to copy each scenario's `sample` output and probe file into")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()

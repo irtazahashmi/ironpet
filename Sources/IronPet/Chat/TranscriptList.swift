@@ -91,17 +91,34 @@ struct TranscriptList: NSViewRepresentable {
 final class TranscriptCell: NSView {
     static let identifier = NSUserInterfaceItemIdentifier("TranscriptCell")
     nonisolated(unsafe) static var live = 0
-    let host = TranscriptHostingView(rootView: AnyView(EmptyView()))
+    /// How many SwiftUI row views were made. A test reads it to see that a table pass did not make one for every row.
+    nonisolated(unsafe) static var hostsMadeForTesting = 0 // main thread only, like `live`
+    private var hosting: TranscriptHostingView?
     var rowID: AnyHashable?
+
+    /// The SwiftUI view of the row. It is made on first use, so a cell the table asks for and drops in the same turn costs no SwiftUI.
+    var host: TranscriptHostingView {
+        if let hosting { return hosting }
+        Self.hostsMadeForTesting += 1
+        let view = TranscriptHostingView(rootView: AnyView(EmptyView()))
+        view.sizingOptions = .intrinsicContentSize
+        view.autoresizingMask = [.width, .height]
+        view.frame = bounds
+        addSubview(view)
+        hosting = view
+        return view
+    }
+
+    /// Empties the row without making a SwiftUI view for a cell that has none, so a reused cell never shows the last row's content.
+    func clear() {
+        rowID = nil
+        hosting?.rootView = AnyView(EmptyView())
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         identifier = Self.identifier
         Self.live += 1
-        host.sizingOptions = .intrinsicContentSize
-        host.autoresizingMask = [.width, .height]
-        host.frame = bounds
-        addSubview(host)
     }
 
     required init?(coder: NSCoder) { fatalError("TranscriptCell is created in code") }
@@ -343,12 +360,44 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard entries.indices.contains(row) else { return nil }
         let cell = (tableView.makeView(withIdentifier: TranscriptCell.identifier, owner: nil) as? TranscriptCell) ?? TranscriptCell(frame: .zero)
+        // The table asks for a view of every row it passes while it resolves the heights of a long thread. Most of them are gone
+        // again when the offset is put right, so they stay empty until `fillVisibleCells` shows the rows that are in the viewport.
+        if resolvingHeights > 0 {
+            cell.clear()
+            return cell
+        }
+        configure(cell, row: row)
+        return cell
+    }
+
+    private func configure(_ cell: TranscriptCell, row: Int) {
         cell.host.onHeightInvalidated = { [weak self, weak cell] in
             guard let self, let id = cell?.rowID else { return }
             MainActor.assumeIsolated { self.heightMayHaveChanged(id) }
         }
         show(entries[row], in: cell)
-        return cell
+    }
+
+    /// Above zero while the table resolves row heights for a change of height we told it. See `viewFor`.
+    var resolvingHeights = 0
+
+    /// Tells the table that rows changed their height.
+    private func noteHeights(_ rows: IndexSet) {
+        resolvingHeights += 1
+        withoutAnimation {
+            defer { resolvingHeights -= 1 }
+            table.noteHeightOfRows(withIndexesChanged: rows)
+        }
+        fillVisibleCells()
+    }
+
+    func fillVisibleCells() {
+        let range = table.rows(in: scroll.contentView.bounds)
+        guard range.length > 0 else { return }
+        for row in range.location..<(range.location + range.length) where entries.indices.contains(row) {
+            guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell, cell.rowID != entries[row].id else { continue }
+            configure(cell, row: row)
+        }
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -442,7 +491,7 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
         guard !changedRows.isEmpty else { return }
         settling = true
         let anchor = snapshot
-        withoutAnimation { table.noteHeightOfRows(withIndexesChanged: changedRows) }
+        noteHeights(changedRows)
         settleLayout()
         if isPinned() {
             setOffset(contentHeight + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
@@ -499,7 +548,7 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
             }
             guard !changedRows.isEmpty else { break }
             any = true
-            withoutAnimation { table.noteHeightOfRows(withIndexesChanged: changedRows) }
+            noteHeights(changedRows)
         }
         return any
     }
@@ -530,6 +579,8 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.reflectScrolledClipView(clip)
         programmaticDepth -= 1
         lastOffset = clip.bounds.minY
+        // The offset moved after the table resolved heights, so rows that came into the viewport may hold an empty cell.
+        fillVisibleCells()
     }
 
     func scrollToEnd() {
@@ -635,6 +686,7 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
     private func viewportChanged() {
         guard !settling else { return }
         repairIfBlank()
+        fillVisibleCells()
         let newWidth = width
         if abs(newWidth - lastWidth) > 0.5 {
             widthChanged(newWidth)
@@ -681,7 +733,7 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
         resizing = true
         settling = true
         table.sizeLastColumnToFit()
-        withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<entries.count)) }
+        noteHeights(IndexSet(integersIn: 0..<entries.count))
         visibleCells().forEach { cell in
             if let id = cell.rowID, let row = index[id] { show(entries[row], in: cell) }
         }
