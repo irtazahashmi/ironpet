@@ -176,7 +176,11 @@ package final class DesktopAgentRunner {
         defer { busy = false }
         settleTask?.cancel()
         begin(title: "Working…", detail: task)
-        guard let running = agent.start(transcript: task, timing: DesktopTiming()) else { return nil }
+        guard let running = agent.start(transcript: task, timing: DesktopTiming()) else {
+            // begin() already showed the request, so the avatar goes.
+            settle(after: 0)
+            return nil
+        }
         agent.startedByChat = true
         agent.requestFromUser = false
         defer { agent.startedByChat = false }

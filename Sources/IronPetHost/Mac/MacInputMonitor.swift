@@ -28,6 +28,11 @@ package final class MacInputMonitor {
         let callback: CGEventTapCallBack = { _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
             let monitor = Unmanaged<MacInputMonitor>.fromOpaque(refcon).takeUnretainedValue()
+            // A disabled-tap notice carries no real event, so its fields are never read.
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                MainActor.assumeIsolated { monitor.handle(type, code: 0, userData: 0, point: .zero) }
+                return Unmanaged.passUnretained(event)
+            }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             let user = event.getIntegerValueField(.eventSourceUserData)
             let point = event.location
