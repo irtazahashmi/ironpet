@@ -94,7 +94,7 @@ final class HostServerControlTests: XCTestCase {
         return (result["enabled"] as? Bool ?? false, result["address"] as? String ?? "?", result["port"] as? Int ?? 0)
     }
 
-    func testAnEmptyAddressBindsTheFirstLineOfThePicker() {
+    func testAnEmptyAddressBindsTheFirstLineOfThePicker() async {
         // Tailscale addresses come first.
         XCTAssertTrue(phone("") == (true, "100.101.102.103", 47380))
     }
@@ -105,13 +105,13 @@ final class HostServerControlTests: XCTestCase {
         XCTAssertTrue(phone("10.0.0.7") == (true, "10.0.0.7", 47380), "an address the picker does not list still binds")
     }
 
-    func testAFrontURLAndAnAddressOfNoUseAreNotEnabled() {
+    func testAFrontURLAndAnAddressOfNoUseAreNotEnabled() async {
         XCTAssertTrue(phone("https://mac.tail1234.ts.net") == (false, "", 47380))
         XCTAssertTrue(phone("0.0.0.0") == (false, "", 47380))
         XCTAssertTrue(phone("127.0.0.1") == (false, "", 47380))
     }
 
-    func testPhoneIsNotEnabledWhileRemoteIsOff() {
+    func testPhoneIsNotEnabledWhileRemoteIsOff() async {
         XCTAssertTrue(phone("192.168.1.20", enabled: false) == (false, "192.168.1.20", 47380))
         let none = HostPhone.describe(remote: Config.Remote(enabled: true), interfaces: [])
         XCTAssertEqual(none["enabled"] as? Bool, false)
