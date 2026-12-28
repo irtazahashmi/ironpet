@@ -235,12 +235,15 @@ package final class HostApp {
         api.attach(onboardingHost: firstRun)
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
+        let nodeID = NodeIdentity.nodeID(in: database)
         server.serverControl = RemoteServerControl.Hooks(
             info: { [weak self] in
                 let remote = ConfigStore.shared.config.remote
                 let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
                 return ["version": self?.api.session.serverVersion ?? "dev", "build": build, "schema": AppMigrations.latestVersion,
-                        "pid": Int(getpid()), "phone": await HostPhone.current(remote: remote)]
+                        "pid": Int(getpid()), "phone": await HostPhone.current(remote: remote),
+                        // What the Bonjour announcement carries, so the phone matches this server to the Mac it paired with.
+                        "machineName": name, "nodeId": nodeID]
             },
             quit: { [weak self] in
                 // The answer goes out first, then the host stops its agents and exits.
