@@ -52,6 +52,25 @@ impl Pill {
     }
 }
 
+/// Tells when a key goes down, from polls of whether it is held. A key already held when the watch starts does not count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyEdge {
+    was_down: bool,
+}
+
+impl KeyEdge {
+    pub fn new(down_now: bool) -> Self {
+        Self { was_down: down_now }
+    }
+
+    /// True once, on the poll that finds the key down after one that found it up.
+    pub fn rose(&mut self, down: bool) -> bool {
+        let rose = down && !self.was_down;
+        self.was_down = down;
+        rose
+    }
+}
+
 #[derive(Debug)]
 pub struct SpokenConversation {
     end_pause: f64,
@@ -175,6 +194,19 @@ impl SpokenConversation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_edge_fires_once_per_press_and_not_for_a_key_held_from_the_start() {
+        let mut held_at_start = KeyEdge::new(true);
+        assert!(!held_at_start.rose(true), "held before the watch began");
+        assert!(!held_at_start.rose(false));
+        assert!(held_at_start.rose(true), "a new press counts");
+        assert!(!held_at_start.rose(true), "still held");
+        let mut fresh = KeyEdge::new(false);
+        assert!(!fresh.rose(false));
+        assert!(fresh.rose(true));
+        assert!(!fresh.rose(true));
+    }
 
     /// A fake voice link: records what the window was told to do.
     struct Rig {

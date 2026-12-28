@@ -142,6 +142,20 @@ mod tests {
     }
 
     #[test]
+    fn the_overlay_shows_the_servers_line_unchanged_even_with_screen_capture_off() {
+        // The Mac's own lines for what it did not read, as `ReplyDraftSkip.message` words them. The server decides, the overlay never rewords.
+        for line in [
+            "com.1password.1password is on the deny list, so ironpet did not read it.",
+            "A password field has focus, so ironpet did not read this window.",
+            "Screen capture is paused, so ironpet did not read this window.",
+            "The screen is locked, so ironpet did not read this window.",
+        ] {
+            let status = Status { seq: 1, state: "message".into(), message: Some(line.into()), anchor: None };
+            assert_eq!(overlay(&status), Overlay::Message { text: line.into(), anchor: None });
+        }
+    }
+
+    #[test]
     fn the_border_sits_three_points_outside_the_field_and_the_mark_by_the_pointer() {
         let frame = progress_frame(Some(Rect { x: 100.0, y: 200.0, width: 300.0, height: 40.0 }), (0.0, 0.0));
         assert_eq!(frame, Rect { x: 97.0, y: 197.0, width: 306.0, height: 46.0 });

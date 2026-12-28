@@ -26,6 +26,7 @@ mod signal;
 mod wake;
 mod whisper;
 mod pill;
+mod global_esc;
 #[cfg(target_os = "macos")]
 mod reply_overlay;
 mod main_window;

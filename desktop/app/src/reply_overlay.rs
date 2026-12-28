@@ -53,6 +53,8 @@ pub fn press(client: Arc<Client>) {
             }
         };
         let mut watch = Watch::new();
+        // An Esc held when the shortcut went down does not cancel the draft.
+        let mut esc = ironpet_shell_core::spoken::KeyEdge::new(crate::global_esc::down());
         let mut latest = first;
         loop {
             if !current() {
@@ -69,7 +71,7 @@ pub fn press(client: Arc<Client>) {
             let mut escaped = false;
             for _ in 0..5 {
                 std::thread::sleep(Duration::from_millis(50));
-                if escape_down() {
+                if esc.rose(crate::global_esc::down()) {
                     escaped = true;
                 }
             }
@@ -89,19 +91,6 @@ pub fn press(client: Arc<Client>) {
             crate::signal::ring();
         }
     });
-}
-
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
-}
-
-/// Whether Esc is held now. Needs no permission, and takes nothing from the app in front.
-fn escape_down() -> bool {
-    const HID_SYSTEM_STATE: i32 = 1;
-    const KEY_ESCAPE: u16 = 53;
-    // SAFETY: a plain query of the keyboard state with a valid state id and key code.
-    unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, KEY_ESCAPE) }
 }
 
 /// The colours of the border, as the Mac's gradient: blue, purple, pink, orange.

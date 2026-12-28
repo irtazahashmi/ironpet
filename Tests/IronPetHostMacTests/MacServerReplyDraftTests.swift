@@ -106,7 +106,10 @@ final class MacServerReplyDraftTests: XCTestCase {
         XCTAssertTrue(spy.delivered.isEmpty)
         let status = engine.status()
         XCTAssertEqual(status["state"] as? String, "message")
-        XCTAssertFalse((status["message"] as? String ?? "").isEmpty)
+        // Screen capture is off here, as in the Swift app without a capture service, and the line is the Mac's own, word for word.
+        XCTAssertNil(MacServerCapture.current?.service, "this test runs with screen capture off")
+        XCTAssertEqual(status["message"] as? String, ReplyDraftSkip.denied(.deniedApp("com.1password.1password")).message)
+        XCTAssertEqual(status["message"] as? String, "com.1password.1password is on the deny list, so ironpet did not read it.")
     }
 
     func testTheWorkingStateCarriesTheFieldFrameFromTheTopLeftOfTheScreen() async throws {

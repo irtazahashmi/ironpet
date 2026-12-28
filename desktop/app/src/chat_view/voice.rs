@@ -66,6 +66,8 @@ pub(super) struct VoiceState {
     waveform: Waveform,
     jobs: JobUpdates,
     conversation: Option<SpokenConversation>,
+    /// Esc anywhere on the computer ends the conversation, as the Mac's global Esc does.
+    esc: Option<ironpet_shell_core::spoken::KeyEdge>,
     wispr: Bridge,
     settings: VoiceSettings,
     dictation: Dictation,
@@ -93,6 +95,7 @@ impl VoiceState {
         Self {
             waveform: Waveform::default(),
             conversation: None,
+            esc: None,
             wispr: Bridge::new(),
         jobs: JobUpdates::new(),
             settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false, speak_job_updates: true },
@@ -361,6 +364,15 @@ impl ChatView {
         let running = self.state.read(cx).chat().running();
         let reading = self.voice.reading();
         let dictating = self.voice.dictation.busy();
+        if self.voice.conversation.is_none() {
+            self.voice.esc = None;
+            return;
+        }
+        let esc = self.voice.esc.get_or_insert_with(|| ironpet_shell_core::spoken::KeyEdge::new(crate::global_esc::down()));
+        if esc.rose(crate::global_esc::down()) {
+            self.end_conversation(cx);
+            return;
+        }
         let Some(conversation) = self.voice.conversation.as_mut() else { return };
         let steps = conversation.tick(Instant::now(), running, reading, dictating, self.voice.settings.speak_job_updates && self.voice.settings.speech);
         self.run_steps(steps, cx);
