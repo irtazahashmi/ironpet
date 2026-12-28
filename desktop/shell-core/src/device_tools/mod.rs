@@ -10,11 +10,15 @@
 //! - `shell`, `files`, `paths`: the tools of Commands and files.
 //! - `notify`: the notification tool.
 //! - `screen`: the screen capture tool, with its picture encoder and the trait the app implements to take the picture.
+//! - `desktop`: the tools that read and operate the apps on this computer, and the trait the app implements to reach them.
+//! - `bounded`: runs a call of the system on its own thread with a time limit.
 //! - `switch`, `log`, `text`: the switch files, the log file and the cleaning of server text.
 //! - `service`: what the app holds. It starts and stops the channel and gives the Permissions page its model.
 
+pub mod bounded;
 pub mod channel;
 pub mod connections_group;
+pub mod desktop;
 pub mod files;
 pub mod groups;
 pub mod host;

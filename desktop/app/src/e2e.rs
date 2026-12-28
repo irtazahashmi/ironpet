@@ -12,7 +12,7 @@
 //! - `send <text>` sends a chat message. `set-setting <json>` patches the settings. `save-prompt first|<id> <text>` saves a prompt.
 //!   `new-automation <json>` creates an automation. `read-prompts` reads the prompts. The answer or the error goes into the next dump.
 //! - `tools-switch on|off` sets "Commands and files", and `tools-switch <group id> on|off` sets that group (`commands`, `notifications`, `screen`,
-//!   `connections`), through the handler the Settings toggle calls. `dump-tool-log` writes the log rows, the state of the tool channel
+//!   `connections`, `desktop`), through the handler the Settings toggle calls. `dump-tool-log` writes the log rows, the state of the tool channel
 //!   and the local servers into `tool-log.json`.
 //! - `unpair` tells the server to forget this app and deletes the stored pairing and its token item. The answer goes into the next dump.
 //! - `add-local-server <json>` adds a local-command server under Connections, On this computer, through the function the form's Save
@@ -139,7 +139,7 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
                 };
                 match (group, state) {
                     (Some(group), "on" | "off") => Command::ToolsSwitch(group, state == "on"),
-                    _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications, screen, connections)")),
+                    _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications, screen, connections, desktop)")),
                 }
             }
             "add-local-server" => Command::AddLocalServer(json_of(rest)?),
@@ -285,6 +285,8 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                             "windows": snapshot.screen.windows,
                             "screen_recording_row": screen_recording_row,
                         },
+                        "desktop_permission": format!("{:?}", snapshot.desktop.permission),
+                        "desktop_unavailable": snapshot.desktop.unavailable,
                         "availability": format!("{:?}", snapshot.availability),
                         "channel": format!("{:?}", snapshot.channel),
                         "switches": snapshot.switches.iter().map(|(group, on)| (group.id().to_string(), json!(on))).collect::<serde_json::Map<_, _>>(),
@@ -425,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -443,6 +445,7 @@ mod tests {
                 Command::ToolsSwitch(Group::Notifications, true),
                 Command::ToolsSwitch(Group::Screen, true),
                 Command::ToolsSwitch(Group::Connections, true),
+                Command::ToolsSwitch(Group::Desktop, true),
                 Command::AddLocalServer(json!({"name": "Files", "command": "python3"})),
                 Command::DumpToolLog,
                 Command::Wait(1.5),

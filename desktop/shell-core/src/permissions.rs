@@ -111,6 +111,7 @@ pub struct Page {
 pub const LINUX_NOTE: &str = "Linux asks ironpet for no permissions.";
 pub const WAYLAND_NOTE: &str = "On Wayland no program can type into another, so dictated text cannot be pasted into other apps. It stays on the clipboard for you to paste.";
 pub const MAC_NOTE: &str = "Pasting dictated text sends Command+V, which needs ironpet under Privacy & Security, Accessibility. Without it the text stays on the clipboard.";
+pub const DESKTOP_NOTE: &str = "Desktop control for a server's agents needs ironpet under Privacy & Security, Accessibility too.";
 pub const SCREEN_NOTE: &str = "The Screen tool for a server's agents needs ironpet under Privacy & Security, Screen Recording. After you allow it, restart ironpet.";
 pub const NOTIFICATIONS_NOTE: &str = "Windows shows ironpet's notifications as coming from PowerShell until the installer registers the app.";
 
@@ -147,7 +148,7 @@ pub fn page(kind: Kind, source: &dyn StatusSource) -> Page {
                     button: Some(Button { label: "Open System Settings", url: SCREEN_RECORDING_URL }),
                 },
             ],
-            notes: vec![MAC_NOTE, SCREEN_NOTE],
+            notes: vec![MAC_NOTE, DESKTOP_NOTE, SCREEN_NOTE],
         },
     }
 }
@@ -168,6 +169,8 @@ pub const SCREEN_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to reco
 pub const CONNECTIONS_TITLE: &str = "Connections on this computer";
 /// The help under the toggle of Connections on this computer.
 pub const CONNECTIONS_HELP: &str = "With this on, agents on this server can use the tools of the connections under Settings, Connections, On this computer, with any arguments and no approval. Those programs run here as you. It is off until you turn it on here.";
+pub const DESKTOP_HELP: &str = "With this on, agents on this server can read the windows of the apps on this computer and click, type and press keys in them, at any time and with no approval. They act as you in any app, including mail, messages and the browser, and can open a terminal and type commands. ironpet's own windows are left out. It is off until you turn it on here.";
+pub const DESKTOP_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to control other apps yet. Turning this on asks macOS. Allow it in System Settings, Privacy & Security, Accessibility.";
 pub const NOTIFICATIONS_TITLE: &str = "Notifications";
 /// The help under the toggle of Notifications.
 pub const NOTIFICATIONS_HELP: &str = "With this on, agents on this server can show a notification here with any title and text, with no approval. Each one ends with a line that names the server. It is off until you turn it on here.";
@@ -256,6 +259,7 @@ fn toggle_label(group: Group, server: &str) -> String {
         Group::Notifications => format!("Let agents on {server} show notifications on this computer"),
         Group::Screen => format!("Let agents on {server} see this computer's screen"),
         Group::Connections => format!("Let agents on {server} use the connections on this computer"),
+        Group::Desktop => format!("Let agents on {server} read and operate the apps on this computer"),
     }
 }
 
@@ -265,6 +269,7 @@ fn help_of(group: Group) -> &'static str {
         Group::Notifications => NOTIFICATIONS_HELP,
         Group::Screen => SCREEN_HELP,
         Group::Connections => CONNECTIONS_HELP,
+        Group::Desktop => DESKTOP_HELP,
     }
 }
 
@@ -280,7 +285,13 @@ pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
             if let (Group::Screen, Some(reason)) = (group, &snapshot.screen.unavailable) {
                 return GroupBlock { group, title: group.title(), toggle: None, help: if offered { vec![text::clean_to(reason, 400)] } else { Vec::new() } };
             }
+            if let (Group::Desktop, Some(reason)) = (group, &snapshot.desktop.unavailable) {
+                return GroupBlock { group, title: group.title(), toggle: None, help: if offered { vec![text::clean_to(reason, 400)] } else { Vec::new() } };
+            }
             let mut help = if offered { vec![help_of(group).to_string()] } else { Vec::new() };
+            if offered && group == Group::Desktop && snapshot.desktop.permission == ScreenPermission::NotAllowed {
+                help.push(DESKTOP_NOT_ALLOWED_HELP.to_string());
+            }
             if offered && group == Group::Screen && snapshot.screen.permission == ScreenPermission::NotAllowed {
                 help.push(SCREEN_NOT_ALLOWED_HELP.to_string());
             }
@@ -545,7 +556,7 @@ mod tests {
         assert_eq!((page.rows[1].label, page.rows[1].status), ("Screen Recording", Some(Status::NotAllowed)));
         let button = page.rows[1].button.as_ref().unwrap();
         assert_eq!((button.label, button.url), ("Open System Settings", SCREEN_RECORDING_URL));
-        assert_eq!(page.notes, [MAC_NOTE, SCREEN_NOTE]);
+        assert_eq!(page.notes, [MAC_NOTE, DESKTOP_NOTE, SCREEN_NOTE]);
         let mut allowed = fake(Status::Unknown);
         allowed.screen_recording = Status::Allowed;
         assert_eq!(super::page(Kind::Mac, &allowed).rows[1].status, Some(Status::Allowed));
@@ -604,17 +615,18 @@ mod tests {
 mod commands_tests {
     use super::*;
     use crate::device_tools::log::Row;
-    use crate::device_tools::service::ScreenState;
+    use crate::device_tools::service::{DesktopState, ScreenState};
 
     fn snapshot(availability: Availability) -> Snapshot {
         Snapshot {
             availability,
             server_label: "Studio Mac (pin aabbccdd)".into(),
-            switches: vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false)],
+            switches: vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false)],
             channel: ChannelStatus::Connected,
             public_certificate: false,
             rows: Vec::new(),
             screen: ScreenState { unavailable: None, permission: ScreenPermission::Unknown, windows: true },
+            desktop: DesktopState { unavailable: None, permission: ScreenPermission::Unknown },
         }
     }
 
@@ -625,7 +637,7 @@ mod commands_tests {
     #[test]
     fn a_server_on_another_computer_shows_one_block_for_each_group_with_its_toggle_and_help() {
         let section = tools_section(&snapshot(Availability::Available));
-        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen"), (Group::Connections, "Connections on this computer")]);
+        assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen"), (Group::Connections, "Connections on this computer"), (Group::Desktop, "Desktop control")]);
         let toggle = commands(&section).toggle.clone().unwrap();
         assert_eq!(toggle.label, "Let agents on Studio Mac (pin aabbccdd) run commands and change files on this computer");
         assert!(!toggle.on);
@@ -669,15 +681,48 @@ mod commands_tests {
     }
 
     #[test]
+    fn the_desktop_control_block_has_its_toggle_help_and_the_macos_and_linux_variants() {
+        let mut shown = snapshot(Availability::Available);
+        let block = &tools_section(&shown).groups[4];
+        assert_eq!((block.group, block.title), (Group::Desktop, "Desktop control"));
+        assert_eq!(block.toggle.clone().unwrap().label, "Let agents on Studio Mac (pin aabbccdd) read and operate the apps on this computer");
+        assert_eq!(block.help, [DESKTOP_HELP]);
+        for phrase in ["at any time and with no approval", "act as you in any app", "open a terminal and type commands", "ironpet's own windows are left out", "off until you turn it on here"] {
+            assert!(DESKTOP_HELP.to_lowercase().contains(&phrase.to_lowercase()), "{phrase}");
+        }
+        // macOS has not allowed it: a second help line.
+        shown.desktop.permission = ScreenPermission::NotAllowed;
+        let block = &tools_section(&shown).groups[4];
+        assert!(block.toggle.is_some());
+        assert_eq!(block.help, [DESKTOP_HELP, DESKTOP_NOT_ALLOWED_HELP]);
+        assert!(DESKTOP_NOT_ALLOWED_HELP.contains("Turning this on asks macOS") && DESKTOP_NOT_ALLOWED_HELP.contains("Privacy & Security, Accessibility"));
+        // Linux: the reason, and no toggle. The other blocks keep theirs.
+        shown.desktop = DesktopState { unavailable: Some("ironpet cannot read or operate other apps on Linux yet.\u{202E}".into()), permission: ScreenPermission::Unknown };
+        let section = tools_section(&shown);
+        assert_eq!((section.groups[4].toggle.clone(), section.groups[4].help.clone()), (None, vec!["ironpet cannot read or operate other apps on Linux yet.".to_string()]));
+        assert!(section.groups[0].toggle.is_some());
+        // No server: no help at all.
+        shown.availability = Availability::NoServer;
+        assert!(tools_section(&shown).groups[4].help.is_empty());
+    }
+
+    #[test]
+    fn the_mac_page_says_that_desktop_control_needs_accessibility_too() {
+        let page = page(Kind::Mac, &Held { microphone: Status::Unknown, accessibility: Status::NotAllowed, screen_recording: Status::Unknown });
+        assert!(page.notes.contains(&DESKTOP_NOTE) && DESKTOP_NOTE.contains("Accessibility"));
+        assert!(page.rows.iter().any(|r| r.label == "Accessibility" && r.status == Some(Status::NotAllowed)));
+    }
+
+    #[test]
     fn each_toggle_shows_its_own_switch() {
         let mut shown = snapshot(Availability::Available);
         let ons = |s: &ToolsSection| s.groups.iter().map(|g| g.toggle.clone().unwrap().on).collect::<Vec<_>>();
-        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false), (Group::Connections, false)];
-        assert_eq!(ons(&tools_section(&shown)), [false, true, false, false]);
-        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true), (Group::Connections, false)];
-        assert_eq!(ons(&tools_section(&shown)), [true, false, true, false]);
-        shown.switches = vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, true)];
-        assert_eq!(ons(&tools_section(&shown)), [false, false, false, true]);
+        shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, true)];
+        assert_eq!(ons(&tools_section(&shown)), [false, true, false, false, true]);
+        shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true), (Group::Connections, false), (Group::Desktop, false)];
+        assert_eq!(ons(&tools_section(&shown)), [true, false, true, false, false]);
+        shown.switches = vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, true), (Group::Desktop, false)];
+        assert_eq!(ons(&tools_section(&shown)), [false, false, false, true, false]);
     }
 
     #[test]

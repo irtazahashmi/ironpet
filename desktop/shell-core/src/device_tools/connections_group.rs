@@ -34,7 +34,18 @@ pub const MAX_NAME: usize = 38;
 /// The most tools listed in all.
 pub const MAX_TOOLS_LISTED: usize = 100;
 /// Tools of other groups that are not in `TOOL_NAMES`, so a local server never lists or owns a name of theirs.
-const OTHER_GROUP_TOOLS: [&str; 1] = ["screen_capture"];
+const OTHER_GROUP_TOOLS: [&str; 10] = [
+    "screen_capture",
+    "desktop_snapshot",
+    "desktop_find",
+    "desktop_press",
+    "desktop_set_value",
+    "desktop_type",
+    "desktop_focus",
+    "desktop_key",
+    "desktop_click",
+    "desktop_scroll",
+];
 /// The longest slug of a server.
 const MAX_SLUG: usize = 14;
 /// The shortest wait before a stopped server is started again by a call.
@@ -1000,6 +1011,14 @@ impl Drop for ConnectionsGroup {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_local_server_cannot_own_the_name_of_a_screen_or_desktop_tool() {
+        assert!(super::OTHER_GROUP_TOOLS.contains(&"screen_capture"));
+        for name in crate::device_tools::desktop::TOOL_NAMES {
+            assert!(super::OTHER_GROUP_TOOLS.contains(&name), "{name}");
+        }
+    }
+
     use super::super::mcp_stdio::fixture;
     use super::*;
 

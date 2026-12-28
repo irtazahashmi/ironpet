@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use super::channel::{self, real::SocketConnector, Clock, Status, SystemClock};
 use super::connections_group::ConnectionsGroup;
+use super::desktop::{refs::Refs, DesktopGroup, DesktopSource, DesktopSupport};
 use super::files::Ledger;
 use super::groups::Group;
 use super::host::{Context, Handler, ToolHost, Tools};
@@ -54,6 +55,15 @@ pub struct ScreenState {
     pub windows: bool,
 }
 
+/// What the Desktop control block of the page needs to know about this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DesktopState {
+    /// Why this computer cannot read or operate other apps, or None when it can. The block shows the reason and no toggle.
+    pub unavailable: Option<String>,
+    /// Whether the system lets ironpet do it. Only macOS knows (Accessibility).
+    pub permission: ScreenPermission,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub availability: Availability,
@@ -67,6 +77,7 @@ pub struct Snapshot {
     /// The newest rows first.
     pub rows: Vec<Row>,
     pub screen: ScreenState,
+    pub desktop: DesktopState,
 }
 
 impl Snapshot {
@@ -124,6 +135,13 @@ pub struct ToolService {
     local: Arc<LocalStore>,
     /// The group of the current pairing, which runs those servers.
     connections: Mutex<Option<Arc<ConnectionsGroup>>>,
+    /// How this computer reads and operates other apps, set once by the app.
+    desktop: OnceLock<Arc<dyn DesktopSource>>,
+    /// Set once this run of the app asked the system for Accessibility.
+    desktop_asked: Arc<AtomicBool>,
+    /// The refs the agents hold, for every pairing. A close, a quit and turning Desktop control off empty it.
+    desktop_refs: Arc<Refs>,
+    desktop_calls: Arc<super::desktop::Calls>,
 }
 
 static GLOBAL: OnceLock<Arc<ToolService>> = OnceLock::new();
@@ -160,6 +178,10 @@ impl ToolService {
             // A service made with its own parts has no folder for local servers until `new` gives one: an unreadable path holds none.
             local: Arc::new(LocalStore::new(std::path::Path::new(""))),
             connections: Mutex::new(None),
+            desktop: OnceLock::new(),
+            desktop_asked: Arc::default(),
+            desktop_refs: Arc::default(),
+            desktop_calls: Arc::default(),
             log,
             registry,
             ledger: Arc::new(Ledger::default()),
@@ -193,6 +215,45 @@ impl ToolService {
             if source.permission() == ScreenPermission::NotAllowed && !self.screen_asked.swap(true, Ordering::SeqCst) {
                 source.request();
             }
+        }
+    }
+
+    /// Gives the service the way this computer reads and operates other apps. The app calls it once, before the first `start`. Without
+    /// it the desktop tools are not listed and the Desktop control block says this computer cannot.
+    pub fn set_desktop_source(&self, source: Arc<dyn DesktopSource>) {
+        let _ = self.desktop.set(source);
+    }
+
+    /// Asks the system for Accessibility, once for this run of the app and only while it is not allowed. The Permissions toggle calls it
+    /// when Desktop control is turned on. Nothing from the server calls it.
+    pub fn request_desktop_access(&self) {
+        if let Some(source) = self.desktop.get() {
+            if source.permission() == ScreenPermission::NotAllowed && !self.desktop_asked.swap(true, Ordering::SeqCst) {
+                source.request();
+            }
+        }
+    }
+
+    fn desktop_state(&self, platform: Platform) -> DesktopState {
+        match self.desktop.get() {
+            None => {
+                let reason = if platform == Platform::Linux { "ironpet cannot read or operate other apps on Linux yet." } else { "This computer cannot read or operate other apps." };
+                DesktopState { unavailable: Some(reason.into()), permission: ScreenPermission::Unknown }
+            }
+            Some(source) => match source.support() {
+                DesktopSupport::Unavailable(reason) => DesktopState { unavailable: Some(reason), permission: ScreenPermission::Unknown },
+                DesktopSupport::Available => DesktopState { unavailable: None, permission: source.permission() },
+            },
+        }
+    }
+
+    /// Lets go of every ref the agents hold, in the table and in the source.
+    fn forget_refs(&self, reason: &str) {
+        // The call that runs now sends nothing more, and every ref stops working.
+        self.desktop_calls.stop(reason);
+        let handles = self.desktop_refs.forget_all();
+        if let (Some(source), false) = (self.desktop.get(), handles.is_empty()) {
+            source.release(&handles);
         }
     }
 
@@ -259,10 +320,15 @@ impl ToolService {
             .with_asked(self.screen_asked.clone());
         let channel_state = self.state.clone();
         let channel_up: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || channel_state.lock().unwrap_or_else(|e| e.into_inner()).channel == Status::Connected);
-        let connections = Arc::new(ConnectionsGroup::new(self.switch(Group::Connections), self.log.clone(), context, self.local.clone(), stop.clone(), channel_up));
+        let connections = Arc::new(ConnectionsGroup::new(self.switch(Group::Connections), self.log.clone(), context.clone(), self.local.clone(), stop.clone(), channel_up));
         connections.start();
         *self.connections.lock().unwrap_or_else(|e| e.into_inner()) = Some(connections.clone());
-        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen), connections]));
+        let desktop = DesktopGroup::new(self.switch(Group::Desktop), self.log.clone(), context, Platform::current(), self.desktop.get().cloned())
+            .with_retired(stop.clone())
+            .with_asked(self.desktop_asked.clone())
+            .with_refs(self.desktop_refs.clone())
+            .with_calls(self.desktop_calls.clone());
+        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications), Arc::new(screen), connections, Arc::new(desktop)]));
         let shared = self.state.clone();
         let (thread_stop, pairing) = (stop.clone(), pairing.clone());
         let thread = std::thread::Builder::new()
@@ -297,6 +363,7 @@ impl ToolService {
         if let Some(group) = group {
             group.shutdown();
         }
+        self.forget_refs("the connection closed");
     }
 
     /// Quit: closes the channel and stops every command, waiting for them to end.
@@ -304,6 +371,8 @@ impl ToolService {
         let current = self.state().current.take();
         if let Some(current) = current {
             current.stop.store(true, Ordering::SeqCst);
+            // The join below may wait for a call in flight, which must not keep sending input meanwhile.
+            self.desktop_calls.stop("the connection closed");
             if let Some(thread) = current.thread {
                 let _ = thread.join();
             }
@@ -317,6 +386,7 @@ impl ToolService {
         if let Some(group) = group {
             group.shutdown();
         }
+        self.forget_refs("the connection closed");
     }
 
     /// The Permissions toggle of a group. The only function that writes a switch. Turning Commands and files off stops every command and
@@ -346,6 +416,12 @@ impl ToolService {
             }
             return written;
         }
+        if !on && group == Group::Desktop {
+            // The file goes first, so a call that checks it from now on finds it off, and then no old ref works.
+            let written = store.set(&key, false);
+            self.forget_refs("Desktop control turned off");
+            return written;
+        }
         store.set(&key, on)
     }
 
@@ -360,6 +436,7 @@ impl ToolService {
             public_certificate: state.public_certificate,
             rows: self.log.recent(rows),
             screen: self.screen_state(),
+            desktop: self.desktop_state(Platform::current()),
         }
     }
 
@@ -506,6 +583,7 @@ fn serve(pairing: &Pairing, trust: ServerTrust, handler: Arc<dyn Handler>, stop:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::desktop::DesktopSource;
 
     fn pairing(id: Option<&str>, url: &str, pin: Option<&str>, name: Option<&str>) -> Pairing {
         Pairing {
@@ -622,7 +700,7 @@ mod tests {
         std::fs::write(dir.path().join("device-tools.json"), format!("{{\n  \"key\": \"{key}\",\n  \"on\": true\n}}")).unwrap();
         service.start(&pairing);
         let snapshot = service.snapshot(1);
-        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false)]);
+        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false)]);
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         service.close();
     }
@@ -642,7 +720,7 @@ mod tests {
         assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
         // A new pairing reads off for both.
         service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
-        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false)]);
+        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, false)]);
         service.close();
     }
 
@@ -922,6 +1000,149 @@ mod tests {
                 .local_test(&bad)
                 .unwrap_err()
                 .contains("no-such-program-for-ironpet"));
+        }
+    }
+
+    /// A desktop source with a permission that tests change, a count of the system's dialogs and the handles it was told to release.
+    struct FakeDesktop {
+        permission: Mutex<ScreenPermission>,
+        support: DesktopSupport,
+        requests: std::sync::atomic::AtomicUsize,
+        released: Mutex<Vec<u64>>,
+    }
+
+    impl DesktopSource for FakeDesktop {
+        fn support(&self) -> DesktopSupport {
+            self.support.clone()
+        }
+        fn permission(&self) -> ScreenPermission {
+            *self.permission.lock().unwrap()
+        }
+        fn request(&self) {
+            self.requests.fetch_add(1, Ordering::SeqCst);
+        }
+        fn own_pid(&self) -> u32 {
+            1
+        }
+        fn windows(&self) -> Result<Vec<super::super::desktop::DesktopWindow>, super::super::desktop::SourceError> {
+            Ok(Vec::new())
+        }
+        fn frontmost_pid(&self) -> Option<u32> {
+            None
+        }
+        fn window_at(&self, _: super::super::desktop::Point) -> Option<u32> {
+            None
+        }
+        fn tree(&self, _: &super::super::desktop::Root, _: usize, _: &super::super::desktop::Budget) -> Result<super::super::desktop::Node, super::super::desktop::SourceError> {
+            Err(super::super::desktop::SourceError::Gone)
+        }
+        fn frame(&self, _: u64) -> Result<super::super::desktop::Rect, super::super::desktop::SourceError> {
+            Err(super::super::desktop::SourceError::Gone)
+        }
+        fn press(&self, _: u64, _: &super::super::desktop::Cancel) -> Result<String, super::super::desktop::SourceError> {
+            Err(super::super::desktop::SourceError::Gone)
+        }
+        fn set_value(&self, _: u64, _: &str, _: &super::super::desktop::Cancel) -> Result<(), super::super::desktop::SourceError> {
+            Err(super::super::desktop::SourceError::Gone)
+        }
+        fn type_text(&self, _: u64, _: &str, _: &super::super::desktop::Cancel) -> Result<super::super::desktop::Typed, super::super::desktop::SourceError> {
+            Err(super::super::desktop::SourceError::Gone)
+        }
+        fn focus(&self, _: u64, _: &super::super::desktop::Cancel) -> Result<String, super::super::desktop::SourceError> {
+            Err(super::super::desktop::SourceError::Gone)
+        }
+        fn bring_to_front(&self, _: &super::super::desktop::DesktopWindow) -> Result<(), super::super::desktop::SourceError> {
+            Ok(())
+        }
+        fn send_key(&self, _: &super::super::desktop::keys::KeyStroke, _: &super::super::desktop::Cancel) -> Result<String, super::super::desktop::SourceError> {
+            Ok(String::new())
+        }
+        fn send_mouse(&self, _: super::super::desktop::Point, _: &super::super::desktop::MouseKind, _: &super::super::desktop::Cancel) -> Result<String, super::super::desktop::SourceError> {
+            Ok(String::new())
+        }
+        fn release(&self, handles: &[u64]) {
+            self.released.lock().unwrap().extend_from_slice(handles);
+        }
+    }
+
+    fn desktop_source(permission: ScreenPermission, support: DesktopSupport) -> Arc<FakeDesktop> {
+        Arc::new(FakeDesktop { permission: Mutex::new(permission), support, requests: Default::default(), released: Default::default() })
+    }
+
+    #[test]
+    fn the_desktop_switch_has_its_own_file_and_is_off_for_a_new_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        service.set_switch(Group::Desktop, true).unwrap();
+        assert!(service.snapshot(1).is_on(Group::Desktop) && !service.snapshot(1).is_on(Group::Screen) && !service.snapshot(1).is_on(Group::Commands));
+        assert!(dir.path().join("device-desktop.json").exists() && !dir.path().join("device-tools.json").exists());
+        service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
+        assert!(!service.snapshot(1).is_on(Group::Desktop), "a new pairing starts with it off");
+        service.close();
+    }
+
+    #[test]
+    fn the_snapshot_says_whether_this_computer_can_operate_apps_and_on_linux_with_no_source_says_not_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let state = service.desktop_state(Platform::Linux);
+        assert_eq!((state.unavailable.as_deref(), state.permission), (Some("ironpet cannot read or operate other apps on Linux yet."), ScreenPermission::Unknown));
+        assert_eq!(service.desktop_state(Platform::Mac).unavailable.as_deref(), Some("This computer cannot read or operate other apps."));
+        service.set_desktop_source(desktop_source(ScreenPermission::NotAllowed, DesktopSupport::Available));
+        let state = service.desktop_state(Platform::Mac);
+        assert_eq!((state.unavailable, state.permission), (None, ScreenPermission::NotAllowed));
+        let other = ToolService::new(tempfile::tempdir().unwrap().path());
+        other.set_desktop_source(desktop_source(ScreenPermission::Unknown, DesktopSupport::Unavailable("nope".into())));
+        assert_eq!(other.snapshot(1).desktop.unavailable.as_deref(), Some("nope"));
+    }
+
+    #[test]
+    fn turning_desktop_control_on_asks_the_system_once_only_while_it_is_not_allowed_and_set_switch_never_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let source = desktop_source(ScreenPermission::NotAllowed, DesktopSupport::Available);
+        service.set_desktop_source(source.clone());
+        service.request_desktop_access();
+        service.request_desktop_access();
+        assert_eq!(source.requests.load(Ordering::SeqCst), 1);
+        let dir2 = tempfile::tempdir().unwrap();
+        let service2 = ToolService::new(dir2.path());
+        let allowed = desktop_source(ScreenPermission::Allowed, DesktopSupport::Available);
+        service2.set_desktop_source(allowed.clone());
+        service2.request_desktop_access();
+        assert_eq!(allowed.requests.load(Ordering::SeqCst), 0);
+        let dir3 = tempfile::tempdir().unwrap();
+        let service3 = ToolService::new(dir3.path());
+        let denied = desktop_source(ScreenPermission::NotAllowed, DesktopSupport::Available);
+        service3.set_desktop_source(denied.clone());
+        service3.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        service3.set_switch(Group::Desktop, true).unwrap();
+        assert_eq!(denied.requests.load(Ordering::SeqCst), 0);
+        service3.close();
+    }
+
+    #[test]
+    fn turning_it_off_a_close_and_a_quit_let_go_of_every_ref() {
+        use super::super::desktop::refs::Entry;
+        for how in ["off", "close", "shutdown", "new pairing"] {
+            let dir = tempfile::tempdir().unwrap();
+            let service = ToolService::new(dir.path());
+            let source = desktop_source(ScreenPermission::Allowed, DesktopSupport::Available);
+            service.set_desktop_source(source.clone());
+            service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+            service.set_switch(Group::Desktop, true).unwrap();
+            let entry = Entry { handle: 41, pid: 2, app: "Notes".into(), window: "W".into(), role: "AXButton".into(), name: "Add".into() };
+            let (reference, _) = service.desktop_refs.insert("p1:dev-1:-", entry);
+            match how {
+                "off" => service.set_switch(Group::Desktop, false).unwrap(),
+                "close" => service.close(),
+                "shutdown" => service.shutdown(),
+                _ => service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S"))),
+            }
+            assert!(service.desktop_refs.lookup("p1:dev-1:-", &reference).is_none(), "{how}");
+            assert_eq!(*source.released.lock().unwrap(), [41], "{how}");
+            service.close();
         }
     }
 }

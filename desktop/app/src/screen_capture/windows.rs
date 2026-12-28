@@ -28,7 +28,7 @@ const PW_RENDERFULLCONTENT: PRINT_WINDOW_FLAGS = 2;
 pub struct WindowsScreen;
 
 /// This thread reads true pixel coordinates, not the scaled ones of a program that is not DPI aware.
-fn aware() {
+pub(crate) fn aware() {
     // SAFETY: a documented call on the calling thread.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 }
@@ -119,7 +119,7 @@ impl Drop for Canvas {
 }
 
 /// The program's name for a window: the file name of its process without `.exe`, such as `chrome` or `Code`.
-fn app_name(hwnd: HWND) -> String {
+pub(crate) fn app_name(hwnd: HWND) -> String {
     let mut pid = 0u32;
     // SAFETY: `pid` is valid for the call.
     unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
@@ -142,7 +142,7 @@ fn app_name(hwnd: HWND) -> String {
     file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file).to_string()
 }
 
-fn cloaked(hwnd: HWND) -> bool {
+pub(crate) fn cloaked(hwnd: HWND) -> bool {
     let mut value = 0u32;
     // SAFETY: `value` is a 4-byte out buffer, as DWMWA_CLOAKED needs.
     unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut value as *mut _ as *mut c_void, 4) == 0 && value != 0 }

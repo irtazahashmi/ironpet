@@ -11,7 +11,7 @@ use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 use core_graphics::window::{
     copy_window_info, create_image, kCGNullWindowID, kCGWindowImageBestResolution, kCGWindowImageBoundsIgnoreFraming, kCGWindowLayer,
     kCGWindowListExcludeDesktopElements, kCGWindowListOptionIncludingWindow, kCGWindowListOptionOnScreenOnly, kCGWindowName,
-    kCGWindowNumber, kCGWindowOwnerName,
+    kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID, kCGWindowAlpha, kCGWindowBounds,
 };
 use image::RgbaImage;
 use ironpet_shell_core::device_tools::screen::{DisplayInfo, ScreenPermission, ScreenSource, Support, WindowInfo};
@@ -52,6 +52,60 @@ fn number(dictionary: &core_foundation::dictionary::CFDictionary<CFString, CFTyp
     dictionary.find(&key).and_then(|value| value.downcast::<CFNumber>()).and_then(|n| n.to_i64())
 }
 
+/// One window of the system's window list: the same reading the screen tool and the desktop tools both use.
+pub(crate) struct WindowRecord {
+    pub app: String,
+    pub title: String,
+    pub id: u64,
+    pub pid: u32,
+    pub layer: i64,
+    /// 0 to 1.
+    pub alpha: f64,
+    /// Global points, the origin at the top left of the main display: x, y, width, height.
+    pub bounds: (f64, f64, f64, f64),
+}
+
+/// Every window on screen, the frontmost first, of any layer, with or without a title.
+pub(crate) fn window_records() -> Result<Vec<WindowRecord>, String> {
+    let list = copy_window_info(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID)
+        .ok_or_else(|| "macOS did not list the windows".to_string())?;
+    let mut out = Vec::new();
+    for item in list.iter() {
+        // SAFETY: each item of the list is a dictionary.
+        let dictionary = unsafe { core_foundation::dictionary::CFDictionary::<CFString, CFType>::wrap_under_get_rule(*item as _) };
+        let (Some(app), Some(id), Some(layer)) = (string(&dictionary, unsafe { kCGWindowOwnerName }), number(&dictionary, unsafe { kCGWindowNumber }), number(&dictionary, unsafe { kCGWindowLayer })) else {
+            continue;
+        };
+        let pid = number(&dictionary, unsafe { kCGWindowOwnerPID }).unwrap_or(0) as u32;
+        let alpha = float(&dictionary, unsafe { kCGWindowAlpha }).unwrap_or(1.0);
+        let title = string(&dictionary, unsafe { kCGWindowName }).unwrap_or_default();
+        let bounds = bounds_of(&dictionary).unwrap_or((0.0, 0.0, 0.0, 0.0));
+        out.push(WindowRecord { app, title, id: id as u64, pid, layer, alpha, bounds });
+    }
+    Ok(out)
+}
+
+fn float(dictionary: &core_foundation::dictionary::CFDictionary<CFString, CFType>, key: CFStringRef) -> Option<f64> {
+    // SAFETY: as above.
+    let key = unsafe { CFString::wrap_under_get_rule(key) };
+    dictionary.find(&key).and_then(|value| value.downcast::<CFNumber>()).and_then(|n| n.to_f64())
+}
+
+fn bounds_of(dictionary: &core_foundation::dictionary::CFDictionary<CFString, CFType>) -> Option<(f64, f64, f64, f64)> {
+    // SAFETY: the key is one of CoreGraphics' own constant strings.
+    let key = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+    let value = dictionary.find(&key)?;
+    let inner = value.downcast::<core_foundation::dictionary::CFDictionary>()?;
+    let get = |name: &str| -> Option<f64> {
+        let key = CFString::new(name);
+        let raw = inner.find(key.as_concrete_TypeRef() as *const _)?;
+        // SAFETY: the values of a bounds dictionary are numbers.
+        let number = unsafe { CFNumber::wrap_under_get_rule(*raw as _) };
+        number.to_f64()
+    };
+    Some((get("X")?, get("Y")?, get("Width")?, get("Height")?))
+}
+
 impl ScreenSource for MacScreen {
     fn support(&self) -> Support {
         Support::Full
@@ -82,25 +136,7 @@ impl ScreenSource for MacScreen {
     /// The windows on screen with a title, the frontmost first. Layer 0 is the ordinary windows: the menu bar, the Dock and
     /// overlays have other layers.
     fn windows(&self) -> Result<Vec<WindowInfo>, String> {
-        let list = copy_window_info(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID)
-            .ok_or_else(|| "macOS did not list the windows".to_string())?;
-        let mut out = Vec::new();
-        for item in list.iter() {
-            // SAFETY: each item of the list is a dictionary.
-            let dictionary = unsafe { core_foundation::dictionary::CFDictionary::<CFString, CFType>::wrap_under_get_rule(*item as _) };
-            if number(&dictionary, unsafe { kCGWindowLayer }) != Some(0) {
-                continue;
-            }
-            let (Some(app), Some(id)) = (string(&dictionary, unsafe { kCGWindowOwnerName }), number(&dictionary, unsafe { kCGWindowNumber })) else {
-                continue;
-            };
-            let title = string(&dictionary, unsafe { kCGWindowName }).unwrap_or_default();
-            if title.trim().is_empty() {
-                continue;
-            }
-            out.push(WindowInfo { app, title, id: id as u64 });
-        }
-        Ok(out)
+        Ok(window_records()?.into_iter().filter(|r| r.layer == 0 && !r.title.trim().is_empty()).map(|r| WindowInfo { app: r.app, title: r.title, id: r.id }).collect())
     }
 
     fn capture_display(&self, index: usize) -> Result<RgbaImage, String> {

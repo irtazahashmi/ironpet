@@ -111,6 +111,23 @@ An agent picks a display (`display`, 1 is the main display, default 1), or one w
 The switch **Connections on this computer** in Settings, Permissions lets the agents of a server on another computer use the local-command MCP servers you added under Settings, Connections, On this computer (see [Connections](/docs/connections/)). It is off for every server you pair with, and you turn it on per server. It is separate from **Commands and files** and **Notifications**.
 
 With it on, the app starts each enabled server here, as your user, and the server's agents call their tools with any arguments and no approval. Anything such a program can do with your account, the agents can ask it to do. On Windows each server runs in a Job Object, so turning the switch off, unpairing and quitting end it with every program it started. The app finds the command on the PATH of the server's own environment, and tries each extension of `PATHEXT` (`.COM;.EXE;.BAT;.CMD` by default) for a name without one, so `npx` finds `npx.cmd`. With the switch off, the server lists none of these tools, a call by name runs nothing and is logged as refused, and no local MCP server process is running.
+## Let the server's agents read and operate the apps on this computer
+
+The switch **Desktop control** in Settings, Permissions lets the agents of a server on another computer read the windows of the apps on this computer and operate them. It adds nine tools with the names and arguments of the Mac's desktop tools: `desktop_snapshot`, `desktop_find`, `desktop_press`, `desktop_set_value`, `desktop_type`, `desktop_focus`, `desktop_key`, `desktop_click` and `desktop_scroll`. It is off for every server you pair with, and you turn it on per server. The switch is separate from **Commands and files**, **Notifications** and **Screen**.
+
+With it on, any agent of that server can click, type and press keys in any app at any time, with no approval for each action. It acts as you do in every app, including mail, messages and the browser, and it can open a terminal and type commands, so it is at least as strong as **Commands and files**. Anyone who can make those agents act (chat, automations, Telegram) can use it. With the switch off, the server lists no desktop tool, and a call by name does nothing, answers an error that says where to turn it on and is logged as refused.
+
+An agent reads a window with `desktop_snapshot` (`app`, `window`, `depth`, `root`, `role`, `full_text`). The answer is an outline with one element per line: its role, name, value, the number of children and a ref such as `#a3f9c2e81b04`. A ref is random for each server. It stops working when its element is gone, when the connection closes or ironpet quits, or when you turn the switch off, and an old one fails with an error that says to take a new snapshot. ironpet keeps at most 5,000 refs and drops the oldest. `desktop_find` lists up to 50 elements by role, name or value. The other tools take a ref, or `app` and `window`, and act on it. An outline holds at most 3,000 elements and takes at most 10 seconds, and it says when it stopped early. A password field shows its role and name and never its value, and no tool reads a password back.
+
+**What it cannot reach.** ironpet's own windows are left out of every list and refused when an agent aims at them, by name, by ref or by a point on the screen. On Windows a program that runs as administrator cannot be operated from an ironpet that does not, and neither can the lock screen or the secure desktop. The agent gets an error that names the reason.
+
+**One call at a time.** The tools run one after the other. A call waits up to 30 seconds for the one before it. An app that does not answer within 2 seconds fails that call. A call that hangs makes the next ones fail at once with a text that says so, until it ends.
+
+**The log.** Each call is a row in the log with the tool, the app and a short description such as `button "Send"`. It never holds text an agent typed or a value it set.
+
+**On Windows** the tools use UI Automation, and keys and mouse clicks go through `SendInput` to the program in front. The pointer returns to where it was. A key or a click first brings the app to the front and checks that it is there.
+
+**On macOS** the app needs Accessibility. Settings, Permissions shows an Accessibility row with its state, and turning Desktop control on asks macOS once. Allow ironpet in System Settings, Privacy & Security, Accessibility, then restart ironpet. Until then a call does nothing and the agent gets "Accessibility is not allowed for ironpet on <this computer>" with those steps. The server never asks for anything.
 
 ## Change the hotkey
 

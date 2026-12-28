@@ -1957,6 +1957,12 @@ enum PagesCase {
     ScreenNoPortal,
     /// Permissions scrolled to the block "Connections on this computer".
     ConnectionsSwitch,
+    /// Permissions on Windows with Desktop control on, scrolled to its block.
+    DesktopOn,
+    /// Permissions on a Mac that has not allowed Accessibility: the Desktop control block with its extra line, and the page's note.
+    DesktopMac,
+    /// Permissions on Linux: the Desktop control block says it is not there yet and has no toggle.
+    DesktopLinux,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
     /// No Composio account. Direct apps and custom servers still list and connect.
@@ -2032,7 +2038,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 149] = [
+const SHOTS: [Shot; 152] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2902,6 +2908,45 @@ const SHOTS: [Shot; 149] = [
         open_tools: &[],
         settings_tab: SettingsTab::Permissions,
         pages: PagesCase::ConnectionsSwitch,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-desktop-on",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::DesktopOn,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-desktop-mac",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::DesktopMac,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-desktop-linux",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::DesktopLinux,
         panel: PanelCase::None,
     },
     Shot {
@@ -4030,6 +4075,30 @@ fn open_shot(
                         view.preview_commands(snapshot);
                         view.preview_scroll(240.0);
                     }
+                    PagesCase::DesktopOn => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::Windows, Status::Allowed);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.switches[4].1 = true;
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(640.0);
+                    }
+                    PagesCase::DesktopMac => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_screen_recording(Kind::Mac, Status::NotAllowed, Status::Allowed);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.desktop.permission = ironpet_shell_core::device_tools::screen::ScreenPermission::NotAllowed;
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(640.0);
+                    }
+                    PagesCase::DesktopLinux => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::LinuxX11, Status::Unknown);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.desktop.unavailable = Some("ironpet cannot read or operate other apps on Linux yet.".into());
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(640.0);
+                    }
                     PagesCase::ConnectionsSwitch => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::Allowed);
@@ -4488,7 +4557,7 @@ fn commands_snapshot(
     Snapshot {
         availability: Availability::Available,
         server_label: server.into(),
-        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on), (Group::Connections, connections_on)],
+        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on), (Group::Connections, connections_on), (Group::Desktop, false)],
         channel: Status::Connected,
         public_certificate: false,
         screen: ironpet_shell_core::device_tools::service::ScreenState {
@@ -4496,7 +4565,10 @@ fn commands_snapshot(
             permission: ironpet_shell_core::device_tools::screen::ScreenPermission::Unknown,
             windows: true,
         },
+        desktop: ironpet_shell_core::device_tools::service::DesktopState::default(),
         rows: vec![
+            Row::new(at + 50, server, "claude", "desktop_press").with_detail("button \"Send\" in Mail"),
+            Row::new(at + 48, server, "claude", "desktop_snapshot").with_detail("Mail: Inbox"),
             Row::new(at + 45, server, "claude", "screen_capture").with_detail("window Terminal: build - zsh"),
             Row::new(at + 40, server, "claude", "screen_capture").with_detail("display 1"),
             Row::new(at + 30, server, "claude", "notify").with_detail("The build on Office PC is done"),
