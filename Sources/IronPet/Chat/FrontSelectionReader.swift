@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import IronPetCore
+import IronPetMacServer
 
 /// Reads the frontmost app's text selection once, when the chat opens. Never prompts for Accessibility and never touches
 /// the pasteboard.
