@@ -281,6 +281,8 @@ impl StatusSource for NoStatus {
 struct FixedStatus {
     status: Status,
     screen_recording: Status,
+    calendars: Status,
+    reminders: Status,
 }
 
 #[cfg(feature = "previews")]
@@ -294,19 +296,31 @@ impl StatusSource for FixedStatus {
     fn screen_recording(&self) -> Status {
         self.screen_recording
     }
+    fn calendars(&self) -> Status {
+        self.calendars
+    }
+    fn reminders(&self) -> Status {
+        self.reminders
+    }
 }
 
 impl SettingsView {
     /// Previews only: shows Settings as on `kind` with the microphone and Accessibility in `status`.
     #[cfg(feature = "previews")]
     pub fn preview_permissions(&mut self, kind: Kind, status: Status) {
-        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording: status }));
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording: status, calendars: status, reminders: status }));
     }
 
     /// Previews only: shows Settings as on `kind` with Screen Recording in its own state.
     #[cfg(feature = "previews")]
     pub fn preview_screen_recording(&mut self, kind: Kind, status: Status, screen_recording: Status) {
-        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording }));
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording, calendars: status, reminders: status }));
+    }
+
+    /// Previews only: shows Settings as on a Mac with Accessibility and Screen Recording allowed and Calendars and Reminders as given.
+    #[cfg(feature = "previews")]
+    pub fn preview_calendar_access(&mut self, calendars: Status, reminders: Status) {
+        self.permissions = Permissions::new(Kind::Mac, Box::new(FixedStatus { status: Status::Allowed, screen_recording: Status::Allowed, calendars, reminders }));
     }
 
     /// Previews only: shows the tool groups from made-up state.
@@ -567,6 +581,8 @@ impl SettingsView {
             Box::new(SystemStatus {
                 accessibility_probe: crate::paste::accessibility_probe(),
                 screen_recording_probe: crate::screen_capture::screen_recording_probe(),
+                calendars_probe: crate::calendar::calendars_probe(),
+                reminders_probe: crate::calendar::reminders_probe(),
             })
         };
         Permissions::new(kind, source)
@@ -599,6 +615,10 @@ impl SettingsView {
         if group == Group::Desktop && !on {
             // The same for Accessibility: Desktop control turned on without it asks macOS now, once for a run of the app.
             service.request_desktop_access();
+        }
+        if group == Group::Calendar && !on {
+            // And for Calendar and Reminders: macOS asks now, once for a run of the app, for each app it was never asked about.
+            service.request_calendar_access();
         }
         self.local_error = service.set_switch(group, !on).err().map(|e| format!("Could not change the switch: {e}"));
         self.commands.borrow_mut().refresh(true);

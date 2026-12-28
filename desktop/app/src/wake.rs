@@ -63,6 +63,7 @@ fn shared() -> MutexGuard<'static, Shared> {
 
 pub fn request(command: Command) {
     shared().commands.push(command);
+    crate::signal::ring();
 }
 
 pub fn snapshot() -> Snapshot {
@@ -72,6 +73,7 @@ pub fn snapshot() -> Snapshot {
 /// The chat window tells the listener whether a spoken conversation is running, so the two never hold the microphone together.
 pub fn set_conversation(active: bool) {
     shared().conversation = active;
+    crate::signal::ring();
 }
 
 /// Whether the phrase was heard and the chat has not taken it yet.
@@ -146,7 +148,18 @@ impl Controller {
         }
     }
 
-    /// One pass of the loop, every few tens of milliseconds.
+    /// Whether the controller has audio, a download or a transcription to pump. Only then does the main loop tick every few tens of
+    /// milliseconds. Otherwise it ticks when a request, a conversation change or another wake-up arrives.
+    pub fn needs_ticks(&self) -> bool {
+        self.enabled
+            || self.mic.is_some()
+            || self.download.is_some()
+            || self.from_model.is_some()
+            || self.woke_at.is_some()
+            || *self.listener.status() != Status::Off
+    }
+
+    /// One pass of the loop, every few tens of milliseconds while `needs_ticks`.
     pub fn tick(&mut self) {
         for command in std::mem::take(&mut shared().commands) {
             self.command(command);

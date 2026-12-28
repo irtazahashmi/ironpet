@@ -22,6 +22,7 @@ mod paste;
 #[cfg(any(target_os = "linux", test))]
 mod sni;
 mod shortcut_status;
+mod signal;
 mod wake;
 mod whisper;
 mod pill;
@@ -34,6 +35,7 @@ mod pet_view;
 mod phone;
 #[cfg(feature = "previews")]
 mod previews;
+mod calendar;
 mod desktop_control;
 mod screen_capture;
 mod screen_view;
@@ -52,7 +54,6 @@ mod windows;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -67,6 +68,9 @@ use ironpet_shell_core::server::{self, Start};
 
 use crate::state::{AppState, Setup};
 use crate::windows::{open_pet, open_target, open_target_for, Windows};
+
+/// How long the main loop sleeps when nothing rings it. Every source of work rings, so this is only a safety net.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() {
     #[cfg(feature = "previews")]
@@ -95,7 +99,7 @@ fn main() {
     }
     phone::apply(settings_at_start.remote_enabled);
     // A click on a notification arrives on another thread. The loop below opens the window it names.
-    let (clicks_tx, clicks_rx) = channel();
+    let (clicks_tx, clicks_rx) = signal::wake_channel();
     let setup = Setup {
         // A client for nothing, until the Connect window gives the app a pairing.
         client: Arc::new(match &pairing {
@@ -112,6 +116,9 @@ fn main() {
     ironpet_shell_core::device_tools::service::global().set_screen_source(screen_capture::system_source());
     if let Some(source) = desktop_control::system_source() {
         ironpet_shell_core::device_tools::service::global().set_desktop_source(source);
+    }
+    if let Some(source) = calendar::system_source() {
+        ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
     }
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
@@ -185,10 +192,21 @@ fn main() {
 
             let poll_state = state.clone();
             let poll_windows = windows.clone();
+            // The loop sleeps until a thread rings (`signal`), a state or the dictation bar changes, or the timeout passes. Only a listener
+            // that holds the microphone needs the short timeout, to pump its audio.
+            let mut bell = signal::install();
+            cx.observe(&state, |_, _| signal::ring()).detach();
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            cx.observe(&dictator, |_, _| signal::ring()).detach();
             cx.spawn(async move |cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(40))
-                    .await;
+                let timeout = if wake_controller.needs_ticks() { Duration::from_millis(40) } else { IDLE_TIMEOUT };
+                {
+                    use futures::StreamExt;
+                    let rung = bell.next();
+                    let timer = cx.background_executor().timer(timeout);
+                    futures::pin_mut!(rung);
+                    futures::future::select(rung, timer).await;
+                }
                 cx.update(|cx| {
                     server_boot::poll_events(cx, &poll_state);
                     while let Ok(update) = updates.try_recv() {
@@ -358,6 +376,8 @@ mod tray {
     use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
+    static CLICKS: std::sync::Mutex<Vec<MenuEvent>> = std::sync::Mutex::new(Vec::new());
+
     pub struct Tray {
         _icon: TrayIcon,
         items: Vec<(MenuId, MenuAction)>,
@@ -366,6 +386,11 @@ mod tray {
 
     impl Tray {
         pub fn new(pet_visible: bool) -> Self {
+            // A click is queued and the main loop is woken, so the loop does not look for clicks on a timer.
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(|event: MenuEvent| {
+                CLICKS.lock().unwrap_or_else(|e| e.into_inner()).push(event);
+                crate::signal::ring();
+            })));
             let menu = Menu::new();
             let mut items = Vec::new();
             let mut toggle = None;
@@ -398,7 +423,13 @@ mod tray {
         }
 
         pub fn poll(&mut self) -> Option<MenuAction> {
-            let event = MenuEvent::receiver().try_recv().ok()?;
+            let event = {
+                let mut clicks = CLICKS.lock().unwrap_or_else(|e| e.into_inner());
+                if clicks.is_empty() {
+                    return None;
+                }
+                clicks.remove(0)
+            };
             self.items
                 .iter()
                 .find(|(id, _)| *id == event.id)

@@ -44,6 +44,7 @@ The agent decides when to ask for permission. Approvals are ACP `session/request
 | Learn from the screen | Settings → Memory |
 | Screen capture | Settings → Screen |
 | Desktop control | Settings → Screen |
+| Agents of a server on another computer read and add Calendar events and Reminders on this computer (the desktop app on macOS) | Settings → Permissions → Calendar and Reminders (asks for Calendar and Reminders access) |
 | Telegram | Settings → Integrations |
 | Also show macOS notifications | Right-click your pet |
 
