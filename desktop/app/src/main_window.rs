@@ -1015,8 +1015,10 @@ impl Render for MainView {
             },
             Screen::Onboarding => unreachable!("returned above"),
         };
+        // The Notifications screen has the whole group, so the banner would say the same twice.
+        let banner = if screen == Screen::Notifications { None } else { self.waiting_banner(cx) };
         root.child(self.sidebar(cx))
-            .child(div().flex_1().h_full().min_w(px(0.0)).child(content))
+            .child(div().flex_1().h_full().min_w(px(0.0)).flex().flex_col().children(banner).child(div().flex_1().min_h(px(0.0)).child(content)))
             .child(self.resize_handle(cx))
             .children(self.sidebar_menu(cx))
             .children(self.on_server_notice(cx))
@@ -1024,6 +1026,18 @@ impl Render for MainView {
 }
 
 impl MainView {
+    /// The banner of the newest bubble that waits for an answer, with "N more" opening the Notifications screen.
+    fn waiting_banner(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let waiting = self.state.read(cx).waiting.clone();
+        let banner = waiting.banner()?;
+        let more = banner.more_label().map(|label| {
+            ui::button("waiting-more", label, ui::palette().accent)
+                .on_click(cx.listener(|this, _, window, cx| this.select(NavItem::Notifications, window, cx)))
+                .into_any_element()
+        });
+        Some(crate::waiting_view::banner(&banner, &self.state, more))
+    }
+
     /// "This file is on <server name>: <path>", with a Copy path button, for a file that the server owns and another computer holds.
     fn on_server_notice(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let notice = self.state.read(cx).on_server_file.clone()?;

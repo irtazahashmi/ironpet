@@ -29,10 +29,19 @@ if [ "${1:-}" = "--inside" ]; then
   dpkg-deb --contents "$deb"
 
   note "files"
-  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
     /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
     if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
   done
+
+  # The app and the server report one release version: the one in the package, which IronPetHost.version holds.
+  note "version"
+  pkg_version="$(dpkg-query -W -f='${Version}' ironpet | sed 's/~/-/g')"
+  file_version="$(cat /usr/lib/ironpet/IronPetHost.version)"
+  app_version="$(/usr/bin/ironpet --version)"
+  echo "package $pkg_version, IronPetHost.version $file_version, ironpet --version $app_version"
+  if [ "$file_version" != "$pkg_version" ]; then bad "IronPetHost.version is '$file_version', the package is '$pkg_version'"; fi
+  if [ "$app_version" != "$file_version" ]; then bad "ironpet --version is '$app_version', IronPetHost.version is '$file_version'"; fi
 
   note "ldd /usr/bin/ironpet"
   ldd /usr/bin/ironpet

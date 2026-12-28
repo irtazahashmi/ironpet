@@ -43,7 +43,7 @@ package enum HostTakeover {
                 now: Date.init,
                 integrity: { try DatabaseFile.passesIntegrityCheck(at: $0) },
                 knownSchema: AppMigrations.latestVersion,
-                version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+                version: HostApp.releaseVersion(bundle: .main, executableFolder: Bundle.main.executableURL?.deletingLastPathComponent()),
                 progress: { done, total in
                     print("backup progress \(done) \(total)")
                     fflush(stdout)

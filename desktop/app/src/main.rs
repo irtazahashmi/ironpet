@@ -50,9 +50,13 @@ mod terminal_view;
 mod timeline_view;
 mod text_input;
 mod ui;
+mod updates;
 mod meeting_audio;
+mod meeting_panel;
+mod speaker_prompt;
 mod transcripts_view;
 mod voice_io;
+mod waiting_view;
 mod windows;
 
 use std::cell::RefCell;
@@ -76,6 +80,11 @@ use crate::windows::{open_pet, open_target, open_target_for, Windows};
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() {
+    // `ironpet --version` prints what the build records, for the package checks: `<version>` or `<version>+<build>`.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", ironpet_shell_core::bundled_server::version_line());
+        return;
+    }
     #[cfg(feature = "previews")]
     if let Some(dir) = std::env::args()
         .skip_while(|a| a != "--render-previews")
@@ -123,6 +132,7 @@ fn main() {
     if let Some(source) = calendar::system_source() {
         ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
     }
+    let update_notifier = notifier::system_notifier(clicks_tx.clone());
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let press_commands = backend.commands.clone();
@@ -134,6 +144,8 @@ fn main() {
         .run(move |cx: &mut App| {
             text_input::bind_keys(cx);
             chat_view::bind_keys(cx);
+            // Sparkle on macOS, the daily release check elsewhere. Before the menu, which offers Check for Updates only when it runs.
+            updates::start(update_notifier);
             app_menu::install(cx);
             let first_run = !setup.settings.load().onboarding_done;
             let saved_hotkey = setup.settings.load().hotkey;
@@ -194,6 +206,9 @@ fn main() {
             let reply_window = Rc::new(RefCell::new(reply_overlay::Slot::default()));
             #[cfg(target_os = "macos")]
             let reply_shown = Rc::new(RefCell::new(ironpet_shell_core::reply_draft::Overlay::Hidden));
+
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            meeting_panel::start(cx, &state);
 
             #[cfg(feature = "e2e-hooks")]
             e2e::start(cx, state.clone(), windows.clone());
@@ -315,6 +330,8 @@ fn main() {
                         }
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                    tray.set_waiting(poll_state.read(cx).waiting.count());
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     while let Some(action) = tray.poll() {
                         run_action(action, cx, &poll_state, &poll_windows, &mut tray);
                     }
@@ -406,6 +423,8 @@ mod tray {
         _icon: TrayIcon,
         items: Vec<(MenuId, MenuAction)>,
         toggle: MenuItem,
+        waiting: MenuItem,
+        waiting_count: usize,
     }
 
     impl Tray {
@@ -418,6 +437,7 @@ mod tray {
             let menu = Menu::new();
             let mut items = Vec::new();
             let mut toggle = None;
+            let mut waiting = None;
             for entry in tray_menu(pet_visible) {
                 match entry {
                     MenuEntry::Item { action, label } => {
@@ -426,6 +446,8 @@ mod tray {
                         items.push((item.id().clone(), action));
                         if action == MenuAction::TogglePet {
                             toggle = Some(item);
+                        } else if action == MenuAction::Waiting {
+                            waiting = Some(item);
                         }
                     }
                     MenuEntry::Separator => {
@@ -443,6 +465,8 @@ mod tray {
                 _icon: icon,
                 items,
                 toggle: toggle.expect("the menu has a pet toggle"),
+                waiting: waiting.expect("the menu has a waiting entry"),
+                waiting_count: 0,
             }
         }
 
@@ -458,6 +482,14 @@ mod tray {
                 .iter()
                 .find(|(id, _)| *id == event.id)
                 .map(|(_, action)| *action)
+        }
+
+        /// Shows how many things wait for the person in the entry that opens them.
+        pub fn set_waiting(&mut self, count: usize) {
+            if count != self.waiting_count {
+                self.waiting_count = count;
+                self.waiting.set_text(ironpet_shell_core::waiting::tray_label(count));
+            }
         }
 
         pub fn set_pet_visible(&mut self, visible: bool) {

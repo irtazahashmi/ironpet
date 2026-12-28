@@ -25,6 +25,8 @@ fi
 test -f "$binary" || { echo "error: $binary is not a file" >&2; exit 1; }
 host="${HOST_BINARY:?set HOST_BINARY to the IronPetHost binary}"
 front="${FRONT_BINARY:?set FRONT_BINARY to the ironpet-front binary}"
+# The app has to be the build of this version, and the server learns it from IronPetHost.version (it has no bundle).
+"$here/../check_version.sh" "$binary" "$version"
 test -f "$host" || { echo "error: $host is not a file" >&2; exit 1; }
 test -f "$front" || { echo "error: $front is not a file" >&2; exit 1; }
 "$here/../check_schema.sh" "$host" >&2
@@ -49,6 +51,8 @@ install -m 0755 "$binary" "$stage/usr/bin/ironpet"
 install -m 0755 "$host" "$stage/usr/lib/ironpet/IronPetHost"
 # A release build of the server carries about 120 MB of symbols and debug sections that a user never needs.
 strip --strip-unneeded "$stage/usr/lib/ironpet/IronPetHost"
+printf '%s\n' "$version" > "$stage/usr/lib/ironpet/IronPetHost.version"
+chmod 0644 "$stage/usr/lib/ironpet/IronPetHost.version"
 install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
 install -m 0644 "$here/$app_id.desktop" "$stage/usr/share/applications/$app_id.desktop"
 for size in 48 128 256 512; do

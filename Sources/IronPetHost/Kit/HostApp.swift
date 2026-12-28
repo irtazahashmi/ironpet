@@ -39,14 +39,42 @@ package struct HostSettings: Sendable {
 /// The desktop shell, the iPhone app and the CLI all reach it through the API that `docs/protocol.md` describes.
 @MainActor
 package final class HostApp {
+    /// The file the Linux and Windows packages write next to `IronPetHost`: one line, `<version>` or `<version>+<build>`.
+    nonisolated package static let versionFileName = "IronPetHost.version"
+
+    /// The release version of this server, which the desktop app compares with its own. On a Mac it is the bundle's
+    /// `CFBundleShortVersionString`. Without one, it is the first line of `IronPetHost.version` in `executableFolder`, up to a `+`.
+    /// With neither it is "dev", which never makes the app replace a running server.
+    nonisolated package static func releaseVersion(bundle: Bundle, executableFolder: URL?) -> String {
+        if let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, !version.isEmpty { return version }
+        return versionFileLine(in: executableFolder)?.version ?? "dev"
+    }
+
+    /// The build number: `CFBundleVersion`, else the part after the `+` of `IronPetHost.version`, else "dev".
+    nonisolated package static func releaseBuild(bundle: Bundle, executableFolder: URL?) -> String {
+        if let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !build.isEmpty { return build }
+        return versionFileLine(in: executableFolder)?.build ?? "dev"
+    }
+
+    nonisolated private static func versionFileLine(in folder: URL?) -> (version: String, build: String?)? {
+        guard let folder,
+              let text = try? String(contentsOf: folder.appendingPathComponent(versionFileName), encoding: .utf8) else { return nil }
+        let line = text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        let parts = line.split(separator: "+", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard let version = parts.first, !version.isEmpty else { return nil }
+        return (version, parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil)
+    }
+
     package let api: IronPetAPI
     package let service: RemoteService
     /// The agents the chat can start. A test points agent 1 at the stub CLI through it.
     package let registry: AgentRegistry
     package let server: RemoteServer
-    /// The tools of the devices with an open tool channel (phones and desktop apps), offered to this host's agents. Channel devices ask
-    /// no approval, so its approver always declines.
+    /// The tools of the devices with an open tool channel (phones and desktop apps), offered to this host's agents. A call that needs
+    /// approval waits on `desktopApprovals`.
     package let deviceTools: DeviceTools
+    /// Desktop-control, settings and device-tool approvals. Each shows as a bubble and waits for Allow, Deny or 120 s.
+    package let desktopApprovals: DesktopApprovals
     package let database: Database
     package let settings: HostSettings
     package let spawner: ProcessSpawner
@@ -152,7 +180,11 @@ package final class HostApp {
         chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
         let bubbleStore = BubbleStore()
+        let approvals = Self.makeDesktopApprovals(on: bubbleStore)
+        desktopApprovals = approvals
         let signals = SignalStore()
+        // Permission requests from background jobs. They wait for an answer for as long as the Mac app lets them.
+        let permissions = BackgroundPermissions(signals: signals, timeout: { TimeInterval(ConfigStore.shared.config.jobs.permissionTimeoutMinutes * 60) })
         let sessions = SessionStore()
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
@@ -165,14 +197,14 @@ package final class HostApp {
             notifications: NotificationStore(database: database), sessions: sessions, chat: chat,
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: meetingLibrary, config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
-            usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
+            usage: UsageStore.shared, permissions: permissions, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
             spawner: spawner, writingStyle: writingStyle), events: events, clients: clients)
         api.chats.makeSession = { [spawner, chatState] id in
             let session = ChatSession(restore: false, agentID: id, openThreads: chatState)
             session.spawner = spawner
             return session
         }
-        api.session.serverVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        api.session.serverVersion = Self.releaseVersion(bundle: .main, executableFolder: executableFolder)
         api.attach(sync: database)
         // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.
         let memoryStore = EntityMemoryStore(database: database)
@@ -191,6 +223,7 @@ package final class HostApp {
         self.reviewer = reviewer
         let jobService = JobService(database: database)
         jobService.spawner = spawner
+        jobService.permissions = permissions
         jobService.currentAgent = { [weak chat] in chat.map { ($0.agent, $0.model) } }
         jobs = jobService
         let name = settings.name ?? HostName.resolve(saved: config.config.remote.machineName)
@@ -206,7 +239,7 @@ package final class HostApp {
         Self.installTerminalSpawner(on: server)
         let channels = server.toolChannels
         let paired = service
-        let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { _, _, _ in false }, paired: { [paired] in
+        let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { title, detail, runsOn in await approvals.ask(DesktopApproval(title: title, detail: detail, runsOn: runsOn.isEmpty ? nil : runsOn)) }, paired: { [paired] in
             paired.store.devices().map { (id: $0.id, name: $0.name) }
         }, targets: {
             channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: ChannelDeviceRemote(channels: channels, device: $0)) }
@@ -255,9 +288,9 @@ package final class HostApp {
         server.serverControl = RemoteServerControl.Hooks(
             info: { [weak self] in
                 let remote = ConfigStore.shared.config.remote
-                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+                let build = Self.releaseBuild(bundle: .main, executableFolder: executableFolder)
                 return ["version": self?.api.session.serverVersion ?? "dev", "build": build, "schema": AppMigrations.latestVersion,
-                        "pid": Int(getpid()), "phone": await HostPhone.current(remote: remote),
+                        "pid": Int(ProcessInfo.processInfo.processIdentifier), "phone": await HostPhone.current(remote: remote),
                         // What the Bonjour announcement carries, so the phone matches this server to the Mac it paired with.
                         "machineName": name, "nodeId": nodeID]
             },
@@ -297,6 +330,8 @@ package final class HostApp {
             let servers = MCPEndpoint.defaultServers(executable: executable, isolatedRoot: Paths.isIsolated ? Paths.root.path : nil)
             ACPBackend.defaultMCPServers = { servers }
         }
+        showPairingBubbles(on: bubbleStore)
+        raiseBubbles(on: bubbleStore, signals: signals, sessions: sessions, permissions: permissions)
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }
@@ -414,7 +449,7 @@ package final class HostApp {
         if let caller { headers[MCPEndpoint.callerHeader] = caller }
         if let agent { headers[MCPEndpoint.agentHeader] = agent }
         let request = HTTPRequest(method: "POST", path: path, headers: headers, body: body)
-        let api = api, composio = composio, apps = apps, devices = deviceTools
+        let api = api, composio = composio, apps = apps, devices = deviceTools, approvals = desktopApprovals
         return await withCheckedContinuation { continuation in
             MCPEndpoint.route(request, automations: { api.automations }, tasks: { api.tasks }, screen: { api.screen },
                               desktop: { api.desktop }, memory: { api.memory }, assistant: { api.assistant },
@@ -423,7 +458,7 @@ package final class HostApp {
                               apps: { apps }, settings: {
                                   SettingsMCP.Services(api: api, composio: composio) { approval in
                                       if let override = DesktopService.approver { return await override(approval) }
-                                      return false
+                                      return await approvals.ask(approval)
                                   }
                               },
                               respond: { continuation.resume(returning: ($0, $1)) })

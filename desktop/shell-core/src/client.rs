@@ -710,6 +710,20 @@ impl Client {
         Ok(state.get("phase").and_then(|p| p.as_str()) == Some("recording"))
     }
 
+    /// `GET /v1/meetings/state` as the recording pill reads it.
+    pub fn meeting_live(&self) -> Result<crate::meeting_live::LiveState, ClientError> {
+        self.get("/v1/meetings/state")
+    }
+
+    /// `POST /v1/meetings/start`: starts a recording, of one app's audio when `app` names it.
+    pub fn start_meeting(&self, app: Option<&str>) -> Result<(), ClientError> {
+        let body = match app {
+            Some(app) => json!({ "app": app }),
+            None => json!({}),
+        };
+        self.post::<serde_json::Value>("/v1/meetings/start", body).map(|_| ())
+    }
+
     /// `POST /v1/meetings/stop`.
     pub fn stop_meeting(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/meetings/stop", json!({})).map(|_| ())
@@ -2209,6 +2223,44 @@ mod tests {
         assert_eq!(seen[0].body, r#"{"value":"7"}"#);
         assert_eq!(seen[2].body, r#"{"dismiss":true,"mixed":true}"#);
         assert_eq!(seen[6].body, r#"{"confirm":true}"#);
+    }
+
+    #[test]
+    fn the_recording_pill_routes_read_the_state_start_and_stop() {
+        let fake = serve(vec![
+            (200, r#"{"phase":"recording","app_name":"Zoom","elapsed_seconds":12.0,"current_speaker":"Sam","recording_supported":true}"#),
+            (200, "{}"),
+            (200, "{}"),
+            (200, "{}"),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let live = client.meeting_live().unwrap();
+        assert_eq!((live.app_name.as_str(), live.current_speaker.as_deref(), live.recording_supported), ("Zoom", Some("Sam"), true));
+        client.start_meeting(Some("us.zoom.xos")).unwrap();
+        client.start_meeting(None).unwrap();
+        client.stop_meeting().unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            ["GET /v1/meetings/state HTTP/1.1", "POST /v1/meetings/start HTTP/1.1", "POST /v1/meetings/start HTTP/1.1", "POST /v1/meetings/stop HTTP/1.1"]
+        );
+        assert_eq!(seen[1].body, r#"{"app":"us.zoom.xos"}"#);
+        assert_eq!(seen[2].body, "{}");
+    }
+
+    #[test]
+    fn renaming_a_speaker_on_the_transcript_page_sends_the_label_and_the_name() {
+        let fake = serve(vec![(200, "{}"), (200, "{}")]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.meeting_suggestion("m 1", "speaker", json!({ "label": "Speaker 2", "name": "Sam Lee" })).unwrap();
+        // The Swift app merges two voices by naming the second one with the first one's name, so that is a plain Name action.
+        client.meeting_action(&crate::meeting_page::MeetingAction::Name { speaker: 3, name: "Sam Lee".into() }).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/meetings/m%201/speaker HTTP/1.1");
+        assert_eq!(seen[0].body, r#"{"label":"Speaker 2","name":"Sam Lee"}"#);
+        assert_eq!(seen[1].line, "POST /v1/settings/meetings/speakers/3 HTTP/1.1");
+        assert_eq!(seen[1].body, r#"{"name":"Sam Lee"}"#);
     }
 
     #[test]

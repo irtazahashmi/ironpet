@@ -176,9 +176,12 @@ final class CaptureViewTests: XCTestCase {
         // CapturePrivacy holds the deny lists, and CaptureAppNames the password manager subset the refusal wording needs. CaptureRedactor
         // recognises credential formats, which providers name, not apps.
         let exempt: Set<String> = ["CapturePrivacy.swift", "CaptureRedactor.swift", "CaptureAppNames.swift"]
-        let files = try directories.flatMap { directory in
+        var files = try directories.flatMap { directory in
             try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".swift") && !exempt.contains($0) }.map { directory.appendingPathComponent($0) }
         }
+        // The capture engine moved to the Mac server library with `git mv`; its files are still capture code.
+        files += ["CaptureService", "CaptureAXSource", "ScreenOCR", "AXObserverHost", "CaptureService+CaptureControl"]
+            .map { repo.appendingPathComponent("Sources/IronPetHost/Mac/\($0).swift") }
         XCTAssertGreaterThan(files.count, 10)
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)

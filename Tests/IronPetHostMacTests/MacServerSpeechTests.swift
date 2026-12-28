@@ -29,7 +29,7 @@ final class MacServerSpeechTests: XCTestCase {
     }
 
     func testModelRowsListEveryKindWithoutAnEngine() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ironpet.test.macserverspeech.\(UUID().uuidString)"))
+        let defaults = makeTestDefaults("macserverspeech").defaults
         let control = MacSpeechModels(models: OnDeviceVoiceModels(defaults: defaults, engine: nil))
         XCTAssertEqual(Set(control.rows.map(\.id)), Set(OnDeviceVoiceModels.Kind.allCases.map(\.rawValue)))
         XCTAssertEqual(control.engines.first?.id, SpeechModelID.parakeetUltra.rawValue)
@@ -53,7 +53,7 @@ final class MacServerSpeechTests: XCTestCase {
     func testRealModelsTranscribeASpokenSentenceAndSpeakAReply() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["IRONPET_REAL_MODELS"] == "1" else { throw XCTSkip("Set IRONPET_REAL_MODELS=1 to download the models.") }
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ironpet.test.macserverspeech.real.\(UUID().uuidString)"))
+        let defaults = makeTestDefaults("macserverspeech-real").defaults
         let models = OnDeviceVoiceModels(defaults: defaults, engine: FluidSpeechEngine())
         guard models.totalBytesOnDisk == 0 else { throw XCTSkip("The models are already on this Mac, and the test removes them at the end.") }
         addTeardownBlock { @MainActor in await models.removeAll() }
