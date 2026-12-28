@@ -148,7 +148,7 @@ package final class DeviceToolChannels {
     /// The node id the tool row records for a call that ran on `device`. A desktop client may have no node id, and the one it claimed
     /// at pairing is not the server's to trust, so its row names the device id the server assigned. A phone keeps its node id.
     package nonisolated static func ranNode(of device: RemoteDevice) -> String? {
-        device.kind == .windows || device.kind == .desktop ? device.id : device.nodeID
+        device.kind == .windows ? device.id : device.nodeID
     }
 
     // MARK: The server's side

@@ -117,8 +117,6 @@ package final class RemoteServer {
     package var itemInterval: Duration = .milliseconds(100)
     /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
     package var secrets: (any SecretStore)?
-    /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. The Mac host sets the real one. Until then every state is unknown.
-    package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
     package var identityRotated: (() -> Void)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
@@ -794,21 +792,6 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
         }
-        // What the Mac's Approve and Reject buttons do. Only the Mac app on the server's own computer may press them, as the user.
-        router.post("/v1/automations/:id/approve") { [self] _, context in
-            let id = Self.parameter(context, "id")
-            return await self.macApp(context) { app, device in
-                try app.require()
-                return RemoteWire.object(try await RemoteAutomations(api: app.api, device: device.id, sender: Self.sender(device)).approve(id))
-            }
-        }
-        router.post("/v1/automations/:id/reject") { [self] _, context in
-            let id = Self.parameter(context, "id")
-            return await self.macApp(context) { app, device in
-                try app.require()
-                return RemoteWire.object(try await RemoteAutomations(api: app.api, device: device.id, sender: Self.sender(device)).reject(id))
-            }
-        }
         router.post("/v1/automations/:id/run-now") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).runNow(id) }
@@ -1007,8 +990,6 @@ package final class RemoteServer {
     private func addSettingsRoutes(to router: Router) {
         router.get("/v1/settings") { [self] _, context in
             await self.phoneFour(context) { api, _ in
-                // The Mac app on this computer reads the whole config, as `config.json` has it.
-                if RemoteDesktopHost.isSameMachineMacApp(context.device, local: context.local) { return RemoteMacApp(api: api, allowed: true).settings() }
                 var object = RemotePhoneSettings(api: api).get()
                 // The desktop app also reads the sections the Mac's Settings pages edit. A secret is never in them.
                 if RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) {
@@ -1021,7 +1002,6 @@ package final class RemoteServer {
         router.patch("/v1/settings") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in
-                if RemoteDesktopHost.isSameMachineMacApp(context.device, local: context.local) { return try RemoteMacApp(api: api, allowed: true).patchSettings(body) }
                 guard RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) else {
                     do {
                         return try await RemotePhoneSettings(api: api).patch(body)
@@ -1045,7 +1025,6 @@ package final class RemoteServer {
             }
         }
         addDesktopHostRoutes(to: router)
-        addMacAppRoutes(to: router)
         router.get("/v1/settings/pets") { [self] _, context in await self.phoneFour(context) { api, _ in await RemotePhoneSettings(api: api).pets() } }
         router.post("/v1/settings/pet") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -1067,67 +1046,6 @@ package final class RemoteServer {
 
 
     /// The journal, prompts, writing rules and the path of automations.json (the desktop app on this machine).
-    /// The routes of the Mac app on the server's own computer: the saved API keys without their values and the server's folder permissions.
-    /// `RemoteMacApp.require()` answers `403 desktop_only` to any other caller. A value is never in an answer or an activity row.
-    private func addMacAppRoutes(to router: Router) {
-        router.get("/v1/settings/permissions") { [self] _, context in
-            await self.macApp(context) { app, _ in
-                try app.require()
-                return RemoteWire.object(RemoteMacApp.permissions(probe: self.permissionProbe))
-            }
-        }
-        router.get("/v1/api-keys") { [self] _, context in
-            await self.macApp(context) { app, _ in
-                try app.require()
-                return RemoteWire.object(app.apiKeys())
-            }
-        }
-        router.post("/v1/api-keys") { [self] request, context in
-            let body = try await Self.object(request, context)
-            return await self.macApp(context, status: 201) { app, device in
-                try app.require()
-                let added = try app.addKey(body)
-                self.keyChanged("added the API key \"\(added.title)\"", device: device)
-                return RemoteWire.object(added)
-            }
-        }
-        // Before `:id`, which would take "selection" for a key id.
-        router.put("/v1/api-keys/selection") { [self] request, context in
-            let body = try await Self.object(request, context)
-            return await self.macApp(context) { app, device in
-                try app.require()
-                let slot = try app.select(body)
-                self.keyChanged("chose a key for \(slot.name)", device: device)
-                return RemoteWire.object(slot)
-            }
-        }
-        router.put("/v1/api-keys/:id") { [self] request, context in
-            let id = Self.parameter(context, "id")
-            let body = try await Self.object(request, context)
-            return await self.macApp(context) { app, device in
-                try app.require()
-                let updated = try app.updateKey(id, body)
-                self.keyChanged("changed the API key \"\(updated.title)\"", device: device)
-                return RemoteWire.object(updated)
-            }
-        }
-        router.delete("/v1/api-keys/:id") { [self] _, context in
-            let id = Self.parameter(context, "id")
-            return await self.macApp(context) { app, device in
-                try app.require()
-                let title = app.api.apiKeys.title(of: id) ?? "a key"
-                let removed = try app.removeKey(id)
-                self.keyChanged("removed the API key \"\(title)\"", device: device)
-                return RemoteWire.object(removed)
-            }
-        }
-    }
-
-    /// One activity row for a change of the saved keys. It names the key by its title, never by its value.
-    @MainActor private func keyChanged(_ what: String, device: RemoteDevice) {
-        service.activity?(ActivityEvent(at: Date(), kind: ActivityEvent.Kind("remote.api_keys"), ref: device.id, title: "\(device.name) \(what)"))
-    }
-
     private func addDesktopHostRoutes(to router: Router) {
         // The journal summarises screen activity, so its reads need the device's `screen` scope like `/v1/screen/*`.
         router.get("/v1/journal/days") { [self] _, context in await self.journalCall(context) { $0.journalDays() } }
@@ -1416,14 +1334,6 @@ package final class RemoteServer {
                           sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local))
     }
 
-    /// The Mac app's routes: the helper knows whether the caller is the Mac app on this computer, read from the stored device now.
-    private nonisolated func macApp(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteMacApp, RemoteDevice) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(status) {
-            try await body(RemoteMacApp(api: self.api, allowed: RemoteDesktopHost.isSameMachineMacApp(device, local: context.local)), device)
-        }
-    }
-
     private nonisolated func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         return await Self.reply(200) { try await body(self.host(for: device, context)) }
@@ -1699,14 +1609,10 @@ package final class RemoteServer {
             let name = Self.parameter(context, "name")
             return await self.resources(context) { try $0.trick(name) }
         }
-        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) {
-            $0.bubbles(desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local),
-                       macApp: RemoteDesktopHost.isSameMachineMacApp(context.device, local: context.local))
-        } }
+        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)) } }
         router.post("/v1/bubbles/:id/actions/:action") { [self] _, context in
             let id = Self.parameter(context, "id"), action = Self.parameter(context, "action")
-            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local),
-                                                                 macApp: RemoteDesktopHost.isSameMachineMacApp(context.device, local: context.local)) }
+            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)) }
         }
         router.get("/v1/agents") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first

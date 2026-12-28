@@ -142,12 +142,6 @@ public enum APIPath {
     public static func toolApproval(_ id: String) -> String { "/v1/tools/approvals/\(id)" }
 
     public static let settings = "/v1/settings"
-    public static let settingsPermissions = "/v1/settings/permissions"
-    public static let apiKeys = "/v1/api-keys"
-    public static let apiKeySelection = "/v1/api-keys/selection"
-    public static func apiKey(_ id: String) -> String { "/v1/api-keys/\(id)" }
-    public static func approveAutomation(_ id: String) -> String { "/v1/automations/\(id)/approve" }
-    public static func rejectAutomation(_ id: String) -> String { "/v1/automations/\(id)/reject" }
     public static let settingsPets = "/v1/settings/pets"
     public static let settingsPet = "/v1/settings/pet"
     /// POST the raw bytes of a JPEG, PNG or HEIC image to make it the custom chat background.

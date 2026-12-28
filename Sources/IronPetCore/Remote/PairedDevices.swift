@@ -26,21 +26,6 @@ package struct PairedDeviceRow: Equatable, Identifiable {
         }
     }
 
-    /// What the Devices list calls the kind of device: the Swift Mac app that is a client of this server is "This Mac's app".
-    package var kindLabel: String {
-        switch link {
-        case .inbound(let device):
-            switch device.kind {
-            case .desktop: return "This Mac's app"
-            case .mac: return "Mac"
-            case .phone: return "iPhone"
-            case .windows: return "Desktop app"
-            case .watch: return "Apple Watch"
-            }
-        case .outbound: return "Mac"
-        }
-    }
-
     package var id: String {
         switch link {
         case .inbound(let device): return device.id

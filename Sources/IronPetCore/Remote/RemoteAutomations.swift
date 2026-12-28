@@ -86,18 +86,6 @@ package struct RemoteAutomations {
         })]
     }
 
-    /// What the Mac's Approve and Reject buttons do: the Mac app on the server's own computer is the user. Reject turns the automation
-    /// off. The callers pass `RemoteMacApp.require()` first, so a phone never gets here.
-    package func approve(_ id: String) async throws -> RemoteAutomation {
-        try automations.approve(id)
-        return try await get(id)
-    }
-
-    package func reject(_ id: String) async throws -> RemoteAutomation {
-        try automations.reject(id)
-        return try await get(id)
-    }
-
     package func pause(_ id: String) throws -> [String: Any] { try setEnabled(id, false) }
 
     package func resume(_ id: String) throws -> [String: Any] { try setEnabled(id, true) }

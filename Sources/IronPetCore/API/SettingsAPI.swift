@@ -74,16 +74,7 @@ package final class SettingsAPI {
     /// Rejects invalid types, out-of-range numbers, unknown enums, and unknown keys without changing anything.
     @discardableResult
     package func set(key: String, value: Any) throws -> Config {
-        try set([(key, value)])
-    }
-
-    /// Validates each change in order, each on top of the one before, and saves them together. One that fails changes nothing, and its
-    /// error is the validator's message.
-    @discardableResult
-    package func set(_ changes: [(key: String, value: Any)]) throws -> Config {
-        var next = store.config
-        for change in changes { next = try SettingsCatalog.validate(key: change.key, value: change.value, current: next) }
-        guard next != store.config else { return store.config }
+        let next = try SettingsCatalog.validate(key: key, value: value, current: store.config)
         store.update { $0 = next }
         if let reason = store.error, store.config != next { throw APIError.failed(reason) }
         return store.config
