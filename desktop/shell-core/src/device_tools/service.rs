@@ -300,13 +300,22 @@ impl ToolService {
             .with_calls(self.desktop_calls.clone())
     }
 
-    /// The tools the app runs for a server on this computer: `Group::SAME_COMPUTER`. A call to `shell_run` or a files tool finds no owner.
+    /// The tools the app runs for a server on this computer: `Group::same_computer`. A call to `shell_run` or a files tool finds no owner.
     pub(crate) fn same_computer_handler(&self, context: &Context, stop: &Arc<AtomicBool>) -> Arc<dyn Handler> {
-        Arc::new(Tools::new(vec![
-            Arc::new(self.notifications_group(context, stop)),
-            Arc::new(self.screen_group(context, stop)),
-            Arc::new(self.desktop_group(context, stop)),
-        ]))
+        self.same_computer_handler_for(Platform::current(), context, stop)
+    }
+
+    pub(crate) fn same_computer_handler_for(&self, platform: Platform, context: &Context, stop: &Arc<AtomicBool>) -> Arc<dyn Handler> {
+        let mut parts: Vec<Arc<dyn Handler>> = Vec::new();
+        for group in Group::same_computer(platform) {
+            match group {
+                Group::Notifications => parts.push(Arc::new(self.notifications_group(context, stop))),
+                Group::Screen => parts.push(Arc::new(self.screen_group(context, stop))),
+                Group::Desktop => parts.push(Arc::new(self.desktop_group(context, stop))),
+                Group::Commands | Group::Connections => {}
+            }
+        }
+        Arc::new(Tools::new(parts))
     }
 
     /// Opens the channel for `pairing`, after closing the one that was open. A server on this computer, or a trust that does not allow
@@ -669,6 +678,11 @@ mod tests {
         let call = handler.call("shell_run", &serde_json::Map::new(), None);
         assert!(matches!(call, super::super::host::Answer::Unknown(_)), "{call:?}");
         assert!(handler.owns("notify") || handler.owns("screen_capture"), "the app's own tools stay");
+        // On a Mac the server offers desktop control and the screen, so the app opens notifications only.
+        let mac = service.same_computer_handler_for(Platform::Mac, &context, &Arc::new(AtomicBool::new(false)));
+        assert!(mac.owns("notify") && !mac.owns("screen_capture") && !mac.owns("desktop_snapshot") && !mac.owns("shell_run"));
+        let linux = service.same_computer_handler_for(Platform::Linux, &context, &Arc::new(AtomicBool::new(false)));
+        assert!(linux.owns("notify") && linux.owns("screen_capture") && linux.owns("desktop_snapshot"));
     }
 
     #[test]

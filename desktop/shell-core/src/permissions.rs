@@ -283,7 +283,7 @@ pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
         .into_iter()
         .map(|group| {
             // A server on this computer runs commands and local servers itself, so those two blocks have no switch.
-            let offered = offered_to_server || (same_computer && group.runs_for_same_computer());
+            let offered = offered_to_server || (same_computer && group.runs_for_same_computer(crate::setup::Platform::current()));
             // A computer that cannot take a screen picture shows why, and no toggle that would turn on nothing.
             if let (Group::Screen, Some(reason)) = (group, &snapshot.screen.unavailable) {
                 return GroupBlock { group, title: group.title(), toggle: None, help: if offered { vec![text::clean_to(reason, 400)] } else { Vec::new() } };
@@ -755,10 +755,10 @@ mod commands_tests {
     }
 
     #[test]
-    fn a_server_on_this_computer_shows_switches_for_desktop_control_screen_and_notifications_only() {
+    fn a_server_on_this_computer_shows_switches_for_the_groups_the_app_runs_only() {
         let section = tools_section(&snapshot(Availability::SameComputer));
         let shown: Vec<_> = section.groups.iter().filter(|g| g.toggle.is_some()).map(|g| g.group).collect();
-        assert_eq!(shown, [Group::Notifications, Group::Screen, Group::Desktop]);
+        assert_eq!(shown, Group::same_computer(crate::setup::Platform::current()));
         assert!(section.groups.iter().filter(|g| g.toggle.is_none()).all(|g| g.help.is_empty()));
         assert_eq!(section.channel.notes, [SAME_COMPUTER_NOTE]);
     }
