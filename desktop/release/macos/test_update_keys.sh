@@ -40,7 +40,7 @@ package() { # <out> <env...>
 }
 package "$work/d1" IRONPET_SPARKLE_PUBLIC_KEY="$KEY" IRONPET_SCHEMA=7
 desktop="$work/d1/$APP_NAME.app"
-get() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
+get() { local v; v=$(plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null) && printf '%s' "$v" || true; }
 
 # S2: the feeds and the bundle ids differ, the keys are the same.
 [ "$(get "$desktop" SUFeedURL)" = "https://github.com/irtazahashmi/ironpet/releases/latest/download/appcast-desktop.xml" ] || fail "the desktop feed is wrong"
