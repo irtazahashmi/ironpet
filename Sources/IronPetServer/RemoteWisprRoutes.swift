@@ -33,9 +33,10 @@ extension RemoteServer {
             }
             let feed = await MainActor.run { self.wisprFeed }
             guard let feed, feed.isAvailable else { return Self.json(200, ["available": false, "cursor": 0, "items": [Any]()] as [String: Any]) }
-            guard let after = query["after"]?.first.flatMap({ Int64($0) }) else {
+            guard let rawAfter = query["after"]?.first else {
                 return Self.json(200, ["available": true, "cursor": feed.newestRow(), "items": [Any]()] as [String: Any])
             }
+            guard let after = Int64(rawAfter), after >= 0 else { return Self.error(400, "invalid", "after must be a row number") }
             let found = feed.dictations(after: after, app: app)
             return Self.json(200, ["available": true, "cursor": found.cursor, "items": found.texts.map { ["text": $0] }] as [String: Any])
         }

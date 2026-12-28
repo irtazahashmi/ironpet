@@ -4,4 +4,6 @@ import IronPetHostKit
 package enum MacServerWispr {
     @MainActor
     package static func attach(to host: HostApp, history: WisprHistory = WisprHistory()) { host.server.wisprFeed = history }
+
+    package static var hostExtension: HostApp.Extension { .init(name: "wispr", startup: { attach(to: $0) }) }
 }

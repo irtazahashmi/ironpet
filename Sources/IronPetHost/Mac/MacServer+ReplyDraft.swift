@@ -25,6 +25,7 @@ package final class MacServerReplyDraft: ReplyDraftRemote {
     private var subscription: AnyCancellable?
     private var dismiss: Task<Void, Never>?
     private var seq = 0
+    private weak var host: HostApp?
 
     package init() {}
 
@@ -34,6 +35,7 @@ package final class MacServerReplyDraft: ReplyDraftRemote {
         configure(&dependencies)
         let controller = ReplyDraftController(privacy: { Self.privacy() }, dependencies: dependencies)
         self.controller = controller
+        self.host = host
         subscription = controller.$state.sink { [weak self] state in
             // `@Published` sends before it stores, so the next turn of the run loop sees the settled state.
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.changed(state) } }
@@ -46,6 +48,8 @@ package final class MacServerReplyDraft: ReplyDraftRemote {
         controller?.close()
         subscription = nil
         controller = nil
+        host?.server.replyDraft = nil
+        host = nil
     }
 
     private func changed(_ state: ReplyDraftController.State) {
