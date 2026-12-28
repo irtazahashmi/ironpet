@@ -17,6 +17,14 @@ pub enum Group {
 }
 
 impl Group {
+    /// The groups the app runs when the server is on this computer. The server runs commands, files and the local MCP servers itself.
+    pub const SAME_COMPUTER: [Group; 3] = [Group::Notifications, Group::Screen, Group::Desktop];
+
+    /// Whether the app offers this group to a server on this computer.
+    pub fn runs_for_same_computer(self) -> bool {
+        Self::SAME_COMPUTER.contains(&self)
+    }
+
     /// Every group, in the order the Permissions page draws them.
     pub const ALL: [Group; 5] = [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop];
 
@@ -76,6 +84,12 @@ mod tests {
         assert_eq!((Group::Desktop.id(), Group::Desktop.switch_file(), Group::Desktop.title()), ("desktop", "device-desktop.json", "Desktop control"));
         assert_eq!(Group::from_id("desktop"), Some(Group::Desktop));
         assert_eq!(Group::from_id("microphone"), None);
+    }
+
+    #[test]
+    fn a_server_on_this_computer_gets_the_apps_groups_and_not_commands_or_connections() {
+        assert!(Group::Notifications.runs_for_same_computer() && Group::Screen.runs_for_same_computer() && Group::Desktop.runs_for_same_computer());
+        assert!(!Group::Commands.runs_for_same_computer() && !Group::Connections.runs_for_same_computer());
     }
 
     #[test]
