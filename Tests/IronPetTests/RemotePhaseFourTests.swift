@@ -106,10 +106,10 @@ final class RemotePhaseFourTests: XCTestCase {
             definition: #"{"name": "Agent job", "trigger": {"type": "interval", "minutes": 30, "clock": "wall"}, "action": {"type": "shell", "command": "ls"}}"#,
             by: "agent:ghost"))
         XCTAssertNil(try h.api.automations.status("agent-job").approval)
-        // The phone cannot approve: no route does.
+        // The phone cannot approve: only the desktop app on the server's own computer may.
         for path in ["/v1/automations/disk-check/approve", "/v1/automations/disk-check/reject"] {
             let reply = try await post(path)
-            XCTAssertEqual(reply.status, 404, path)
+            XCTAssertEqual(reply.status, 403, path)
         }
         XCTAssertEqual(try h.api.automations.status("disk-check").approval, .pending)
     }

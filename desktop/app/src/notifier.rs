@@ -15,7 +15,6 @@ pub type Notifier = Arc<dyn Fn(NotificationRequest) + Send + Sync>;
 pub fn system_notifier(clicks: Tx<Click>) -> Notifier {
     use tauri_winrt_notification::Toast;
     Arc::new(move |request: NotificationRequest| {
-        let click = request.click();
         let tx = clicks.clone();
         // The app has no installed shortcut yet, so it has no AppUserModelID of its own. The toast names PowerShell as its origin
         // until the installer registers one (phase 4).
@@ -23,9 +22,13 @@ pub fn system_notifier(clicks: Tx<Click>) -> Notifier {
         if !request.body.is_empty() {
             toast = toast.text1(&request.body);
         }
+        // Each button reports its index, and `click_for` turns it into the press. A click on the toast itself reports none.
+        for (index, button) in request.buttons.iter().enumerate() {
+            toast = toast.add_button(&button.label, &NotificationRequest::button_argument(index));
+        }
         let shown = toast
-            .on_activated(move |_| {
-                let _ = tx.send(click.clone());
+            .on_activated(move |argument| {
+                let _ = tx.send(request.click_for(argument.as_deref()));
                 Ok(())
             })
             .show();
