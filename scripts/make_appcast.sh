@@ -1,6 +1,12 @@
 #!/bin/bash
 # Signs the update archive for Sparkle and writes dist/appcast.xml next to it.
 # Usage: scripts/make_appcast.sh <IronPet-x.y.z.zip> [--notes-file FILE] [--out FILE] [--url-base URL]
+#                                [--feed-name NAME] [--archive-name PATTERN] [--title TEXT]
+#
+# Two feeds use this script. The Swift app's is the default: appcast.xml, with archives named IronPet-<version>.zip. The macOS desktop app
+# passes --feed-name appcast-desktop.xml --archive-name IronPet-Desktop-@VERSION@.zip --title "IronPet Desktop". --feed-name is the
+# default file name next to the archive (--out wins). --archive-name is the archive's file name with @VERSION@ for the version in its
+# Info.plist, and the script refuses an archive with any other name, so a Swift archive never lands in the desktop feed or the other way round.
 #
 # Reads the Sparkle EdDSA private key from SPARKLE_ED_PRIVATE_KEY (the base64 text that `generate_keys -x` writes) and hands it to
 # sign_update on standard input, so it never appears in a process list. Without the variable the script prints a notice and exits 0
@@ -20,22 +26,28 @@ ZIP=""
 NOTES_FILE=""
 OUT=""
 URL_BASE=""
+FEED_NAME="appcast.xml"
+ARCHIVE_NAME="IronPet-@VERSION@.zip"
+TITLE="IronPet"
 while [ $# -gt 0 ]; do
   case "$1" in
     --notes-file) NOTES_FILE="${2:?--notes-file needs a file}"; shift 2 ;;
     --out) OUT="${2:?--out needs a file}"; shift 2 ;;
     --url-base) URL_BASE="${2:?--url-base needs a URL}"; shift 2 ;;
+    --feed-name) FEED_NAME="${2:?--feed-name needs a file name}"; shift 2 ;;
+    --archive-name) ARCHIVE_NAME="${2:?--archive-name needs a pattern}"; shift 2 ;;
+    --title) TITLE="${2:?--title needs a text}"; shift 2 ;;
     -*) echo "error: unknown option $1" >&2; exit 2 ;;
     *) ZIP="$1"; shift ;;
   esac
 done
-if [ -z "$ZIP" ]; then echo "usage: scripts/make_appcast.sh <IronPet-x.y.z.zip> [--notes-file FILE] [--out FILE] [--url-base URL]" >&2; exit 2; fi
+if [ -z "$ZIP" ]; then echo "usage: scripts/make_appcast.sh <IronPet-x.y.z.zip> [--notes-file FILE] [--out FILE] [--url-base URL] [--feed-name NAME] [--archive-name PATTERN] [--title TEXT]" >&2; exit 2; fi
 if [ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]; then
   echo "::notice::SPARKLE_ED_PRIVATE_KEY is not set, so no appcast.xml was made. This release will not reach installed apps by auto-update."
   exit 0
 fi
 if [ ! -f "$ZIP" ]; then echo "error: $ZIP does not exist" >&2; exit 1; fi
-OUT="${OUT:-$(dirname "$ZIP")/appcast.xml}"
+OUT="${OUT:-$(dirname "$ZIP")/$FEED_NAME}"
 REPO="${GITHUB_REPOSITORY:-irtazahashmi/ironpet}"
 
 SIGN_UPDATE="${SPARKLE_SIGN_UPDATE:-$(find .build/artifacts -path '*/bin/sign_update' -type f | sed -n 1p)}"
@@ -59,6 +71,11 @@ PUBLIC_KEY=$(plist SUPublicEDKey)
 for pair in "CFBundleShortVersionString:$VERSION" "CFBundleVersion:$BUILD" "LSMinimumSystemVersion:$MIN_OS" "IronPetSchemaVersion:$SCHEMA" "SUPublicEDKey:$PUBLIC_KEY"; do
   if [ -z "${pair#*:}" ]; then echo "error: the app in $ZIP has no ${pair%%:*} in Info.plist" >&2; exit 1; fi
 done
+WANT_NAME="${ARCHIVE_NAME//@VERSION@/$VERSION}"
+if [ "$(basename "$ZIP")" != "$WANT_NAME" ]; then
+  echo "error: this feed takes archives named $WANT_NAME, not $(basename "$ZIP")" >&2
+  exit 1
+fi
 if [ "$(plist IronPetDevBuild)" = "true" ]; then echo "error: $ZIP holds a dev build; only releases go in the feed" >&2; exit 1; fi
 
 # The signing key must be the pair of the key in the app. CryptoKit derives the public half (macOS's OpenSSL has no Ed25519).
@@ -81,7 +98,7 @@ fi
 LENGTH=$(stat -f %z "$ZIP")
 
 export APPCAST_VERSION="$VERSION" APPCAST_BUILD="$BUILD" APPCAST_MIN_OS="$MIN_OS" APPCAST_SCHEMA="$SCHEMA"
-export APPCAST_SIGNATURE="$SIGNATURE" APPCAST_LENGTH="$LENGTH" APPCAST_NOTES_FILE="$NOTES_FILE" APPCAST_OUT="$OUT"
+export APPCAST_TITLE="$TITLE" APPCAST_SIGNATURE="$SIGNATURE" APPCAST_LENGTH="$LENGTH" APPCAST_NOTES_FILE="$NOTES_FILE" APPCAST_OUT="$OUT"
 URL_BASE="${URL_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
 export APPCAST_URL="${URL_BASE%/}/$(basename "$ZIP")"
 export APPCAST_PAGE="https://github.com/$REPO/releases/tag/v$VERSION"
@@ -102,9 +119,9 @@ else:
 xml = f'''<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:ironpet="urn:ironpet:appcast">
   <channel>
-    <title>IronPet</title>
+    <title>{escape(e["APPCAST_TITLE"])}</title>
     <item>
-      <title>IronPet {escape(e["APPCAST_VERSION"])}</title>
+      <title>{escape(e["APPCAST_TITLE"])} {escape(e["APPCAST_VERSION"])}</title>
       <pubDate>{e["APPCAST_DATE"]}</pubDate>
       <sparkle:version>{escape(e["APPCAST_BUILD"])}</sparkle:version>
       <sparkle:shortVersionString>{escape(e["APPCAST_VERSION"])}</sparkle:shortVersionString>
