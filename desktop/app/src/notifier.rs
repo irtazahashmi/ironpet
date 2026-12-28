@@ -1,10 +1,11 @@
 //! Shows a `NotificationRequest` with the operating system's notifications. What a notification says is decided in shell-core.
 
-use crate::signal::Tx;
 use std::sync::Arc;
 
 use ironpet_shell_core::device_tools::notify::Notify;
 use ironpet_shell_core::notify::{Click, NotificationRequest};
+
+use crate::signal::Tx;
 
 /// Shows a notification. A click on it sends the window to open into the channel the notifier was built with, where the app's
 /// loop opens the window. Callable from any thread.

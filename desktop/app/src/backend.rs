@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use crate::signal::Tx;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -26,6 +25,7 @@ use ironpet_shell_core::pet_records::{sheet_asset, PetRecord};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand, TasksOutcome};
 
 use crate::notifier::Notifier;
+use crate::signal::Tx;
 
 pub enum Command {
     Send {
