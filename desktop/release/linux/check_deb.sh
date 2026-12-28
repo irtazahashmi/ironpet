@@ -11,7 +11,7 @@
 #   4. does the same under weston --backend=headless (the window is the app_id in the Wayland trace), when weston can start there. If it cannot, the script says why and goes on.
 # The app has no pairing in the container, so it starts the server it bundles, pairs with it and opens its window.
 # The package check also covers /usr/lib/ironpet/IronPetHost and ironpet-front: both run (--help), `ldd` lists only libraries of a
-# clean ubuntu:24.04 or of the Depends line, and the server is at most 80 MB.
+# clean ubuntu:24.04 or of the Depends line, the package is at most 80 MB, Installed-Size at most 250 MB and IronPetHost at most 130 MB (all sizes are printed).
 set -euo pipefail
 
 if [ "${1:-}" = "--inside" ]; then
@@ -38,11 +38,16 @@ if [ "${1:-}" = "--inside" ]; then
   ldd /usr/bin/ironpet
   if grep -q "not found" <<< "$(ldd /usr/bin/ironpet)"; then bad "ldd reports a library that is not found"; fi
 
+  # The limits are on the download and on the disk. The size of the server alone only guards against a sudden jump.
   note "sizes"
-  echo "package: $(stat -c %s "$deb") bytes"
-  server_bytes="$(stat -c %s /usr/lib/ironpet/IronPetHost)"
-  echo "IronPetHost: $server_bytes bytes"
-  if [ "$server_bytes" -gt 83886080 ]; then bad "IronPetHost is over 80 MB"; fi
+  deb_bytes="$(stat -c %s "$deb")"
+  installed_kib="$(dpkg-query -W -f='${Installed-Size}' ironpet)"
+  echo "package: $deb_bytes bytes"
+  echo "Installed-Size: $installed_kib KiB"
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do echo "$f: $(stat -c %s "$f") bytes"; done
+  if [ "$deb_bytes" -gt 83886080 ]; then bad "the package is over 80 MB"; fi
+  if [ "$installed_kib" -gt 256000 ]; then bad "Installed-Size is over 250 MB"; fi
+  if [ "$(stat -c %s /usr/lib/ironpet/IronPetHost)" -gt 136314880 ]; then bad "IronPetHost is over 130 MB"; fi
 
   # A library of ldd is fine when its package is on a clean ubuntu:24.04 (libc6, libgcc-s1, libstdc++6, zlib1g) or in the Depends line.
   note "ldd of the server and the front"

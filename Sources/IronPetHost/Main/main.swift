@@ -14,7 +14,7 @@ struct IronPetHostMain {
     @MainActor
     static func main() async {
         // The release scripts read this to tell the desktop app which database schema this server writes. It opens nothing.
-        if CommandLine.arguments.contains("--schema-version") {
+        if CommandLine.arguments.dropFirst().first == "--schema-version" {
             print(AppMigrations.latestVersion)
             exit(0)
         }

@@ -128,13 +128,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "IRONPET_SCHEMA=$(./desktop/release/check_schema.sh "$HOST_EXE")" >> "$GITHUB_ENV"
+          schema="$(./desktop/release/check_schema.sh "$HOST_EXE")"
+          echo "IRONPET_SCHEMA=$schema" >> "$GITHUB_ENV"
 
       - name: Build the desktop app
         shell: bash
         run: |
           set -euo pipefail
-          ./desktop/release/check_schema.sh "$HOST_EXE"
           cd desktop && cargo build --release -p ironpet-desktop -p ironpet-front --locked
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

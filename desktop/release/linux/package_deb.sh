@@ -2,8 +2,8 @@
 # Builds the Debian package of the Linux desktop app. Usage: package_deb.sh <binary> <version> <out-dir>
 #
 # Environment: HOST_BINARY (IronPetHost) and FRONT_BINARY (ironpet-front) are required. They are installed in /usr/lib/ironpet, where
-# the app looks for them (shell-core/src/bundled_server.rs). IRONPET_SCHEMA must be the schema of that IronPetHost
-# (../check_schema.sh), the number the app was built with.
+# the app looks for them (shell-core/src/bundled_server.rs). IRONPET_SCHEMA is optional. When set, it has to be the schema
+# of that IronPetHost (../check_schema.sh), the number the app was built with.
 #
 # Writes <out-dir>/IronPet-<version>-linux-<arch>.deb and the .deb.sha256 beside it, where <arch> is what `dpkg --print-architecture`
 # says (amd64 on a release runner). The package has the binary, a desktop entry, the icons and the copyright file. The desktop
@@ -47,6 +47,8 @@ stage="$work/stage"
 mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib/ironpet" "$stage/usr/share/applications" "$stage/usr/share/doc/ironpet"
 install -m 0755 "$binary" "$stage/usr/bin/ironpet"
 install -m 0755 "$host" "$stage/usr/lib/ironpet/IronPetHost"
+# A release build of the server carries about 120 MB of symbols and debug sections that a user never needs.
+strip --strip-unneeded "$stage/usr/lib/ironpet/IronPetHost"
 install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
 install -m 0644 "$here/$app_id.desktop" "$stage/usr/share/applications/$app_id.desktop"
 for size in 48 128 256 512; do
