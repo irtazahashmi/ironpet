@@ -33,6 +33,11 @@ name: Release macOS
 #   windows-changes  decides, from the git history, whether the release needs a Windows build.
 #   windows          calls release-windows.yml, which builds and checks IronPet-<version>-windows-x64-unsigned.zip.
 #   publish-windows  adds that zip to the draft release that publish made. The Mac jobs above do not wait for the Windows build.
+# Two more jobs add the Linux package, IronPet-<version>-linux-amd64.deb, with its .sha256 file, on every release. They hold no signing
+# secret and use no environment either:
+#   linux            calls release-linux.yml, which builds the package and checks it in a fresh ubuntu:24.04 container.
+#   publish-linux    adds the package and its checksum to the draft release. Only this job waits for linux, so a failed Linux build
+#                    leaves the Mac and Windows files as they are.
 # It never runs for pull requests, so a fork cannot reach the secrets. The actions are pinned to commits, because these jobs
 # hold the secrets and the write token; ci.yml, which holds neither, uses tags.
 #
@@ -560,3 +565,48 @@ jobs:
           fi
           gh release upload "$TAG" "${files[@]}" --clobber
           echo "Desktop DMG attached to $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Builds the Linux package. Nothing but publish-linux waits for it, so when it fails the Mac and Windows files are still attached.
+  linux:
+    needs: mac
+    if: needs.mac.outputs.skip != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      version: ${{ needs.mac.outputs.version }}
+
+  # Adds the package and its checksum to the draft that publish made, so it runs after publish. It checks out nothing and runs none
+  # of the repository's code.
+  publish-linux:
+    needs: [mac, publish, linux]
+    if: needs.publish.result == 'success' && needs.linux.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: linux-dist
+          path: dist
+
+      - name: Attach the Linux package to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.mac.outputs.version }}
+          VERSION: ${{ needs.mac.outputs.version }}
+        run: |
+          set -euo pipefail
+          deb="dist/IronPet-$VERSION-linux-amd64.deb"
+          test -f "$deb"
+          test -f "$deb.sha256"
+          # Only a draft takes the files. A release published in the meantime must not change.
+          state=$(gh release view "$TAG" --json isDraft -q .isDraft)
+          if [ "$state" != "true" ]; then
+            echo "error: release $TAG was published while the Linux build ran; bump the version" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "$deb" "$deb.sha256" --clobber
+          echo "Linux package attached to $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -117,6 +117,10 @@ impl GlobalHotkey {
     }
 }
 
+/// Presses the operating system reported since the last `poll`. The handler below fills it and wakes the main loop, so the loop does not
+/// look for presses on a timer.
+static EVENTS: std::sync::Mutex<Vec<GlobalHotKeyEvent>> = std::sync::Mutex::new(Vec::new());
+
 /// The global-hotkey registrations of one set of combinations.
 struct Grab {
     _manager: GlobalHotKeyManager,
@@ -127,6 +131,11 @@ struct Grab {
 impl Grab {
     fn register(requests: Vec<(Shortcut, Hotkey)>) -> Option<Self> {
         let manager = GlobalHotKeyManager::new().map_err(|e| eprintln!("ironpet: no global hotkey: {e}")).ok()?;
+        // The library keeps the first handler for good, which is all that is needed: it only queues the press and rings.
+        GlobalHotKeyEvent::set_event_handler(Some(|event| {
+            EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push(event);
+            crate::signal::ring();
+        }));
         let mut me = Self { _manager: manager, chat: None, shortcuts: Vec::new() };
         for (shortcut, hotkey) in requests {
             if let Some(id) = me.add(&hotkey, shortcut.title()) {
@@ -152,7 +161,8 @@ impl Grab {
 
     fn poll(&self) -> Vec<Pressed> {
         let mut out = Vec::new();
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+        let events: Vec<GlobalHotKeyEvent> = std::mem::take(&mut *EVENTS.lock().unwrap_or_else(|e| e.into_inner()));
+        for event in events {
             let down = event.state() == HotKeyState::Pressed;
             if Some(event.id) == self.chat {
                 if down {

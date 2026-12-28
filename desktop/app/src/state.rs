@@ -335,6 +335,15 @@ impl AppState {
             }));
     }
 
+    /// Approve on an automation that waits. Only the app on the server's own computer shows the button.
+    pub fn approve_automation(&self, id: &str) {
+        let _ = self.commands.send(Command::Automations(AutomationCommand::Approve(id.to_string())));
+    }
+
+    pub fn reject_automation(&self, id: &str) {
+        let _ = self.commands.send(Command::Automations(AutomationCommand::Reject(id.to_string())));
+    }
+
     pub fn run_automation_now(&self, id: &str) {
         let _ = self
             .commands

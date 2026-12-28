@@ -17,7 +17,7 @@ use ironpet_shell_core::client::{clamp_retry_after, Client, ClientError};
 use ironpet_shell_core::events::{Event, EventError, EventStream};
 use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
 use ironpet_shell_core::notify::{
-    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement,
+    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement, Press,
 };
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::pet_chats::{sidebar_pets, ChatKey, ChatRouting};
@@ -25,6 +25,7 @@ use ironpet_shell_core::pet_records::{sheet_asset, PetRecord};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand, TasksOutcome};
 
 use crate::notifier::Notifier;
+use crate::signal::Tx;
 
 pub enum Command {
     Send {
@@ -73,6 +74,8 @@ pub enum Command {
     UsePairing(Box<Pairing>),
     /// The host announced a bubble or an automation that needs approval. Look it up and show a notification.
     Announce(Announcement),
+    /// The person pressed a button of a notification: send the press, then read the lists the press changes.
+    Press(Press),
 }
 
 impl Command {
@@ -250,7 +253,7 @@ pub struct Backend {
 /// Starts the threads. With no pairing the worker waits for `Command::UsePairing` and asks nobody.
 pub fn start(pairing: Option<Pairing>, notifier: Notifier) -> Backend {
     let (command_tx, command_rx) = channel::<Command>();
-    let (update_tx, update_rx) = channel::<Update>();
+    let (update_tx, update_rx) = crate::signal::wake_channel::<Update>();
 
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(tools_pairing) = &pairing {
@@ -285,12 +288,12 @@ pub(crate) const UNPAIRED_ADDRESS: &str = "http://127.0.0.1:1";
 /// What the worker needs to replace the event thread when the person connects to another server.
 struct Restart {
     commands: Sender<Command>,
-    updates: Sender<Update>,
+    updates: Tx<Update>,
     /// Set to end the event thread that runs now.
     stop: Arc<AtomicBool>,
 }
 
-fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Update>, stop: Arc<AtomicBool>) {
+fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, stop: Arc<AtomicBool>) {
     let mut backoff = Duration::from_secs(1);
     let mut last: Option<(i64, String)> = None;
     loop {
@@ -370,7 +373,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
 fn run_worker(
     pairing: Option<Pairing>,
     commands: Receiver<Command>,
-    updates: Sender<Update>,
+    updates: Tx<Update>,
     notifier: Notifier,
     mut restart: Restart,
 ) {
@@ -387,7 +390,7 @@ fn run_worker(
     let mut blocked_until: Option<Instant> = None;
     let mut last_refresh = Instant::now().checked_sub(REFRESH_EVERY).unwrap_or_else(Instant::now);
 
-    let mut report = |result: &Result<(), String>, updates: &Sender<Update>| {
+    let mut report = |result: &Result<(), String>, updates: &Tx<Update>| {
         let now = result.is_ok();
         if online.get() != Some(now) {
             online.set(Some(now));
@@ -508,6 +511,18 @@ fn run_worker(
                 Command::Announce(announcement) => {
                     announce(&client, &announcement, &mut announced, &notifier)
                 }
+                Command::Press(press) => {
+                    let sent = match &press {
+                        Press::Bubble { bubble, action } => client.press_bubble(bubble, action),
+                        Press::Approve(id) => client.approve_automation(id),
+                        Press::Reject(id) => client.reject_automation(id),
+                    };
+                    if let Err(e) = sent {
+                        eprintln!("ironpet: the button did not work: {e}");
+                    }
+                    // A press changes the automations and what the pet shows, so read both again.
+                    restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                }
                 Command::RefreshChat => {
                     chats.refresh_all(&client, &updates, &mut report, &mut blocked_until)
                 }
@@ -562,8 +577,8 @@ impl ChatReader {
     fn refresh_all(
         &mut self,
         client: &Client,
-        updates: &Sender<Update>,
-        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        updates: &Tx<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Tx<Update>),
         blocked_until: &mut Option<Instant>,
     ) {
         for key in self.routing.keys() {
@@ -575,8 +590,8 @@ impl ChatReader {
         &mut self,
         client: &Client,
         key: &ChatKey,
-        updates: &Sender<Update>,
-        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        updates: &Tx<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Tx<Update>),
         blocked_until: &mut Option<Instant>,
     ) {
         let after = self.cursors.get(key).map(|(seq, epoch)| (*seq, epoch.as_str()));
@@ -610,8 +625,8 @@ impl ChatReader {
     fn refresh_pets(
         &mut self,
         client: &Client,
-        updates: &Sender<Update>,
-        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        updates: &Tx<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Tx<Update>),
         blocked_until: &mut Option<Instant>,
     ) {
         match client.pet_records() {
@@ -636,7 +651,7 @@ impl ChatReader {
     }
 
     /// Sends the pets that have a chat. True when the chats to read are not the ones read before.
-    fn publish(&mut self, client: &Client, updates: &Sender<Update>) -> bool {
+    fn publish(&mut self, client: &Client, updates: &Tx<Update>) -> bool {
         let mut pets = sidebar_pets(&self.records);
         pets.retain(|p| !self.unavailable.contains(&p.id));
         let routing = ChatRouting::new(&pets);
@@ -674,7 +689,7 @@ impl ChatReader {
 }
 
 /// Tells the windows the host asked for quiet, and holds back the next request for that long.
-fn limit(e: &ClientError, updates: &Sender<Update>, blocked_until: &mut Option<Instant>) {
+fn limit(e: &ClientError, updates: &Tx<Update>, blocked_until: &mut Option<Instant>) {
     let wait = e.retry_after().unwrap_or(Duration::from_secs(5));
     let _ = updates.send(Update::Throttled {
         seconds: wait.as_secs(),
@@ -706,9 +721,11 @@ fn announce(
             let Ok(automation) = client.automation(id) else {
                 return;
             };
+            // Approve and Reject go on the notification only for the app on the server's own computer.
+            let here = client.device_me().map(|me| me.same_machine).unwrap_or(false);
             announced
                 .first_time("approval", id)
-                .then(|| request_for_approval(&automation))
+                .then(|| request_for_approval(&automation, here))
         }
     };
     if let Some(request) = request {
@@ -924,5 +941,18 @@ mod tests {
         let batch = gather(Command::RefreshChat, &rx, start + Duration::from_secs(20));
         assert!(start.elapsed() < Duration::from_secs(5), "a command of the person goes out at once");
         assert_eq!(batch.len(), 2);
+    }
+
+    #[test]
+    fn with_no_command_the_worker_does_not_wake() {
+        // An idle worker sleeps in `recv_timeout` until a command arrives or its 20 s poll passes. It does not look more often.
+        let (tx, rx) = channel::<Command>();
+        let started = Instant::now();
+        assert!(matches!(rx.recv_timeout(Duration::from_millis(300)), Err(RecvTimeoutError::Timeout)));
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        // A command that is not a refresh is handed over without waiting for the next round.
+        let batch = gather(Command::Stop { agent: None }, &rx, Instant::now() + Duration::from_secs(20));
+        assert_eq!(batch.len(), 1);
+        drop(tx);
     }
 }

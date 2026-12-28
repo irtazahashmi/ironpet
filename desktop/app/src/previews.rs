@@ -166,6 +166,7 @@ fn sample_lists() -> Lists {
         lines: vec![],
         notification_id: None,
         agent_id: None,
+        actions: Vec::new(),
     };
     Lists {
         tasks: ironpet_shell_core::tasks::TasksOutcome {
@@ -226,8 +227,9 @@ fn sample_lists() -> Lists {
             ]),
             change_error: None,
             log: None,
+            on_server_computer: false,
         },
-        notifications: vec![request_for_bubble(&bubble), request_for_approval(&waiting)],
+        notifications: vec![request_for_bubble(&bubble), request_for_approval(&waiting, false)],
     }
 }
 
@@ -246,7 +248,7 @@ fn lists_from_host(base_url: &str, token: &str) -> Lists {
         notifications.extend(
             list.iter()
                 .filter(|a| a.approval.as_deref() == Some("pending"))
-                .map(request_for_approval),
+                .map(|a| request_for_approval(a, false)),
         );
     }
     Lists {
@@ -539,6 +541,7 @@ fn sample_log() -> ironpet_shell_core::automations::AutomationsOutcome {
                 entry(1, "2026-12-14T09:39:44Z", "baseline", "First look at your pull requests"),
             ]),
         )),
+        on_server_computer: false,
     }
 }
 
@@ -1882,6 +1885,8 @@ enum PanelCase {
     /// The host's automations as read-only JSON.
     AutomationsJson,
     AutomationLogs,
+    /// The app on the server's computer: an automation a phone made waits for approval, with Approve and Reject.
+    AutomationsApprove,
     /// Two files attached to a message and a third uploading.
     ChatAttach,
     /// A chat after a file that does not open from the chat was shown in its folder.
@@ -1952,6 +1957,8 @@ enum PagesCase {
     Shortcuts,
     /// Windows with the microphone off, for Voice and Permissions.
     MicDenied,
+    /// Permissions on a Mac with the server on this computer: the group "Server on this computer" with the four folder rows.
+    ServerFolders,
     /// Permissions with both groups off, reached by a web address, and another connection having taken the channel.
     CommandsPublic,
     /// Permissions scrolled to the last calls of all tool groups.
@@ -1968,6 +1975,10 @@ enum PagesCase {
     DesktopOn,
     /// Permissions on a Mac that has not allowed Accessibility: the Desktop control block with its extra line, and the page's note.
     DesktopMac,
+    /// Permissions on a Mac that has not allowed Calendars and Reminders: their rows, and the Calendar and Reminders block with its extra line.
+    CalendarMac,
+    /// Permissions on a Mac with Calendar and Reminders allowed and its switch on.
+    CalendarOn,
     /// Permissions on Linux: the Desktop control block says it is not there yet and has no toggle.
     DesktopLinux,
     /// A prompt whose default changed under the person's edit is open.
@@ -2047,7 +2058,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 153] = [
+const SHOTS: [Shot; 155] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2398,6 +2409,19 @@ const SHOTS: [Shot; 153] = [
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::NewAutomation,
+    },
+    Shot {
+        name: "main-automations-approve",
+        item: NavItem::Automations,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::AutomationsApprove,
     },
     Shot {
         name: "main-automations-json",
@@ -2868,6 +2892,19 @@ const SHOTS: [Shot; 153] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-permissions-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::ServerFolders,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-permissions-log",
         item: NavItem::Settings,
         collapsed: false,
@@ -2956,6 +2993,32 @@ const SHOTS: [Shot; 153] = [
         open_tools: &[],
         settings_tab: SettingsTab::Permissions,
         pages: PagesCase::DesktopMac,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-calendar-mac",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::CalendarMac,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-calendar-on",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::CalendarOn,
         panel: PanelCase::None,
     },
     Shot {
@@ -3972,6 +4035,17 @@ fn open_shot(
                     PanelCase::NewAutomation => view.preview_new(Vec::new(), cx),
                     PanelCase::AutomationsJson => view.preview_json(&sample_automations_json(), cx),
                     PanelCase::AutomationLogs => view.preview_logs(),
+                    PanelCase::AutomationsApprove => {
+                        let mut lists = sample_lists().automations;
+                        if let Ok(list) = &mut lists.automations {
+                            let mut waiting = sample_automation("a5", "Watch the release PR", "every 10 minutes", true);
+                            waiting.approval = Some("pending".into());
+                            waiting.created_by = "remote:phone".into();
+                            list.insert(0, waiting);
+                        }
+                        lists.on_server_computer = true;
+                        state.update(cx, |s, cx| s.apply(Update::Automations(lists), cx));
+                    }
                     _ => {}
                 }
                 view
@@ -4062,6 +4136,12 @@ fn open_shot(
                 view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
                     PagesCase::Shortcuts => view.preview_shortcuts(cx),
+                    PagesCase::ServerFolders => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::Mac, Status::Allowed);
+                        view.preview_commands(commands_snapshot(false, false, false, false));
+                        view.preview_server_folders();
+                    }
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);
@@ -4112,6 +4192,27 @@ fn open_shot(
                         snapshot.desktop.permission = ironpet_shell_core::device_tools::screen::ScreenPermission::NotAllowed;
                         view.preview_commands(snapshot);
                         view.preview_scroll(640.0);
+                    }
+                    PagesCase::CalendarMac => {
+                        use ironpet_shell_core::device_tools::calendar::Access;
+                        use ironpet_shell_core::permissions::Status;
+                        view.preview_calendar_access(Status::NotAllowed, Status::NotAllowed);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.calendar = ironpet_shell_core::device_tools::service::CalendarState { unavailable: None, calendars: Access::NotDetermined, reminders: Access::Denied };
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(1500.0);
+                    }
+                    PagesCase::CalendarOn => {
+                        use ironpet_shell_core::device_tools::calendar::Access;
+                        use ironpet_shell_core::permissions::Status;
+                        view.preview_calendar_access(Status::Allowed, Status::Allowed);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.calendar = ironpet_shell_core::device_tools::service::CalendarState { unavailable: None, calendars: Access::Allowed, reminders: Access::Allowed };
+                        snapshot.switches[5].1 = true;
+                        snapshot.rows.insert(0, ironpet_shell_core::device_tools::log::Row::new(snapshot.rows[0].at + 60, "Harbor Studio (pin 3f9a1c7e)", "claude", "reminder_add").with_detail("title 17 characters"));
+                        snapshot.rows.insert(1, ironpet_shell_core::device_tools::log::Row::new(snapshot.rows[0].at + 30, "Harbor Studio (pin 3f9a1c7e)", "claude", "calendar_events").with_detail("2026-12-15 to 2026-12-16, 3 events"));
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(1500.0);
                     }
                     PagesCase::DesktopLinux => {
                         use ironpet_shell_core::permissions::{Kind, Status};
@@ -4616,7 +4717,7 @@ fn commands_snapshot(
     Snapshot {
         availability: Availability::Available,
         server_label: server.into(),
-        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on), (Group::Connections, connections_on), (Group::Desktop, false)],
+        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on), (Group::Connections, connections_on), (Group::Desktop, false), (Group::Calendar, false)],
         channel: Status::Connected,
         public_certificate: false,
         screen: ironpet_shell_core::device_tools::service::ScreenState {
@@ -4625,6 +4726,10 @@ fn commands_snapshot(
             windows: true,
         },
         desktop: ironpet_shell_core::device_tools::service::DesktopState::default(),
+        calendar: ironpet_shell_core::device_tools::service::CalendarState {
+            unavailable: Some("This computer has no Calendar and Reminders for ironpet to use.".into()),
+            ..Default::default()
+        },
         rows: vec![
             Row::new(at + 50, server, "claude", "desktop_press").with_detail("button \"Send\" in Mail"),
             Row::new(at + 48, server, "claude", "desktop_snapshot").with_detail("Mail: Inbox"),
