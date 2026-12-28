@@ -196,7 +196,10 @@ impl ChatView {
             |client| client.settings().ok().map(|s| VoiceSettings::from_json(&s)),
             |this, settings, _| {
                 if let Some(settings) = settings {
-                    this.voice.dictation.set_hold_to_talk(settings.hold_to_talk);
+                    // A conversation ends each message by itself, so the button's hold setting must not turn it back on.
+                    if this.voice.conversation.is_none() {
+                        this.voice.dictation.set_hold_to_talk(settings.hold_to_talk);
+                    }
                     this.voice.settings = settings;
                 }
             },
@@ -313,6 +316,7 @@ impl ChatView {
             self.stop_reading(cx);
             crate::pill::set_conversation_bar(crate::pill::Bar::Hidden);
             crate::wake::set_conversation(false);
+            self.load_voice_settings(cx);
         }
     }
 
@@ -706,7 +710,11 @@ impl ChatView {
         self.sync_conversation_flag(cx);
         // A transcript the host could not make ends the conversation instead of listening again for ever.
         if matches!(self.voice.dictation.phase(), Phase::Error(_)) && self.voice.conversation.is_some() {
+            // The error stays on the field, so this does not go through `end_conversation`, which clears it.
             self.voice.conversation = None;
+            crate::pill::set_conversation_bar(crate::pill::Bar::Hidden);
+            crate::wake::set_conversation(false);
+            self.load_voice_settings(cx);
         }
         self.voice.mic.is_some() || self.voice.link.is_some() || self.voice.dictation.busy() || self.voice.reading() || self.voice.conversation.is_some()
     }

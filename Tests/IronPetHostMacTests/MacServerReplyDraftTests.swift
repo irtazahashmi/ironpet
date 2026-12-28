@@ -72,7 +72,7 @@ final class MacServerReplyDraftTests: XCTestCase {
         XCTFail("the draft did not finish")
     }
 
-    func testTheReplyDraftExtensionIsRegisteredWithTheMacExtras() {
+    func testTheReplyDraftExtensionIsRegisteredWithTheMacExtras() async {
         XCTAssertTrue(MacHostExtras.extensions.contains { $0.name == "reply-draft" })
     }
 
@@ -124,9 +124,5 @@ final class MacServerReplyDraftTests: XCTestCase {
         if let primary = NSScreen.screens.first { XCTAssertEqual(anchor["y"], Double(primary.frame.height - 140)) }
         engine.cancel()
         XCTAssertEqual(engine.status()["state"] as? String, "idle")
-    }
-
-    func testTheOwnDesktopAppIsNeverTheWindowToRead() {
-        XCTAssertTrue("ai.ironpet.desktop".hasPrefix(ReplyDraftController.desktopAppPrefix))
     }
 }

@@ -18,6 +18,9 @@ use ironpet_shell_core::reply_draft::{self, Overlay, Rect, Status, Watch};
 /// What the server last said.
 static STATUS: Mutex<Option<Status>> = Mutex::new(None);
 
+/// The press whose thread owns `STATUS`. A thread of an older press stops and leaves the state alone.
+static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn status() -> std::sync::MutexGuard<'static, Option<Status>> {
     STATUS.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -30,7 +33,10 @@ pub fn current() -> Overlay {
 /// The shortcut went down. The server starts a draft, or cancels the one that runs. A thread then asks for the state until the draft is done,
 /// and rings the loop on every change so the window follows.
 pub fn press(client: Arc<Client>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mine = LATEST.fetch_add(1, SeqCst) + 1;
     std::thread::spawn(move || {
+        let current = || LATEST.load(SeqCst) == mine;
         let first = match client.reply_draft_press() {
             Ok(status) => status,
             Err(e) => {
@@ -39,14 +45,19 @@ pub fn press(client: Arc<Client>) {
                 *status() = Some(Status { state: "message".into(), message: Some(e.to_string()), anchor: None, seq: 0 });
                 crate::signal::ring();
                 std::thread::sleep(Duration::from_secs(6));
-                *status() = None;
-                crate::signal::ring();
+                if current() {
+                    *status() = None;
+                    crate::signal::ring();
+                }
                 return;
             }
         };
         let mut watch = Watch::new();
         let mut latest = first;
         loop {
+            if !current() {
+                return;
+            }
             let again = watch.answer(&latest);
             *status() = Some(latest);
             crate::signal::ring();
@@ -73,8 +84,10 @@ pub fn press(client: Arc<Client>) {
                 Err(_) => break,
             }
         }
-        *status() = None;
-        crate::signal::ring();
+        if current() {
+            *status() = None;
+            crate::signal::ring();
+        }
     });
 }
 
