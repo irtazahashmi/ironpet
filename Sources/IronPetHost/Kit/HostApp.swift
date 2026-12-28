@@ -28,6 +28,8 @@ package struct HostSettings: Sendable {
     /// Allows every pairing request without asking. Smoke tests use it. `IRONPET_AUTO_ALLOW=1` sets it from the environment.
     package var autoAllowPairing = false
     /// How long `HostApp.start` keeps trying to bind a port that another process still holds, such as the app that is closing.
+    /// Seconds between ticks of the automation clock. `IRONPET_AUTOMATION_TICK` sets it, for tests.
+    package var automationTick: TimeInterval = ProcessInfo.processInfo.environment["IRONPET_AUTOMATION_TICK"].flatMap(TimeInterval.init).flatMap { $0 >= 0.2 ? $0 : nil } ?? 30
     package var bindTimeout: TimeInterval = ProcessInfo.processInfo.environment["IRONPET_BIND_TIMEOUT"].flatMap(TimeInterval.init) ?? 10
 }
 
@@ -48,6 +50,9 @@ package final class HostApp {
     package let spawner: ProcessSpawner
     /// The process groups this host started, which `stop` ends and a later host sweeps after a kill.
     package let groups: AgentGroups
+    /// The automations and their clock. `start` ticks the clock, so a due automation runs with no client connected.
+    package let automationService: AutomationService
+    private var automationClock: Task<Void, Never>?
     /// Called after `POST /v1/server/quit` has answered. `IronPetHost` stops the host and exits there.
     package var onQuit: (() -> Void)?
     package let reviewer: InboxReviewer
@@ -122,6 +127,7 @@ package final class HostApp {
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
         let automations = AutomationService(store: store, engine: engine, database: database)
+        automationService = automations
         let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
         let meetingLibrary = MeetingLibrary(root: Paths.meetings)
         api = IronPetAPI(stores: .init(
@@ -281,11 +287,27 @@ package final class HostApp {
         service.identity.ensure()
         try writeIdentity()
         try await bind(port: port)
+        startAutomationClock()
         do { try await startAgentListener() } catch {
             await server.stop()
             throw error
         }
         return server.port ?? port
+    }
+
+    /// Starts the automations and ticks their clock every `settings.automationTick` seconds, the first tick after five seconds at most.
+    /// An automation due while the host was down is caught up by the first tick, like the Mac app's.
+    private func startAutomationClock() {
+        guard automationClock == nil else { return }
+        automationService.start()
+        let interval = settings.automationTick
+        automationClock = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(min(5, interval) * 1_000_000_000))
+            while !Task.isCancelled, let self {
+                self.automationService.engine.tick()
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            }
+        }
     }
 
     /// Binds `port`, trying again every quarter second for `settings.bindTimeout` seconds while another process holds it.
@@ -409,6 +431,9 @@ package final class HostApp {
         agentListener = nil
         if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }
         publishedPort = nil
+        automationClock?.cancel()
+        automationClock = nil
+        automationService.stop()
         await server.stop()
         let groups = groups
         await Task.detached { groups.stopAll() }.value

@@ -16,6 +16,9 @@ func chunk(_ session: String, _ text: String) {
           "params": ["sessionId": session, "update": ["sessionUpdate": "agent_message_chunk", "content": ["type": "text", "text": text]]]])
 }
 
+// A child the stub started, which the stub waits for after its input ends, as an agent that lingers does.
+var lingering: Int32?
+
 while let line = readLine() {
     guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let method = message["method"] as? String,
           let id = message["id"] else { continue }
@@ -31,10 +34,13 @@ while let line = readLine() {
         let session = params["sessionId"] as? String ?? "stub-session"
         // A prompt that says "run sleep 3611" starts that command as a child, which stays in the stub's process group.
         if text.contains("run sleep 3611") {
-            let child = Process()
-            child.executableURL = URL(fileURLWithPath: "/bin/sleep")
-            child.arguments = ["3611"]
-            try? child.run()
+            #if !os(Windows)
+            // posix_spawn keeps the child in this process's group. Foundation's `Process` puts it in a group of its own.
+            var pid: pid_t = 0
+            let argv: [UnsafeMutablePointer<CChar>?] = [strdup("sleep"), strdup("3611"), nil]
+            let envp: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+            if posix_spawn(&pid, "/bin/sleep", nil, nil, argv, envp) == 0 { lingering = pid }
+            #endif
         }
         chunk(session, "stub reply ")
         chunk(session, "to: \(text)")
@@ -43,3 +49,7 @@ while let line = readLine() {
         send(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "unknown method \(method)"]])
     }
 }
+
+#if !os(Windows)
+if let lingering { var status: Int32 = 0; waitpid(lingering, &status, 0) }
+#endif
