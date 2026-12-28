@@ -12,6 +12,7 @@ package final class HostHooks {
     private var applied: [HookInstaller.Agent] = []
     private var applyingTracking = true
     private var token: ChangeToken?
+    private var petTokens: [ChangeToken] = []
     private var sweeper: Task<Void, Never>?
 
     package init() {}
@@ -35,6 +36,8 @@ package final class HostHooks {
     func start(api: IronPetAPI, settings: HostSettings) {
         if let appInfo = HostWindows.appInfo { api.agents.attach(appInfo: appInfo) }
         api.agents.focusHandler = HostWindows.focusHandler(api: api)
+        // The pet's mood and badge follow the sessions, so the desktop app's pet shows a running agent and a question.
+        petTokens = api.pet.follow(agents: api.agents, alerts: api.alerts)
         #if !os(Windows)
         // A copy of the host with its own IRONPET_ROOT must not rewrite the user's real agent configs.
         if let locations = settings.hookLocations ?? (Paths.isIsolated ? nil : HookInstaller.Locations()) {
@@ -60,6 +63,7 @@ package final class HostHooks {
         sweeper?.cancel()
         sweeper = nil
         token = nil
+        petTokens = []
     }
 
     /// The Mac app's rule: hooks of an agent that the config newly watches go in, those it stops watching come out, and turning tracking

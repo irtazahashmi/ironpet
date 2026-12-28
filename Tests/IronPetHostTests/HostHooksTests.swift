@@ -251,4 +251,16 @@ final class HostHooksTests: XCTestCase {
         XCTAssertEqual(phone, 403)
         XCTAssertEqual(focused, [id], "a phone moves no window")
     }
+
+    func testThePetShowsARunningSessionAndAQuestionWithABadge() async throws {
+        let app = try await startHost()
+        func send(_ name: String, _ key: String) {
+            app.api.agents.ingest(HookEvent(source: .claude, name: name, payload: ["session_id": key, "tool_name": "Bash"], origin: SessionOrigin()), trackAgents: true)
+        }
+        XCTAssertEqual(app.api.pet.state(), PetState(mood: "idle", badge: 0))
+        send("PreToolUse", "pet-a")
+        XCTAssertEqual(app.api.pet.state(), PetState(mood: "working", badge: 1))
+        send("PermissionRequest", "pet-b")
+        XCTAssertEqual(app.api.pet.state(), PetState(mood: "needsInput", badge: 1))
+    }
 }

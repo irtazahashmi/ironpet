@@ -261,7 +261,9 @@ Coding-agent sessions ironpet watches.
 | `agents.get` | `ID` | `AgentSession` | `GET /v1/agents/:id` |
 | `agents.list` | `AgentScopeRequest` | `[AgentSession]` | `GET /v1/agents` |
 
-`agents.focus` is not on the wire. It needs a window on the Mac that runs the host, so it stays in Swift.
+`agents.focus` is not an RPC method. It needs a window on the computer that runs the host. The desktop app on that computer asks with `POST /v1/agents/:id/focus` (200 with `{"focused": id}`). Any other device gets 403. A host that cannot open windows (Linux, Windows) answers 503 `unavailable`. On a Mac the host runs the Mac app's code: AppleScript for iTerm2, and URL schemes or commands for the other terminals and editors.
+
+The hook script and the CLI subcommands reach the host through its agent listener on 127.0.0.1, whose port and token are in `~/.ironpet/port` and `~/.ironpet/token`. It answers `POST /event` (the hook script), `GET /status`, `POST /mcp`, and `POST /automations`, `/tasks`, `/inbox`, `/memory` and `/notifications` (the CLI), each with the `X-Ironpet-Token` header and 401 without it. The host installs the agents' hooks at start, as the Mac app does.
 
 `status` is the raw number of `AgentStatus` (0 idle, 1 running, 2 done, 3 failed, 4 needs input, as the Swift enum orders them). `agentId` is the id
 of the agent that launched the session. It is left out when no hook said, which is agent 1. See "Agent owners".
