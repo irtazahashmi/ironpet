@@ -115,8 +115,12 @@ pub fn announcement_for_event(kind: &str, id: Option<&str>) -> Option<Announceme
     }
 }
 
-/// A bubble becomes a notification that opens the chat, where the person answers it.
-pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
+/// The line a notification of a bubble with buttons ends in where the system's notification has none, so the person knows where to
+/// answer.
+pub const ANSWER_IN_APP: &str = "Answer in IronPet";
+
+/// The text of a bubble: its subtitle, body and lines, one per line, empty parts dropped. Not cut to a toast.
+pub fn bubble_text(bubble: &Bubble) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for text in [bubble.subtitle.as_deref(), bubble.body.as_deref()]
         .into_iter()
@@ -128,6 +132,17 @@ pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
             parts.push(text);
         }
     }
+    parts.join("\n")
+}
+
+/// A bubble becomes a notification that opens the chat, where the person answers it. Only the Windows toast has buttons, so on the
+/// other systems a bubble with actions says where to answer it.
+pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
+    request_for_bubble_on(bubble, cfg!(windows))
+}
+
+/// `request_for_bubble` for a system whose notification has buttons (`toast_buttons`) or has none.
+pub fn request_for_bubble_on(bubble: &Bubble, toast_buttons: bool) -> NotificationRequest {
     let target = if bubble.id.starts_with(TELEGRAM_BUBBLE) {
         Target::Integrations
     } else if bubble.notification_id.is_some() {
@@ -135,19 +150,26 @@ pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
     } else {
         Target::Chat
     };
+    let mut body = shorten(&bubble_text(bubble));
+    if !toast_buttons && !bubble.actions.is_empty() {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(ANSWER_IN_APP);
+    }
     NotificationRequest {
         title: non_empty_or(bubble.title.trim(), "ironpet"),
-        body: shorten(&parts.join("\n")),
+        body,
         // A bubble that announces a stored notification opens it, as a click on the Mac's bubble does. Any other opens the chat.
         target,
         notification: bubble.notification_id.clone(),
         agent: bubble.agent_id.clone().filter(|_| target == Target::Chat),
         // The host lists actions only for the app on its own computer, so a list that is not empty is the permission to press them.
-        buttons: bubble.actions.iter().map(|a| bubble_button(&bubble.id, a)).collect(),
+        buttons: if toast_buttons { bubble.actions.iter().map(|a| bubble_button(&bubble.id, a)).collect() } else { Vec::new() },
     }
 }
 
-fn bubble_button(bubble: &str, action: &BubbleAction) -> NotifyButton {
+pub(crate) fn bubble_button(bubble: &str, action: &BubbleAction) -> NotifyButton {
     NotifyButton { label: action.title.clone(), press: Press::Bubble { bubble: bubble.to_string(), action: action.id.clone() } }
 }
 
@@ -253,7 +275,7 @@ mod tests {
     #[test]
     fn a_bubble_with_actions_becomes_buttons_that_press_it() {
         let pairing = Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow"), action("x2", "Deny")], ..bubble() };
-        let request = request_for_bubble(&pairing);
+        let request = request_for_bubble_on(&pairing, true);
         assert_eq!(request.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Allow", "Deny"]);
         let click = request.button_click(1).unwrap();
         assert_eq!(click.press, Some(Press::Bubble { bubble: "remote-pairing:p1".into(), action: "x2".into() }));
@@ -263,12 +285,33 @@ mod tests {
 
     #[test]
     fn a_toast_argument_picks_the_button_or_falls_back_to_the_window() {
-        let request = request_for_bubble(&Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow"), action("x2", "Deny")], ..bubble() });
+        let request = request_for_bubble_on(&Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow"), action("x2", "Deny")], ..bubble() }, true);
         let allow = request.click_for(Some(&NotificationRequest::button_argument(0)));
         assert_eq!(allow.press, Some(Press::Bubble { bubble: "remote-pairing:p1".into(), action: "x1".into() }));
         for argument in [None, Some("button:9"), Some("junk"), Some("")] {
             assert_eq!(request.click_for(argument).press, None, "{argument:?}");
         }
+    }
+
+    #[test]
+    fn without_toast_buttons_a_bubble_with_actions_says_where_to_answer() {
+        let pairing = Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow"), action("x2", "Deny")], ..bubble() };
+        let request = request_for_bubble_on(&pairing, false);
+        assert!(request.buttons.is_empty());
+        assert!(request.body.ends_with("\nAnswer in IronPet"), "{}", request.body);
+        // The hint survives a long body.
+        let long = Bubble { body: Some("x".repeat(1000)), ..pairing.clone() };
+        assert!(request_for_bubble_on(&long, false).body.ends_with("…\nAnswer in IronPet"));
+        // A bubble with no actions has nothing to answer, and one with no text still says it.
+        assert_eq!(request_for_bubble_on(&bubble(), false).body, request_for_bubble_on(&bubble(), true).body);
+        let bare = Bubble { subtitle: None, body: None, lines: vec![], ..pairing };
+        assert_eq!(request_for_bubble_on(&bare, false).body, "Answer in IronPet");
+    }
+
+    #[test]
+    fn with_toast_buttons_the_text_is_unchanged() {
+        let pairing = Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow")], ..bubble() };
+        assert!(!request_for_bubble_on(&pairing, true).body.contains("Answer in IronPet"));
     }
 
     #[test]
