@@ -56,6 +56,9 @@ pub struct DesktopSettings {
     pub dictation_hotkey: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken_hotkey: Option<String>,
+    /// The reply draft shortcut (macOS). None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_draft_hotkey: Option<String>,
     /// The take-over screen's answer to "Stop the old IronPet app from opening at login". None until the person answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_old_login_item: Option<bool>,

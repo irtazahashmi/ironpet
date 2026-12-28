@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetKit
 import IronPetMacServer
 
 /// The reply hotkey: reads the frontmost window once, asks the active agent for what the user would type in the focused field, and
@@ -8,8 +9,8 @@ import IronPetMacServer
 /// controller reports `.working` and `ReplyDraftOverlay` shows an animation on the field. The read is not stored, so it is not in
 /// screen memory.
 @MainActor
-final class ReplyDraftController: ObservableObject {
-    enum State: Equatable {
+package final class ReplyDraftController: ObservableObject {
+    package enum State: Equatable {
         case idle
         /// Reading the window and waiting for the agent. The field is as the user left it.
         case working
@@ -19,87 +20,89 @@ final class ReplyDraftController: ObservableObject {
 
     /// What the controller needs from the Mac. Tests replace each one.
     @MainActor
-    struct Dependencies {
-        var isTrusted: () -> Bool = { AXIsProcessTrusted() }
-        var frontmost: () -> CaptureApp? = { ReplyDraftController.frontmostApp() }
-        var focus: DictationFocusReader = AXFocusReader()
+    package struct Dependencies {
+        package init() {}
+
+        package var isTrusted: () -> Bool = { AXIsProcessTrusted() }
+        package var frontmost: () -> CaptureApp? = { ReplyDraftController.frontmostApp() }
+        package var focus: DictationFocusReader = AXFocusReader()
         /// Reads the focused window of `app`. Runs off the main thread.
-        var read: @Sendable (CaptureApp) -> WindowRead? = { ReplyDraftController.readWindow($0) }
+        package var read: @Sendable (CaptureApp) -> WindowRead? = { ReplyDraftController.readWindow($0) }
         /// Lines of a screenshot of window `windowID` of `app`, read on this Mac. Nil when no screenshot could be taken, for instance
         /// without Screen Recording access. Runs off the main thread, and only after the privacy checks passed.
-        var ocr: @Sendable (CaptureApp, UInt32) -> [String]? = { ScreenOCR.recognizeWindow(id: $1, ownedBy: $0.pid) }
+        package var ocr: @Sendable (CaptureApp, UInt32) -> [String]? = { ScreenOCR.recognizeWindow(id: $1, ownedBy: $0.pid) }
         /// What ironpet knows about the user and the people named in the conversation.
-        var context: (String) -> String = { _ in "" }
-        var petName: () -> String = { ConfigStore.shared.config.pet.name }
+        package var context: (String) -> String = { _ in "" }
+        package var petName: () -> String = { ConfigStore.shared.config.pet.name }
         /// The user's name, aliases and email addresses from their memory page, through `IronPetAPI`.
-        var identity: () -> UserIdentity = { UserIdentity() }
+        package var identity: () -> UserIdentity = { UserIdentity() }
         /// The names the user goes by: the memory page's name, the Mac account's full name, the display names from `replyDraft.myNames`
         /// and the memory page's aliases.
-        var userNames: (UserIdentity) -> [String] = {
+        package var userNames: (UserIdentity) -> [String] = {
             ReplyDraft.userNames(fullName: NSFullUserName(), configured: ConfigStore.shared.config.replyDraft.myNames, identity: $0)
         }
         /// The text of a kind's tone prompt, from Settings → Prompts, through `IronPetAPI`.
-        var tone: (ReplyKind) -> String = { _ in "" }
+        package var tone: (ReplyKind) -> String = { _ in "" }
         /// The user's writing rules and own sent messages for this app or website (`ReplyVoice.block`). Arguments: kind, app, window title, address, conversation.
-        var voice: (ReplyKind, CaptureApp, String?, String?, String) -> String = { _, _, _, _, _ in "" }
+        package var voice: (ReplyKind, CaptureApp, String?, String?, String) -> String = { _, _, _, _, _ in "" }
         /// The active agent's answer to the prompt.
-        var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to fill fields")) }
+        package var draft: (String) async -> Result<String, ReflectionError> = { _ in .failure(ReflectionError("no agent is set up to fill fields")) }
         /// Writes the result into the focused field of the app that was in front when the hotkey was pressed.
-        var deliver: (String, DictationDelivery.Target) async -> DictationOutcome = { _, _ in .copied(.noAccess) }
+        package var deliver: (String, DictationDelivery.Target) async -> DictationOutcome = { _, _ in .copied(.noAccess) }
         /// Keeps a draft that landed in the field, so capture can pair it with what the user sends and learning can see the edits.
         /// AppDelegate records only with screen capture on.
-        var recordDraft: (WrittenReplyDraft) -> Void = { _ in }
+        package var recordDraft: (WrittenReplyDraft) -> Void = { _ in }
         /// Keeps the run for Settings → Writing style → Recent drafts. AppDelegate keeps it only with screen capture on.
-        var recordRun: (ReplyRun) -> Void = { _ in }
+        package var recordRun: (ReplyRun) -> Void = { _ in }
         /// The frame of the focused field in screen coordinates, for the overlay.
-        var anchor: (DictationFocus) -> CGRect? = { focus in
+        package var anchor: (DictationFocus) -> CGRect? = { focus in
             if case .field(let field) = focus { return field.frame }
             return nil
         }
     }
 
-    @Published private(set) var state: State = .idle
+    @Published package private(set) var state: State = .idle
     /// The frame of the message field in screen coordinates, when known. The overlay sits on it.
-    private(set) var anchorFrame: CGRect?
+    package private(set) var anchorFrame: CGRect?
     /// Where the conversation of the latest draft came from. Each draft also logs it.
-    private(set) var lastSource: ReplyDraft.ConversationSource?
+    package private(set) var lastSource: ReplyDraft.ConversationSource?
 
     private let privacy: () -> CapturePrivacy
     private var deps: Dependencies
     private var task: Task<Void, Never>?
 
-    init(privacy: @escaping () -> CapturePrivacy, dependencies: Dependencies) {
+    package init(privacy: @escaping () -> CapturePrivacy, dependencies: Dependencies) {
         self.privacy = privacy
         self.deps = dependencies
     }
 
-    func setDependencies(_ change: (inout Dependencies) -> Void) { change(&deps) }
+    package func setDependencies(_ change: (inout Dependencies) -> Void) { change(&deps) }
 
     /// `--render-previews` only: puts the controller in a fixed state without reading a window or calling an agent.
-    func loadPreview(_ state: State, anchor: CGRect? = nil) {
+    package func loadPreview(_ state: State, anchor: CGRect? = nil) {
         anchorFrame = anchor
         self.state = state
     }
 
-    var isWorking: Bool { state == .working }
+    package var isWorking: Bool { state == .working }
 
     // MARK: Hotkey
 
     /// The hotkey went down. While work is on its way a second press cancels it.
-    func press() {
+    package func press() {
         if isWorking { return cancel() }
         task?.cancel()
         task = Task { [weak self] in await self?.run() }
     }
 
     /// Esc or the hotkey while the animation shows: the work stops and the field stays as it was.
-    func cancel() {
+    package func cancel() {
         guard isWorking else { return }
         close()
     }
 
     /// One press, start to finish. Exposed so a test can await it.
-    func run() async {
+    package func run() async {
         // A press that a second press cancelled before this task started must not show the animation.
         guard !Task.isCancelled else { return }
         anchorFrame = nil
@@ -221,7 +224,7 @@ final class ReplyDraftController: ObservableObject {
     }
 
     /// Stops any work and hides the overlay. The message field is not touched.
-    func close() {
+    package func close() {
         task?.cancel()
         task = nil
         anchorFrame = nil
@@ -232,14 +235,17 @@ final class ReplyDraftController: ObservableObject {
 
     // MARK: Mac
 
-    nonisolated static func frontmostApp() -> CaptureApp? {
+    /// The desktop app that presses the shortcut is never the window to read, as the Swift app never reads itself.
+    package nonisolated static let desktopAppPrefix = "ai.ironpet.desktop"
+
+    package nonisolated static func frontmostApp() -> CaptureApp? {
         guard let running = NSWorkspace.shared.frontmostApplication, let bundleId = running.bundleIdentifier,
-              bundleId != AXCaptureSource.ownBundleId else { return nil }
+              bundleId != AXCaptureSource.ownBundleId, !bundleId.hasPrefix(Self.desktopAppPrefix) else { return nil }
         return CaptureApp(bundleId: bundleId, name: running.localizedName ?? bundleId, pid: running.processIdentifier)
     }
 
     /// A larger budget than the background capture, because the user waits for one read and asked for it.
-    nonisolated static func readWindow(_ app: CaptureApp) -> WindowRead? {
+    package nonisolated static func readWindow(_ app: CaptureApp) -> WindowRead? {
         var budget = CaptureReadBudget()
         budget.maxNodes = 20_000
         budget.maxTime = 1.0

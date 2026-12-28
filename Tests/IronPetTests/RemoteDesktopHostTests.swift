@@ -275,6 +275,14 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(((got.json["review"] as? [String: Any])?["projectRules"] as? [[String: String]])?.first?["project"], "Acme")
     }
 
+    func testTheDesktopReadsTheShortcutsTheUserChanged() async throws {
+        let before = try await call("GET", "/v1/settings", as: desktop)
+        XCTAssertEqual((before.json["shortcuts"] as? [String: String])?.isEmpty, true, "nothing changed, nothing listed")
+        h.api.settings.update { $0.shortcuts["listening.cancelSpokenMessage"] = "ctrl+opt+g" }
+        let after = try await call("GET", "/v1/settings", as: desktop)
+        XCTAssertEqual((after.json["shortcuts"] as? [String: String])?["listening.cancelSpokenMessage"], "ctrl+opt+g")
+    }
+
     func testSpokenMessageKeysAreDesktopKeysWithTheirRanges() async throws {
         let ok = try await call("PATCH", "/v1/settings", as: desktop, ["voiceMode": ["silenceSeconds": 30, "endPauseSeconds": 2.5, "speakJobUpdates": false]])
         XCTAssertEqual(ok.status, 200)

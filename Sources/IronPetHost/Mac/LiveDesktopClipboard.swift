@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 
 /// The clipboard for a captured picture or video file. The first write of a request keeps what was there. When the request ends the old contents come
 /// back, unless something else wrote to the clipboard after the capture, which is left alone.

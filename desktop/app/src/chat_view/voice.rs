@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 use gpui::{div, prelude::*, px, rgb, Context, MouseButton, SharedString};
 use ironpet_shell_core::job_updates::JobUpdates;
 use ironpet_shell_core::shortcuts::{Press, Shortcut};
-use ironpet_shell_core::turn_detector::{self, Turn, TurnDetector};
+use ironpet_shell_core::spoken::{Pill, SpokenConversation, Step};
+use ironpet_shell_core::turn_detector;
 use ironpet_shell_core::voice::{Action, Dictation, Phase, Speech, SpeechAction, SpokenReplies, VoiceSettings};
 use ironpet_shell_core::voice_link::{Incoming, Outgoing, VoiceLink};
+use ironpet_shell_core::wispr::{self, Bridge};
 
 use super::ChatView;
 use crate::ui;
@@ -17,21 +19,6 @@ use crate::voice_io::{Mic, MicEvent, Speaker};
 
 /// How long the host may take to answer a finished recording.
 const TRANSCRIBE_LIMIT: Duration = Duration::from_secs(120);
-
-/// A spoken conversation: the shortcut records one message, sends it, and after the reply is read it listens again, until the
-/// person presses the shortcut, nothing is said for the silence limit, or the host cannot transcribe.
-struct Conversation {
-    /// When the agent sessions were last looked at for job results.
-    jobs_checked: Option<Instant>,
-    /// Lines about jobs that wait until nothing is being read aloud.
-    to_say: std::collections::VecDeque<String>,
-    /// Present while the microphone listens for the next message.
-    detector: Option<TurnDetector>,
-    /// When the last message was sent, while the reply is written and read.
-    waiting_since: Option<Instant>,
-    end_pause: f64,
-    silence: f64,
-}
 
 /// The bars of a recording, newest last: 25 a second, each the loudest moment of its 40 ms, falling slower than the voice.
 #[derive(Default)]
@@ -77,10 +64,13 @@ fn clock_text(seconds: u32) -> String {
 
 pub(super) struct VoiceState {
     waveform: Waveform,
-    /// What the last spoken message said, for the pill.
-    last_said: Option<String>,
     jobs: JobUpdates,
-    conversation: Option<Conversation>,
+    conversation: Option<SpokenConversation>,
+    /// Esc anywhere on the computer ends the conversation, as the Mac's global Esc does.
+    esc: Option<ironpet_shell_core::spoken::KeyEdge>,
+    /// The key of the `listening.cancelSpokenMessage` row, read from the settings with the other voice settings.
+    cancel_key: ironpet_shell_core::watched_key::Choice,
+    wispr: Bridge,
     settings: VoiceSettings,
     dictation: Dictation,
     speech: Speech,
@@ -107,7 +97,9 @@ impl VoiceState {
         Self {
             waveform: Waveform::default(),
             conversation: None,
-        last_said: None,
+            esc: None,
+            cancel_key: Default::default(),
+            wispr: Bridge::new(),
         jobs: JobUpdates::new(),
             settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false, speak_job_updates: true },
             dictation: Dictation::new(true),
@@ -207,10 +199,18 @@ impl ChatView {
     pub(super) fn load_voice_settings(&mut self, cx: &mut Context<Self>) {
         self.on_host(
             cx,
-            |client| client.settings().ok().map(|s| VoiceSettings::from_json(&s)),
+            |client| {
+                client.settings().ok().map(|s| {
+                    (VoiceSettings::from_json(&s), ironpet_shell_core::watched_key::from_settings(&s, ironpet_shell_core::watched_key::SPOKEN_ID))
+                })
+            },
             |this, settings, _| {
-                if let Some(settings) = settings {
-                    this.voice.dictation.set_hold_to_talk(settings.hold_to_talk);
+                if let Some((settings, cancel_key)) = settings {
+                    this.voice.cancel_key = cancel_key;
+                    // A conversation ends each message by itself, so the button's hold setting must not turn it back on.
+                    if this.voice.conversation.is_none() {
+                        this.voice.dictation.set_hold_to_talk(settings.hold_to_talk);
+                    }
                     this.voice.settings = settings;
                 }
             },
@@ -255,39 +255,59 @@ impl ChatView {
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
         let settings = setup.client.settings().ok();
         let number = |key: &str, default: f64| settings.as_ref().and_then(|s| s.get("voiceMode")?.get(key)?.as_f64()).unwrap_or(default);
-        self.voice.dictation.set_hold_to_talk(false);
-        self.voice.conversation = Some(Conversation {
-            jobs_checked: None,
-            to_say: Default::default(),
-            detector: None,
-            waiting_since: None,
-            end_pause: number("endPauseSeconds", turn_detector::DEFAULT_END_PAUSE),
-            silence: number("silenceSeconds", turn_detector::DEFAULT_SILENCE),
-        });
-        match first.filter(|t| !t.trim().is_empty()) {
-            Some(text) => {
-                self.input.update(cx, |input, cx| input.set_text(&text, cx));
-                self.conversation_transcript(cx);
-            }
-            None => self.listen(cx),
+        if let Some(settings) = settings.as_ref() {
+            self.voice.cancel_key = ironpet_shell_core::watched_key::from_settings(settings, ironpet_shell_core::watched_key::SPOKEN_ID);
         }
+        self.voice.esc = None;
+        self.voice.dictation.set_hold_to_talk(false);
+        let mut conversation = SpokenConversation::new(
+            number("endPauseSeconds", turn_detector::DEFAULT_END_PAUSE),
+            number("silenceSeconds", turn_detector::DEFAULT_SILENCE),
+        );
+        let steps = conversation.start(first.as_deref(), Instant::now());
+        self.voice.conversation = Some(conversation);
+        self.run_steps(steps, cx);
         self.sync_conversation_flag(cx);
         self.ensure_pump(cx);
+    }
+
+    /// Does what the conversation decided.
+    fn run_steps(&mut self, steps: Vec<Step>, cx: &mut Context<Self>) {
+        for step in steps {
+            match step {
+                Step::Listen => self.listen(cx),
+                Step::StopRecording => {
+                    // A second press stops a recording that is not hold to talk, and the host then transcribes it.
+                    self.mic_down(cx);
+                }
+                Step::Send(text) => {
+                    self.input.update(cx, |input, cx| input.set_text(&text, cx));
+                    self.submit_as(true, cx);
+                }
+                Step::Say(line) => {
+                    let actions = self.voice.speech.speak(&line);
+                    self.run_speech(actions, cx);
+                }
+                Step::CheckJobs => self.check_jobs(cx),
+                Step::End => self.end_conversation(cx),
+            }
+        }
     }
 
     /// Tells the "Hey <pet name>" listener whether a conversation holds the microphone.
     pub(super) fn sync_conversation_flag(&mut self, cx: &mut Context<Self>) {
         crate::wake::set_conversation(self.voice.conversation.is_some());
         // The floating pill says what the conversation is doing.
-        let bar = match &self.voice.conversation {
+        let reading = self.voice.reading();
+        let bar = match self.voice.conversation.as_ref().map(|c| c.pill(reading)) {
             None => crate::pill::Bar::Hidden,
-            Some(c) if c.detector.is_some() => crate::pill::Bar::Pill { title: "Listening...".into(), subtitle: None, listening: true },
-            Some(c) if c.waiting_since.is_some() => crate::pill::Bar::Pill {
-                title: if self.voice.reading() { "Reading...".into() } else { "Got it...".into() },
-                subtitle: self.voice.last_said.clone(),
-                listening: false,
-            },
-            Some(_) => crate::pill::Bar::Pill { title: "Transcribing...".into(), subtitle: None, listening: false },
+            Some(pill) => {
+                let (subtitle, listening) = match &pill {
+                    Pill::Waiting { heard, .. } => (heard.clone(), false),
+                    other => (None, matches!(other, Pill::Listening)),
+                };
+                crate::pill::Bar::Pill { title: pill.title().into(), subtitle, listening }
+            }
         };
         crate::pill::set_conversation_bar(bar);
         if crate::pill::take_cancel() && self.voice.conversation.is_some() {
@@ -297,9 +317,6 @@ impl ChatView {
 
     /// Opens the microphone for the next message of the conversation.
     fn listen(&mut self, cx: &mut Context<Self>) {
-        let Some(conversation) = &mut self.voice.conversation else { return };
-        conversation.detector = Some(TurnDetector::new(conversation.end_pause, conversation.silence));
-        conversation.waiting_since = None;
         self.mic_down(cx);
         // The press was refused (voice is off, or the microphone failed): there is no conversation to keep.
         if !self.voice.dictation.busy() {
@@ -314,75 +331,64 @@ impl ChatView {
             self.stop_reading(cx);
             crate::pill::set_conversation_bar(crate::pill::Bar::Hidden);
             crate::wake::set_conversation(false);
+            self.load_voice_settings(cx);
         }
     }
 
-    /// Feeds the microphone's samples to the detector. The end of a message stops the recording, and the transcript is sent when it
-    /// arrives. Returns true when listening gave up.
+    /// Feeds the microphone's samples to the conversation.
     fn conversation_samples(&mut self, samples: &[i16], cx: &mut Context<Self>) {
-        let Some(detector) = self.voice.conversation.as_mut().and_then(|c| c.detector.as_mut()) else { return };
-        let turn = detector.feed(turn_detector::level(samples), samples.len() as f64 / f64::from(ironpet_shell_core::voice::SAMPLE_RATE));
-        match turn {
-            Some(Turn::EndMessage) => {
-                if let Some(c) = &mut self.voice.conversation {
-                    c.detector = None;
-                }
-                // A second press stops a recording that is not hold to talk, and the host then transcribes it.
-                self.mic_down(cx);
-            }
-            Some(Turn::GiveUp) => self.end_conversation(cx),
-            None => {}
-        }
-    }
-
-    /// A transcript arrived during a conversation: it goes to the chat as a message and the reply is awaited.
-    fn conversation_transcript(&mut self, cx: &mut Context<Self>) {
-        self.voice.last_said = Some(self.input.read(cx).text().trim().to_string()).filter(|t| !t.is_empty());
-        if let Some(c) = &mut self.voice.conversation {
-            c.waiting_since = Some(Instant::now());
-        }
-        self.submit(cx);
-    }
-
-    /// Every few seconds while a spoken message waits for its reply, looks at the jobs. A line about one is read aloud once nothing
-    /// else is being read, so it never cuts the reply off.
-    fn job_updates_tick(&mut self, cx: &mut Context<Self>) {
         let Some(conversation) = self.voice.conversation.as_mut() else { return };
-        let due = conversation.jobs_checked.is_none_or(|at| at.elapsed() > Duration::from_secs(3));
-        if due {
-            conversation.jobs_checked = Some(Instant::now());
-            if self.voice.settings.speak_job_updates && self.voice.settings.speech {
-                self.on_host(
-                    cx,
-                    |client| client.agent_sessions().ok(),
-                    move |this, sessions, cx| {
-                        let Some(sessions) = sessions else { return };
-                        let running = this.voice.conversation.as_ref().is_some_and(|c| c.waiting_since.is_some());
-                        let lines = this.voice.jobs.changed(&sessions, running, true);
-                        if let Some(c) = this.voice.conversation.as_mut() {
-                            c.to_say.extend(lines);
-                        }
-                        cx.notify();
-                    },
-                );
-            }
-        }
-        if !self.voice.reading() && !self.state.read(cx).chat().running() {
-            if let Some(line) = self.voice.conversation.as_mut().and_then(|c| c.to_say.pop_front()) {
-                let actions = self.voice.speech.speak(&line);
-                self.run_speech(actions, cx);
-            }
-        }
+        let seconds = samples.len() as f64 / f64::from(ironpet_shell_core::voice::SAMPLE_RATE);
+        let steps = conversation.samples(turn_detector::level(samples), seconds);
+        self.run_steps(steps, cx);
     }
 
-    /// Checked on every tick: when the reply is written and read, the next turn starts.
-    fn conversation_tick(&mut self, cx: &mut Context<Self>) {
-        self.job_updates_tick(cx);
-        let Some(since) = self.voice.conversation.as_ref().and_then(|c| c.waiting_since) else { return };
-        let busy = self.state.read(cx).chat().running() || self.voice.reading() || self.voice.dictation.busy();
-        if !busy && since.elapsed() > Duration::from_millis(800) {
-            self.listen(cx);
+    /// A transcript arrived during a conversation: it goes to the chat as a spoken message and the reply is awaited.
+    fn conversation_transcript(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().trim().to_string();
+        let Some(conversation) = self.voice.conversation.as_mut() else { return };
+        if conversation.heard(&text, Instant::now()).is_empty() {
+            return;
         }
+        self.submit_as(true, cx);
+    }
+
+    /// Looks at the agent sessions for job results, which the conversation says aloud once nothing else is being read.
+    fn check_jobs(&mut self, cx: &mut Context<Self>) {
+        if !(self.voice.settings.speak_job_updates && self.voice.settings.speech) {
+            return;
+        }
+        self.on_host(
+            cx,
+            |client| client.agent_sessions().ok(),
+            move |this, sessions, cx| {
+                let Some(sessions) = sessions else { return };
+                let Some(conversation) = this.voice.conversation.as_mut() else { return };
+                let lines = this.voice.jobs.changed(&sessions, conversation.waiting(), true);
+                conversation.jobs_seen(lines);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Checked on every tick: job lines are said, and when the reply is written and read, the next turn starts.
+    fn conversation_tick(&mut self, cx: &mut Context<Self>) {
+        let running = self.state.read(cx).chat().running();
+        let reading = self.voice.reading();
+        let dictating = self.voice.dictation.busy();
+        if self.voice.conversation.is_none() {
+            self.voice.esc = None;
+            return;
+        }
+        let cancel_key = self.voice.cancel_key.clone();
+        let esc = self.voice.esc.get_or_insert_with(|| ironpet_shell_core::spoken::KeyEdge::new(crate::global_esc::down(&cancel_key)));
+        if esc.rose(crate::global_esc::down(&cancel_key)) {
+            self.end_conversation(cx);
+            return;
+        }
+        let Some(conversation) = self.voice.conversation.as_mut() else { return };
+        let steps = conversation.tick(Instant::now(), running, reading, dictating, self.voice.settings.speak_job_updates && self.voice.settings.speech);
+        self.run_steps(steps, cx);
     }
 
     pub(super) fn mic_down(&mut self, cx: &mut Context<Self>) {
@@ -566,6 +572,48 @@ impl ChatView {
         self.voice.outbox.clear();
     }
 
+    /// Wispr Flow cannot type into this window's field, so while the window is open the host's copy of its history is asked for
+    /// dictations addressed to this app, and each one goes into the input. On a Mac only. The text is never sent.
+    pub(super) fn start_wispr(&mut self, cx: &mut Context<Self>) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(wispr::POLL_MS)).await;
+            let Ok(Some(question)) = this.update(cx, |this, _| this.voice.wispr.next_question()) else { break };
+            let Ok(Some(setup)) = this.update(cx, |this, cx| this.state.read(cx).setup.clone()) else { continue };
+            let asked = cx.background_spawn(async move { setup.client.wispr(wispr::DESKTOP_BUNDLE_ID, question) }).await;
+            let answer = match asked {
+                Ok(answer) => answer,
+                Err(_) => {
+                    let _ = this.update(cx, |this, _| this.voice.wispr.failed());
+                    continue;
+                }
+            };
+            let alive = this.update(cx, |this, cx| {
+                for text in this.voice.wispr.answer(answer) {
+                    this.receive_dictation(&text, cx);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// Text from Wispr Flow's history. It is inserted but not sent, and skipped when Wispr typed it into the field itself.
+    fn receive_dictation(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            if wispr::already_typed(&input.text(), text) {
+                return;
+            }
+            let joined = wispr::inserted(&input.text(), text);
+            input.set_text(&joined, cx);
+        });
+        cx.notify();
+    }
+
     fn insert_transcript(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
             let existing = input.text().trim_end().to_string();
@@ -687,7 +735,11 @@ impl ChatView {
         self.sync_conversation_flag(cx);
         // A transcript the host could not make ends the conversation instead of listening again for ever.
         if matches!(self.voice.dictation.phase(), Phase::Error(_)) && self.voice.conversation.is_some() {
+            // The error stays on the field, so this does not go through `end_conversation`, which clears it.
             self.voice.conversation = None;
+            crate::pill::set_conversation_bar(crate::pill::Bar::Hidden);
+            crate::wake::set_conversation(false);
+            self.load_voice_settings(cx);
         }
         self.voice.mic.is_some() || self.voice.link.is_some() || self.voice.dictation.busy() || self.voice.reading() || self.voice.conversation.is_some()
     }

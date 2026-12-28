@@ -21,6 +21,8 @@ package final class MacServerCapture {
         HostApp.Extension(name: "capture", startup: { [self] host in start(on: host) }, shutdown: { [self] _ in stop() })
     }
 
+    /// The capture of the running host, for the services that read what it stored (reply drafts).
+    package private(set) static weak var current: MacServerCapture?
     package private(set) var service: CaptureService?
     private let dependencies: CaptureService.Dependencies
     private var token: ChangeToken?
@@ -36,6 +38,7 @@ package final class MacServerCapture {
     /// Builds the service on the host's database and applies the switch. With the switch off nothing starts.
     package func start(on host: HostApp) {
         guard service == nil else { return }
+        Self.current = self
         let config = ConfigStore.shared
         let store = CaptureStore(database: host.database)
         CaptureStore.restrictPermissions(of: host.database)

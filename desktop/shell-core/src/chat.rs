@@ -19,6 +19,8 @@ pub struct Pending {
     pub files: Vec<String>,
     /// The message it answers, when the person quoted one.
     pub reply: Option<ReplyTo>,
+    /// Said aloud in a spoken conversation, so the host answers briefly and reads the reply.
+    pub spoken: bool,
 }
 
 impl Pending {
@@ -41,6 +43,8 @@ pub struct Outgoing {
     pub upload_ids: Vec<String>,
     /// The message this one answers, with the selected text when the person quoted only a part.
     pub reply: Option<ReplyTo>,
+    /// Said aloud in a spoken conversation. The host marks the turn as spoken: its model, a brief reply, and the reply is read aloud.
+    pub spoken: bool,
 }
 
 /// The host's `reply` of a sent message: the quoted message's id and, for a part of it, the selected text. The host takes the sender
@@ -78,6 +82,9 @@ impl Outgoing {
         }
         if let Some(reply) = &self.reply {
             body["reply"] = reply.json();
+        }
+        if self.spoken {
+            body["spoken"] = serde_json::json!(true);
         }
         body
     }
@@ -196,6 +203,28 @@ impl ChatModel {
         files: Vec<Attached>,
         reply: Option<ReplyTo>,
     ) -> Option<Outgoing> {
+        self.begin_message(text, client_id, files, reply, false)
+    }
+
+    /// As `begin_reply`, for a message the person said aloud in a spoken conversation.
+    pub fn begin_spoken(
+        &mut self,
+        text: &str,
+        client_id: String,
+        files: Vec<Attached>,
+        reply: Option<ReplyTo>,
+    ) -> Option<Outgoing> {
+        self.begin_message(text, client_id, files, reply, true)
+    }
+
+    fn begin_message(
+        &mut self,
+        text: &str,
+        client_id: String,
+        files: Vec<Attached>,
+        reply: Option<ReplyTo>,
+        spoken: bool,
+    ) -> Option<Outgoing> {
         let text = text.trim();
         // Only a message still on its way blocks the composer. A sent one the host has not echoed yet (it may have changed the
         // text) must not lock the composer for good.
@@ -217,12 +246,14 @@ impl ChatModel {
             upload_ids: upload_ids.clone(),
             files: files.into_iter().map(|f| f.name).collect(),
             reply: reply.clone(),
+            spoken,
         });
         Some(Outgoing {
             client_id,
             text: text.to_string(),
             upload_ids,
             reply,
+            spoken,
         })
     }
 
@@ -238,6 +269,7 @@ impl ChatModel {
             text: p.text.clone(),
             upload_ids: p.upload_ids.clone(),
             reply: p.reply.clone(),
+            spoken: p.spoken,
         })
     }
 
@@ -635,6 +667,7 @@ mod tests {
                 text: "hello".into(),
                 upload_ids: vec![],
                 reply: None,
+                spoken: false,
             }
         );
         assert_eq!(m.pending().len(), 1);
@@ -796,8 +829,10 @@ mod tests {
             serde_json::json!({"text": "", "client_id": "c1", "upload_ids": ["u1", "u2"]})
         );
         assert_eq!(m.pending()[0].shown_text(), "a.pdf, b.png");
-        let plain = Outgoing { client_id: "c2".into(), text: "hi".into(), upload_ids: vec![], reply: None };
+        let plain = Outgoing { client_id: "c2".into(), text: "hi".into(), upload_ids: vec![], reply: None, spoken: false };
         assert_eq!(plain.body(), serde_json::json!({"text": "hi", "client_id": "c2"}));
+        let spoken = Outgoing { spoken: true, ..plain.clone() };
+        assert_eq!(spoken.body(), serde_json::json!({"text": "hi", "client_id": "c2", "spoken": true}));
         let whole = Outgoing { reply: Some(ReplyTo { item_id: "m1".into(), selection_text: None }), ..plain.clone() };
         assert_eq!(whole.body()["reply"], serde_json::json!({"item_id": "m1"}));
         let part = Outgoing { reply: Some(ReplyTo { item_id: "m1".into(), selection_text: Some("the part".into()) }), ..plain.clone() };

@@ -47,7 +47,7 @@ fn requests(chat: Option<&str>, settings: &DesktopSettings) -> Vec<(Shortcut, Ho
         eprintln!("ironpet: {note}");
     }
     let mut out: Vec<(Shortcut, Hotkey)> = hotkey.map(|h| (Shortcut::OpenChat, h)).into_iter().collect();
-    out.extend(Shortcut::ALL.into_iter().filter(|s| *s != Shortcut::OpenChat).filter_map(|s| s.hotkey(settings).map(|h| (s, h))));
+    out.extend(Shortcut::offered_all().filter(|s| *s != Shortcut::OpenChat).filter_map(|s| s.hotkey(settings).map(|h| (s, h))));
     out
 }
 
@@ -193,15 +193,24 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_register_the_chat_and_three_shortcuts_but_not_the_meeting() {
+    fn the_defaults_register_the_chat_and_the_voice_shortcuts_but_not_the_meeting() {
         let requests = requests(None, &DesktopSettings::default());
-        assert_eq!(shortcuts(&requests), with_agent(vec![Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]));
+        let mut expected = vec![Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken];
+        // Reply drafts are on by default on a Mac only.
+        if cfg!(target_os = "macos") {
+            expected.push(Shortcut::ReplyDraft);
+        }
+        assert_eq!(shortcuts(&requests), with_agent(expected));
     }
 
     #[test]
     fn open_chat_off_registers_no_chat_entry() {
         let settings = DesktopSettings { hotkey: Some(String::new()), ..DesktopSettings::default() };
-        assert_eq!(shortcuts(&requests(None, &settings)), with_agent(vec![Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]));
+        let mut expected = vec![Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken];
+        if cfg!(target_os = "macos") {
+            expected.push(Shortcut::ReplyDraft);
+        }
+        assert_eq!(shortcuts(&requests(None, &settings)), with_agent(expected));
     }
 
     #[test]

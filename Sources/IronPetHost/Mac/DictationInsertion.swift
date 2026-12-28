@@ -5,7 +5,7 @@ import IronPetCore
 import IronPetMacServer
 
 /// What has keyboard focus in the frontmost app when a transcript is ready.
-enum DictationFocus {
+package enum DictationFocus {
     /// A text field that takes text.
     case field(DictationField)
     /// A password field. It never gets text.
@@ -17,7 +17,7 @@ enum DictationFocus {
 }
 
 /// A focused text field in another app.
-protocol DictationField {
+package protocol DictationField {
     /// Puts `text` at the cursor through Accessibility. False when the app did not take it.
     func insert(_ text: String) -> Bool
     /// The field's frame in screen coordinates with a bottom-left origin. The recording bar no longer follows it.
@@ -39,20 +39,20 @@ protocol DictationField {
 }
 
 extension DictationField {
-    var text: String? { nil }
-    var selectedText: String? { nil }
-    func replaceAll(_ text: String) -> Bool { false }
-    func selectAll() -> Bool { false }
-    var prefersPaste: Bool { false }
-    var fieldDescription: FieldDescription? { nil }
+    package var text: String? { nil }
+    package var selectedText: String? { nil }
+    package func replaceAll(_ text: String) -> Bool { false }
+    package func selectAll() -> Bool { false }
+    package var prefersPaste: Bool { false }
+    package var fieldDescription: FieldDescription? { nil }
 }
 
-protocol DictationFocusReader {
+package protocol DictationFocusReader {
     func current() -> DictationFocus
 }
 
 /// What happened to a transcript.
-enum DictationOutcome: Equatable {
+package enum DictationOutcome: Equatable {
     /// Accessibility put the text at the cursor.
     case inserted
     /// The text was pasted, the app read it, and the earlier clipboard came back.
@@ -60,7 +60,7 @@ enum DictationOutcome: Equatable {
     /// The text was left on the clipboard because there was nowhere safe to put it.
     case copied(Reason)
 
-    enum Reason: Equatable {
+    package enum Reason: Equatable {
         case secureField
         /// No text field has focus, or the app did not read the clipboard after a paste into it.
         case noField
@@ -75,19 +75,19 @@ enum DictationOutcome: Equatable {
 /// never targets a secure field. When the app does not read the clipboard after the paste, the text stays on the
 /// clipboard so nothing is lost.
 @MainActor
-struct DictationDelivery {
-    var focus: DictationFocusReader
-    var board: NSPasteboard
+package struct DictationDelivery {
+    package var focus: DictationFocusReader
+    package var board: NSPasteboard
     /// Sends Cmd-V to the frontmost app. False when macOS did not allow it.
-    var sendPaste: () -> Bool
+    package var sendPaste: () -> Bool
     /// One wait between checks for the app to read the pasteboard.
-    var settle: () async -> Void
+    package var settle: () async -> Void
     /// How many times to check, so the default waits 500 ms at most before the old contents are put back.
-    var checks: Int
+    package var checks: Int
     /// Makes dictations that finish close together paste one at a time, so each one restores the right clipboard.
     private let queue = DeliveryQueue()
 
-    init(focus: DictationFocusReader, board: NSPasteboard, sendPaste: @escaping () -> Bool,
+    package init(focus: DictationFocusReader, board: NSPasteboard, sendPaste: @escaping () -> Bool,
          settle: @escaping () async -> Void = { try? await Task.sleep(for: .milliseconds(50)) }, checks: Int = 10) {
         self.focus = focus
         self.board = board
@@ -97,14 +97,14 @@ struct DictationDelivery {
     }
 
     /// What the text replaces.
-    enum Target: Equatable {
+    package enum Target: Equatable {
         /// The selection, or the caret when nothing is selected. Dictation always uses this.
         case selection
         /// Everything in the field.
         case wholeField
     }
 
-    func deliver(_ text: String, replacing target: Target = .selection) async -> DictationOutcome {
+    package func deliver(_ text: String, replacing target: Target = .selection) async -> DictationOutcome {
         await queue.enter()
         defer { queue.leave() }
         switch focus.current() {
@@ -207,8 +207,10 @@ private final class DeliveryQueue {
 // MARK: - Accessibility
 
 /// Reads the focused element of the frontmost app.
-struct AXFocusReader: DictationFocusReader {
-    func current() -> DictationFocus {
+package struct AXFocusReader: DictationFocusReader {
+    package init() {}
+
+    package func current() -> DictationFocus {
         guard AXIsProcessTrusted() else { return .noAccess }
         var value: CFTypeRef?
         let system = AXUIElementCreateSystemWide()
@@ -219,24 +221,24 @@ struct AXFocusReader: DictationFocusReader {
         return Self.classify(value as! AXUIElement)
     }
 
-    static let textRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
-    static let secureSubrole = "AXSecureTextField"
+    package static let textRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole]
+    package static let secureSubrole = "AXSecureTextField"
 
-    static func classify(_ element: AXUIElement) -> DictationFocus {
+    package static func classify(_ element: AXUIElement) -> DictationFocus {
         let role = string(element, kAXRoleAttribute)
         if string(element, kAXSubroleAttribute) == secureSubrole { return .secure }
         let takesText = role.map(textRoles.contains) == true || settable(element, kAXSelectedTextAttribute)
         return takesText ? .field(AXField(element: element)) : .none
     }
 
-    fileprivate static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    package static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
         return value as? String
     }
 
     /// The roles of the element's parents, nearest first. Stops after 40 levels or when a parent cannot be read.
-    fileprivate static func ancestorRoles(of element: AXUIElement) -> [String] {
+    package static func ancestorRoles(of element: AXUIElement) -> [String] {
         var roles: [String] = []
         var current = element
         for _ in 0..<40 {
@@ -249,7 +251,7 @@ struct AXFocusReader: DictationFocusReader {
         return roles
     }
 
-    fileprivate static func settable(_ element: AXUIElement, _ attribute: String) -> Bool {
+    package static func settable(_ element: AXUIElement, _ attribute: String) -> Bool {
         var flag = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(element, attribute as CFString, &flag) == .success && flag.boolValue
     }
@@ -257,10 +259,10 @@ struct AXFocusReader: DictationFocusReader {
 
 /// Tells a Chromium or Electron rich-text editor from a native field. Native WebKit views, such as the Mail compose
 /// body, also sit under an AXWebArea but take Accessibility inserts correctly, so the web area alone is not enough.
-enum WebEditor {
-    static let webAreaRole = "AXWebArea"
+package enum WebEditor {
+    package static let webAreaRole = "AXWebArea"
 
-    static func isChromiumWebEditor(ancestorRoles: [String], frameworks: [String]) -> Bool {
+    package static func isChromiumWebEditor(ancestorRoles: [String], frameworks: [String]) -> Bool {
         guard ancestorRoles.contains(webAreaRole) else { return false }
         return frameworks.contains { name in
             name.hasPrefix("Electron Framework") || name.hasPrefix("Chromium Embedded Framework")
@@ -269,12 +271,14 @@ enum WebEditor {
     }
 }
 
-struct AXField: DictationField {
-    let element: AXUIElement
+package struct AXField: DictationField {
+    package let element: AXUIElement
+
+    package init(element: AXUIElement) { self.element = element }
 
     /// Sets the selected text, which inserts at the cursor and replaces a selection. Some apps report success and
     /// change nothing, so when the value can be read the insertion counts only if it changed.
-    func insert(_ text: String) -> Bool {
+    package func insert(_ text: String) -> Bool {
         guard AXFocusReader.settable(element, kAXSelectedTextAttribute) else { return false }
         let before = AXFocusReader.string(element, kAXValueAttribute)
         guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success else { return false }
@@ -282,15 +286,15 @@ struct AXField: DictationField {
         return after != before
     }
 
-    var text: String? {
+    package var text: String? {
         guard let value = AXFocusReader.string(element, kAXValueAttribute) else { return nil }
         if let placeholder = AXFocusReader.string(element, kAXPlaceholderValueAttribute), value == placeholder { return "" }
         return value
     }
 
-    var selectedText: String? { AXFocusReader.string(element, kAXSelectedTextAttribute) }
+    package var selectedText: String? { AXFocusReader.string(element, kAXSelectedTextAttribute) }
 
-    var fieldDescription: FieldDescription? {
+    package var fieldDescription: FieldDescription? {
         guard var role = AXFocusReader.string(element, kAXRoleAttribute) else { return nil }
         if role.hasPrefix("AX") { role = String(role.dropFirst(2)) }
         var subrole = AXFocusReader.string(element, kAXSubroleAttribute)
@@ -313,13 +317,13 @@ struct AXField: DictationField {
 
     /// Sets the value, which replaces the text. The insertion only counts when a read back shows the new text, because some
     /// apps report success and keep their own state.
-    func replaceAll(_ text: String) -> Bool {
+    package func replaceAll(_ text: String) -> Bool {
         guard AXFocusReader.settable(element, kAXValueAttribute),
               AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString) == .success else { return false }
         return AXFocusReader.string(element, kAXValueAttribute) == text
     }
 
-    var prefersPaste: Bool {
+    package var prefersPaste: Bool {
         let roles = AXFocusReader.ancestorRoles(of: element)
         guard roles.contains(WebEditor.webAreaRole) else { return false }
         var pid: pid_t = 0
@@ -329,7 +333,7 @@ struct AXField: DictationField {
         return WebEditor.isChromiumWebEditor(ancestorRoles: roles, frameworks: frameworks)
     }
 
-    func selectAll() -> Bool {
+    package func selectAll() -> Bool {
         guard let length = (AXFocusReader.string(element, kAXValueAttribute) as NSString?)?.length,
               AXFocusReader.settable(element, kAXSelectedTextRangeAttribute) else { return false }
         var range = CFRange(location: 0, length: length)
@@ -337,7 +341,7 @@ struct AXField: DictationField {
         return AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success
     }
 
-    var frame: CGRect? {
+    package var frame: CGRect? {
         var position: CFTypeRef?
         var size: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
@@ -353,8 +357,8 @@ struct AXField: DictationField {
 }
 
 /// Posts Cmd-V to the frontmost app.
-enum PasteKeystroke {
-    static func send() -> Bool {
+package enum PasteKeystroke {
+    package static func send() -> Bool {
         guard AXIsProcessTrusted(),
               let source = CGEventSource(stateID: .combinedSessionState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),

@@ -26,6 +26,9 @@ mod signal;
 mod wake;
 mod whisper;
 mod pill;
+mod global_esc;
+#[cfg(target_os = "macos")]
+mod reply_overlay;
 mod main_window;
 mod notifications_view;
 mod notifier;
@@ -206,6 +209,10 @@ fn main() {
             );
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
+            #[cfg(target_os = "macos")]
+            let reply_window = Rc::new(RefCell::new(reply_overlay::Slot::default()));
+            #[cfg(target_os = "macos")]
+            let reply_shown = Rc::new(RefCell::new(ironpet_shell_core::reply_draft::Overlay::Hidden));
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             meeting_panel::start(cx, &state);
@@ -279,6 +286,15 @@ fn main() {
                                     }
                                 }
                             }
+                            #[cfg(target_os = "macos")]
+                            hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::ReplyDraft => {
+                                // The Mac server reads the field in front, drafts and writes the reply. The app draws the overlay.
+                                if press.down {
+                                    if let Some(setup) = poll_state.read(cx).setup.clone() {
+                                        reply_overlay::press(setup.client.clone());
+                                    }
+                                }
+                            }
                             hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::DesktopAgent => {
                                 desktop_agent.update(cx, |a, cx| a.press(press, cx));
                             }
@@ -312,6 +328,8 @@ fn main() {
                             poll_state.update(cx, |_, cx| cx.notify());
                         }
                     }
+                    #[cfg(target_os = "macos")]
+                    reply_overlay::sync(cx, &reply_window, &reply_shown);
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     {
                         // The dictation bar is open while there is something to show, and it never takes the focus.

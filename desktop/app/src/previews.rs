@@ -1075,6 +1075,16 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
     (Loaded { status: Ok(status), recent: Ok(recent) }, capture)
 }
 
+/// What the chat window gives the pill for a spoken conversation in state `pill`.
+fn spoken_pill(pill: ironpet_shell_core::spoken::Pill) -> crate::pill::Bar {
+    use ironpet_shell_core::spoken::Pill;
+    let (subtitle, listening) = match &pill {
+        Pill::Waiting { heard, .. } => (heard.clone(), false),
+        other => (None, matches!(other, Pill::Listening)),
+    };
+    crate::pill::Bar::Pill { title: pill.title().into(), subtitle, listening }
+}
+
 /// The dictation bar or the voice pill, as the Mac draws them over the desktop.
 struct PillPreview {
     bar: crate::pill::Bar,
@@ -4776,16 +4786,37 @@ pub fn run(dir: PathBuf) {
             let pill_cases = [
                 ("dictation-bar", crate::pill::Bar::Listening(vec![0.1, 0.3, 0.2, 0.6, 0.9, 0.5, 0.7, 0.3, 0.4, 0.2, 0.1, 0.0])),
                 ("dictation-transcribing", crate::pill::Bar::Transcribing),
-                ("voice-pill-listening", crate::pill::Bar::Pill { title: "Listening...".into(), subtitle: None, listening: true }),
+                ("voice-pill-listening", spoken_pill(ironpet_shell_core::spoken::Pill::Listening)),
+                ("voice-pill-transcribing", spoken_pill(ironpet_shell_core::spoken::Pill::Transcribing)),
                 (
-                    "voice-pill-transcribing",
-                    crate::pill::Bar::Pill { title: "Got it...".into(), subtitle: Some("What's going on with my jobs?".into()), listening: false },
+                    "voice-pill-waiting",
+                    spoken_pill(ironpet_shell_core::spoken::Pill::Waiting { reading: false, heard: Some("What's going on with my jobs?".into()) }),
                 ),
+                (
+                    "voice-pill-reading",
+                    spoken_pill(ironpet_shell_core::spoken::Pill::Waiting { reading: true, heard: Some("What's going on with my jobs?".into()) }),
+                ),
+                ("dictation-error", crate::pill::Bar::Note("Voice input is off.".into())),
             ];
             let pills: Vec<_> = pill_cases
                 .into_iter()
                 .map(|(name, bar)| (name, cx.open_window(options(crate::pill::WIDTH + 40.0, crate::pill::HEIGHT + 24.0, false), move |_, cx| cx.new(|_| PillPreview { bar }))))
                 .collect();
+            #[cfg(target_os = "macos")]
+            let replies: Vec<_> = {
+                use ironpet_shell_core::reply_draft::{Overlay, Rect};
+                let field = Some(Rect { x: 0.0, y: 0.0, width: 320.0, height: 44.0 });
+                [
+                    ("reply-draft-working", Overlay::Working { anchor: field }, (326.0, 50.0)),
+                    ("reply-draft-working-mark", Overlay::Working { anchor: None }, (36.0, 36.0)),
+                    ("reply-draft-message", Overlay::Message { text: "No text field has focus, so there is nowhere to write.".into(), anchor: field }, (300.0, 44.0)),
+                ]
+                .into_iter()
+                .map(|(name, overlay, (w, h))| {
+                    (name, cx.open_window(options(w, h, false), move |_, cx| cx.new(|_| crate::reply_overlay::OverlayView::new(overlay))))
+                })
+                .collect()
+            };
             let agent_windows: Vec<_> = sample_agent_views()
                 .into_iter()
                 .map(|(name, model)| (format!("desktop-agent-{name}"), cx.open_window(options(560.0, 380.0, false), move |_, cx| cx.new(|_| AgentPreview { model, light: theme == ThemeChoice::Light }))))
@@ -4916,6 +4947,16 @@ pub fn run(dir: PathBuf) {
                     }
                 }
                 for (name, task) in pills {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                for (name, task) in replies {
                     match task.await {
                         Ok(handle) => images.push((name.into(), shoot(cx, handle))),
                         Err(e) => {

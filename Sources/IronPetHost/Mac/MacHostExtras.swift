@@ -33,6 +33,8 @@ package enum MacHostExtras {
             MacServerTerminal.extensionItem,
             capture.hostExtension(),
             MacServerDesktopAgent.hostExtension(capture: capture),
+            MacServerWispr.hostExtension,
+            MacServerReplyDraft.hostExtension(),
         ]
     }
 

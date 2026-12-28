@@ -38,6 +38,29 @@ pub fn strip_frame(window: &gpui::Window) {
     }
 }
 
+/// Makes the window ignore the mouse, so every click goes to the app under it. The reply draft overlay sits on another app's field.
+#[cfg(target_os = "macos")]
+pub fn click_through(window: &gpui::Window) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: the handle holds the window's NSView, alive while `window` is borrowed, and this runs on the main thread.
+    unsafe {
+        let view = appkit.ns_view.as_ptr() as *mut AnyObject;
+        let panel: *mut AnyObject = msg_send![view, window];
+        if !panel.is_null() {
+            let _: () = msg_send![panel, setIgnoresMouseEvents: Bool::YES];
+        }
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn strip_frame(_window: &gpui::Window) {}
 
