@@ -31,6 +31,8 @@ const LINE_HEIGHT: f32 = 16.5;
 const PAD: f32 = 6.0;
 /// The lines the person can scroll back.
 const HISTORY: usize = 5000;
+/// The most frames one tick feeds to the screen.
+const MAX_FRAMES_PER_TICK: usize = 64;
 const TICK: Duration = Duration::from_millis(16);
 
 /// Collects what the terminal model wants written back to the process: answers to cursor and device queries.
@@ -80,6 +82,8 @@ pub struct TerminalView {
     writes: Receiver<String>,
     cols: usize,
     rows: usize,
+    /// The size the host was last told, in the open message or a resize.
+    told: (usize, usize),
     height: f32,
     /// Where the grid was drawn last, set while painting.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -129,6 +133,7 @@ impl TerminalView {
             writes,
             cols,
             rows,
+            told: (cols, rows),
             height,
             bounds: Rc::new(Cell::new(None)),
             metrics: None,
@@ -160,17 +165,17 @@ impl TerminalView {
                 let c = self.connect.as_ref().expect("checked above");
                 let open = terminal::open_message(&c.dashboard, &c.command, cols, rows);
                 self.link = Some(TerminalLink::open(&c.base, &c.trust, c.token.as_deref(), open));
+                self.told = (cols, rows);
             } else if (cols, rows) != (self.cols, self.rows) && self.connect.is_some() {
                 self.resize_grid(cols, rows);
-                if let (Some(link), Phase::Running) = (&self.link, &self.session.phase) {
-                    link.send_text(terminal::resize_message(cols, rows));
-                }
                 changed = true;
             }
         }
         let mut frames = Vec::new();
         if let Some(link) = &self.link {
-            while let Ok(incoming) = link.incoming.try_recv() {
+            // A flood of output is read over several ticks, so one tick never holds the window for long.
+            while frames.len() < MAX_FRAMES_PER_TICK {
+                let Ok(incoming) = link.incoming.try_recv() else { break };
                 frames.push(incoming);
             }
         }
@@ -180,6 +185,13 @@ impl TerminalView {
                 Step::Changed | Step::None => {}
             }
             changed = true;
+        }
+        // A resize that came before the host answered `terminal.opened` reaches it once it is running.
+        if self.session.phase == Phase::Running && (self.cols, self.rows) != self.told {
+            if let Some(link) = &self.link {
+                link.send_text(terminal::resize_message(self.cols, self.rows));
+                self.told = (self.cols, self.rows);
+            }
         }
         let mut answers = String::new();
         while let Ok(text) = self.writes.try_recv() {

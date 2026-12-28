@@ -58,6 +58,8 @@ private final class PosixPty: @unchecked Sendable {
     private var hungUp = false
     /// Set by the thread that waits for the child: the exit status, nil for a signal.
     private var exit: Int??
+    /// Set under `lock` when the reader closes `master`. A write or resize that comes later does nothing, so a reused descriptor number is never touched.
+    private var masterClosed = false
     private let writes = DispatchQueue(label: "ironpet.terminal.write")
 
     private init(pid: pid_t, master: Int32) {
@@ -68,13 +70,12 @@ private final class PosixPty: @unchecked Sendable {
     static func start(command: [String], cols: Int, rows: Int) -> PosixPty? {
         // Glibc's Swift module does not import `posix_openpt` and its companions. The multiplexer device and two ioctls do the same:
         // TIOCSPTLCK (0x40045431) unlocks the slave and TIOCGPTN (0x80045430) gives its number. The devpts mount needs no `grantpt`.
-        let master = open("/dev/ptmx", O_RDWR | O_NOCTTY)
+        let master = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC)
         guard master >= 0 else { return nil }
         var unlock: Int32 = 0
         var number: UInt32 = 0
         guard ioctl(master, 0x4004_5431, &unlock) == 0, ioctl(master, 0x8004_5430, &number) == 0 else { close(master); return nil }
         let slave = "/dev/pts/\(number)"
-        _ = fcntl(master, F_SETFD, FD_CLOEXEC)
         setSize(master, cols: cols, rows: rows)
 
         var actions = posix_spawn_file_actions_t()
@@ -89,7 +90,6 @@ private final class PosixPty: @unchecked Sendable {
         posix_spawn_file_actions_adddup2(&actions, 0, 1)
         posix_spawn_file_actions_adddup2(&actions, 0, 2)
         // POSIX_SPAWN_SETSID is 0x80 in glibc.
-        posix_spawnattr_setflags(&attributes, Int16(0x80))
         // Every signal the host changed goes back to its default in the child.
         var defaults = sigset_t()
         sigfillset(&defaults)
@@ -122,7 +122,11 @@ private final class PosixPty: @unchecked Sendable {
         _ = ioctl(fd, UInt(TIOCSWINSZ), &size)
     }
 
-    func resize(cols: Int, rows: Int) { Self.setSize(master, cols: cols, rows: rows) }
+    func resize(cols: Int, rows: Int) {
+        lock.lock()
+        if !masterClosed { Self.setSize(master, cols: cols, rows: rows) }
+        lock.unlock()
+    }
 
     func setReading(_ on: Bool) {
         lock.lock()
@@ -132,19 +136,24 @@ private final class PosixPty: @unchecked Sendable {
     }
 
     func write(_ data: Data) {
-        let fd = master
-        writes.async {
+        writes.async { [self] in
             var offset = 0
             var waited = 0
             while offset < data.count {
-                let written = data.withUnsafeBytes { Glibc.write(fd, $0.baseAddress! + offset, data.count - offset) }
+                // The descriptor is non-blocking, so holding the lock around the call is short and keeps the reader from closing it midway.
+                lock.lock()
+                let written = masterClosed ? -1 : data.withUnsafeBytes { Glibc.write(master, $0.baseAddress! + offset, data.count - offset) }
+                let closed = masterClosed
+                let error = errno
+                lock.unlock()
+                if closed { return }
                 if written > 0 {
                     offset += written
-                } else if errno == EAGAIN, waited < 100 {
+                } else if error == EAGAIN, waited < 100 {
                     // The process is not reading its input. Keystrokes wait up to a second, then are dropped.
                     waited += 1
                     usleep(10_000)
-                } else if errno != EINTR {
+                } else if error != EINTR {
                     return
                 }
             }
@@ -206,7 +215,10 @@ private final class PosixPty: @unchecked Sendable {
             let status = exit ?? nil
             lock.unlock()
             if !quit { exited(status) }
+            lock.lock()
+            masterClosed = true
             close(master)
+            lock.unlock()
         }
         reader.start()
     }

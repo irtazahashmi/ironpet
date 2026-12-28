@@ -159,13 +159,12 @@ pub struct Key<'a> {
 /// terminal has no bytes for.
 pub fn encode_key(key: &Key, app_cursor: bool) -> Option<Vec<u8>> {
     let modifier = 1 + u8::from(key.shift) + 2 * u8::from(key.alt) + 4 * u8::from(key.control);
-    let with = |code: &str, final_byte: char| -> Vec<u8> {
+    let with = |final_byte: char| -> Vec<u8> {
         if modifier > 1 {
             format!("\x1b[1;{modifier}{final_byte}").into_bytes()
         } else if app_cursor && matches!(final_byte, 'A' | 'B' | 'C' | 'D' | 'H' | 'F') {
             format!("\x1bO{final_byte}").into_bytes()
         } else {
-            let _ = code;
             format!("\x1b[{final_byte}").into_bytes()
         }
     };
@@ -179,12 +178,12 @@ pub fn encode_key(key: &Key, app_cursor: bool) -> Option<Vec<u8>> {
         "escape" => b"\x1b".to_vec(),
         "backspace" => if key.alt { b"\x1b\x7f".to_vec() } else { b"\x7f".to_vec() },
         "delete" => tilde(3),
-        "up" => with("1", 'A'),
-        "down" => with("1", 'B'),
-        "right" => with("1", 'C'),
-        "left" => with("1", 'D'),
-        "home" => with("1", 'H'),
-        "end" => with("1", 'F'),
+        "up" => with('A'),
+        "down" => with('B'),
+        "right" => with('C'),
+        "left" => with('D'),
+        "home" => with('H'),
+        "end" => with('F'),
         "pageup" => tilde(5),
         "pagedown" => tilde(6),
         "insert" => tilde(2),

@@ -193,9 +193,7 @@ package final class HostApp {
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
         service.hostName = { name }
         server = RemoteServer(api: api, service: service, transport: HostTransport.make())
-        #if os(Linux)
-        server.terminalSpawner = PosixTerminalProcess.spawn
-        #endif
+        Self.installTerminalSpawner(on: server)
         let channels = server.toolChannels
         let paired = service
         let tools = DeviceTools(asker: { [paired] in paired.store.nodeID }, approver: { _, _, _ in false }, paired: { [paired] in
