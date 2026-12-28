@@ -31,6 +31,7 @@ expect_fail "non-numeric" "not a positive integer" env IRONPET_SCHEMA=abc "$here
 expect_fail "zero" "not a positive integer" env IRONPET_SCHEMA=0 "$here/check_schema.sh" ./IronPetHost
 expect_fail "different" "IRONPET_SCHEMA is 6 but the bundled server's schema is 7" env IRONPET_SCHEMA=6 "$here/check_schema.sh" ./IronPetHost
 expect_fail "host prints text" "not a positive integer" env FAKE_SCHEMA=dev IRONPET_SCHEMA=7 "$here/check_schema.sh" ./IronPetHost
+expect_fail "host prints two numbers" "not a positive integer" env -u IRONPET_SCHEMA FAKE_SCHEMA="7 8" "$here/check_schema.sh" ./IronPetHost
 
 # The Linux build stops before cargo runs.
 expect_fail "build, host fails" "failed" env -u IRONPET_SCHEMA FAKE_FAIL=1 bash -c "CARGO='$work/cargo' '$here/linux/build_app.sh' '$work/IronPetHost'"

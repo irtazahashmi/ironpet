@@ -2,8 +2,8 @@
 # Builds the Debian package of the Linux desktop app. Usage: package_deb.sh <binary> <version> <out-dir>
 #
 # Environment: HOST_BINARY (IronPetHost) and FRONT_BINARY (ironpet-front) are required. They are installed in /usr/lib/ironpet, where
-# the app looks for them (shell-core/src/bundled_server.rs). IRONPET_SCHEMA must be the schema of that IronPetHost
-# (../check_schema.sh), the number the app was built with.
+# the app looks for them (shell-core/src/bundled_server.rs). IRONPET_SCHEMA is optional. When set, it has to be the schema
+# of that IronPetHost (../check_schema.sh), the number the app was built with.
 #
 # Writes <out-dir>/IronPet-<version>-linux-<arch>.deb and the .deb.sha256 beside it, where <arch> is what `dpkg --print-architecture`
 # says (amd64 on a release runner). The package has the binary, a desktop entry, the icons and the copyright file. The desktop

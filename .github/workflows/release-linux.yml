@@ -25,6 +25,9 @@ on:
     paths:
       - 'desktop/release/linux/**'
       - 'desktop/release/check_schema.sh'
+      - 'desktop/release/test_schema_rule.sh'
+      - 'desktop/release/package.sh'
+      - 'desktop/release/test_package.sh'
       - '.github/workflows/release-linux.yml'
 
 permissions:
@@ -88,6 +91,13 @@ jobs:
               exit 1
             fi
           done
+
+      # The shell tests of the schema rule (stubbed cargo and IronPetHost) and of the Windows packaging. Nothing else runs them.
+      - name: Test the release scripts
+        run: |
+          set -euo pipefail
+          bash desktop/release/test_schema_rule.sh
+          bash desktop/release/test_package.sh
 
       # The server is built first in swift:6.1-noble, the image ci.yml builds IronPetCore in, and links the Swift runtime statically. Its
       # schema number goes to the app's build (IRONPET_SCHEMA), which build_app.sh checks before it runs cargo.
