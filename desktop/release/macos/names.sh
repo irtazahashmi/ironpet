@@ -15,5 +15,11 @@ FRONT_EXECUTABLE="ironpet-front"
 # identifier must not change between releases.
 SERVER_IDENTIFIER="ai.ironpet.desktop.server"
 FRONT_IDENTIFIER="ai.ironpet.desktop.front"
+# The desktop app updates itself with Sparkle from its own feed. The Swift app's feed is appcast.xml and its archive IronPet-<version>.zip,
+# and neither changes: the desktop app reads another URL and takes only archives that start with UPDATE_ARCHIVE_PREFIX. The public key
+# in Info.plist is the Swift app's (IRONPET_SPARKLE_PUBLIC_KEY); no key of its own exists.
+UPDATE_FEED_NAME="appcast-desktop.xml"
+UPDATE_FEED_URL="https://github.com/irtazahashmi/ironpet/releases/latest/download/$UPDATE_FEED_NAME"
+UPDATE_ARCHIVE_PREFIX="$APP_FILE_PREFIX-"
 # The server links FluidAudio and WhisperKit for on-device speech, so it is as large as the Swift app's executable (limit 90 MB).
 SERVER_MAX_MB=90
