@@ -55,6 +55,21 @@ impl NotificationRequest {
         }
     }
 
+    /// The click for what the toast reported: the argument of a button it carries, or none for a click on the toast itself. An argument
+    /// that is not the index of a button of this request opens the window, as a click on the body does.
+    pub fn click_for(&self, argument: Option<&str>) -> Click {
+        argument
+            .and_then(|a| a.strip_prefix("button:"))
+            .and_then(|i| i.parse::<usize>().ok())
+            .and_then(|i| self.button_click(i))
+            .unwrap_or_else(|| self.click())
+    }
+
+    /// The argument a toast gives button `index`, which `click_for` reads back.
+    pub fn button_argument(index: usize) -> String {
+        format!("button:{index}")
+    }
+
     /// The click on button `index`: the same window and pet, and the press of that button.
     pub fn button_click(&self, index: usize) -> Option<Click> {
         let button = self.buttons.get(index)?;
@@ -244,6 +259,16 @@ mod tests {
         assert_eq!(click.press, Some(Press::Bubble { bubble: "remote-pairing:p1".into(), action: "x2".into() }));
         assert_eq!(request.button_click(2), None);
         assert_eq!(request.click().press, None, "a click on the body presses nothing");
+    }
+
+    #[test]
+    fn a_toast_argument_picks_the_button_or_falls_back_to_the_window() {
+        let request = request_for_bubble(&Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow"), action("x2", "Deny")], ..bubble() });
+        let allow = request.click_for(Some(&NotificationRequest::button_argument(0)));
+        assert_eq!(allow.press, Some(Press::Bubble { bubble: "remote-pairing:p1".into(), action: "x1".into() }));
+        for argument in [None, Some("button:9"), Some("junk"), Some("")] {
+            assert_eq!(request.click_for(argument).press, None, "{argument:?}");
+        }
     }
 
     #[test]

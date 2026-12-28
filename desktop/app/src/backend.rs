@@ -17,7 +17,7 @@ use ironpet_shell_core::client::{clamp_retry_after, Client, ClientError};
 use ironpet_shell_core::events::{Event, EventError, EventStream};
 use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
 use ironpet_shell_core::notify::{
-    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement,
+    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement, Press,
 };
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::pet_chats::{sidebar_pets, ChatKey, ChatRouting};
@@ -73,6 +73,8 @@ pub enum Command {
     UsePairing(Box<Pairing>),
     /// The host announced a bubble or an automation that needs approval. Look it up and show a notification.
     Announce(Announcement),
+    /// The person pressed a button of a notification: send the press, then read the lists the press changes.
+    Press(Press),
 }
 
 impl Command {
@@ -508,6 +510,18 @@ fn run_worker(
                 Command::Announce(announcement) => {
                     announce(&client, &announcement, &mut announced, &notifier)
                 }
+                Command::Press(press) => {
+                    let sent = match &press {
+                        Press::Bubble { bubble, action } => client.press_bubble(bubble, action),
+                        Press::Approve(id) => client.approve_automation(id),
+                        Press::Reject(id) => client.reject_automation(id),
+                    };
+                    if let Err(e) = sent {
+                        eprintln!("ironpet: the button did not work: {e}");
+                    }
+                    // A press changes the automations and what the pet shows, so read both again.
+                    restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                }
                 Command::RefreshChat => {
                     chats.refresh_all(&client, &updates, &mut report, &mut blocked_until)
                 }
@@ -706,9 +720,11 @@ fn announce(
             let Ok(automation) = client.automation(id) else {
                 return;
             };
+            // Approve and Reject go on the notification only for the app on the server's own computer.
+            let here = client.device_me().map(|me| me.same_machine).unwrap_or(false);
             announced
                 .first_time("approval", id)
-                .then(|| request_for_approval(&automation))
+                .then(|| request_for_approval(&automation, here))
         }
     };
     if let Some(request) = request {

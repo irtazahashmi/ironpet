@@ -459,6 +459,22 @@ impl SettingsView {
         self.phone_link = Some(Ok("ironpet://pair?c=sample-code-for-the-preview&u=https%3A%2F%2F192.168.1.20%3A47380&f=0000".to_string()));
     }
 
+    /// Previews only: the server is on this computer and lists its four folder permissions.
+    #[cfg(feature = "previews")]
+    pub fn preview_server_folders(&mut self) {
+        use ironpet_shell_core::models::ServerPermission;
+        let mut status = ironpet_shell_core::server::ServerStatus::from_parts(Some("MacBook Pro"), "http://127.0.0.1:47380");
+        status.same_machine = Some(true);
+        self.server.status = Some(status);
+        let row = |id: &str, name: &str, state: &str| ServerPermission { id: id.into(), name: name.into(), state: state.into(), detail: String::new() };
+        self.server.permissions = vec![
+            row("full_disk_access", "Full Disk Access", "denied"),
+            row("desktop", "Desktop folder", "granted"),
+            row("documents", "Documents folder", "granted"),
+            row("downloads", "Downloads folder", "not_asked"),
+        ];
+    }
+
     /// Previews only: the Server group shows this status.
     #[cfg(feature = "previews")]
     pub fn preview_server(&mut self, status: ironpet_shell_core::server::ServerStatus) {
@@ -620,7 +636,7 @@ impl SettingsView {
             self.sync_shortcut_inputs(cx);
         }
         self.load_tab(cx);
-        if tab == SettingsTab::Devices {
+        if tab == SettingsTab::Devices || tab == SettingsTab::Permissions {
             self.refresh_server(cx);
         }
         cx.notify();

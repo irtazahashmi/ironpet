@@ -417,6 +417,10 @@ impl<S: StatusSource> Permissions<S> {
         page(self.kind, &Held { microphone: self.microphone, accessibility: self.accessibility, screen_recording: self.screen_recording })
     }
 
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+
     pub fn voice_line(&self) -> Option<&'static str> {
         voice_line(self.kind, self.microphone)
     }
