@@ -24,10 +24,12 @@ enum WindowsSecrets {
 #endif
 
 extension FileSecretStore {
-    /// The host's store: DPAPI on Windows, a file readable by its owner only elsewhere.
-    static func host() -> FileSecretStore {
+    /// The host's store: DPAPI on Windows, the server's own Keychain item on macOS, a file readable by its owner only elsewhere.
+    static func host() -> any SecretStore {
         #if os(Windows)
         return FileSecretStore(seal: WindowsSecrets.protect, open: WindowsSecrets.unprotect)
+        #elseif os(macOS)
+        return HostMacSecrets.shared.store
         #else
         return FileSecretStore()
         #endif
