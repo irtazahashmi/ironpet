@@ -130,8 +130,9 @@ package final class MacServerCalls {
     private func ignore(_ bundleID: String) {
         let entry = CallApps.parentBundleID(bundleID)
         var list = config.config.meetings.ignoredMicApps
-        guard !list.contains(entry) else { return }
-        list.append(entry)
+        // The same check the Swift app's ignore list makes: no own app, no built-in entry, no duplicate.
+        guard case .success(let value) = MicIgnoreList.validate(entry, existing: list, ownBundleID: Bundle.main.bundleIdentifier) else { return }
+        list.append(value)
         config.update { $0.meetings.ignoredMicApps = list }
     }
 
