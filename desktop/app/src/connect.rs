@@ -31,7 +31,22 @@ pub fn connect<V: 'static>(
         let Some(path) = path else {
             return Err("Cannot find the folder for the pairing file.".to_string());
         };
-        let switched = switch_server(&link, &this_device_name(), &PairingStore::system(path), Duration::from_secs(1), || {}, || ironpet_shell_core::device_tools::service::global().close()).map_err(|e| e.to_string())?;
+        let store = PairingStore::system(path);
+        // The old pairing holds the token of this computer's own server, if that is the server it names.
+        let old = store.load().ok().flatten();
+        let new_base = ironpet_shell_core::pairing::PairingLink::parse(link.trim()).map(|l| l.base_url).unwrap_or_default();
+        let local = ironpet_shell_core::local_server::local();
+        let switched = switch_server(&link, &this_device_name(), &store, Duration::from_secs(1), || {}, || {
+            ironpet_shell_core::device_tools::service::global().close();
+            // A switch to another computer asks this computer's server to quit and does not start it again.
+            local.stop_for_switch(old.as_ref(), &new_base);
+        })
+        .map_err(|e| e.to_string())?;
+        // A switch back to this computer starts its server again.
+        if switched.pairing.is_same_computer() {
+            let _ = local.resume_after_switch();
+            crate::server_boot::supervise();
+        }
         Ok(switched.pairing)
     });
     let state = state.clone();
