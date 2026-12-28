@@ -1,17 +1,18 @@
 //! Shows a `NotificationRequest` with the operating system's notifications. What a notification says is decided in shell-core.
 
-use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use ironpet_shell_core::device_tools::notify::Notify;
 use ironpet_shell_core::notify::{Click, NotificationRequest};
+
+use crate::signal::Tx;
 
 /// Shows a notification. A click on it sends the window to open into the channel the notifier was built with, where the app's
 /// loop opens the window. Callable from any thread.
 pub type Notifier = Arc<dyn Fn(NotificationRequest) + Send + Sync>;
 
 #[cfg(windows)]
-pub fn system_notifier(clicks: Sender<Click>) -> Notifier {
+pub fn system_notifier(clicks: Tx<Click>) -> Notifier {
     use tauri_winrt_notification::Toast;
     Arc::new(move |request: NotificationRequest| {
         let tx = clicks.clone();
@@ -37,10 +38,32 @@ pub fn system_notifier(clicks: Sender<Click>) -> Notifier {
     })
 }
 
+/// The bundle id that macOS shows a notification under. Only a run inside the app bundle has an identity of its own: a plain binary
+/// keeps the library's default, which the system attributes to the terminal that started it.
+#[cfg(target_os = "macos")]
+fn mac_application_id(in_bundle: bool) -> Option<&'static str> {
+    in_bundle.then_some(ironpet_shell_core::login_item::MAC_LABEL)
+}
+
+/// Names the app as the sender of every notification, once, before the first one. A failure is logged and the notification still shows.
+#[cfg(target_os = "macos")]
+fn name_the_sender() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let in_bundle = std::env::current_exe().is_ok_and(|exe| ironpet_shell_core::login_item::in_app_bundle(&exe));
+        if let Some(id) = mac_application_id(in_bundle) {
+            if let Err(e) = notify_rust::set_application(id) {
+                eprintln!("ironpet: cannot name the notification sender: {e}");
+            }
+        }
+    });
+}
+
 /// The macOS notification centre. It shows the notification but does not report a click, so `clicks` is unused there.
 #[cfg(target_os = "macos")]
-pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
+pub fn system_notifier(_clicks: Tx<Click>) -> Notifier {
     Arc::new(|request: NotificationRequest| {
+        name_the_sender();
         let shown = notify_rust::Notification::new()
             .appname("ironpet")
             .summary(&request.title)
@@ -54,7 +77,7 @@ pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
 
 /// A platform with no toast API wired in: the notification goes to the log.
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
+pub fn system_notifier(_clicks: Tx<Click>) -> Notifier {
     Arc::new(|request: NotificationRequest| {
         eprintln!("ironpet: notification: {} {}", request.title, request.body);
     })
@@ -68,7 +91,7 @@ pub fn system_notifier(_clicks: Sender<Click>) -> Notifier {
 /// - Windows: reads `ToastNotifier.Setting` for the toast's app id and refuses when it is not `Enabled`. A click opens the main chat.
 /// - macOS: hands it to the notification centre, which does not say whether it showed it.
 /// - Linux: sends it over the session D-Bus, and refuses with the D-Bus error when no notification service answers.
-pub fn tool_notifier(clicks: Sender<Click>) -> Arc<dyn Notify> {
+pub fn tool_notifier(clicks: Tx<Click>) -> Arc<dyn Notify> {
     let notifier: Arc<dyn Notify> = Arc::new(ToolNotifier { clicks });
     #[cfg(feature = "e2e-hooks")]
     let notifier: Arc<dyn Notify> = Arc::new(Recording(notifier));
@@ -96,7 +119,7 @@ impl Notify for Recording {
 
 struct ToolNotifier {
     #[cfg_attr(not(windows), allow(dead_code))]
-    clicks: Sender<Click>,
+    clicks: Tx<Click>,
 }
 
 #[cfg(windows)]
@@ -151,6 +174,7 @@ impl Notify for ToolNotifier {
     /// The call is bounded by `NotifyGroup`, which answers an error when this does not return (a session with no one at the screen).
     fn show(&self, title: &str, body: &str) -> ironpet_shell_core::device_tools::notify::NotifyOutcome {
         use ironpet_shell_core::device_tools::notify::{macos_handed, NotifyOutcome};
+        name_the_sender();
         match notify_rust::Notification::new().appname("ironpet").summary(title).body(body).show() {
             Ok(_) => macos_handed(),
             Err(e) => NotifyOutcome::Refused(format!("Nothing was shown: {}", ironpet_shell_core::device_tools::text::clean_to(&e.to_string(), 200))),
@@ -203,7 +227,7 @@ mod tests {
             }
             Err(error) => {
                 println!("ToastNotifier.Setting could not be read: {error}");
-                let (tx, _rx) = std::sync::mpsc::channel();
+                let (tx, _rx) = crate::signal::wake_channel();
                 let outcome = tool_notifier(tx).show("ironpet test", "nothing should show");
                 assert!(matches!(&outcome, NotifyOutcome::Refused(text) if text.contains("would not say whether notifications are on") && text.contains(&error)), "{outcome:?}");
             }
@@ -215,13 +239,19 @@ mod tests {
 mod mac_tests {
     use super::*;
 
+    #[test]
+    fn a_bundle_sets_the_application_id_and_a_plain_binary_does_not() {
+        assert_eq!(mac_application_id(true), Some("ai.ironpet.desktop"));
+        assert_eq!(mac_application_id(false), None);
+    }
+
     /// Needs a graphical login session: hands a real notification to the notification centre and checks the answer is the one the
     /// agent gets on a Mac. Run by hand with `--ignored`.
     #[test]
     #[ignore = "needs a graphical session and shows a notification"]
     fn the_notification_centre_takes_a_notification_in_a_graphical_session() {
         use ironpet_shell_core::device_tools::notify::{macos_handed, NotifyOutcome};
-        let (tx, _rx) = std::sync::mpsc::channel();
+        let (tx, _rx) = crate::signal::wake_channel();
         let started = std::time::Instant::now();
         let outcome = tool_notifier(tx).show("ironpet test", "Shown by the notifier test.\n\nFrom an agent on Test Server (pin 00000000).");
         println!("outcome {outcome:?} after {:?}", started.elapsed());

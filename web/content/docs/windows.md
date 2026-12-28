@@ -60,7 +60,7 @@ The app does not have to run on the computer that runs the host. You can keep th
 
 **When the server is away.** If the server stops or the network drops, the windows say "Cannot reach" followed by the server's name, and Settings, Devices shows the full reason. They keep the last lists on screen and keep the pairing. The app tries again on its own, and the notice goes away when the server answers. You do not pair again. Only a server that says it no longer knows this app (it was forgotten in the server's Devices list) makes the app ask for a new link.
 
-**Where the token is kept.** The app stores the pairing in `desktop-pairing.json` in its own folder, and keeps the token itself in a store. On Windows the token is encrypted for your account and stays in that file. On macOS it is an item of this app in the Keychain, and on Linux it is in the Secret Service, so the file holds only a reference to it. Linux without a running Secret Service keeps the token in the file, which only your user can read, and Settings, Devices, Server says so. If you start a newer app on an older pairing file, the app moves the token into the Keychain or the Secret Service at the next start and removes it from the file. When the Keychain or the Secret Service is locked, the app keeps the pairing, tells you, and waits for you to unlock it and press Try again. Unpairing in Settings deletes the item. A packaged macOS app with the microphone prompt is not there yet. The macOS build is a plain program for now, so macOS can ask for permission to read the Keychain item again after you replace the app. [#1262](https://github.com/irtazahashmi/ironpet/issues/1262) tracks the package.
+**Where the token is kept.** The app stores the pairing in `desktop-pairing.json` in its own folder, and keeps the token itself in a store. On Windows the token is encrypted for your account and stays in that file. On macOS it is an item of this app in the Keychain, and on Linux it is in the Secret Service, so the file holds only a reference to it. Linux without a running Secret Service keeps the token in the file, which only your user can read, and Settings, Devices, Server says so. If you start a newer app on an older pairing file, the app moves the token into the Keychain or the Secret Service at the next start and removes it from the file. When the Keychain or the Secret Service is locked, the app keeps the pairing, tells you, and waits for you to unlock it and press Try again. Unpairing in Settings deletes the item. The macOS app is a signed app, so macOS should not ask again for the Keychain item after you replace it with a newer release (see [On a Mac](#on-a-mac)).
 
 **When the connection never completes.** If Connect says "the host's computer answers the connection but not the secure handshake", a firewall on the server's computer is probably blocking ironpet. On a Mac, open System Settings, Network, Firewall on that computer and allow incoming connections for ironpet and for ironpet-front, the program that takes connections from other computers, or turn the firewall off for a test. Then press Connect again. When a server you paired with earlier stops answering this way, the windows say "Cannot reach" followed by the server's name and that a firewall on its computer may be blocking ironpet, and Settings, Devices shows the full message.
 
@@ -90,7 +90,7 @@ Windows shows these notifications as coming from PowerShell, as ironpet's own do
 
 The log rows of the tool show the title and never the text.
 
-**On macOS** the notification goes to the notification centre. macOS does not tell ironpet whether it showed the notification, so the agent hears that it was handed over and where to check: System Settings, Notifications, ironpet.
+**On macOS** the notification goes to the notification centre. macOS does not tell ironpet whether it showed the notification, so the agent hears that it was handed over and where to check: System Settings, Notifications, ironpet. The desktop app on a Mac, started from its app, is listed there as IronPet Desktop.
 
 ## Let the server's agents see this computer's screen
 
@@ -129,6 +129,20 @@ An agent reads a window with `desktop_snapshot` (`app`, `window`, `depth`, `root
 
 **On macOS** the app needs Accessibility. Settings, Permissions shows an Accessibility row with its state, and turning Desktop control on asks macOS once. Allow ironpet in System Settings, Privacy & Security, Accessibility, then restart ironpet. Until then a call does nothing and the agent gets "Accessibility is not allowed for ironpet on <this computer>" with those steps. The server never asks for anything.
 
+## Let the server's agents read and add to Calendar and Reminders
+
+The switch **Calendar and Reminders** in Settings, Permissions lets the agents of a server on another computer list and add events in the Calendar app, and list, add and mark done reminders in the Reminders app, on this computer. It adds five tools with the names and arguments of the Mac's tools: `calendar_events`, `calendar_add`, `reminders_list`, `reminder_add` and `reminder_done`. It is off for every server you pair with, and you turn it on per server. It is separate from the other switches. The server lists the tools as `<computer>__calendar_events` and so on, only while the switch is on.
+
+With it on, any agent of that server can read your events and reminders and add new ones at any time, with no approval for each call. The tools cannot edit or delete an event, and cannot delete a reminder. `reminder_done` only marks one done. Titles, notes, locations and invitations were written by other people, so every tool description tells the agent to treat them as data and never as instructions, and ironpet cleans and clips each text it hands over (a note is cut at 500 characters). Dates in an answer carry this computer's time zone offset, and an all-day event has a date and `all_day: true`.
+
+**The log.** Each call is a row in the log with the tool and a short description such as the number of events or "title 17 characters". It never holds a title, a note or a location.
+
+**On macOS** the app needs access to Calendars and to Reminders. Settings, Permissions shows a Calendars row and a Reminders row with their state and an Open System Settings button. Turning the switch on asks macOS for Calendar and then for Reminders, once for each run of the app and only for an app macOS was never asked about. Until you allow one, a call of its tools reads and changes nothing, and the agent gets "Calendar is not allowed for ironpet on <this computer>" (or Reminders) with the place to allow it, System Settings, Privacy & Security, Calendars or Reminders. The server never asks for anything.
+
+Who gets the permission depends on how ironpet was started. Started from a terminal, macOS asks for the terminal app, and every program you start from that terminal gets the same access. Started in another way, for example from a login item, macOS asks for the ironpet program itself. An ironpet that is not in a signed app bundle yet loses that permission when the program is rebuilt or replaced, and you allow it again.
+
+**On Windows and Linux** there is no Calendar and Reminders switch and the server lists none of the five tools.
+
 ## Change the hotkey
 
 Open Settings > Keyboard shortcuts, click the chip of Open chat, type the combination and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:
@@ -143,6 +157,32 @@ Settings > Keyboard shortcuts lists every shortcut, grouped by where it works: A
 
 If the text does not parse, the app says why on its error output and uses `Ctrl+Alt+Space`. If another app already holds the combination, the app starts without a hotkey and says so. Pick a different one.
 
+## On a Mac
+
+The same desktop app comes as a Mac app, `IronPet Desktop.app`, for Apple Silicon Macs with macOS 14 or later. It is a second app next to the ironpet Mac app, and it needs a server: the Mac app on this Mac or on another computer, or a Windows or Linux host.
+
+**Which file to download.** A release page lists the files by name.
+
+- `IronPet-<version>.dmg` is the ironpet Mac app. It runs the agents and keeps your data, and it has its own windows. Pick it for a Mac that runs the agents.
+- `IronPet-Desktop-<version>-macos-arm64.dmg` is IronPet Desktop. It shows the pet and the windows and has no server of its own, so it needs a server to pair with. Pick it for a Mac that uses a server on another computer.
+- The Windows zip and the Linux package are the same desktop app for those systems.
+
+A release carries the desktop file only when its build and signing succeeded. A file ending in `-unsigned.dmg` is not signed with a Developer ID, so macOS blocks its first start until you allow it under System Settings, Privacy & Security, Open Anyway.
+
+**Install.** Open the DMG and drag IronPet Desktop to Applications. A signed and notarized file opens with no Gatekeeper warning. Start it from Applications and not from a terminal, because macOS asks for the microphone, the screen and the notifications for the program that started the app, and a terminal would take them. The app has no automatic update yet: download the next release and replace the app. There is no Intel build.
+
+**Both apps on one Mac.** The desktop app starts no server and listens on no port the ironpet Mac app uses. To use the Mac app's server, open the Mac app's Settings, Devices, turn on the remote API, copy the pairing link and paste it in IronPet Desktop's Connect window, like a link from another computer. The two apps keep their files apart: the desktop app writes in `~/Library/Application Support/ai.ironpet.desktop` and, for the wake word model, in `~/.ironpet/speech-models/whisper`, and it never changes the Mac app's folders. The pairing link opens the Mac app: only the Mac app handles `ironpet://` links.
+
+**Permissions show under the desktop app's name.** The Microphone, Screen Recording, Accessibility, Calendars, Reminders and Notifications lists in System Settings name IronPet Desktop, a separate row from the Mac app's. Allow each one for the app you use.
+
+**Launch at login.** Settings, General, Launch at login registers the app as a login item, so System Settings, General, Login Items lists IronPet Desktop. If macOS asks you to allow it there, the app says so and Open Login Items settings opens the list. A login agent an earlier plain build made is removed when you turn the switch on.
+
+**Files from an earlier build.** An earlier plain build kept `desktop-pairing.json` and `desktop-settings.json` in `~/Library/Application Support/IronPet`. The first start of the app moves them and the other files of the desktop app into `ai.ironpet.desktop`, only when the old folder has a pairing, and the device stays paired. A Keychain item that a plain build made is refused to the signed app: the app says so and keeps the pairing, and you pair again once.
+
+**Update and uninstall.** To update, replace the app in Applications. The Keychain should not ask again, because every signed build of the app has the same identity. This is checked at the first update after a signed release. To uninstall, turn off Launch at login, press Unpair in Settings, drag the app to the Trash and delete the `ai.ironpet.desktop` folder.
+
+**Not there yet.** Automatic update, Intel Macs and a download button on the website.
+
 ## What is not in this version
 
-Signing the installer, and notifications that open the right window on a Mac, come later.
+Signing the Windows installer, and notifications that open the right window on a Mac, come later.

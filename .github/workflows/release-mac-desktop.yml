@@ -1,0 +1,82 @@
+name: Release macOS desktop app
+
+# Builds the macOS desktop app's bundle (`IronPet Desktop.app`, see desktop/release/macos/names.sh), signed ad hoc, checks it and
+# uploads it as the workflow artifact `desktop-mac-app`. It publishes nothing and signs with no Developer ID: release.yml's
+# desktop-mac-sign job takes the bundle from here, signs and notarizes it in the `release` environment, and publish-desktop-mac attaches
+# the DMG to the draft release. See CONTRIBUTING.md > Releasing the desktop app for macOS.
+#
+# This workflow holds no secret, uses no environment and has contents: read. It also runs for a pull request that changes the
+# packaging, so a broken bundle shows before a release.
+#
+# To try it without a release, run it from the Actions tab (the version only names the bundle's version).
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version of the app, without the v.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of the app (for example 0.1.0). Nothing is published.
+        required: true
+  pull_request:
+    paths:
+      - "desktop/release/macos/**"
+      - ".github/workflows/release-mac-desktop.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Work out the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # A pull request has no input: it builds the version in the VERSION file.
+          version="${INPUT_VERSION:-$(tr -d '[:space:]' < VERSION)}"
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]]; then
+            echo "error: the version is not like 0.1.0 or 0.1.0-beta.1" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the desktop app
+        working-directory: desktop
+        run: cargo build --release --target aarch64-apple-darwin -p ironpet-desktop --locked
+
+      - name: Make and check the bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ./desktop/release/macos/package_mac.sh desktop/target/aarch64-apple-darwin/release/ironpet "$VERSION" "$GITHUB_RUN_NUMBER" build
+          . desktop/release/macos/names.sh
+          ./desktop/release/macos/check_mac.sh "build/$APP_NAME.app" "$VERSION"
+          mkdir -p dist
+          # The dSYM is kept for crash reports and is not published, so it is not part of this artifact.
+          ditto -c -k --sequesterRsrc --keepParent "build/$APP_NAME.app" dist/desktop-mac-app.zip
+
+      - name: Test the signing script with stubbed tools
+        run: ./desktop/release/macos/test_sign_mac.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-mac-app
+          path: dist/desktop-mac-app.zip
+          if-no-files-found: error
+          retention-days: 7

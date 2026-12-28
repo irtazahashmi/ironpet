@@ -119,6 +119,8 @@ package final class RemoteServer {
     package var secrets: (any SecretStore)?
     /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. `IronPetHost` sets the real one on macOS. Until then the list is empty.
     package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
+    /// The one-time move of the Swift Mac app's saved keys. Set by the Mac host only. Nil answers `404`.
+    package var keyImporter: (any KeyImporting)?
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
     package var identityRotated: (() -> Void)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
@@ -386,7 +388,7 @@ package final class RemoteServer {
             await self.desktopHost(context) { host in
                 guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
                 let me = context.device?.id
-                return ["devices": self.service.store.devices().map { device -> [String: Any] in
+                var list: [String: Any] = ["devices": self.service.store.devices().map { device -> [String: Any] in
                     var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
                                               "full_control": device.has(RemoteScope.desktop), "this_device": device.id == me]
                     if let seen = device.lastSeen { row["last_seen"] = ISO8601Formats.string(from: seen) }
@@ -394,6 +396,20 @@ package final class RemoteServer {
                     if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
                     return row
                 }]
+                // The Macs this one syncs with, and why that waits when the secret store needs the user (no dialog opens here).
+                if let clients = self.api.syncClients {
+                    list["keychain_access_needed"] = clients.keychainAccessNeeded
+                    list["peers"] = clients.peers.all().filter { $0.direction == .outbound }.map { peer -> [String: Any] in
+                        var row: [String: Any] = ["node": peer.nodeID, "name": peer.name, "kind": peer.kind.rawValue,
+                                                  "syncing": clients.loop(for: peer.nodeID) != nil]
+                        if let seen = peer.lastSuccess { row["last_sync"] = ISO8601Formats.string(from: seen) }
+                        if clients.loop(for: peer.nodeID) == nil, clients.keychainAccessNeeded {
+                            row["paused"] = "Waiting for access to this computer's secret store. Syncing with this Mac starts when access is allowed."
+                        }
+                        return row
+                    }
+                }
+                return list
             }
         }
         // A new single-use pairing code as a loopback link; the desktop app turns it into the link a phone scans.
@@ -599,6 +615,7 @@ package final class RemoteServer {
         addScreenRoutes(to: router)
         addToolRoutes(to: router)
         addSyncRoutes(to: router)
+        addKeyImportRoutes(to: router)
     }
 
     /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object. The caller names its node in

@@ -71,8 +71,11 @@ package final class HostApp {
     private var publishedPort: Int?
     /// The token a request to `agentListener` carries. Also in `Paths.tokenFile`, readable by this user only.
     private let agentToken: String
+    /// The host's secret store: the peer tokens of the sync clients are in it, next to the voice key and the Composio account.
+    let secretStore: any SecretStore
 
     package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, petCreator: PetCreator? = nil,
+                 secrets injectedSecrets: (any SecretStore)? = nil,
                  composioTransport: @escaping ComposioOAuth.Transport = { request in
                      let (data, response) = try await URLSession.shared.data(for: request)
                      return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
@@ -168,9 +171,13 @@ package final class HostApp {
         ChatSession.deviceRanNode = { [weak tools] name in tools?.ranNode(forToolNamed: name) }
         ChatSession.deviceRanName = { [weak tools] name in tools?.ranName(forToolNamed: name) }
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
-        let secrets = FileSecretStore.host()
+        let secrets = injectedSecrets ?? FileSecretStore.host()
+        secretStore = secrets
         server.secrets = secrets
         server.permissionProbe = HostServerPermissionProbe.make()
+        #if os(macOS)
+        server.keyImporter = HostMacSecrets.shared.importer
+        #endif
         let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: composioTransport, known: ComposioKnownApps.standard())
         self.composio = composio
         connections = ConnectionsAPI(store: ConnectionStore.standard(), secrets: ConnectionSecrets(store: secrets), composio: composio)
@@ -256,6 +263,7 @@ package final class HostApp {
             await server.stop()
             throw error
         }
+        startSync()
         return server.port ?? port
     }
 
@@ -360,6 +368,7 @@ package final class HostApp {
 
     package func stop() async {
         for id in api.chats.runningAgents { api.chats.session(for: id)?.persistForRelaunch() }
+        stopSync()
         await agentListener?.stop()
         agentListener = nil
         if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }

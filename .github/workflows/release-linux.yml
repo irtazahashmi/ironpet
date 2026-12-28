@@ -1,0 +1,116 @@
+name: Release Linux
+
+# Builds the Linux package, IronPet-<version>-linux-amd64.deb, with its SHA-256 file, checks it in a fresh ubuntu:24.04 container and
+# uploads both as the workflow artifact `linux-dist`. It publishes nothing. release.yml calls it on every release, and its
+# publish-linux job attaches the files to the draft release. See CONTRIBUTING.md > Releasing the Linux app.
+#
+# This workflow holds no secret, uses no environment and has contents: read.
+#
+# To try it without a release, run it from the Actions tab (it takes a version, which only names the package). A pull request that
+# changes desktop/release/linux or this file runs it too, with the version from the VERSION file.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version for the package's name and the app, without the v.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version for the package's name (for example 0.1.0). Nothing is published.
+        required: true
+  pull_request:
+    paths:
+      - 'desktop/release/linux/**'
+      - '.github/workflows/release-linux.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Work out the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-$(tr -d '[:space:]' < VERSION)}"
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]]; then
+            echo "error: the version is not like 0.1.0 or 0.1.0-beta.1" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The packages of linux-desktop.yml, plus dpkg-dev for dpkg-shlibdeps and desktop-file-utils for the desktop entry.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libvulkan-dev libssl-dev libdbus-1-dev libzstd-dev \
+            dpkg-dev desktop-file-utils
+
+      # A key of its own: this build uses the release profile, which linux-desktop.yml's cache does not hold.
+      - name: Cache the release build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-linux-release-${{ hashFiles('desktop/Cargo.lock') }}
+
+      # gpui_platform_linux has its default features off. Without its "wayland" and "x11" features the app has no display backend: it
+      # starts headless, opens no window and keeps running. See desktop/app/Cargo.toml.
+      - name: Check that GPUI has its Linux display backends
+        working-directory: desktop
+        run: |
+          set -euo pipefail
+          tree="$(cargo tree -p ironpet-desktop -e features -i gpui_platform_linux --target x86_64-unknown-linux-gnu --locked)"
+          echo "$tree"
+          for feature in wayland x11; do
+            if ! grep -q "gpui_platform feature \"$feature\"" <<< "$tree"; then
+              echo "error: gpui_platform's \"$feature\" feature is off, so the app would open no window" >&2
+              exit 1
+            fi
+          done
+
+      # whisper.cpp (ggml) builds for the build machine's own CPU by default, which may have AVX-512 and then crashes with an illegal
+      # instruction on a CPU without it. GGML_NATIVE=OFF keeps AVX2, FMA and F16C and leaves AVX-512 out. check_deb.sh counts zmm
+      # registers in the binary.
+      - name: Build the desktop app
+        working-directory: desktop
+        env:
+          GGML_NATIVE: 'OFF'
+        run: cargo build --release -p ironpet-desktop --locked
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./desktop/release/linux/package_deb.sh desktop/target/release/ironpet "$VERSION" dist
+
+      - name: Check the package in a fresh ubuntu:24.04 container
+        run: |
+          set -euo pipefail
+          ./desktop/release/linux/check_deb.sh dist/IronPet-*-linux-amd64.deb
+          (cd dist && sha256sum -c ./*.sha256)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7

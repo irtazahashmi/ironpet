@@ -691,7 +691,11 @@ impl SettingsView {
     /// Shows what was saved and asks the loop that owns the OS registrations to register the shortcuts again.
     fn shortcuts_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_shortcut_inputs(cx);
-        self.state.update(cx, |s, _| s.shortcuts_changed = true);
+        // The notify wakes the main loop, which would otherwise sleep until its timeout.
+        self.state.update(cx, |s, cx| {
+            s.shortcuts_changed = true;
+            cx.notify();
+        });
     }
 
     /// Closes the open field without saving and shows the saved combination again.

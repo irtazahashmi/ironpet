@@ -243,16 +243,17 @@ impl PairingStore {
         Self::with_store(path, Box::new(FileStore::new(protector, kind)))
     }
 
-    /// `IRONPET_DESKTOP_CONFIG` (a folder) when it is set, else `%APPDATA%\IronPet\desktop-pairing.json` on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere, `~/Library/Application Support`
-    /// on macOS.
+    /// `IRONPET_DESKTOP_CONFIG` (a folder) when it is set, else `%APPDATA%\IronPet\desktop-pairing.json` on Windows, `$XDG_CONFIG_HOME` or `~/.config` on Linux,
+    /// `~/Library/Application Support/ai.ironpet.desktop` on macOS (the Swift app keeps its own files in `IronPet` there and in `~/.ironpet`).
     pub fn default_path() -> Option<PathBuf> {
         if let Some(dir) = crate::desktop_settings::config_dir_override() {
             return Some(dir.join("desktop-pairing.json"));
         }
+        if cfg!(target_os = "macos") {
+            return Some(crate::config_move::mac_folder(&PathBuf::from(std::env::var_os("HOME")?)).join("desktop-pairing.json"));
+        }
         let dir = if cfg!(windows) {
             PathBuf::from(std::env::var_os("APPDATA")?)
-        } else if cfg!(target_os = "macos") {
-            PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support")
         } else {
             match std::env::var_os("XDG_CONFIG_HOME") {
                 Some(x) if !x.is_empty() => PathBuf::from(x),

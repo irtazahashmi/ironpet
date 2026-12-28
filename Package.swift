@@ -29,6 +29,8 @@ let macTargets: [Target] = [
         .target(name: "IronPetObjC", path: "Sources/IronPetObjC"),
         .executableTarget(name: "IronPet", dependencies: ["IronPetCore", "IronPetKit", "IronPetServer", "IronPetObjC", .product(name: "JMESPath", package: "jmespath.swift"), .product(name: "QuickJS", package: "QuickJS-Swift"), .product(name: "FluidAudio", package: "FluidAudio"), .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"), .product(name: "NIOTransportServices", package: "swift-nio-transport-services"), .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm")], path: "Sources/IronPet"),
         .testTarget(name: "IronPetTests", dependencies: ["IronPet", "IronPetCore", "IronPetServer"], path: "Tests/IronPetTests"),
+        // The Mac server's Keychain store and the one-time read of the Swift app's keys. Tests use keychain files of their own.
+        .testTarget(name: "IronPetHostMacTests", dependencies: ["IronPetHostKit", "IronPetServer", "IronPetCore", "IronPetKit"], path: "Tests/IronPetHostMacTests"),
         // A small tool that sends one drag the twelve ways of the drag experiment, for a Mac where ironpet is not installed. It is built into
         // DragProbe.app by tools/drag-probe/build.sh and is never part of the ironpet app.
         .executableTarget(name: "DragProbe", dependencies: ["IronPetCore"], path: "tools/drag-probe/Sources/DragProbe"),

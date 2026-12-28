@@ -1975,6 +1975,10 @@ enum PagesCase {
     DesktopOn,
     /// Permissions on a Mac that has not allowed Accessibility: the Desktop control block with its extra line, and the page's note.
     DesktopMac,
+    /// Permissions on a Mac that has not allowed Calendars and Reminders: their rows, and the Calendar and Reminders block with its extra line.
+    CalendarMac,
+    /// Permissions on a Mac with Calendar and Reminders allowed and its switch on.
+    CalendarOn,
     /// Permissions on Linux: the Desktop control block says it is not there yet and has no toggle.
     DesktopLinux,
     /// A prompt whose default changed under the person's edit is open.
@@ -2989,6 +2993,32 @@ const SHOTS: [Shot; 155] = [
         open_tools: &[],
         settings_tab: SettingsTab::Permissions,
         pages: PagesCase::DesktopMac,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-calendar-mac",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::CalendarMac,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions-calendar-on",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::CalendarOn,
         panel: PanelCase::None,
     },
     Shot {
@@ -4163,6 +4193,27 @@ fn open_shot(
                         view.preview_commands(snapshot);
                         view.preview_scroll(640.0);
                     }
+                    PagesCase::CalendarMac => {
+                        use ironpet_shell_core::device_tools::calendar::Access;
+                        use ironpet_shell_core::permissions::Status;
+                        view.preview_calendar_access(Status::NotAllowed, Status::NotAllowed);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.calendar = ironpet_shell_core::device_tools::service::CalendarState { unavailable: None, calendars: Access::NotDetermined, reminders: Access::Denied };
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(1500.0);
+                    }
+                    PagesCase::CalendarOn => {
+                        use ironpet_shell_core::device_tools::calendar::Access;
+                        use ironpet_shell_core::permissions::Status;
+                        view.preview_calendar_access(Status::Allowed, Status::Allowed);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.calendar = ironpet_shell_core::device_tools::service::CalendarState { unavailable: None, calendars: Access::Allowed, reminders: Access::Allowed };
+                        snapshot.switches[5].1 = true;
+                        snapshot.rows.insert(0, ironpet_shell_core::device_tools::log::Row::new(snapshot.rows[0].at + 60, "Harbor Studio (pin 3f9a1c7e)", "claude", "reminder_add").with_detail("title 17 characters"));
+                        snapshot.rows.insert(1, ironpet_shell_core::device_tools::log::Row::new(snapshot.rows[0].at + 30, "Harbor Studio (pin 3f9a1c7e)", "claude", "calendar_events").with_detail("2026-12-15 to 2026-12-16, 3 events"));
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(1500.0);
+                    }
                     PagesCase::DesktopLinux => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::LinuxX11, Status::Unknown);
@@ -4460,6 +4511,31 @@ pub fn run(dir: PathBuf) {
             let connect_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
                 cx.new(|cx| crate::connect::ConnectView::new(connect_state, Box::new(|_| {}), cx))
             });
+            // The windows about the server the app starts: the take-over (its three steps), "Close the old app first" and a notice.
+            let server_windows: Vec<_> = {
+                use ironpet_shell_core::bundled_server::Screen;
+                use ironpet_shell_core::server_screens::{ScreenModel, Step};
+                let mut keys = ScreenModel::for_screen(&Screen::TakeOver);
+                keys.step = Step::Keys { prompts: 2 };
+                keys.backup = Some("/Users/sam/.ironpet-backup-20261228-101500".into());
+                let mut done = keys.clone();
+                done.step = Step::Done;
+                done.lines = vec!["7 saved keys are now in ironpet.".into(), "removed the old app's login item".into(), "removed the old app's agent hooks".into()];
+                let failed = ScreenModel::for_screen(&Screen::BackupFailed { reason: "Not enough free space on the disk.".into(), folder: "/Users/sam/.ironpet".into() });
+                vec![
+                    ("take-over-intro", ScreenModel::for_screen(&Screen::TakeOver), 420.0),
+                    ("take-over-keys", keys, 280.0),
+                    ("take-over-done", done, 320.0),
+                    ("close-old-app", ScreenModel::for_screen(&Screen::CloseOldApp), 220.0),
+                    ("backup-failed", failed, 260.0),
+                ]
+                .into_iter()
+                .map(|(name, model, height)| {
+                    let own = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+                    (name, cx.open_window(options(520.0, height, false), move |_, cx| cx.new(|_| crate::server_boot::ScreenView::preview(own, model))))
+                })
+                .collect()
+            };
             // The same window when the Keychain is locked.
             let locked_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
             let locked_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
@@ -4471,8 +4547,11 @@ pub fn run(dir: PathBuf) {
                 let notice = ironpet_shell_core::secret::StoreError::Locked("the unlock prompt was dismissed or not answered".into()).start_notice("Secret Service");
                 cx.new(|cx| crate::connect::ConnectView::token_locked(service_state, notice, Box::new(|_| {}), cx))
             });
+            // `IRONPET_PREVIEW_ONLY_SMALL_WINDOWS=1` skips the screen shots, which take minutes in a debug build.
+            let skip_shots = std::env::var_os("IRONPET_PREVIEW_ONLY_SMALL_WINDOWS").is_some();
             let shots: Vec<_> = SHOTS
                 .iter()
+                .filter(|_| !skip_shots)
                 .map(|shot| {
                     let host = host_args.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
                     // Every shot has its own state: the windows draw after all of them are opened, so a shared one would show the last shot's settings.
@@ -4522,6 +4601,15 @@ pub fn run(dir: PathBuf) {
                     Err(e) => {
                         eprintln!("ironpet: the locked connect window did not open: {e}");
                         std::process::exit(1);
+                    }
+                }
+                for (name, task) in server_windows {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 match connect_window.await {
@@ -4629,7 +4717,7 @@ fn commands_snapshot(
     Snapshot {
         availability: Availability::Available,
         server_label: server.into(),
-        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on), (Group::Connections, connections_on), (Group::Desktop, false)],
+        switches: vec![(Group::Commands, commands_on), (Group::Notifications, notifications_on), (Group::Screen, screen_on), (Group::Connections, connections_on), (Group::Desktop, false), (Group::Calendar, false)],
         channel: Status::Connected,
         public_certificate: false,
         screen: ironpet_shell_core::device_tools::service::ScreenState {
@@ -4638,6 +4726,10 @@ fn commands_snapshot(
             windows: true,
         },
         desktop: ironpet_shell_core::device_tools::service::DesktopState::default(),
+        calendar: ironpet_shell_core::device_tools::service::CalendarState {
+            unavailable: Some("This computer has no Calendar and Reminders for ironpet to use.".into()),
+            ..Default::default()
+        },
         rows: vec![
             Row::new(at + 50, server, "claude", "desktop_press").with_detail("button \"Send\" in Mail"),
             Row::new(at + 48, server, "claude", "desktop_snapshot").with_detail("Mail: Inbox"),
