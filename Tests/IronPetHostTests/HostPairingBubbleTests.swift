@@ -9,7 +9,7 @@ final class HostPairingBubbleTests: XCTestCase {
     func testThePairingBubbleNamesTheDeviceAndListsAllowAndDeny() async {
         let request = RemotePairingRequest(id: "p1", deviceName: "Ann's iPhone", created: Date())
         var decided: [String] = []
-        let draft = HostApp.pairingBubble(request, machine: "Studio", allow: { decided.append("allow") }, deny: { decided.append("deny") })
+        let draft = BubbleBuilders.remotePairingBubble(request, machine: "Studio", allow: { decided.append("allow") }, deny: { decided.append("deny") })
         XCTAssertEqual(draft.bubble.id, "remote-pairing:p1")
         XCTAssertEqual(draft.bubble.title, "Allow Ann's iPhone to connect to Studio?")
         XCTAssertEqual(draft.bubble.actions.map(\.title), ["Allow", "Deny"])
@@ -20,7 +20,7 @@ final class HostPairingBubbleTests: XCTestCase {
 
     func testAPhoneThatAskedShowsTheSixDigits() async {
         let request = RemotePairingRequest(id: "p2", deviceName: "Ann's iPhone", created: Date(), comparison: "123456")
-        let draft = HostApp.pairingBubble(request, machine: "Studio", allow: {}, deny: {})
+        let draft = BubbleBuilders.remotePairingBubble(request, machine: "Studio", allow: {}, deny: {})
         XCTAssertTrue(draft.bubble.body?.hasPrefix("Code 123456.") == true)
     }
 }
