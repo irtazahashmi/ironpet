@@ -75,6 +75,22 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(sc.key_names({"k": "secret", "n": [1]}), {"k": "str", "n": ["int"]})
 
 
+class ProcessTests(unittest.TestCase):
+    def test_matching_processes(self):
+        ps = "  10 /x/.build/debug/IronPetHost --port 1\n  11 /bin/zsh\n  12 python3 switch_check.py /x/.build/debug/IronPet\n"
+        self.assertEqual(sc.matching_processes(ps, ["/x/.build/debug/IronPet"], 12), ["10"])
+
+    def test_wait_survives_a_refused_connection(self):
+        calls = []
+
+        def predicate():
+            calls.append(1)
+            if len(calls) < 3:
+                raise OSError("connection refused")
+            return True
+        self.assertTrue(sc.wait(predicate, timeout=5, interval=0))
+
+
 class RunnerTests(unittest.TestCase):
     def run_with(self, results):
         lines, ran = [], []

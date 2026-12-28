@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -132,7 +133,10 @@ def expect(cond, message):
 def wait(predicate, timeout=20, interval=0.3):
     end = time.time() + timeout
     while time.time() < end:
-        value = predicate()
+        try:
+            value = predicate()
+        except (OSError, ValueError):  # not listening yet, or no JSON yet
+            value = None
         if value:
             return value
         time.sleep(interval)
@@ -185,10 +189,21 @@ class Proc:
         self.log.close()
 
 
+def matching_processes(ps_output, markers, skip_pid):
+    """PIDs of the `ps -axo pid=,command=` lines that run one of the markers (built executable paths), except `skip_pid`."""
+    found = []
+    for line in ps_output.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0] != str(skip_pid) and any(m in parts[1] for m in markers):
+            found.append(parts[0])
+    return found
+
+
 def test_processes_left(markers):
-    """PIDs of processes whose command line contains one of the made-up markers (the temp folder, the bundle id)."""
+    """PIDs of running processes started from the built test executables. The root and the keychain reach a process through
+    its environment, not its command line, so the executable paths are what can be matched."""
     out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
-    return [line.split(None, 1)[0] for line in out.splitlines() if any(m in line for m in markers) and "switch_check" not in line]
+    return matching_processes(out, markers, os.getpid())
 
 
 def lock_is_free(root):
@@ -222,6 +237,7 @@ class Check:
         self.procs = []
         self.phone = {}  # base_url, pin, token of the fake phone
         self.exe = {}
+        self.backup = None
 
     # --- helpers
     def env(self, **extra):
@@ -296,6 +312,9 @@ class Check:
         out = subprocess.run(["security", "find-generic-password", "-s", service, "-a", "secrets", self.keychain], capture_output=True, text=True)
         return out.returncode == 0
 
+    def exe_markers(self):
+        return [os.path.join(REPO, ".build", "debug", "IronPet"), *self.exe.values()]
+
     # --- steps
     def step_build(self):
         os.environ.update(IRONPET_BUNDLE_ID=BUNDLE_ID, IRONPET_APP_NAME=APP_NAME)
@@ -366,7 +385,7 @@ class Check:
 
     def step_close_old_app(self):
         self.quit_swift(self.swift)
-        expect(not test_processes_left([self.root]), f"processes still use {self.root}")
+        expect(not test_processes_left(self.exe_markers()), f"test processes are still running: {test_processes_left(self.exe_markers())}")
 
     def step_lock_rule(self):
         second = self.start_swift("swift-2")
@@ -383,7 +402,7 @@ class Check:
         backups = [d for d in set(os.listdir(os.path.dirname(self.root))) - before_dirs if d.startswith(os.path.basename(self.root) + "-backup")
                    or d.startswith(".ironpet-backup") or "backup" in d]
         expect(len(backups) == 1, f"expected one backup folder next to {self.root}, found {backups}")
-        backup = os.path.join(os.path.dirname(self.root), backups[0])
+        backup = self.backup = os.path.join(os.path.dirname(self.root), backups[0])
         missing = [f for f in self.before_files if not os.path.exists(os.path.join(backup, f))]
         expect(not missing, f"the backup lacks {missing[:5]}")
         marker = json.load(open(f"{self.root}/server-opened.json"))
@@ -415,7 +434,7 @@ class Check:
         expect(wait(lambda: again.alive(), 10), "the desktop app did not start again")
         code = subprocess.run([self.exe["desktop"], "--e2e-quit-and-stop-server"], env=self.env(**env), capture_output=True, text=True, timeout=60)
         expect(code.returncode == 0, f"the quit and stop hook exited with {code.returncode}")
-        expect(wait(lambda: not test_processes_left([self.root, self.desktop_config]), 20), f"processes left: {test_processes_left([self.root, self.desktop_config])}")
+        expect(wait(lambda: not test_processes_left(self.exe_markers()), 20), f"processes left: {test_processes_left(self.exe_markers())}")
 
     def step_back_to_swift(self):
         self.swift = self.start_swift("swift-3")
@@ -442,10 +461,17 @@ class Check:
         finally:  # also on Ctrl-C: no child process outlives the run
             for proc in reversed(self.procs):
                 proc.stop()
+            for pid in test_processes_left(self.exe_markers()):  # the server the desktop app started
+                try:
+                    os.kill(int(pid), signal.SIGTERM)
+                except OSError:
+                    pass
         print(f"artefacts: {self.art}")
         if code == 0 and not self.args.keep:
             shutil.rmtree(self.tmp, ignore_errors=True)
             shutil.rmtree(self.root, ignore_errors=True)
+            if self.backup:
+                shutil.rmtree(self.backup, ignore_errors=True)
         else:
             print(f"kept: {self.tmp} and {self.root}" + (f" (failed at step {failed})" if failed else ""))
         return code
