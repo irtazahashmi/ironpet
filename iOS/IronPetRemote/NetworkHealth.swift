@@ -36,7 +36,7 @@ final class NetworkHealth {
     /// sit out a back-off of up to 30 s while the network is already there.
     @ObservationIgnored var onPathReturned: (() -> Void)?
 
-    /// Called when the Mac has not answered for `stripDelay` (10 s), once per outage. The app looks for the Mac on the network then.
+    /// Called when the Mac has not answered for `stripDelay` (10 s), then every minute until it answers. The app looks for the Mac on the network then.
     @ObservationIgnored var onUnanswered: (() -> Void)?
 
     /// When requests started failing, or nil while they work.
@@ -135,7 +135,12 @@ final class NetworkHealth {
             try? await self?.sleeper(delay)
             guard !Task.isCancelled, let self, self.failingSince != nil else { return }
             self.stripVisible = true
-            self.onUnanswered?()
+            // The Mac may come back at another address minutes into the outage, so the app looks again every minute until it answers.
+            // `MacRediscoverer` holds its own once-a-minute limit.
+            while !Task.isCancelled, self.failingSince != nil {
+                self.onUnanswered?()
+                try? await self.sleeper(.seconds(60))
+            }
         }
     }
 
