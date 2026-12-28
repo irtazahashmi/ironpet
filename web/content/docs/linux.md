@@ -36,7 +36,7 @@ The package is not signed. Check it against the `.sha256` file from the same rel
 
 - **No server in the package.** The package holds the desktop app only. It cannot run the server on the same computer. Pair it with a server on another computer.
 - **No system notifications from the app itself.** The app has no Linux notifier yet, so the notifications it would raise on its own go to the log, which is the terminal output of `ironpet`. The notifications that agents of a server ask for with the switch **Notifications** (below) are shown through the desktop's notification service.
-- **No updates.** The app does not update itself. Install the newer `.deb` over the old one.
+- **No automatic updates.** The app installs nothing by itself. Once a day it asks GitHub for the latest published release, and when that is newer it shows "A new version is available" under Settings, General, Updates with a button that opens the release page. The desktop notification for it is not shown yet, because the app has no Linux notifier of its own (see above). Install the newer `.deb` over the old one. Turn the check off with Tell me when a new version is available in the same place.
 - **Only x86_64.** There is no arm64 package.
 - **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
 - **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the five shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.

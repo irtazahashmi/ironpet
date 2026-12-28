@@ -6,6 +6,8 @@
 #   HOST_EXE     IronPetHost.exe
 #   DESKTOP_EXE  ironpet.exe
 #   FRONT_EXE    ironpet-front.exe, the phone front the app starts
+#   IRONPET_VERSION the release version ironpet.exe was built with, and IRONPET_BUILD its build number if any. Optional. When set,
+#                   `DESKTOP_EXE --version` has to print it, and it is written to <stage>/IronPetHost.version for the server.
 #   IRONPET_SCHEMA  the schema ironpet.exe was built for. Optional. When set it has to be what `HOST_EXE --schema-version`
 #                prints. The script stops (check_schema.sh) when that fails or prints no positive integer, or when it differs.
 #   PETS_DIR     folder of pet sprite sheets (ghost.png, ...), copied to <stage>/pets, which the host reads beside its executable
@@ -25,6 +27,12 @@ OBJDUMP="${OBJDUMP:-llvm-objdump}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
 "$here/check_schema.sh" "$HOST_EXE" >&2
+# The release version (the tag or the VERSION file). The app has to have been built with it, and the server reads it from the
+# IronPetHost.version file next to it. Unset, the zip is a developer build and has no such file.
+if [ -n "${IRONPET_VERSION:-}" ]; then
+  version_line="$IRONPET_VERSION${IRONPET_BUILD:+"+$IRONPET_BUILD"}"
+  "$here/check_version.sh" "$DESKTOP_EXE" "$version_line"
+fi
 for adapter in claude codex pi; do
   if [ ! -s "$ACP_DIR/$adapter.mjs" ]; then
     echo "error: $ACP_DIR/$adapter.mjs is missing or empty; build the adapters first (cd sidecar && npm ci && bun build)" >&2
@@ -42,6 +50,7 @@ fi
 rm -rf "$stage"
 mkdir -p "$stage/pets" "$stage/acp"
 cp "$HOST_EXE" "$stage/IronPetHost.exe"
+if [ -n "${IRONPET_VERSION:-}" ]; then printf '%s\n' "$version_line" > "$stage/IronPetHost.version"; fi
 cp "$DESKTOP_EXE" "$stage/ironpet.exe"
 cp "$FRONT_EXE" "$stage/ironpet-front.exe"
 cp "$PETS_DIR"/*.png "$stage/pets/"

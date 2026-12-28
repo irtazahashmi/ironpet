@@ -16,7 +16,9 @@ host="${1:?usage: check_schema.sh <IronPetHost>}"
 
 case "$host" in */*) ;; *) host="./$host" ;; esac
 test -x "$host" || { echo "error: $host is not an executable file" >&2; exit 1; }
-bundled="$("$host" --schema-version 2>/dev/null | tr -d '[:space:]')" || { echo "error: $host --schema-version failed" >&2; exit 1; }
+# The host's own error goes to stderr, so a loader error or a crash shows up in the build log.
+bundled="$("$host" --schema-version)" || { echo "error: $host --schema-version failed" >&2; exit 1; }
+bundled="$(printf '%s' "$bundled" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 if ! [[ $bundled =~ ^[1-9][0-9]*$ ]]; then
   echo "error: $host --schema-version printed '$bundled', not a positive integer" >&2
   exit 1

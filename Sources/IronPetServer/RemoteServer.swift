@@ -145,8 +145,9 @@ package final class RemoteServer {
     /// What the transport keeps alive for the HTTPS listener, while it runs.
     package private(set) var tlsHandle: AnyObject?
     private let transport: RemoteTransport
-    /// Starts a terminal process for a phone's terminal socket. The host has none and answers with nil.
-    private let terminalSpawner: TerminalSpawner
+    /// Starts a terminal process for a terminal socket. The host has none and answers with nil. A Mac server sets it after the host
+    /// is built, and a socket reads it when it opens.
+    package var terminalSpawner: TerminalSpawner
 
     package init(api: IronPetAPI, service: RemoteService, transport: RemoteTransport, terminal: @escaping TerminalSpawner = { _, _, _, _ in nil }, uploads: RemoteUploads? = nil) {
         self.transport = transport
@@ -2020,7 +2021,7 @@ package final class RemoteServer {
     private func addTerminalSocket(to router: Router) {
         let service = service
         let api = api
-        let terminalSpawner = terminalSpawner
+        let terminalSpawner: TerminalSpawner = { [self] argv, cols, rows, events in self.terminalSpawner(argv, cols, rows, events) }
         router.ws("/v1/terminal", shouldUpgrade: { request, _ in
             Self.upgradeDecision(service: service, request: request, route: "/v1/terminal", kind: RemoteService.terminalSocket)
         }) { inbound, outbound, context in

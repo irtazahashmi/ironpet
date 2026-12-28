@@ -6,7 +6,8 @@ name: Release macOS desktop app
 # desktop-mac-sign job takes the bundle from here, signs and notarizes it in the `release` environment, and publish-desktop-mac attaches
 # the DMG to the draft release. sign_mac.sh refuses to sign a bundle with the server while a row of docs/release-checks/1289.md is
 # open, so with a certificate that job fails until the signed-build checks have passed; the Swift app's release does not wait.
-# See CONTRIBUTING.md > Releasing the desktop app for macOS.
+# The bundle holds Sparkle.framework and the desktop app's own feed (SUFeedURL appcast-desktop.xml); the public key is added when the
+# bundle is signed, because the repository variable lives in the `release` environment. See CONTRIBUTING.md > Releasing the desktop app for macOS.
 #
 # This workflow holds no secret, uses no environment and has contents: read. It also runs for a pull request that changes the
 # packaging, so a broken bundle shows before a release.
@@ -29,6 +30,8 @@ on:
     paths:
       - "desktop/release/macos/**"
       - "desktop/release/check_schema.sh"
+      - "scripts/make_appcast.sh"
+      - "scripts/test_make_appcast.sh"
       - "Package.swift"
       - "Sources/IronPetHost/**"
       - "Sources/IronPetCore/**"
@@ -94,6 +97,9 @@ jobs:
           ./desktop/release/macos/test_sign_mac.sh
           ./desktop/release/macos/test_release_checks.sh
           ./desktop/release/macos/test_build_mac.sh
+          ./desktop/release/macos/test_update_keys.sh
+          # Both feeds, with a key that openssl makes in a temporary folder. The release key is not involved.
+          ./scripts/test_make_appcast.sh
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

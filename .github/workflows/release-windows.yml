@@ -128,13 +128,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "IRONPET_SCHEMA=$(./desktop/release/check_schema.sh "$HOST_EXE")" >> "$GITHUB_ENV"
+          schema="$(./desktop/release/check_schema.sh "$HOST_EXE")"
+          echo "IRONPET_SCHEMA=$schema" >> "$GITHUB_ENV"
 
       - name: Build the desktop app
         shell: bash
+        env:
+          # The release version the app records. The update notice compares it with the latest release, and the app replaces a running server of another version.
+          IRONPET_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          ./desktop/release/check_schema.sh "$HOST_EXE"
           cd desktop && cargo build --release -p ironpet-desktop -p ironpet-front --locked
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -146,6 +149,8 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          # package.sh checks that ironpet.exe was built with it and writes it to IronPetHost.version for the server.
+          IRONPET_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           test -f "$HOST_EXE"

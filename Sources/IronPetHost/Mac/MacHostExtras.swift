@@ -29,6 +29,7 @@ package enum MacHostExtras {
     package static var extensions: [HostApp.Extension] {
         let capture = MacServerCapture()
         return [
+            MacServerTerminal.extensionItem,
             capture.hostExtension(),
             MacServerDesktopAgent.hostExtension(capture: capture),
         ]

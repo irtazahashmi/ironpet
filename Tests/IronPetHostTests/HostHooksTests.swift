@@ -202,7 +202,7 @@ final class HostHooksTests: XCTestCase {
         return s
     }
 
-    func testFocusRunsTheSameAppleScriptAsTheMacApp() {
+    func testFocusRunsTheSameAppleScriptAsTheMacApp() async {
         #if os(macOS)
         var focused: [String] = [], raised = 0
         let effects = SourceJumper.Effects(openURL: { _ in false }, run: { _, _ in false }, activate: { _, _ in }, findExecutable: { _, _ in nil },

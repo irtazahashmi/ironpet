@@ -52,6 +52,10 @@ mkdir -p "$app_src/Contents/MacOS"
 echo bin > "$app_src/Contents/MacOS/$APP_EXECUTABLE"
 echo server > "$app_src/Contents/MacOS/$SERVER_EXECUTABLE"
 echo front > "$app_src/Contents/MacOS/$FRONT_EXECUTABLE"
+# Sparkle's nested code, which sign_mac.sh signs before the server.
+sparkle_b="$app_src/Contents/Frameworks/Sparkle.framework/Versions/B"
+mkdir -p "$sparkle_b/Updater.app"
+echo updater > "$sparkle_b/Autoupdate"
 
 # The release guard reads docs/release-checks/1289.md next to the scripts' repository root and has no override, so each case runs a
 # copy of the scripts in its own tree: one with every row passed, one with the real file (every row open).
@@ -95,6 +99,23 @@ dmg="$APP_FILE_PREFIX-1.2.3-macos-arm64.dmg"
 [[ "$(cat "$work/signed/$dmg.sha256")" == *"  $dmg" ]] || fail "signed: the .sha256 does not hold the bare file name"
 ok "a Developer ID and notary key give the hardened, notarized, stapled $dmg and its .sha256"
 
+# The update archive: only a Developer ID build gets one, named as make_appcast.sh's desktop feed expects.
+zip="$work/signed/$APP_FILE_PREFIX-1.2.3.zip"
+[ -f "$zip" ] || fail "signed: no $zip in $(ls "$work/signed")"
+[[ "$(basename "$zip")" == "$UPDATE_ARCHIVE_PREFIX"* ]] || fail "signed: the archive name does not start with $UPDATE_ARCHIVE_PREFIX"
+have "xcrun stapler staple $work/"
+ok "a Developer ID build also gets $(basename "$zip"), stapled, for Sparkle"
+
+# Sparkle's code is signed with the runtime and a timestamp, without entitlements, before the server.
+sparkle_signs=$(grep '^codesign --force.*Sparkle.framework' "$work/signed.log")
+[ "$(printf '%s\n' "$sparkle_signs" | wc -l | tr -d ' ')" = 3 ] || fail "signed: want three Sparkle signatures, got: $sparkle_signs"
+[[ "$(printf '%s\n' "$sparkle_signs" | sed -n 1p)" == *"--options runtime --timestamp "*"/Versions/B/Autoupdate" ]] || fail "signed: Autoupdate is not signed first"
+[[ "$(printf '%s\n' "$sparkle_signs" | sed -n 2p)" == *"/Versions/B/Updater.app" ]] || fail "signed: Updater.app is not second"
+[[ "$(printf '%s\n' "$sparkle_signs" | sed -n 3p)" == *"/Sparkle.framework" ]] || fail "signed: the framework is not third"
+if [[ "$sparkle_signs" == *--entitlements* || "$sparkle_signs" == *--deep* ]]; then fail "signed: Sparkle was signed with entitlements or --deep"; fi
+[ "$(grep -n 'Autoupdate' "$work/signed.log" | head -1 | cut -d: -f1)" -lt "$(grep -n "MacOS/$SERVER_EXECUTABLE" "$work/signed.log" | head -1 | cut -d: -f1)" ] || fail "signed: Sparkle was signed after the server"
+ok "Autoupdate, Updater.app and the framework are signed inside out with the runtime, before the server"
+
 # S2: the order and the arguments of the nested signatures.
 signs=$(grep '^codesign --force.*--entitlements' "$work/signed.log")
 [ "$(printf '%s\n' "$signs" | wc -l | tr -d ' ')" = 3 ] || fail "signed: want three signatures, got: $signs"
@@ -127,6 +148,7 @@ run unsigned
 [ -f "$work/unsigned/$APP_FILE_PREFIX-1.2.3-macos-arm64-unsigned.dmg" ] || fail "unsigned: wrong name: $(ls "$work/unsigned")"
 lacks "notarytool"
 lacks "--options runtime"
+[ ! -e "$work/unsigned/$APP_FILE_PREFIX-1.2.3.zip" ] || fail "unsigned: an ad hoc build got an update archive"
 ok "without a certificate the file is named ...-unsigned.dmg and nothing is notarized"
 
 run unsigned_required IRONPET_REQUIRE_NOTARIZED=1
@@ -182,6 +204,9 @@ if [ "$(uname)" = Darwin ]; then
   codesign --verify --strict --deep "$real/pkg/$APP_NAME.app" || fail "the ad hoc bundle does not verify with --deep"
   [ "$(plutil -extract CFBundleShortVersionString raw -o - "$real/pkg/$APP_NAME.app/Contents/Info.plist")" = 1.2.3 ] || fail "the version is not in Info.plist"
   [ "$(plutil -extract CFBundleVersion raw -o - "$real/pkg/$APP_NAME.app/Contents/Info.plist")" = 7 ] || fail "the build number is not in Info.plist"
+  [ "$(plutil -extract SUFeedURL raw -o - "$real/pkg/$APP_NAME.app/Contents/Info.plist")" = "$UPDATE_FEED_URL" ] || fail "the desktop feed is not in Info.plist"
+  [ -d "$real/pkg/$APP_NAME.app/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app" ] || fail "the bundle holds no Sparkle.framework"
+  [ ! -e "$real/pkg/$APP_NAME.app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" ] || fail "the bundle holds Sparkle's XPC services"
   env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="$work" TMPDIR="$work" IRONPET_DEVELOPER_ID= bash -c '
     security() { :; }; export -f security
     exec "$0" "$@"' bash "$here/sign_mac.sh" "$real/pkg/$APP_NAME.app" 1.2.3 "$real/dist" > "$real/sign.out" 2>&1 || { cat "$real/sign.out"; fail "the real ad hoc run failed"; }

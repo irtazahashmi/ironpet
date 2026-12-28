@@ -45,9 +45,11 @@ mod server_boot;
 mod settings_view;
 mod state;
 mod tasks_view;
+mod terminal_view;
 mod timeline_view;
 mod text_input;
 mod ui;
+mod updates;
 mod meeting_audio;
 mod transcripts_view;
 mod voice_io;
@@ -74,6 +76,11 @@ use crate::windows::{open_pet, open_target, open_target_for, Windows};
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() {
+    // `ironpet --version` prints what the build records, for the package checks: `<version>` or `<version>+<build>`.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", ironpet_shell_core::bundled_server::version_line());
+        return;
+    }
     #[cfg(feature = "previews")]
     if let Some(dir) = std::env::args()
         .skip_while(|a| a != "--render-previews")
@@ -121,6 +128,7 @@ fn main() {
     if let Some(source) = calendar::system_source() {
         ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
     }
+    let update_notifier = notifier::system_notifier(clicks_tx.clone());
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let press_commands = backend.commands.clone();
@@ -132,6 +140,8 @@ fn main() {
         .run(move |cx: &mut App| {
             text_input::bind_keys(cx);
             chat_view::bind_keys(cx);
+            // Sparkle on macOS, the daily release check elsewhere. Before the menu, which offers Check for Updates only when it runs.
+            updates::start(update_notifier);
             app_menu::install(cx);
             let first_run = !setup.settings.load().onboarding_done;
             let saved_hotkey = setup.settings.load().hotkey;

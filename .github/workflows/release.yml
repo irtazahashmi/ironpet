@@ -46,6 +46,11 @@ name: Release macOS
 #   desktop-mac-sign     holds the Developer ID and the notary key in the `release` environment, like mac, and runs only this
 #                        repository's scripts and Apple's tools. Without the certificate its file is ...-macos-arm64-unsigned.dmg.
 #   publish-desktop-mac  adds the DMG and its .sha256 to the draft. No job above waits for these three.
+# With a Developer ID build, desktop-mac-sign also writes IronPet-Desktop-<version>.zip, and one more job signs it for Sparkle:
+#   desktop-mac-appcast  holds the same SPARKLE_ED_PRIVATE_KEY secret in the same `release` environment, in a step of its own, and writes
+#                        appcast-desktop.xml with scripts/make_appcast.sh. The desktop app reads
+#                        https://github.com/<repo>/releases/latest/download/appcast-desktop.xml, the Swift app reads appcast.xml, and each
+#                        feed takes only its own archive name. Nothing here is published: both files go to the draft.
 
 on:
   push:
@@ -489,6 +494,8 @@ jobs:
           NOTARY_KEY_B64: ${{ secrets.NOTARY_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          # The Swift app's public key, the variable its build reads. It is not a secret.
+          IRONPET_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
         run: |
           set -euo pipefail
           if [ -n "$NOTARY_KEY_B64" ]; then
@@ -512,6 +519,8 @@ jobs:
       - name: Check the app inside the DMG
         env:
           VERSION: ${{ needs.mac.outputs.version }}
+          # When the variable is set, check_mac.sh requires it to be the key in Info.plist.
+          IRONPET_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
         run: |
           set -euo pipefail
           . desktop/release/macos/names.sh
@@ -534,10 +543,63 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Signs the desktop update archive for Sparkle and writes appcast-desktop.xml. It has the Sparkle private key and no certificate or
+  # notary key. The archive exists only for a Developer ID build, so an unsigned run ends with a notice and no feed. sign_update comes
+  # from the SwiftPM artifacts (a binary pinned by checksum in Package.resolved), as in the mac job; the key reaches it on standard input.
+  desktop-mac-appcast:
+    needs: [mac, desktop-mac-sign]
+    if: needs.mac.outputs.skip != 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: desktop-mac-dist
+          path: dist-desktop
+
+      # The same toolchain as the mac job, which resolves the same package.
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Fetch sign_update
+        run: swift package resolve
+
+      # Only this step sees the Sparkle private key, which it passes to sign_update on standard input. The Swift app's step above is
+      # not changed: this one signs another archive for another feed.
+      - name: Sign the desktop update and write appcast-desktop.xml
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERSION: ${{ needs.mac.outputs.version }}
+        run: |
+          set -euo pipefail
+          . desktop/release/macos/names.sh
+          zip="dist-desktop/$APP_FILE_PREFIX-$VERSION.zip"
+          if [ ! -f "$zip" ]; then
+            echo "::notice::No $zip: the desktop build is not signed with a Developer ID, so there is no auto-update for it"
+            exit 0
+          fi
+          ./scripts/make_appcast.sh "$zip" --feed-name "$UPDATE_FEED_NAME" --archive-name "$APP_FILE_PREFIX-@VERSION@.zip" --title "$APP_NAME"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-mac-appcast
+          path: dist-desktop/appcast-desktop.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Adds the DMG to the draft that publish made, so it runs after publish. It checks out nothing and runs none of the repository's code.
+  # The update archive and appcast-desktop.xml go with it only when desktop-mac-appcast wrote the feed, so they come together or not at all.
   publish-desktop-mac:
-    needs: [mac, publish, desktop-mac-sign]
-    if: needs.publish.result == 'success' && needs.desktop-mac-sign.result == 'success'
+    needs: [mac, publish, desktop-mac-sign, desktop-mac-appcast]
+    # A failed feed step must not hold the DMG back: it is attached whenever the signed build exists.
+    if: always() && needs.publish.result == 'success' && needs.desktop-mac-sign.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -548,6 +610,13 @@ jobs:
           name: desktop-mac-dist
           path: dist
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.desktop-mac-appcast.result == 'success'
+        continue-on-error: true
+        with:
+          name: desktop-mac-appcast
+          path: dist-appcast
+
       - name: Attach the desktop DMG to the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -557,6 +626,10 @@ jobs:
           set -euo pipefail
           files=(dist/*.dmg dist/*.dmg.sha256)
           for f in "${files[@]}"; do test -f "$f"; done
+          # The update archive and its feed, together: a feed without the archive it names would break updates.
+          if [ -f dist-appcast/appcast-desktop.xml ] && ls dist/IronPet-Desktop-*.zip >/dev/null 2>&1; then
+            files+=(dist-appcast/appcast-desktop.xml dist/IronPet-Desktop-*.zip)
+          fi
           # Only a draft takes the files. A release published in the meantime must not change.
           state=$(gh release view "$TAG" --json isDraft -q .isDraft)
           if [ "$state" != "true" ]; then
