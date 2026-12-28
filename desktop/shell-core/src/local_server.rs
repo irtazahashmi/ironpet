@@ -161,7 +161,8 @@ impl Local {
                         }
                     },
                     Tick::GiveUp => {
-                        let log = paths.data_folder.join("host.log");
+                        // Before the first open of an existing folder the log is in the app's own folder.
+                        let log = if bs::is_first_open_of_existing_folder(&paths.data_folder) { paths.config_dir.join("host.log") } else { paths.data_folder.join("host.log") };
                         on_event(Event::GaveUp { log });
                     }
                 }
