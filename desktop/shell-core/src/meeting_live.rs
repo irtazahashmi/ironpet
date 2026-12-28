@@ -127,14 +127,21 @@ pub struct LiveModel {
 }
 
 impl LiveModel {
-    /// Reads the state. An unreachable host keeps the old state and records the reason.
-    pub fn refresh(&mut self, host: &dyn LiveHost) {
+    /// Reads the state. An unreachable host keeps the old state and records the reason. Returns true when a meeting has just
+    /// finished (the server went from recording or processing to idle or done), which is when "Who is this?" may ask about voices.
+    pub fn refresh(&mut self, host: &dyn LiveHost) -> bool {
         match host.state() {
             Ok(state) => {
+                let busy = |p: &str| matches!(p, "recording" | "finishing" | "summarizing");
+                let ended = busy(&self.state.phase) && !busy(&state.phase) && state.recording_supported;
                 self.state = state;
                 self.error = None;
+                ended
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
         }
     }
 
@@ -298,6 +305,18 @@ mod tests {
         assert_eq!(fake.calls.borrow().as_slice(), ["POST /v1/meetings/start us.zoom.xos"]);
         model.state.phase = "recording".into();
         assert!(!model.start(&fake, None));
+    }
+
+    #[test]
+    fn a_meeting_that_ends_asks_for_the_speaker_prompt_once() {
+        let fake = Fake::with(recording());
+        let mut model = LiveModel::default();
+        assert!(!model.refresh(&fake), "a recording that begins is not an end");
+        *fake.state.borrow_mut() = Ok(LiveState { phase: "summarizing".into(), recording_supported: true, ..Default::default() });
+        assert!(!model.refresh(&fake));
+        *fake.state.borrow_mut() = Ok(LiveState { phase: "done".into(), recording_supported: true, ..Default::default() });
+        assert!(model.refresh(&fake));
+        assert!(!model.refresh(&fake), "the next poll of the same state asks nothing");
     }
 
     #[test]
