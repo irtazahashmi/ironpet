@@ -46,7 +46,9 @@ if [ "${1:-}" = "--inside" ]; then
 
   # A library of ldd is fine when its package is on a clean ubuntu:24.04 (libc6, libgcc-s1, libstdc++6, zlib1g) or in the Depends line.
   note "ldd of the server and the front"
-  depends="$(dpkg-query -W -f='${Depends}' ironpet)"
+  # Depends and what those packages need in turn (libcurl4t64 brings libnghttp2, libssl and more). apt installs all of them.
+  declared="$(dpkg-query -W -f='${Depends}' ironpet | sed 's/([^)]*)//g; s/|/,/g' | tr ',' '\n' | awk 'NF {print $1}')"
+  depends="$( { echo "$declared"; apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $declared 2>/dev/null | grep -E '^[a-z0-9]' ; } | sort -u | tr '\n' ',' | sed 's/,/, /g')"
   for exe in /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do
     echo "-- $exe"
     ldd "$exe"
@@ -57,7 +59,7 @@ if [ "${1:-}" = "--inside" ]; then
       case "$pkg" in
         libc6|libgcc-s1|libstdc++6|zlib1g) ;;
         "") bad "$exe: no package owns $path" ;;
-        *) if ! grep -qE "(^|, )$pkg( |,|\$)" <<< "$depends"; then bad "$exe: $path is from $pkg, which is neither on a clean ubuntu:24.04 nor in Depends"; fi ;;
+        *) if ! grep -qE "(^|, )$pkg(,|\$)" <<< "$depends"; then bad "$exe: $path is from $pkg, which is neither on a clean ubuntu:24.04 nor in Depends or what Depends needs"; fi ;;
       esac
     done < <(ldd "$exe" | awk '$2 == "=>" && $3 ~ /^\// {print $3}')
   done

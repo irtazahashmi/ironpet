@@ -128,7 +128,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "IRONPET_SCHEMA=$(./desktop/release/check_schema.sh --print "$HOST_EXE")" >> "$GITHUB_ENV"
+          echo "IRONPET_SCHEMA=$(./desktop/release/check_schema.sh "$HOST_EXE")" >> "$GITHUB_ENV"
 
       - name: Build the desktop app
         shell: bash

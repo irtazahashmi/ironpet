@@ -62,14 +62,18 @@ echo app > ironpet.exe
 run 2> log
 echo "ok   refuses a build with the e2e-hooks feature"
 
-# The schema rule: the zip is not staged when IRONPET_SCHEMA is unset, not a number, or not what the host prints.
-for bad in "" abc 6; do
+# The schema rule: the zip is not staged when IRONPET_SCHEMA is set and is not a number or not what the host prints, or when the host
+# prints no number. An unset IRONPET_SCHEMA is the host's number.
+for bad in abc 0 6; do
   if IRONPET_SCHEMA="$bad" run 2> log; then echo "FAIL: IRONPET_SCHEMA='$bad' did not fail" >&2; exit 1; fi
   grep -q 'IRONPET_SCHEMA' log
 done
-if (unset IRONPET_SCHEMA; HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe FRONT_EXE="${FRONT_EXE-ironpet-front.exe}" PETS_DIR=pets ACP_DIR=acp DLL_DIRS="$work/swift" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage2) 2> log; then echo "FAIL: an unset IRONPET_SCHEMA did not fail" >&2; exit 1; fi
-grep -q 'IRONPET_SCHEMA is not set' log
-echo "ok   fails when IRONPET_SCHEMA is unset, non-numeric or not the host's"
+printf '#!/usr/bin/env bash\necho dev\n' > IronPetHost.exe
+if IRONPET_SCHEMA= run 2> log; then echo "FAIL: a host with no schema number did not fail" >&2; exit 1; fi
+grep -q 'not a positive integer' log
+printf '#!/usr/bin/env bash\necho 7\n' > IronPetHost.exe
+IRONPET_SCHEMA= run 2> log
+echo "ok   fails when IRONPET_SCHEMA is non-numeric or not the host's, or the host has no number; unset is the host's"
 
 # The phone front is part of the zip, so a run without it stops. The launcher only starts the app.
 if (FRONT_EXE= run) 2> log; then echo "FAIL: a zip without ironpet-front.exe was staged" >&2; exit 1; fi

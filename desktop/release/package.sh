@@ -6,8 +6,8 @@
 #   HOST_EXE     IronPetHost.exe
 #   DESKTOP_EXE  ironpet.exe
 #   FRONT_EXE    ironpet-front.exe, the phone front the app starts
-#   IRONPET_SCHEMA  the schema ironpet.exe was built for. It has to be what `HOST_EXE --schema-version` prints (check_schema.sh), or
-#                the script stops.
+#   IRONPET_SCHEMA  the schema ironpet.exe was built for. Optional. When set it has to be what `HOST_EXE --schema-version`
+#                prints. The script stops (check_schema.sh) when that fails or prints no positive integer, or when it differs.
 #   PETS_DIR     folder of pet sprite sheets (ghost.png, ...), copied to <stage>/pets, which the host reads beside its executable
 #   ACP_DIR      folder with the built chat adapters claude.mjs, codex.mjs and pi.mjs (sidecar/out), copied to <stage>/acp, which the
 #                host reads beside its executable (ACPRuntime.adapterFile). A missing or empty adapter stops the script, because chat
