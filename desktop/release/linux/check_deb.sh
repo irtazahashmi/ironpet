@@ -36,7 +36,7 @@ if [ "${1:-}" = "--inside" ]; then
 
   # The app and the server report one release version: the one in the package, which IronPetHost.version holds.
   note "version"
-  pkg_version="$(dpkg-query -W -f='${Version}' ironpet | sed 's/~/-/')"
+  pkg_version="$(dpkg-query -W -f='${Version}' ironpet | sed 's/~/-/g')"
   file_version="$(cat /usr/lib/ironpet/IronPetHost.version)"
   app_version="$(/usr/bin/ironpet --version)"
   echo "package $pkg_version, IronPetHost.version $file_version, ironpet --version $app_version"

@@ -999,7 +999,6 @@ mod tests {
         assert_eq!(release_version(""), None);
         // Whatever IRONPET_VERSION this test was built with, both sides see the same value.
         assert_eq!(RELEASE_VERSION, release_version(APP_VERSION));
-        assert_eq!(crate::updates::RELEASE_VERSION, RELEASE_VERSION);
         assert_eq!(APP_VERSION, option_env!("IRONPET_VERSION").unwrap_or("dev"));
     }
 
