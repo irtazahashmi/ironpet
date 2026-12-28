@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import IronPetCore
+import IronPetMacServer
 
 /// Takes the pictures of the `capture` tool with ScreenCaptureKit. A window is its own picture, so another window on top never shows in
 /// it. A display is pictured without ironpet's own windows (`ScreenOCR.screenshot(ofDisplay:)` leaves them out).

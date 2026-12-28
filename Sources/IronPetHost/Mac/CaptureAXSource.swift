@@ -9,14 +9,16 @@ import IronPetCore
 /// The window server id of an accessibility window element. It is a long-standing private symbol of HIServices that most
 /// window managers use; without it OCR is skipped, never pointed at another window.
 @_silgen_name("_AXUIElementGetWindow")
-func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+package func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
-final class AXCaptureSource: CaptureSource {
-    static let ownBundleId = Bundle.main.bundleIdentifier ?? "com.ironpet.app"
+package final class AXCaptureSource: CaptureSource {
+    package init() {}
+
+    package static let ownBundleId = Bundle.main.bundleIdentifier ?? "com.ironpet.app"
 
     /// HIServices keeps the pointer it receives in `AXObserverAddNotification`, so these are bridged once and held for the life of the
     /// process. Always pass these instances, never a fresh bridge.
-    static let notifications: [CFString] = ["AXFocusedWindowChanged", "AXMainWindowChanged", "AXTitleChanged"].map { $0 as NSString as CFString }
+    package static let notifications: [CFString] = ["AXFocusedWindowChanged", "AXMainWindowChanged", "AXTitleChanged"].map { $0 as NSString as CFString }
 
     private let lock = NSLock()
     private var onSignal: ((CaptureSignal) -> Void)?
@@ -27,7 +29,7 @@ final class AXCaptureSource: CaptureSource {
 
     // MARK: Lifecycle
 
-    func start(onSignal: @escaping (CaptureSignal) -> Void) {
+    package func start(onSignal: @escaping (CaptureSignal) -> Void) {
         lock.withLock { self.onSignal = onSignal }
         host.start()
         DispatchQueue.main.async { [self] in
@@ -49,7 +51,7 @@ final class AXCaptureSource: CaptureSource {
         }
     }
 
-    func stop() {
+    package func stop() {
         lock.withLock { onSignal = nil }
         DispatchQueue.main.async { [self] in
             if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
@@ -105,9 +107,9 @@ final class AXCaptureSource: CaptureSource {
         return CaptureApp(bundleId: bundleId, name: running.localizedName ?? bundleId, pid: running.processIdentifier)
     }
 
-    var isTrusted: Bool { AXIsProcessTrusted() }
+    package var isTrusted: Bool { AXIsProcessTrusted() }
 
-    func frontmostApp() -> CaptureApp? { NSWorkspace.shared.frontmostApplication.flatMap(Self.app) }
+    package func frontmostApp() -> CaptureApp? { NSWorkspace.shared.frontmostApplication.flatMap(Self.app) }
 
     private func isWebApp(_ app: CaptureApp) -> Bool {
         guard let url = NSRunningApplication(processIdentifier: app.pid)?.bundleURL else { return false }
@@ -127,19 +129,19 @@ final class AXCaptureSource: CaptureSource {
 
     // MARK: Reading
 
-    final class Budget {
-        let maxNodes: Int
-        let deadline: TimeInterval
-        var nodes = 0
+    package final class Budget {
+        package let maxNodes: Int
+        package let deadline: TimeInterval
+        package var nodes = 0
         /// When set, `convert` appends each element it returns, in pre-order, so a caller can act on the element behind a node.
-        var elements: [AXUIElement]?
-        init(_ budget: CaptureReadBudget, keepElements: Bool = false) {
+        package var elements: [AXUIElement]?
+        package init(_ budget: CaptureReadBudget, keepElements: Bool = false) {
             if keepElements { elements = [] }
             maxNodes = budget.maxNodes
             deadline = ProcessInfo.processInfo.systemUptime + budget.maxTime
         }
 
-        func allow() -> Bool {
+        package func allow() -> Bool {
             if nodes >= maxNodes || ProcessInfo.processInfo.systemUptime > deadline { return false }
             nodes += 1
             return true
@@ -147,7 +149,7 @@ final class AXCaptureSource: CaptureSource {
     }
 
     /// The application element, with the messaging timeout set and, for a Chromium or Electron app, the switch that makes it build its page tree.
-    func appElement(for app: CaptureApp) -> AXUIElement {
+    package func appElement(for app: CaptureApp) -> AXUIElement {
         let element = AXUIElementCreateApplication(app.pid)
         AXUIElementSetMessagingTimeout(element, 0.5)
         // Chromium and Electron build their page tree only for a client that asks.
@@ -159,7 +161,7 @@ final class AXCaptureSource: CaptureSource {
         return element
     }
 
-    func readFocusedWindow(of app: CaptureApp, budget: CaptureReadBudget) -> WindowRead? {
+    package func readFocusedWindow(of app: CaptureApp, budget: CaptureReadBudget) -> WindowRead? {
         guard isTrusted else { return nil }
         let element = appElement(for: app)
         guard let window = Self.element(element, "AXFocusedWindow") ?? Self.element(element, "AXMainWindow") ?? Self.elements(element, "AXWindows").first else { return nil }
@@ -173,7 +175,7 @@ final class AXCaptureSource: CaptureSource {
 
     /// Like `readFocusedWindow`, but first opens the collapsed messages and quoted text of the current conversation, so they are read
     /// in full, and closes exactly what it opened afterwards (`ThreadExpansion`).
-    func readFocusedWindowExpanding(of app: CaptureApp, budget: CaptureReadBudget) -> WindowRead? {
+    package func readFocusedWindowExpanding(of app: CaptureApp, budget: CaptureReadBudget) -> WindowRead? {
         guard isTrusted else { return nil }
         let element = appElement(for: app)
         guard let window = Self.element(element, "AXFocusedWindow") ?? Self.element(element, "AXMainWindow") ?? Self.elements(element, "AXWindows").first else { return nil }
@@ -190,32 +192,32 @@ final class AXCaptureSource: CaptureSource {
         return WindowRead(app: app, title: title, url: nil, root: root, windowID: windowID)
     }
 
-    func recognizeFocusedWindow(of app: CaptureApp, windowID: UInt32?) -> [String]? {
+    package func recognizeFocusedWindow(of app: CaptureApp, windowID: UInt32?) -> [String]? {
         guard let windowID else { return nil }
         return ScreenOCR.recognizeWindow(id: windowID, ownedBy: app.pid)
     }
 
     // MARK: AX helpers
 
-    static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? {
+    package static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 
-    static func elements(_ el: AXUIElement, _ name: String) -> [AXUIElement] {
+    package static func elements(_ el: AXUIElement, _ name: String) -> [AXUIElement] {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success, let list = value as? [AnyObject] else { return [] }
         return list.compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
     }
 
-    static func string(_ el: AXUIElement, _ name: String) -> String? {
+    package static func string(_ el: AXUIElement, _ name: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success, let value else { return nil }
         return text(value)
     }
 
-    static func text(_ value: CFTypeRef) -> String? {
+    package static func text(_ value: CFTypeRef) -> String? {
         if let string = value as? String { return string }
         if CFGetTypeID(value) == CFURLGetTypeID() { return (value as! CFURL as URL).absoluteString }
         if let number = value as? NSNumber { return number.stringValue }
@@ -224,7 +226,7 @@ final class AXCaptureSource: CaptureSource {
     }
 
     /// A date value as the agent reads and writes it: local time, "2026-12-17 14:00".
-    static func dateText(_ date: Date) -> String {
+    package static func dateText(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
@@ -243,7 +245,7 @@ final class AXCaptureSource: CaptureSource {
 
     /// Reads one element and its subtree. A secure field is read for role and subrole only, so its value, selection and children never
     /// enter this process's memory. A control that the text walk drops is read for its name and nothing under it.
-    static func convert(_ el: AXUIElement, depth: Int, budget: Budget) -> AXNode? {
+    package static func convert(_ el: AXUIElement, depth: Int, budget: Budget) -> AXNode? {
         guard depth <= 64, budget.allow() else { return nil }
         budget.elements?.append(el)
         var head: CFArray?
@@ -309,11 +311,11 @@ final class AXCaptureSource: CaptureSource {
 /// A collapsed disclosure control. It is opened by setting `AXExpanded` when the app allows that, and closed the same way. It is never
 /// pressed and receives no other action. When `AXExpanded` is not settable it is left as it is.
 private struct AXDisclosure: Expandable {
-    let element: AXUIElement
-    init(_ element: AXUIElement) { self.element = element }
+    package let element: AXUIElement
+    package init(_ element: AXUIElement) { self.element = element }
 
-    func expand() -> Bool { set(true) }
-    func collapse() { _ = set(false) }
+    package func expand() -> Bool { set(true) }
+    package func collapse() { _ = set(false) }
 
     private func set(_ open: Bool) -> Bool {
         var settable: DarwinBoolean = false
