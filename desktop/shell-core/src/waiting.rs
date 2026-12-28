@@ -318,4 +318,25 @@ mod tests {
         assert_eq!(tray_label(0), "Waiting for you");
         assert_eq!(tray_label(3), "Waiting for you (3)");
     }
+
+    #[test]
+    fn every_kind_of_bubble_the_host_raises_shows_where_it_belongs() {
+        // With buttons: the banner and the group. Ids and button ids are the ones `BubbleBuilders` gives.
+        let chat = bubble("approval:6F1D", "Ghost wants to: run ls", vec![action("allow", "Allow"), action("deny", "Deny")]);
+        let desktop = bubble("desktop-approval:7A2B", "press Return in Notes", vec![action("button:0", "Approve"), action("button:1", "Reject")]);
+        let automation = bubble("automation:a1", "Watch the PR needs approval", vec![action("button:0", "Approve"), action("button:1", "Reject")]);
+        let permission = bubble("approval:9C3D", "Job \"Fix\" wants to: run ls", vec![action("option:allow-once", "Allow"), action("option:reject-once", "Deny")]);
+        // Without buttons: the Notifications list only, through the notification the host stores.
+        let alert = bubble("signal:s1", "CI", vec![]);
+        let session = bubble("session:x", "ironpet: Needs you", vec![]);
+        let finished = bubble("chat", "Ghost finished your task", vec![]);
+        let blocked = bubble("remote:blocked", "Remote API: blocked requests", vec![]);
+        let waiting = Waiting::from_lists(&[chat, desktop, automation, permission, alert, session, finished, blocked], &[], true);
+        assert_eq!(waiting.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["approval:9C3D", "automation:a1", "desktop-approval:7A2B", "approval:6F1D"]);
+        let labels = |id: &str| waiting.items.iter().find(|i| i.id == id).unwrap().buttons.iter().map(|b| b.label.clone()).collect::<Vec<_>>();
+        assert_eq!(labels("desktop-approval:7A2B"), ["Approve", "Reject"]);
+        assert_eq!(labels("approval:9C3D"), ["Allow", "Deny"]);
+        let press = &waiting.items.iter().find(|i| i.id == "approval:9C3D").unwrap().buttons[1].press;
+        assert_eq!(*press, Press::Bubble { bubble: "approval:9C3D".into(), action: "option:reject-once".into() });
+    }
 }
