@@ -8,7 +8,7 @@ import IronPetKit
 /// another client reads the same bubbles without buttons. Both apps build them in `BubbleBuilders`.
 extension HostApp {
     /// How long a desktop-control or tool approval waits for Allow or Deny before it declines.
-    static let approvalTimeout: TimeInterval = 120
+    nonisolated static let approvalTimeout: TimeInterval = 120
 
     /// The approvals of desktop control, settings changes and device tools. An approval shows as a bubble and waits for the answer.
     static func makeDesktopApprovals(on store: BubbleStore, timeout: TimeInterval = HostApp.approvalTimeout) -> DesktopApprovals {

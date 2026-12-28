@@ -63,7 +63,15 @@ impl Waiting {
             })
             .collect();
         if same_machine {
-            items.extend(automations.iter().filter(|a| a.approval.as_deref() == Some("pending")).map(approval_item));
+            // The host also raises a bubble with Approve and Reject for a waiting automation. It is the same question, so one entry.
+            let asked: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+            let pending: Vec<Item> = automations
+                .iter()
+                .filter(|a| a.approval.as_deref() == Some("pending"))
+                .filter(|a| !asked.contains(&format!("automation-approval:{}", a.id).as_str()))
+                .map(approval_item)
+                .collect();
+            items.extend(pending);
         }
         Self { items }
     }
@@ -292,6 +300,13 @@ mod tests {
         let (sent, _) = press_and_read(&fake, &item.buttons[0].press);
         assert!(sent.is_ok());
         assert_eq!(*fake.pressed.borrow(), vec![Press::Approve("a1".into())]);
+    }
+
+    #[test]
+    fn an_automation_with_its_own_bubble_is_listed_once() {
+        let bubble = bubble("automation-approval:a1", "Allow \"Job a1\"?", vec![action("button:0", "Approve"), action("button:1", "Reject")]);
+        let waiting = Waiting::from_lists(&[bubble], &[automation("a1", Some("pending")), automation("a2", Some("pending"))], true);
+        assert_eq!(waiting.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["automation-approval:a1", "a2"]);
     }
 
     #[test]

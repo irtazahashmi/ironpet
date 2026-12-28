@@ -70,8 +70,8 @@ package final class HostApp {
     /// The agents the chat can start. A test points agent 1 at the stub CLI through it.
     package let registry: AgentRegistry
     package let server: RemoteServer
-    /// The tools of the devices with an open tool channel (phones and desktop apps), offered to this host's agents. Channel devices ask
-    /// no approval, so its approver always declines.
+    /// The tools of the devices with an open tool channel (phones and desktop apps), offered to this host's agents. A call that needs
+    /// approval waits on `desktopApprovals`.
     package let deviceTools: DeviceTools
     /// Desktop-control, settings and device-tool approvals. Each shows as a bubble and waits for Allow, Deny or 120 s.
     package let desktopApprovals: DesktopApprovals
