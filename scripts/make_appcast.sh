@@ -102,7 +102,8 @@ export APPCAST_TITLE="$TITLE" APPCAST_SIGNATURE="$SIGNATURE" APPCAST_LENGTH="$LE
 URL_BASE="${URL_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
 export APPCAST_URL="${URL_BASE%/}/$(basename "$ZIP")"
 export APPCAST_PAGE="https://github.com/$REPO/releases/tag/v$VERSION"
-export APPCAST_DATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
+APPCAST_DATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
+export APPCAST_DATE
 python3 -I - <<'PY'
 import os
 from xml.sax.saxutils import escape, quoteattr

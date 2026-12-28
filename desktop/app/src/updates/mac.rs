@@ -37,24 +37,24 @@ define_class!(
     impl Delegate {
         /// Settings, General, Updates is where the person chooses, so Sparkle never asks on its own.
         #[unsafe(method(updaterShouldPromptForPermissionToCheckForUpdates:))]
-        fn should_prompt(&self, _updater: *mut AnyObject) -> bool {
-            false
+        fn should_prompt(&self, _updater: *mut AnyObject) -> Bool {
+            Bool::NO
         }
 
         /// Refuses an update that is not this app's: another app's archive, an older database schema, or a build that is not newer.
         /// Sparkle shows the error's text and installs nothing.
         #[unsafe(method(updater:shouldProceedWithUpdate:updateCheck:error:))]
-        fn should_proceed(&self, _updater: *mut AnyObject, item: *mut AnyObject, _check: isize, error: *mut *mut AnyObject) -> bool {
+        fn should_proceed(&self, _updater: *mut AnyObject, item: *mut AnyObject, _check: isize, error: *mut *mut AnyObject) -> Bool {
             let offer = offer_of(item);
             let ivars = self.ivars();
             match judge(&offer, ivars.running_build, ivars.schema) {
-                Verdict::Accept => true,
+                Verdict::Accept => Bool::YES,
                 Verdict::Refuse(message) => {
                     if !error.is_null() {
                         // SAFETY: Sparkle passes the address of an NSError pointer to fill, or null.
                         unsafe { *error = make_error(&message) };
                     }
-                    false
+                    Bool::NO
                 }
             }
         }

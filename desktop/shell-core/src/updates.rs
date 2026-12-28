@@ -163,7 +163,7 @@ impl ReleaseSource for GithubReleases {
 }
 
 /// What the check on Windows and Linux remembers between its turns.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Notices {
     last_check: Option<u64>,
     /// The newer release found, until the app restarts. The Settings row shows it.
@@ -201,7 +201,9 @@ impl Notices {
             return Turn::Idle;
         }
         self.last_check = Some(now);
-        let release = source.latest().ok().and_then(|text| parse_release(&text)).filter(|release| is_newer(&release.version, current));
+        // An answer that is missing or unreadable keeps what the last check found. Only a readable answer replaces it.
+        let Some(latest) = source.latest().ok().and_then(|text| parse_release(&text)) else { return Turn::Nothing };
+        let release = Some(latest).filter(|release| is_newer(&release.version, current));
         let Some(release) = release else {
             self.available = None;
             return Turn::Nothing;
@@ -382,5 +384,14 @@ mod tests {
         assert_eq!(notices.turn(1000, Some("1.2.0"), true, &source), Turn::Nothing);
         let garbage = Fake { answer: Ok("<html>".into()), asked: RefCell::new(0) };
         assert_eq!(Notices::default().turn(1000, Some("1.2.0"), true, &garbage), Turn::Nothing);
+    }
+
+    #[test]
+    fn a_failed_check_keeps_the_release_found_before() {
+        let mut notices = Notices::default();
+        assert!(matches!(notices.turn(1000, Some("1.2.0"), true, &Fake::tag("v1.3.0")), Turn::Announce(_)));
+        let offline = Fake { answer: Err("offline".into()), asked: RefCell::new(0) };
+        assert_eq!(notices.turn(1000 + DAY, Some("1.2.0"), true, &offline), Turn::Nothing);
+        assert!(notices.available().is_some(), "the row must not vanish because GitHub was unreachable");
     }
 }

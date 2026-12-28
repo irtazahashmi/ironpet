@@ -40,7 +40,6 @@ package() { # <out> <env...>
 }
 package "$work/d1" IRONPET_SPARKLE_PUBLIC_KEY="$KEY" IRONPET_SCHEMA=7
 desktop="$work/d1/$APP_NAME.app"
-plist="$desktop/Contents/Info.plist"
 get() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
 
 # S2: the feeds and the bundle ids differ, the keys are the same.

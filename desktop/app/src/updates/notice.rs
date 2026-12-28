@@ -1,5 +1,6 @@
 //! Windows and Linux: a daily look at the latest release. It downloads and installs nothing.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,6 +12,8 @@ use super::{settings_now, View};
 use crate::notifier::Notifier;
 
 static NOTICES: Mutex<Option<Notices>> = Mutex::new(None);
+/// Set when the person turns the setting off. A check that was already running drops its answer instead of showing it.
+static RESET: AtomicBool = AtomicBool::new(false);
 
 fn notices<T>(f: impl FnOnce(&mut Notices) -> T) -> T {
     let mut guard = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
@@ -26,8 +29,13 @@ pub fn start(notifier: Notifier) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let enabled = !settings_now().updates_off;
         // The request waits for the answer outside the lock, so the Settings screen never waits for the network.
-        let mut copy = notices(std::mem::take);
-        let turn = copy.turn(now, RELEASE_VERSION, enabled, &GithubReleases);
+        let mut copy = notices(|n| n.clone());
+        RESET.store(false, Ordering::SeqCst);
+        let mut turn = copy.turn(now, RELEASE_VERSION, enabled, &GithubReleases);
+        if RESET.swap(false, Ordering::SeqCst) {
+            copy = Notices::default();
+            turn = Turn::Idle;
+        }
         notices(|shared| *shared = copy);
         if let Turn::Announce(release) = turn {
             let (title, body) = notice_text(&release);
@@ -48,6 +56,7 @@ pub fn view() -> View {
 /// except with the setting off: the row goes away at once.
 pub fn apply(settings: &DesktopSettings) {
     if settings.updates_off {
+        RESET.store(true, Ordering::SeqCst);
         notices(|n| *n = Notices::default());
     }
 }
