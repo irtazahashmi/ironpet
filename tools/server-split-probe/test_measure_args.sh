@@ -44,4 +44,17 @@ check "IRONPET_ROOT inside ~/.ironpet is refused (exit 64)" "$([ "$rc" = 64 ] &&
 IRONPET_DESKTOP_CONFIG="$HOME/.ironpet/desktop" "$HERE/measure.sh" --dry-run >/dev/null 2>&1; rc=$?
 check "IRONPET_DESKTOP_CONFIG inside ~/.ironpet is refused (exit 64)" "$([ "$rc" = 64 ] && echo ok || echo no)"
 
+out=$("$HERE/measure.sh" --dry-run --probe-1289 2>&1)
+check "1289: the app has its own test identifier" "$(has "$out" "--identifier dev.ironpet.test1289.probe ")"
+check "1289: the server is signed first with its own identifier" "$(has "$out" "--identifier dev.ironpet.test1289.probe.server")"
+check "1289: the server is signed before the app" "$([ "$(printf '%s\n' "$out" | grep -n -e 'identifier dev.ironpet.test1289.probe.server' | head -1 | cut -d: -f1)" -lt "$(printf '%s\n' "$out" | grep -n -e 'identifier dev.ironpet.test1289.probe ' | head -1 | cut -d: -f1)" ] && echo ok || echo no)"
+check "1289: the bundle is named IronPet Probe 1289 with MacOS/app and MacOS/IronPetHost" "$([ "$(has "$out" "IronPet\\ Probe\\ 1289.app/Contents/MacOS/app")" = ok ] && has "$out" "Contents/MacOS/IronPetHost" || echo no)"
+check "1289: the app is not an agent app (LSUIElement false)" "$(has "$out" "LSUIElement false")"
+check "1289: hardened runtime on every codesign" "$([ "$(printf '%s\n' "$out" | grep -c '^+ codesign')" = "$(printf '%s\n' "$out" | grep '^+ codesign' | grep -c -e '--options runtime')" ] && echo ok || echo no)"
+check "1289: without an identity it signs ad hoc and says so" "$([ "$(has "$out" "--sign - ")" = ok ] && has "$out" "Identity: ad hoc" || echo no)"
+check "1289: the work folder is separate from the 1272 kit" "$(has "$out" "ironpet-test1289-")"
+check "1289: nothing in the 1272 bundle ids" "$(lacks "$out" "proto1272")"
+"$HERE/measure.sh" --dry-run --probe-1289 --work /private/tmp/elsewhere >/dev/null 2>&1; rc=$?
+check "1289: a work folder that is not a test folder is refused (exit 64)" "$([ "$rc" = 64 ] && echo ok || echo no)"
+
 exit $fail
