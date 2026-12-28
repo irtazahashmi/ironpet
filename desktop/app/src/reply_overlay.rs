@@ -53,8 +53,13 @@ pub fn press(client: Arc<Client>) {
             }
         };
         let mut watch = Watch::new();
+        // The key of the `listening.cancelReplyDraft` row, Esc unless the settings say otherwise.
+        let cancel_key = client
+            .settings()
+            .map(|s| ironpet_shell_core::watched_key::from_settings(&s, ironpet_shell_core::watched_key::REPLY_DRAFT_ID))
+            .unwrap_or_default();
         // An Esc held when the shortcut went down does not cancel the draft.
-        let mut esc = ironpet_shell_core::spoken::KeyEdge::new(crate::global_esc::down());
+        let mut esc = ironpet_shell_core::spoken::KeyEdge::new(crate::global_esc::down(&cancel_key));
         let mut latest = first;
         loop {
             if !current() {
@@ -71,7 +76,7 @@ pub fn press(client: Arc<Client>) {
             let mut escaped = false;
             for _ in 0..5 {
                 std::thread::sleep(Duration::from_millis(50));
-                if esc.rose(crate::global_esc::down()) {
+                if esc.rose(crate::global_esc::down(&cancel_key)) {
                     escaped = true;
                 }
             }

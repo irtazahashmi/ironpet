@@ -76,6 +76,7 @@ pub mod wake_word;
 pub mod voice;
 pub mod voice_activity;
 pub mod voice_page;
+pub mod watched_key;
 pub mod wispr;
 pub mod voice_link;
 pub mod where_is;

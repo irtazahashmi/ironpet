@@ -526,6 +526,8 @@ package struct RemoteDesktopHost {
             "voiceMode": ["silenceSeconds": c.voiceMode.silenceSeconds, "endPauseSeconds": c.voiceMode.endPauseSeconds,
                           "speakJobUpdates": c.voiceMode.speakJobUpdates, "wakeWord": c.voiceMode.wakeWord],
             "speech": ["model": c.speech.model, "voice": c.speech.voice, "speed": c.speech.speed],
+            // The shortcuts the user changed, by id. The desktop app reads the keys that end a spoken conversation and a reply draft.
+            "shortcuts": c.shortcuts,
             "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
             "remote": ["machineName": c.remote.machineName],
             "integrations": ["shareMCPSignIns": c.integrations.shareMCPSignIns],

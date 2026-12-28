@@ -68,6 +68,8 @@ pub(super) struct VoiceState {
     conversation: Option<SpokenConversation>,
     /// Esc anywhere on the computer ends the conversation, as the Mac's global Esc does.
     esc: Option<ironpet_shell_core::spoken::KeyEdge>,
+    /// The key of the `listening.cancelSpokenMessage` row, read from the settings with the other voice settings.
+    cancel_key: ironpet_shell_core::watched_key::Choice,
     wispr: Bridge,
     settings: VoiceSettings,
     dictation: Dictation,
@@ -96,6 +98,7 @@ impl VoiceState {
             waveform: Waveform::default(),
             conversation: None,
             esc: None,
+            cancel_key: Default::default(),
             wispr: Bridge::new(),
         jobs: JobUpdates::new(),
             settings: VoiceSettings { enabled: None, hold_to_talk: true, speech: false, speak_job_updates: true },
@@ -196,9 +199,14 @@ impl ChatView {
     pub(super) fn load_voice_settings(&mut self, cx: &mut Context<Self>) {
         self.on_host(
             cx,
-            |client| client.settings().ok().map(|s| VoiceSettings::from_json(&s)),
+            |client| {
+                client.settings().ok().map(|s| {
+                    (VoiceSettings::from_json(&s), ironpet_shell_core::watched_key::from_settings(&s, ironpet_shell_core::watched_key::SPOKEN_ID))
+                })
+            },
             |this, settings, _| {
-                if let Some(settings) = settings {
+                if let Some((settings, cancel_key)) = settings {
+                    this.voice.cancel_key = cancel_key;
                     // A conversation ends each message by itself, so the button's hold setting must not turn it back on.
                     if this.voice.conversation.is_none() {
                         this.voice.dictation.set_hold_to_talk(settings.hold_to_talk);
@@ -247,6 +255,10 @@ impl ChatView {
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
         let settings = setup.client.settings().ok();
         let number = |key: &str, default: f64| settings.as_ref().and_then(|s| s.get("voiceMode")?.get(key)?.as_f64()).unwrap_or(default);
+        if let Some(settings) = settings.as_ref() {
+            self.voice.cancel_key = ironpet_shell_core::watched_key::from_settings(settings, ironpet_shell_core::watched_key::SPOKEN_ID);
+        }
+        self.voice.esc = None;
         self.voice.dictation.set_hold_to_talk(false);
         let mut conversation = SpokenConversation::new(
             number("endPauseSeconds", turn_detector::DEFAULT_END_PAUSE),
@@ -368,8 +380,9 @@ impl ChatView {
             self.voice.esc = None;
             return;
         }
-        let esc = self.voice.esc.get_or_insert_with(|| ironpet_shell_core::spoken::KeyEdge::new(crate::global_esc::down()));
-        if esc.rose(crate::global_esc::down()) {
+        let cancel_key = self.voice.cancel_key.clone();
+        let esc = self.voice.esc.get_or_insert_with(|| ironpet_shell_core::spoken::KeyEdge::new(crate::global_esc::down(&cancel_key)));
+        if esc.rose(crate::global_esc::down(&cancel_key)) {
             self.end_conversation(cx);
             return;
         }
