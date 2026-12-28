@@ -406,6 +406,12 @@ impl Client {
         self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
     }
 
+    /// `POST /v1/agents/:id/focus`: the server brings the session's terminal or editor to the front. Only the app on the server's own
+    /// computer may ask, and a server that cannot open windows (Linux) answers 503.
+    pub fn focus_agent(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/agents/{}/focus", path_segment(id)), json!({})).map(|_| ())
+    }
+
     pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
         Ok(self.get::<crate::browse::AgentList>("/v1/agents")?.agents)
     }
@@ -813,7 +819,32 @@ impl Client {
         self.get("/v1/automations")
     }
 
+    /// `POST /v1/automations/:id/approve`. Only the app on the server's own computer may call it.
+    pub fn approve_automation(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/automations/{}/approve", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `POST /v1/automations/:id/reject`. Only the app on the server's own computer may call it.
+    pub fn reject_automation(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/automations/{}/reject", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `GET /v1/settings/permissions`: the server process's own folder permissions. Only the app on the server's own computer may call it.
+    /// A server that has none (Linux, Windows) answers an empty list.
+    pub fn server_permissions(&self) -> Result<Vec<crate::models::ServerPermission>, ClientError> {
+        Ok(self.get::<crate::models::ServerPermissionList>("/v1/settings/permissions")?.permissions)
+    }
+
     // Bubbles
+
+    /// `POST /v1/bubbles/:id/actions/:action`: presses one button of a bubble. The host runs it once.
+    pub fn press_bubble(&self, bubble: &str, action: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/bubbles/{}/actions/{}", path_segment(bubble), path_segment(action)),
+            json!({}),
+        )
+        .map(|_| ())
+    }
 
     pub fn bubbles(&self) -> Result<Vec<Bubble>, ClientError> {
         Ok(self.get::<BubbleList>("/v1/bubbles")?.bubbles)
@@ -1493,6 +1524,43 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::fake::serve;
+
+    #[test]
+    fn the_server_computer_calls_go_to_their_routes() {
+        let fake = serve(vec![
+            (200, "{}"),
+            (200, "{}"),
+            (200, "{}"),
+            (200, r#"{"permissions":[{"id":"documents","name":"Documents folder","state":"denied","detail":"d"}]}"#),
+            (403, r#"{"error":{"code":"desktop_only","message":"no"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.press_bubble("remote-pairing:p 1", "allow").unwrap();
+        client.approve_automation("a1").unwrap();
+        client.reject_automation("a1").unwrap();
+        let rows = client.server_permissions().unwrap();
+        assert_eq!((rows[0].id.as_str(), rows[0].state.as_str()), ("documents", "denied"));
+        assert!(client.approve_automation("a1").is_err());
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/bubbles/remote-pairing%3Ap%201/actions/allow HTTP/1.1",
+                "POST /v1/automations/a1/approve HTTP/1.1",
+                "POST /v1/automations/a1/reject HTTP/1.1",
+                "GET /v1/settings/permissions HTTP/1.1",
+                "POST /v1/automations/a1/approve HTTP/1.1",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bubble_reads_its_actions() {
+        let fake = serve(vec![(200, r#"{"bubbles":[{"id":"b","title":"t","actions":[{"id":"x","title":"Allow","style":"primary"},{"id":"y","title":"Deny"}],"mac_only":true}]}"#)]);
+        let bubbles = Client::new(&fake.url, Some("t".into())).bubbles().unwrap();
+        assert_eq!(bubbles[0].actions.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Allow", "Deny"]);
+    }
     use super::*;
 
     #[test]

@@ -6,12 +6,39 @@ use crate::onboarding_steps::HOST_ANSWER;
 use crate::setup::{AgentRow, AgentState, OnboardingModel, PetDraw, Platform, SettingsTab, Step};
 use crate::speech_models::{size_text, ModelsState};
 
-/// The line in the footer of every step. The data folder is the one the host keeps.
-pub fn privacy_line(platform: Platform) -> String {
-    match platform {
-        Platform::Windows => "Your chats and notes stay on this PC in %USERPROFILE%\\.ironpet.".into(),
-        Platform::Mac => "Your chats and notes stay on this Mac in ~/.ironpet.".into(),
-        Platform::Linux => "Your chats and notes stay on this PC in ~/.ironpet.".into(),
+/// Where the server this app talks to keeps the data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// The server runs on this computer, so its data folder is a folder here.
+    ThisComputer,
+    /// The server runs on another computer. The name is `None` when the pairing has none.
+    Server(Option<String>),
+}
+
+impl Place {
+    /// `same_computer` is `Pairing::is_same_computer()`. `host_name` is the pairing's name, which the app falls back to the
+    /// server's address for when the pairing has none. An address is not a name, so it counts as unnamed.
+    pub fn of(same_computer: bool, host_name: &str) -> Self {
+        let name = host_name.trim();
+        if same_computer {
+            Place::ThisComputer
+        } else if name.is_empty() || name.contains("://") {
+            Place::Server(None)
+        } else {
+            Place::Server(Some(name.to_string()))
+        }
+    }
+}
+
+/// The line in the footer of every step. On this computer it names the folder the bundled server keeps (`DataFolder.resolve`:
+/// `~/.ironpet`, and `%LOCALAPPDATA%\IronPet` on Windows). With a server on another computer the data is there, so it names no folder.
+pub fn privacy_line(platform: Platform, place: &Place) -> String {
+    match (place, platform) {
+        (Place::Server(Some(name)), _) => format!("Your chats and notes are kept on {name}, the computer this app is connected to."),
+        (Place::Server(None), _) => "Your chats and notes are kept on the server you connected to.".into(),
+        (Place::ThisComputer, Platform::Windows) => "Your chats and notes stay on this PC in %LOCALAPPDATA%\\IronPet.".into(),
+        (Place::ThisComputer, Platform::Mac) => "Your chats and notes stay on this Mac in ~/.ironpet.".into(),
+        (Place::ThisComputer, Platform::Linux) => "Your chats and notes stay on this PC in ~/.ironpet.".into(),
     }
 }
 
@@ -372,9 +399,35 @@ mod tests {
 
     #[test]
     fn the_privacy_line_names_the_computer_and_its_folder() {
-        assert_eq!(privacy_line(Platform::Mac), "Your chats and notes stay on this Mac in ~/.ironpet.");
-        assert!(privacy_line(Platform::Windows).starts_with("Your chats and notes stay on this PC in %USERPROFILE%"));
-        assert!(privacy_line(Platform::Linux).ends_with("~/.ironpet."));
+        let here = Place::ThisComputer;
+        assert_eq!(privacy_line(Platform::Mac, &here), "Your chats and notes stay on this Mac in ~/.ironpet.");
+        assert_eq!(privacy_line(Platform::Linux, &here), "Your chats and notes stay on this PC in ~/.ironpet.");
+        assert_eq!(privacy_line(Platform::Windows, &here), "Your chats and notes stay on this PC in %LOCALAPPDATA%\\IronPet.");
+    }
+
+    #[test]
+    fn the_privacy_line_names_the_server_when_it_is_on_another_computer() {
+        let named = Place::of(false, "studio");
+        let unnamed = Place::of(false, "");
+        for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+            assert_eq!(
+                privacy_line(platform, &named),
+                "Your chats and notes are kept on studio, the computer this app is connected to."
+            );
+            assert_eq!(privacy_line(platform, &unnamed), "Your chats and notes are kept on the server you connected to.");
+            for place in [&named, &unnamed] {
+                let line = privacy_line(platform, place);
+                assert!(!line.contains(".ironpet") && !line.contains("LOCALAPPDATA"), "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_comes_from_the_pairing() {
+        assert_eq!(Place::of(true, "studio"), Place::ThisComputer);
+        assert_eq!(Place::of(false, " studio "), Place::Server(Some("studio".into())));
+        // The app uses the address when the pairing has no name.
+        assert_eq!(Place::of(false, "https://192.168.1.20:47382"), Place::Server(None));
     }
 
     #[test]

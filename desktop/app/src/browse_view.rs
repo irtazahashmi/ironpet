@@ -267,6 +267,18 @@ impl BrowseView {
         );
     }
 
+    fn focus_agent(&mut self, id: String, cx: &mut Context<Self>) {
+        self.on_host(
+            cx,
+            move |client| client.focus_agent(&id).map_err(|e| e.to_string()),
+            |this, result, cx| match result {
+                Err(e) => this.rows = Some(Err(e)),
+                // The server marks a finished session as seen, so the list changes.
+                Ok(()) => this.reload(cx),
+            },
+        );
+    }
+
     fn ask_about(&mut self, id: String, cx: &mut Context<Self>) {
         self.on_host(
             cx,
@@ -447,7 +459,7 @@ fn count_dots(rows: Option<&Vec<Row>>) -> gpui::Div {
 }
 
 /// One session as the Mac draws it: a status icon, the folder name and prompt, the step it is on, the agent's name and the time.
-fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
+fn agent_card(ix: usize, row: &Row, card: browse::AgentCard) -> gpui::Stateful<gpui::Div> {
     use browse::AgentGroup::*;
     let p = ui::palette();
     let (icon, colour) = match card.group {
@@ -485,6 +497,7 @@ fn agent_card(row: &Row, card: browse::AgentCard) -> impl IntoElement {
             .child(div().min_w_0().text_ellipsis().overflow_hidden().whitespace_nowrap().child(SharedString::from(d)))
     });
     div()
+        .id(("agent", ix))
         .flex_none()
         .flex()
         .gap_3()
@@ -743,7 +756,8 @@ impl BrowseView {
                 continue;
             }
             if let Some(card) = row.agent.clone() {
-                list = list.child(agent_card(&row, card));
+                let id = row.id.clone();
+                list = list.child(agent_card(ix, &row, card).on_click(cx.listener(move |this, _, _, cx| this.focus_agent(id.clone(), cx))));
                 continue;
             }
             if let Some(card) = row.alert.clone() {

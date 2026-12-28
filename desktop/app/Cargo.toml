@@ -1,11 +1,15 @@
 [package]
 name = "ironpet-desktop"
+# `cargo run -p ironpet-desktop` starts the app, as it did before the dev-only calendar check was added.
+default-run = "ironpet"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "The ironpet desktop shell: tray icon, pet window, chat, tasks and automations windows, notifications and a global hotkey, built with GPUI."
 
 [features]
+# Builds `ironpet-calendar-check`, which runs the Calendar and Reminders tools against the real apps. Dev only: a release builds without it, so the target is skipped.
+calendar-check = []
 # Renders the pet, chat and menu views from sample data to PNG with `ironpet --render-previews <dir>`. Dev only.
 previews = ["gpui/test-support", "gpui_platform/test-support"]
 
@@ -17,6 +21,12 @@ e2e-hooks = ["gpui/test-support", "gpui_platform/test-support", "ironpet-shell-c
 name = "ironpet"
 path = "src/main.rs"
 
+# A dev-only check of the Calendar and Reminders tools against the real apps (macOS). No release build turns the feature on.
+[[bin]]
+name = "ironpet-calendar-check"
+path = "tools/calendar_check.rs"
+required-features = ["calendar-check"]
+
 [dependencies]
 ironpet-shell-core = { path = "../shell-core" }
 ironpet-front = { path = "../front" }
@@ -27,6 +37,8 @@ gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] 
 unicode-segmentation = "1"
 # The terminal model of a dashboard's terminal card (the one Zed uses with GPUI): it parses the host's output into a grid. No window code.
 alacritty_terminal = { version = "=0.26.0", default-features = false }
+# The wake-up channel of the main loop (`signal.rs`). Already in the lock through GPUI.
+futures = { version = "0.3", default-features = false, features = ["std"] }
 serde_json = "1"
 # The local time zone, for the clock under each chat message.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -93,6 +105,10 @@ core-graphics = { version = "0.24", features = ["highsierra"] }
 core-foundation = "0.10"
 objc2 = "0.6"
 raw-window-handle = "0.6"
+# Calendar and Reminders for a server's agents, through EventKit. Only the classes the source uses. objc2 0.6 and block2 0.6 are in the lock.
+objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "EKAlarm", "EKCalendar", "EKCalendarItem", "EKEvent", "EKEventStore", "EKObject", "EKReminder", "EKTypes"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSCalendar", "NSDate", "NSError", "NSString", "NSTimeZone", "NSPredicate", "NSObject"] }
+block2 = "0.6"
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }

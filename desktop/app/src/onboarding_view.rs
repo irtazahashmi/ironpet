@@ -8,7 +8,7 @@ use gpui::{
     div, prelude::*, px, rgb, svg, AnyElement, Context, Entity, EventEmitter, ScrollHandle, SharedString, Window,
 };
 use ironpet_shell_core::atlas::AtlasRow;
-use ironpet_shell_core::onboarding_shell::privacy_line;
+use ironpet_shell_core::onboarding_shell::{privacy_line, Place};
 use ironpet_shell_core::onboarding_steps::Question;
 #[cfg(feature = "previews")]
 use ironpet_shell_core::onboarding_steps::VoiceChoice;
@@ -546,7 +546,11 @@ impl Render for OnboardingView {
                 }),
         );
         let left: AnyElement = if step == Step::Welcome {
-            let line = privacy_line(self.model.platform());
+            let place = match &self.state.read(cx).setup {
+                Some(setup) => Place::of(setup.same_computer(), &setup.host_name),
+                None => Place::ThisComputer,
+            };
+            let line = privacy_line(self.model.platform(), &place);
             div().text_size(px(10.5)).text_color(faint(0x66)).child(SharedString::from(line)).into_any_element()
         } else {
             div()

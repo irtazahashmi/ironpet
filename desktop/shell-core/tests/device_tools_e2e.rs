@@ -14,6 +14,8 @@
 //!   client sent, byte for byte, and follows its own switch.
 //! - Desktop control: with a fake `DesktopSource`, the agent lists the nine tools only while the switch is on, reads a window, presses an
 //!   element by its ref on the client, and the client's log never holds a typed text.
+//! - Calendar and Reminders: with a fake `CalendarSource`, the agent lists the five tools only while the switch is on, reads tomorrow's
+//!   events, adds a reminder with an alarm, and the client's log never holds a title.
 //! - S7: the connection drops during a call, the command keeps running, and `shell_output` reads it after the reconnect.
 //! - Connections on this computer: a local-command MCP server (the fixture in `tests/fixtures/`) is listed as `<device>__<slug>_<tool>`
 //!   with "Runs on <device>.", its tools run with the arguments unchanged and its image and `isError` come back, a closed channel
@@ -27,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ironpet_front::{lan_address, phone_link, Front, FrontConfig, Identity};
+use ironpet_shell_core::device_tools::calendar::{Access, CalendarApp, CalendarSource, CalendarSupport, Event, EventDraft, Reminder, ReminderDraft};
 use ironpet_shell_core::device_tools::channel::Status;
 use ironpet_shell_core::device_tools::desktop::{Budget, DesktopSource, DesktopSupport, DesktopWindow, MouseKind, Node, Point, Rect, Root, SourceError, TypeMethod, Typed};
 use ironpet_shell_core::device_tools::groups::Group;
@@ -191,7 +194,9 @@ impl Rig {
         service.set_screen_source(Arc::new(FakeScreen));
         let desktop = Arc::new(FakeDesktop::default());
         service.set_desktop_source(desktop.clone());
-        Client { service, pairing, config, shown, desktop }
+        let calendar = Arc::new(FakeCalendar::default());
+        service.set_calendar_source(calendar.clone());
+        Client { service, pairing, config, shown, desktop, calendar }
     }
 
     /// What `ironpet mcp` does: one JSON-RPC message to the host's agent listener with the local token.
@@ -338,9 +343,52 @@ impl ScreenSource for FakeScreen {
     }
 }
 
+/// A Calendar and Reminders source with one event, that notes what it was asked.
+#[derive(Default)]
+struct FakeCalendar {
+    calls: Mutex<Vec<String>>,
+}
+
+impl CalendarSource for FakeCalendar {
+    fn support(&self) -> CalendarSupport {
+        CalendarSupport::Available
+    }
+    fn permission(&self, _: CalendarApp) -> Access {
+        Access::Allowed
+    }
+    fn request(&self, _: CalendarApp) {}
+    fn time_zone_name(&self) -> String {
+        "UTC".into()
+    }
+    fn events(&self, from: i64, to: i64) -> Result<Vec<Event>, String> {
+        self.calls.lock().unwrap().push(format!("events {}", to - from));
+        Ok(vec![Event { id: "e1".into(), title: "Dentist-4711".into(), start: from + 3600, end: from + 7200, all_day: false, location: None, notes: None, calendar: "Home".into() }])
+    }
+    fn calendars(&self) -> Result<Vec<String>, String> {
+        Ok(vec!["Home".into()])
+    }
+    fn add_event(&self, _: &EventDraft) -> Result<Event, String> {
+        Err("not used".into())
+    }
+    fn reminder_lists(&self) -> Result<Vec<String>, String> {
+        Ok(vec!["Reminders".into()])
+    }
+    fn reminders(&self, _: bool, _: Option<&str>) -> Result<Vec<Reminder>, String> {
+        Ok(Vec::new())
+    }
+    fn add_reminder(&self, draft: &ReminderDraft) -> Result<Reminder, String> {
+        self.calls.lock().unwrap().push(format!("add_reminder alarm={:?}", draft.alarm.is_some()));
+        Ok(Reminder { id: "r1".into(), title: draft.title.clone(), due: draft.due.clone(), completed: false, list: "Reminders".into(), notes: None })
+    }
+    fn complete_reminder(&self, _: &str) -> Result<Reminder, String> {
+        Err("not used".into())
+    }
+}
+
 struct Client {
     shown: Arc<Recorder>,
     desktop: Arc<FakeDesktop>,
+    calendar: Arc<FakeCalendar>,
     service: ToolService,
     pairing: Pairing,
     config: PathBuf,
@@ -744,6 +792,51 @@ fn the_agent_reads_a_window_and_presses_an_element_by_its_ref_and_desktop_contro
     let (text, is_error) = rig.call("test_pc", "desktop_press", json!({"ref": reference}));
     assert!(is_error && text.contains("is stale"), "{text}");
     assert_eq!(client.desktop.calls.lock().unwrap().len(), 2, "nothing ran after the switch went off");
+    drop(client.config);
+}
+
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+fn the_agent_lists_the_calendar_tools_only_while_their_switch_is_on_and_reads_events_and_adds_a_reminder() {
+    let rig = Rig::start();
+    let client = rig.client("Test PC");
+    client.open();
+
+    // Off, which is the default for a new pairing: no tool is listed, and a call that still arrives is refused and runs nothing.
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")), "{:?}", rig.tool_names());
+    let (text, is_error) = rig.call("test_pc", "calendar_events", json!({"from": "2030-01-02"}));
+    assert!(is_error && text.contains("no tool"), "{text}");
+    assert!(client.calendar.calls.lock().unwrap().is_empty());
+
+    // On: the five tools, with the device prefix.
+    client.service.set_switch(Group::Calendar, true).unwrap();
+    let names: Vec<_> = rig.tool_names().into_iter().filter(|n| n.starts_with("test_pc__")).collect();
+    let wanted: Vec<String> = ironpet_shell_core::device_tools::calendar::TOOL_NAMES.iter().map(|n| format!("test_pc__{n}")).collect();
+    assert_eq!(names, wanted);
+
+    let (text, is_error) = rig.call("test_pc", "calendar_events", json!({"from": "2030-01-02"}));
+    assert!(!is_error, "{text}");
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((answer["count"].as_i64(), answer["events"][0]["title"].as_str()), (Some(1), Some("Dentist-4711")));
+    let (text, is_error) = rig.call("test_pc", "reminder_add", json!({"title": "Water plants-9921", "due": "2030-01-02T09:00"}));
+    assert!(!is_error, "{text}");
+    let calls = client.calendar.calls.lock().unwrap().clone();
+    assert!(calls[0] == "events 86400", "a day: {calls:?}");
+    assert_eq!(calls[1], "add_reminder alarm=true");
+
+    // The rows hold the tools and counts, and never a title.
+    let rows = client.service.snapshot(10).rows;
+    assert_eq!((rows[0].tool.as_str(), rows[0].detail.as_deref(), rows[0].ok), ("reminder_add", Some("title 17 characters"), true));
+    assert_eq!(rows[1].tool, "calendar_events");
+    let log = text_of(client.service.log().path());
+    assert!(!log.contains("Dentist-4711") && !log.contains("Water plants-9921"), "{log}");
+
+    // Off again: nothing is listed and nothing more runs.
+    client.service.set_switch(Group::Calendar, false).unwrap();
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")));
+    let (_, is_error) = rig.call("test_pc", "reminder_add", json!({"title": "late"}));
+    assert!(is_error);
+    assert_eq!(client.calendar.calls.lock().unwrap().len(), 2, "nothing ran after the switch went off");
     drop(client.config);
 }
 

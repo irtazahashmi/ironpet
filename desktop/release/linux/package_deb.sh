@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Builds the Debian package of the Linux desktop app. Usage: package_deb.sh <binary> <version> <out-dir>
+#
+# Environment: HOST_BINARY (IronPetHost) and FRONT_BINARY (ironpet-front) are required. They are installed in /usr/lib/ironpet, where
+# the app looks for them (shell-core/src/bundled_server.rs). IRONPET_SCHEMA must be the schema of that IronPetHost
+# (../check_schema.sh), the number the app was built with.
+#
+# Writes <out-dir>/IronPet-<version>-linux-<arch>.deb and the .deb.sha256 beside it, where <arch> is what `dpkg --print-architecture`
+# says (amd64 on a release runner). The package has the binary, a desktop entry, the icons and the copyright file. The desktop
+# entry's file id and its icon name are the app_id that the app's windows set ("ai.ironpet.desktop"), so GNOME matches a running
+# window to the entry. Needs dpkg-dev (dpkg-deb, dpkg-shlibdeps).
+set -euo pipefail
+
+binary="${1:?usage: package_deb.sh <binary> <version> <out-dir>}"
+version="${2:?usage: package_deb.sh <binary> <version> <out-dir>}"
+out="${3:?usage: package_deb.sh <binary> <version> <out-dir>}"
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../../.." && pwd)"
+app_id="ai.ironpet.desktop"
+
+if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]]; then
+  echo "error: the version is not like 0.1.0 or 0.1.0-beta.1" >&2
+  exit 1
+fi
+test -f "$binary" || { echo "error: $binary is not a file" >&2; exit 1; }
+host="${HOST_BINARY:?set HOST_BINARY to the IronPetHost binary}"
+front="${FRONT_BINARY:?set FRONT_BINARY to the ironpet-front binary}"
+test -f "$host" || { echo "error: $host is not a file" >&2; exit 1; }
+test -f "$front" || { echo "error: $front is not a file" >&2; exit 1; }
+"$here/../check_schema.sh" "$host" >&2
+
+# The test-only e2e-hooks build can switch "Commands and files" on and read its log, so it never ships. Its script driver reads
+# IRONPET_E2E_SCRIPT, a name that is in the binary only when the feature is on.
+if grep -aq IRONPET_E2E_SCRIPT "$binary"; then
+  echo "error: $binary was built with the e2e-hooks feature, which a release must not have" >&2
+  exit 1
+fi
+
+arch="$(dpkg --print-architecture)"
+# A "-" in a Debian version starts the package revision, so 0.1.0-beta.1 becomes 0.1.0~beta.1, which also sorts before 0.1.0.
+deb_version="${version//-/~}"
+name="IronPet-$version-linux-$arch.deb"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+stage="$work/stage"
+mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/lib/ironpet" "$stage/usr/share/applications" "$stage/usr/share/doc/ironpet"
+install -m 0755 "$binary" "$stage/usr/bin/ironpet"
+install -m 0755 "$host" "$stage/usr/lib/ironpet/IronPetHost"
+install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
+install -m 0644 "$here/$app_id.desktop" "$stage/usr/share/applications/$app_id.desktop"
+for size in 48 128 256 512; do
+  dir="$stage/usr/share/icons/hicolor/${size}x${size}/apps"
+  mkdir -p "$dir"
+  install -m 0644 "$here/icons/$size.png" "$dir/$app_id.png"
+done
+install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/ironpet/copyright"
+
+# The libraries the binary links, from dpkg-shlibdeps. It reads debian/control of the folder it runs in, so it gets a minimal one.
+mkdir -p "$work/shlibs/debian"
+printf 'Source: ironpet\n\nPackage: ironpet\nArchitecture: any\n' > "$work/shlibs/debian/control"
+(cd "$work/shlibs" && dpkg-shlibdeps -O -e"$stage/usr/bin/ironpet" -e"$stage/usr/lib/ironpet/IronPetHost" -e"$stage/usr/lib/ironpet/ironpet-front" 2> "$work/shlibdeps.log" > "$work/shlibdeps.out") || {
+  cat "$work/shlibdeps.log" >&2
+  echo "error: dpkg-shlibdeps failed" >&2
+  exit 1
+}
+cat "$work/shlibdeps.log" >&2
+shlibs="$(sed -n 's/^shlibs:Depends=//p' "$work/shlibdeps.out")"
+test -n "$shlibs" || { echo "error: dpkg-shlibdeps found no libraries" >&2; exit 1; }
+
+# Libraries the app opens at run time with dlopen, which dpkg-shlibdeps cannot see (found in /proc/<pid>/maps of the running app with its window open, under Xvfb in a clean ubuntu:24.04):
+#   libvulkan1, mesa-vulkan-drivers  GPUI draws with Vulkan: the loader, and a driver (lavapipe, or the GPU's own) that the loader finds
+#   libwayland-client0               the Wayland session
+#   libxkbcommon0, libxkbcommon-x11-0  keyboard handling on Wayland and on X11
+#   libx11-xcb1, libxcb1             the X11 session
+#   libfreetype6                     fonts
+#   libasound2t64                    the microphone (cpal)
+dlopen_deps=""
+for dep in libvulkan1 mesa-vulkan-drivers libwayland-client0 libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxcb1 libfreetype6 libasound2t64; do
+  # Leave out a library that dpkg-shlibdeps already lists.
+  if ! grep -qE "(^|, )$dep( |,|\$)" <<< "$shlibs"; then dlopen_deps="$dlopen_deps, $dep"; fi
+done
+
+size_kib="$(du -sk "$stage/usr" | cut -f1)"
+cat > "$stage/DEBIAN/control" <<CONTROL
+Package: ironpet
+Version: $deb_version
+Architecture: $arch
+Maintainer: ironpet project <https://github.com/irtazahashmi/ironpet>
+Installed-Size: $size_kib
+Depends: $shlibs$dlopen_deps
+Recommends: xdotool, gnome-shell-extension-appindicator, gnome-keyring
+Section: utils
+Priority: optional
+Homepage: https://ironpet.ai
+Description: Desktop pet that watches coding agents and chats with them
+ IronPet shows a pet on the desktop. This package is the desktop app and the
+ ironpet server it starts (IronPetHost) with the front that serves the phone.
+CONTROL
+
+mkdir -p "$out"
+dpkg-deb --root-owner-group --build "$stage" "$out/$name" >&2
+(cd "$out" && sha256sum "$name" > "$name.sha256")
+echo "$out/$name"

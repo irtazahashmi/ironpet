@@ -25,6 +25,8 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # The pairing id: 128 random bits made when a pairing is saved.
 getrandom = "0.2"
+# The dates of the Calendar and Reminders tools: the time zone of this computer, and no other. The same crate and features as the app.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [features]
 # Lets a run of the app use another keychain file, named by `IRONPET_DESKTOP_KEYCHAIN`. Dev only: a release build ignores the variable.

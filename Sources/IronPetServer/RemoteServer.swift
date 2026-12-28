@@ -105,7 +105,7 @@ package final class RemoteServer {
     nonisolated static let maxSocketMessage = 16 << 10
 
     package let service: RemoteService
-    private let api: IronPetAPI
+    let api: IronPetAPI
     /// Answers `session.hello` on the event socket. Nothing else of the method table is reachable through a socket.
     private let rpc: RPCDispatcher
     private let uploads: RemoteUploads
@@ -117,6 +117,8 @@ package final class RemoteServer {
     package var itemInterval: Duration = .milliseconds(100)
     /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
     package var secrets: (any SecretStore)?
+    /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. `IronPetHost` sets the real one on macOS. Until then the list is empty.
+    package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
     /// The one-time move of the Swift Mac app's saved keys. Set by the Mac host only. Nil answers `404`.
     package var keyImporter: (any KeyImporting)?
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
@@ -387,7 +389,7 @@ package final class RemoteServer {
             await self.desktopHost(context) { host in
                 guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
                 let me = context.device?.id
-                return ["devices": self.service.store.devices().map { device -> [String: Any] in
+                var list: [String: Any] = ["devices": self.service.store.devices().map { device -> [String: Any] in
                     var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
                                               "full_control": device.has(RemoteScope.desktop), "this_device": device.id == me]
                     if let seen = device.lastSeen { row["last_seen"] = ISO8601Formats.string(from: seen) }
@@ -395,6 +397,20 @@ package final class RemoteServer {
                     if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
                     return row
                 }]
+                // The Macs this one syncs with, and why that waits when the secret store needs the user (no dialog opens here).
+                if let clients = self.api.syncClients {
+                    list["keychain_access_needed"] = clients.keychainAccessNeeded
+                    list["peers"] = clients.peers.all().filter { $0.direction == .outbound }.map { peer -> [String: Any] in
+                        var row: [String: Any] = ["node": peer.nodeID, "name": peer.name, "kind": peer.kind.rawValue,
+                                                  "syncing": clients.loop(for: peer.nodeID) != nil]
+                        if let seen = peer.lastSuccess { row["last_sync"] = ISO8601Formats.string(from: seen) }
+                        if clients.loop(for: peer.nodeID) == nil, clients.keychainAccessNeeded {
+                            row["paused"] = "Waiting for access to this computer's secret store. Syncing with this Mac starts when access is allowed."
+                        }
+                        return row
+                    }
+                }
+                return list
             }
         }
         // A new single-use pairing code as a loopback link; the desktop app turns it into the link a phone scans.
@@ -602,6 +618,7 @@ package final class RemoteServer {
         addToolRoutes(to: router)
         addSyncRoutes(to: router)
         addKeyImportRoutes(to: router)
+        addAgentFocusRoutes(to: router)
     }
 
     /// The change log exchange (sync step 2). POST for both, since a vector is a JSON object. The caller names its node in
@@ -796,6 +813,21 @@ package final class RemoteServer {
         router.post("/v1/automations/:id/resume") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
+        }
+        // The Mac's Approve and Reject buttons, for the desktop app on the server's own computer only.
+        router.post("/v1/automations/:id/approve") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                try host.requireSameMachine("approving what an automation runs is the decision of the person at this computer.")
+                return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).approve(id))
+            }
+        }
+        router.post("/v1/automations/:id/reject") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                try host.requireSameMachine("rejecting what an automation runs is the decision of the person at this computer.")
+                return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).reject(id))
+            }
         }
         router.post("/v1/automations/:id/run-now") { [self] _, context in
             let id = Self.parameter(context, "id")
@@ -1030,6 +1062,13 @@ package final class RemoteServer {
             }
         }
         addDesktopHostRoutes(to: router)
+        // The server process's own folder permissions, for the desktop app on the server's own computer.
+        router.get("/v1/settings/permissions") { [self] _, context in
+            await self.desktopHost(context) { host in
+                try host.requireSameMachine("these are the permissions of the server process on this computer.")
+                return ServerPermissions.list(probe: self.permissionProbe)
+            }
+        }
         router.get("/v1/settings/pets") { [self] _, context in await self.phoneFour(context) { api, _ in await RemotePhoneSettings(api: api).pets() } }
         router.post("/v1/settings/pet") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -1417,7 +1456,7 @@ package final class RemoteServer {
     private struct Built: @unchecked Sendable { let value: [String: Any] }
 
     /// Runs `work` on the main actor and encodes what it returns after the hop, so the JSON of a reply never runs there.
-    private nonisolated static func reply(_ status: Int, _ work: @MainActor () async throws -> [String: Any]) async -> Response {
+    nonisolated static func reply(_ status: Int, _ work: @MainActor () async throws -> [String: Any]) async -> Response {
         do {
             let built = try await onMain { Built(value: try await work()) }
             return json(status, built.value)

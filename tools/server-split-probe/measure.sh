@@ -12,6 +12,12 @@
 #   --bundles DIR       use the signed bundles in DIR instead of building (they were made by --build-only)
 #   --register-only     register the launch methods and leave them for a restart, then check with --after-login
 #   --after-login       after a restart or a new login: report what came back, then clean up
+#   --probe-1289        a different measurement (issue 1289, no S1 to S7): which name macOS shows when the server, started by the app as a
+#                       detached child, asks for Microphone, Screen Recording and Accessibility. Builds and signs the test bundle
+#                       "IronPet Probe 1289" (ids dev.ironpet.test1289.probe and .server), starts it, collects the tccd log, writes
+#                       results/RESULTS-1289.md. Keeps the bundle (a person may click Allow on it). It answers no dialog.
+#                       With --build-only DIR it only builds; with --bundles DIR it runs those.
+#   --clean-1289        with --probe-1289: quit the test app and remove its work folder (and the bundle in it), nothing else
 #   --dry-run           print every build and codesign command, run nothing
 #   --work DIR, --out DIR   scratch folder and results folder
 #   IRONPET_ROOT, IRONPET_DESKTOP_CONFIG   default to folders in the scratch folder; the run refuses a value inside ~/.ironpet
@@ -25,6 +31,7 @@ UIDN=$(id -u)
 
 IDENTITY="${IDENTITY:-}"
 BUNDLE_ID="dev.ironpet.proto1272.probe"
+P1289=0; CLEAN1289=0; WORK_SET=0
 WITH_TCC=0; TCC_PROMPTS=0; ONLY=""; DRY=0; BUILD_ONLY=""; BUNDLES_IN=""; REGISTER_ONLY=0; AFTER_LOGIN=0
 WORK="/private/tmp/ironpet-proto1272-$UIDN"
 OUT="$HERE/results"
@@ -45,21 +52,31 @@ while [ $# -gt 0 ]; do
     --register-only) REGISTER_ONLY=1; shift ;;
     --after-login) AFTER_LOGIN=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    --work) WORK="$2"; shift 2 ;;
+    --probe-1289) P1289=1; shift ;;
+    --clean-1289) CLEAN1289=1; shift ;;
+    --work) WORK="$2"; WORK_SET=1; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 64 ;;
   esac
 done
 
+# The 1289 measurement has its own ids and folder, and never the real ones.
+if [ "$P1289" = 1 ]; then
+  BUNDLE_ID="dev.ironpet.test1289.probe"
+  [ "$WORK_SET" = 1 ] || WORK="/private/tmp/ironpet-test1289-$UIDN"
+  # Only what this Mac already has: ironpet-dev when it is a valid identity (as scripts/bundle_vars.sh picks it), else ad hoc.
+  if [ -z "$IDENTITY" ] && security find-identity -v -p codesigning 2>/dev/null | grep -q '"ironpet-dev"'; then IDENTITY="ironpet-dev"; fi
+fi
+
 # The cleanup deletes the scratch folder, so it must be a folder this kit names.
 case "$WORK" in
-  /*proto1272*) ;;
-  *) echo "--work must be an absolute path that contains proto1272 (the cleanup deletes it): got '$WORK'" >&2; exit 64 ;;
+  /*proto1272*|/*test1289*) ;;
+  *) echo "--work must be an absolute path that contains proto1272 or test1289 (the cleanup deletes it): got '$WORK'" >&2; exit 64 ;;
 esac
 
 # On a Mac that runs other things, keep to the test ids. A Mac or VM set aside for the rerun may use the real id.
-if [ "${PROBE_ALLOW_ANY_BUNDLE_ID:-0}" != 1 ]; then
+if [ "${PROBE_ALLOW_ANY_BUNDLE_ID:-0}" != 1 ] && [ "$P1289" = 0 ]; then
   case "$BUNDLE_ID" in dev.ironpet.proto1272.probe*) ;; *) echo "bundle id must start with dev.ironpet.proto1272.probe (set PROBE_ALLOW_ANY_BUNDLE_ID=1 on a Mac set aside for this)" >&2; exit 64 ;; esac
 fi
 
@@ -73,6 +90,7 @@ for v in "$IRONPET_ROOT" "$IRONPET_DESKTOP_CONFIG"; do
 done
 export IRONPET_ROOT IRONPET_DESKTOP_CONFIG
 APP_NAME="IronPet Probe 1272"
+[ "$P1289" = 1 ] && APP_NAME="IronPet Probe 1289"
 BUILD="$WORK/build"
 # The same folder every run. A fresh path for every run made SMAppService answer "Operation not permitted" for every register, while a path it
 # had seen before worked. The price: after a rebuild with different code, the first registration is enabled but never starts
@@ -792,6 +810,170 @@ finish() {
   [ "${CLEAN_OK:-}" = clean ]
   exit $?
 }
+
+
+# ---------------------------------------------------------------- 1289: which name does macOS show for the server's permission requests
+
+# The bundle is laid out like the final one: Contents/MacOS/app (the AppKit app) and Contents/MacOS/IronPetHost (the server).
+# The server is signed first, with its own identifier, then the app. Both carry the hardened runtime and the app's entitlements.
+make_bundle_1289() { # dest.app binary
+  local app="$1" bin="$2" c="$1/Contents"
+  run mkdir -p "$c/MacOS"
+  run cp "$bin" "$c/MacOS/app"
+  run cp "$bin" "$c/MacOS/IronPetHost"
+  if [ "$DRY" = 0 ]; then
+    cat > "$c/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>app</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>CFBundleName</key><string>$APP_NAME</string>
+  <key>CFBundleDisplayName</key><string>$APP_NAME</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><false/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key><string>Test app 1289: asks for the microphone to see which name macOS shows.</string>
+</dict></plist>
+EOF
+  else
+    echo "+ write $c/Info.plist (CFBundleName $APP_NAME, LSUIElement false)"
+  fi
+  codesign_cmd "$c/MacOS/IronPetHost" "$SERVER_ID"
+  codesign_cmd "$app" "$BUNDLE_ID"
+}
+
+build_1289() {
+  say "building and signing with: $SIGN_NAME"
+  run mkdir -p "$BUILD" "$BUNDLES"
+  run swiftc -O -suppress-warnings -o "$BUILD/probe-1289" "$HERE/probe.swift" || { say "swiftc failed"; return 1; }
+  [ "$DRY" = 0 ] && codesign --force --sign - "$BUILD/probe-1289" >/dev/null 2>&1
+  [ -d "$APP" ] && run rm -r "$APP"
+  make_bundle_1289 "$APP" "$BUILD/probe-1289"
+  if [ "$DRY" = 0 ]; then
+    codesign --verify --deep --strict "$APP" 2>&1 || { say "signature check failed for $APP"; return 1; }
+  fi
+}
+
+# Lines of the tccd log between two epoch seconds. `log show` needs no permission.
+tcc_log() { # from-epoch to-epoch
+  log show --style compact --start "$(date -r "$1" '+%Y-%m-%d %H:%M:%S')" --end "$(date -r "$2" '+%Y-%m-%d %H:%M:%S')" \
+    --predicate 'subsystem == "com.apple.TCC"' 2>/dev/null
+}
+
+event_of() { # file who step ev key -> value of key in the matching event
+  python3 -I - "$@" <<'PY'
+import json, sys
+f, who, step, ev, key = sys.argv[1:6]
+for line in open(f):
+    try:
+        e = json.loads(line)
+    except ValueError:
+        continue
+    if e.get("who") == who and e.get("step") == step and e.get("ev") == ev:
+        v = e.get(key, "")
+        print(json.dumps(v) if isinstance(v, (dict, list)) else v)
+        break
+PY
+}
+
+run_1289() {
+  local EV="$OUT/evidence-1289" R="$OUT/RESULTS-1289.md"
+  mkdir -p "$EV" "$WORK"
+  find "$EV" -type f -delete
+  find "$WORK" -maxdepth 1 -name 'perm1289-*' -type f -delete
+  local t0; t0=$(date +%s)
+  say "starting $APP_NAME with open; signing: $SIGN_NAME"
+  open -n --env IRONPET_ROOT="$IRONPET_ROOT" --env IRONPET_DESKTOP_CONFIG="$IRONPET_DESKTOP_CONFIG" "$APP" --args --work "$WORK"
+  # Poll the on-screen windows above layer 0 (dialogs) by owner name: it needs no permission. Log when the set changes.
+  local last="" now end=$(( $(date +%s) + 180 ))
+  while [ "$(date +%s)" -le "$end" ]; do
+    now=$("$BUILD/probe-1289" tool windows)
+    if [ "$now" != "$last" ]; then echo "$(date +%H:%M:%S) $now" >> "$EV/windows.log"; last="$now"; fi
+    grep -q '"ev":"done".*"who":"app"' "$WORK/perm1289-app.jsonl" 2>/dev/null && break
+    sleep 1
+  done
+  sleep 3
+  now=$("$BUILD/probe-1289" tool windows); echo "$(date +%H:%M:%S) $now (end)" >> "$EV/windows.log"
+  cp "$WORK/perm1289-server.jsonl" "$WORK/perm1289-app.jsonl" "$EV/" 2>/dev/null
+  codesign -dvvv "$APP" > "$EV/codesign-app.txt" 2>&1
+  codesign -dvvv "$APP/Contents/MacOS/IronPetHost" > "$EV/codesign-server.txt" 2>&1
+  tcc_log "$t0" "$(( $(date +%s) + 1 ))" > "$EV/tccd-whole-run.log"
+  {
+    echo "# Probe 1289: permission requests of the server and of the app"
+    echo
+    echo "- Mac: $ENV_NOTE"
+    echo "- Signing: $SIGN_NAME"
+    echo "- Server signature: $(sig_line "$APP/Contents/MacOS/IronPetHost")"
+    echo "- App signature: $(sig_line "$APP/Contents/MacOS/app")"
+    echo "- Windows above layer 0 at the end, by owner (a dialog shows as its owner): $now"
+    echo
+    echo "| Requested by | Service | pid | Responsible process (responsibility_get_pid_responsible_for_pid) | Answer to the call |"
+    echo "|---|---|---|---|---|"
+  } > "$R"
+  local who step b a pid resp ans from to f
+  for who in server app; do
+    f="$WORK/perm1289-$who.jsonl"
+    for step in microphone screen accessibility; do
+      pid=$(event_of "$f" "$who" "$step" before pid); resp=$(event_of "$f" "$who" "$step" before responsibleExe)
+      ans=$(event_of "$f" "$who" "$step" after answer); [ -z "$ans" ] && ans=$(event_of "$f" "$who" "$step" after shareableContent)
+      [ -z "$ans" ] && ans="promptReturned=$(event_of "$f" "$who" "$step" after promptReturned)"
+      echo "| $who | $step | ${pid:-?} | ${resp:-?} | $(clean_cell "$ans") |" >> "$R"
+      b=$(event_of "$f" "$who" "$step" before ts); a=$(event_of "$f" "$who" "$step" after ts)
+      if [ -n "$b" ] && [ -n "$a" ]; then
+        from=$(( b / 1000 - 1 )); to=$(( a / 1000 + 3 ))
+        tcc_log "$from" "$to" > "$EV/tccd-$who-$step.log"
+      fi
+    done
+  done
+  {
+    echo
+    echo "## tccd lines per request (AUTHREQ and prompt lines; the full slices are in evidence-1289/tccd-*.log)"
+    for who in server app; do
+      for step in microphone screen accessibility; do
+        echo
+        echo "### $who, $step"
+        echo '```'
+        grep -E 'AUTHREQ|rompt' "$EV/tccd-$who-$step.log" 2>/dev/null | cut -c1-900
+        echo '```'
+      done
+    done
+  } >> "$R"
+  say "results: $R"
+}
+
+clean_1289() {
+  pkill -f -- '--perm1289-server' 2>/dev/null
+  osascript -e 'if application id "dev.ironpet.test1289.probe" is running then tell application id "dev.ironpet.test1289.probe" to quit' >/dev/null 2>&1
+  find "$WORK" -mindepth 1 -delete
+  rmdir "$WORK"
+  say "removed $WORK (the test bundle was in it)"
+}
+
+main_1289() {
+  if [ "$CLEAN1289" = 1 ]; then clean_1289; return 0; fi
+  if [ "$DRY" = 1 ]; then
+    say "dry run: nothing is built or signed, the commands are only printed. Identity: $SIGN_NAME. Bundle id: $BUNDLE_ID."
+    build_1289; return 0
+  fi
+  if [ -n "$BUILD_ONLY" ]; then
+    BUILD="$BUILD_ONLY/.build"; BUNDLES="$BUILD_ONLY"; APP="$BUNDLES/$APP_NAME.app"
+    build_1289; return $?
+  fi
+  mkdir -p "$OUT" "$WORK" "$BUILD"
+  if [ -n "$BUNDLES_IN" ]; then
+    mkdir -p "$BUNDLES"; [ -d "$APP" ] && rm -r "$APP"; ditto "$BUNDLES_IN/$APP_NAME.app" "$APP"
+    cp "$APP/Contents/MacOS/app" "$BUILD/probe-1289"
+  else
+    build_1289 || return 1
+  fi
+  run_1289
+}
+
+if [ "$P1289" = 1 ]; then main_1289; exit $?; fi
 
 # ---------------------------------------------------------------- main
 

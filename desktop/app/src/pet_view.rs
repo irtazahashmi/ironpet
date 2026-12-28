@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use gpui::{
-    div, img, prelude::*, px, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    div, img, prelude::*, px, rgb, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, SharedString,
     Point, Window, WindowControlArea,
 };
 use ironpet_shell_core::atlas::AtlasRow;
@@ -22,6 +22,8 @@ pub struct PetView {
     started: Instant,
     pressed_at: Option<Point<Pixels>>,
     on_click: ClickHandler,
+    /// The timer for the next frame change. A new render replaces it.
+    next_frame: Option<gpui::Task<()>>,
 }
 
 impl PetView {
@@ -36,6 +38,7 @@ impl PetView {
             started: Instant::now(),
             pressed_at: None,
             on_click: Box::new(on_click),
+            next_frame: None,
         }
     }
 
@@ -44,6 +47,7 @@ impl PetView {
             "working" | "running" | "busy" => AtlasRow::running(),
             "waiting" | "needsInput" | "attention" => AtlasRow::waiting(),
             "failed" | "error" => AtlasRow::failed(),
+            "done" => AtlasRow::jumping(),
             "review" => AtlasRow::review(),
             _ => AtlasRow::idle(),
         }
@@ -51,13 +55,15 @@ impl PetView {
 }
 
 impl Render for PetView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let row = state
             .pet
             .as_ref()
             .map(|p| Self::row_for(&p.mood))
             .unwrap_or_else(AtlasRow::idle);
+        let elapsed = self.started.elapsed().as_secs_f64();
+        let mut until_next = None;
         let frame = state.sheet.as_ref().and_then(|sheet| {
             let frames = sheet
                 .frames(&row)
@@ -67,12 +73,16 @@ impl Render for PetView {
             } else {
                 AtlasRow::idle()
             };
-            frames
-                .get(row.frame_at(self.started.elapsed().as_secs_f64()))
-                .cloned()
+            until_next = row.seconds_until_next_frame(elapsed);
+            frames.get(row.frame_at(elapsed)).cloned()
         });
-        // The sheet animates, so ask for the next frame as soon as this one is drawn.
-        window.request_animation_frame();
+        // Draw again when the frame changes, not at every display refresh: a sheet frame lasts 120 to 280 ms.
+        self.next_frame = until_next.map(|seconds| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs_f64(seconds)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
 
         let body = div()
             .id("pet")
@@ -103,8 +113,33 @@ impl Render for PetView {
                 this.pressed_at = None;
                 (this.on_click)(window, cx);
             }));
-        match frame {
+        let badge = state.pet.as_ref().and_then(|p| p.badge_label().map(|label| (label, p.mood != "done")));
+        let body = match frame {
             Some(frame) => body.child(img(frame).w(px(PET_WIDTH)).h(px(PET_HEIGHT))),
+            None => body,
+        };
+        // The count of sessions that wait for the user, as the Mac pet's badge: a red dot at the pet's top right.
+        match badge {
+            Some((label, urgent)) => {
+                let colour = if urgent { 0xE5484D } else { 0x30A46C };
+                body.relative().child(
+                    div()
+                        .absolute()
+                        .top(px(4.0))
+                        .right(px(4.0))
+                        .min_w(px(18.0))
+                        .h(px(18.0))
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(rgb(colour))
+                        .text_size(px(11.0))
+                        .text_color(rgb(0xFFFFFF))
+                        .child(SharedString::from(label)),
+                )
+            }
             None => body,
         }
     }
