@@ -3335,10 +3335,12 @@ name = "ironpet-desktop"
 version = "0.1.0"
 dependencies = [
  "ashpd 0.14.3",
+ "block2 0.6.2",
  "chrono",
  "core-foundation",
  "core-graphics",
  "cpal",
+ "futures",
  "futures-util",
  "global-hotkey",
  "gpui",
@@ -3349,6 +3351,8 @@ dependencies = [
  "ksni",
  "notify-rust",
  "objc2 0.6.5",
+ "objc2-event-kit",
+ "objc2-foundation 0.3.2",
  "raw-window-handle",
  "serde_json",
  "symphonia",
@@ -3385,6 +3389,7 @@ version = "0.1.0"
 dependencies = [
  "async-io",
  "base64 0.22.1",
+ "chrono",
  "futures-lite",
  "getrandom 0.2.17",
  "image",
@@ -4422,6 +4427,18 @@ name = "objc2-encode"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33"
+
+[[package]]
+name = "objc2-event-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51bc9ad7325642172110196bacd6af64027ec5549ded7fc6589ea03e0f792bf8"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
 
 [[package]]
 name = "objc2-foundation"

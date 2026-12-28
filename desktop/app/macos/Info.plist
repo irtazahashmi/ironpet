@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>ai.ironpet.desktop</string>
+	<key>CFBundleName</key>
+	<string>IronPet Desktop</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>IronPet Desktop reads and adds events in Calendar for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>IronPet Desktop reads and adds events in Calendar for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>IronPet Desktop reads, adds and finishes reminders for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>IronPet Desktop reads, adds and finishes reminders for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+</dict>
+</plist>
