@@ -1923,37 +1923,49 @@ impl SettingsView {
         sections
     }
 
-    /// "Commands and files": the toggle that lets the server's agents use this computer, what it allows, and the last 20 calls.
+    /// The tool groups: one block each with its toggle and what it allows, then the tool channel and the last 20 calls of all groups.
     fn commands_sections(&self, cx: &mut Context<Self>) -> Vec<Div> {
         use chrono::TimeZone;
         let p = ui::palette();
-        let group_model = {
+        let model = {
             let mut state = self.commands.borrow_mut();
             state.refresh(false);
-            ironpet_shell_core::permissions::commands_group(&state.snapshot)
+            ironpet_shell_core::permissions::tools_section(&state.snapshot)
         };
         let mut sections = Vec::new();
-        let mut rows = Vec::new();
-        if let Some(toggle) = &group_model.toggle {
-            rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .py_2()
-                    .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(SharedString::from(toggle.label.clone())))
-                    .child(div().flex_none().child(
-                        ui::switch("commands-and-files", toggle.on, true).on_click(cx.listener(|this, _, _, cx| this.toggle_commands(cx))),
-                    )),
-            );
+        for block in &model.groups {
+            let mut rows = Vec::new();
+            if let Some(toggle) = &block.toggle {
+                let group = block.group;
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .py_2()
+                        .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(SharedString::from(toggle.label.clone())))
+                        .child(div().flex_none().child(
+                            ui::switch(group.id(), toggle.on, true).on_click(cx.listener(move |this, _, _, cx| this.toggle_group(group, cx))),
+                        )),
+                );
+            }
+            for note in &block.help {
+                rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
+            }
+            if rows.is_empty() {
+                continue;
+            }
+            sections.push(group(Some(block.title), rows, None));
         }
-        if let Some(sentence) = group_model.public_certificate {
-            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(sentence));
+        let mut channel = Vec::new();
+        if let Some(sentence) = model.channel.public_certificate {
+            channel.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(sentence));
         }
-        for note in &group_model.notes {
-            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
+        for note in &model.channel.notes {
+            channel.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
         }
-        sections.push(group(Some(group_model.title), rows, None));
+        sections.push(group(Some("Tool channel"), channel, None));
+        let group_model = model.channel;
         let mut log = Vec::new();
         for line in &group_model.log {
             let when = chrono::Local

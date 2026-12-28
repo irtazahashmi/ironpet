@@ -104,7 +104,7 @@ pub struct OpenScreen;
 
 impl gpui::EventEmitter<OpenScreen> for SettingsView {}
 
-/// The group "Commands and files" as last read from the service. A read looks at the log file, so the page reads at most every 2 s.
+/// The tool groups as last read from the service. A read looks at the log file, so the page reads at most every 2 s.
 pub(crate) struct CommandsState {
     /// None for a state a preview set, which is never read again.
     read_at: Option<std::time::Instant>,
@@ -292,7 +292,7 @@ impl SettingsView {
         self.permissions = Permissions::new(kind, Box::new(FixedStatus(status)));
     }
 
-    /// Previews only: shows the "Commands and files" group from made-up state.
+    /// Previews only: shows the tool groups from made-up state.
     #[cfg(feature = "previews")]
     pub fn preview_commands(&mut self, snapshot: ironpet_shell_core::device_tools::service::Snapshot) {
         *self.commands.borrow_mut() = CommandsState { read_at: None, snapshot };
@@ -565,11 +565,11 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The Permissions toggle "Commands and files". It calls the one function that writes the switch.
-    pub(super) fn toggle_commands(&mut self, cx: &mut Context<Self>) {
+    /// The Permissions toggle of a tool group. It calls the one function that writes a switch.
+    pub(super) fn toggle_group(&mut self, group: ironpet_shell_core::device_tools::groups::Group, cx: &mut Context<Self>) {
         let service = ironpet_shell_core::device_tools::service::global();
-        let on = service.snapshot(0).switch_on;
-        self.local_error = service.set_switch(!on).err().map(|e| format!("Could not change the switch: {e}"));
+        let on = service.snapshot(0).is_on(group);
+        self.local_error = service.set_switch(group, !on).err().map(|e| format!("Could not change the switch: {e}"));
         self.commands.borrow_mut().refresh(true);
         cx.notify();
     }

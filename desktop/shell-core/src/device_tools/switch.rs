@@ -1,4 +1,5 @@
-//! The switch "Commands and files": one file in the app's config folder, `device-tools.json`. It names the pairing it was turned on
+//! A switch of one tool group: one file in the app's config folder, `device-tools.json` for "Commands and files" and one more file for
+//! each other group (`Group::switch_file`). It names the pairing it was turned on
 //! for, so a new pairing (another server, the same one paired again) finds it off. Only `set` writes it, and only the Settings
 //! toggle and a test call `set`. It is read from the file on every list and every call, so nothing held in memory and nothing the
 //! server sends can leave it on.
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::groups::Group;
 use crate::pairing::Pairing;
 
 pub const FILE_NAME: &str = "device-tools.json";
@@ -37,9 +39,19 @@ impl SwitchStore {
         Self { path: path.into() }
     }
 
-    /// `device-tools.json` in `config_dir`.
+    /// A store with no file: it reads off, and `set` fails.
+    pub fn never_on() -> Self {
+        Self { path: PathBuf::new() }
+    }
+
+    /// `device-tools.json` in `config_dir`, the switch of "Commands and files".
     pub fn in_dir(config_dir: &Path) -> Self {
-        Self::new(config_dir.join(FILE_NAME))
+        Self::for_group(config_dir, Group::Commands)
+    }
+
+    /// The switch file of `group` in `config_dir`.
+    pub fn for_group(config_dir: &Path, group: Group) -> Self {
+        Self::new(config_dir.join(group.switch_file()))
     }
 
     pub fn path(&self) -> &Path {

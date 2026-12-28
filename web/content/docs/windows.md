@@ -80,6 +80,18 @@ The switch is for a server on another computer. If the server runs on this compu
 
 **Other limits.** Texts and file contents that go back to the server are cut at 768 KiB. A command stops after 10 minutes unless the call names another time. At most 64 commands run at once.
 
+## Let the server's agents show notifications here
+
+The switch **Notifications** in Settings, Permissions lets the agents of a server on another computer show a system notification on this computer with the tool `notify`, for example "The build on Office PC is done". It is off for every server you pair with, and you turn it on per server. The switch is separate from **Commands and files**, so you can turn on either one without the other.
+
+With it on, an agent chooses the title (at most 100 characters) and the text (at most 1,000 characters, line breaks kept). Nothing asks you for each notification, and ironpet sets no limit on how many an agent shows. Every notification ends with the line "From an agent on" and the server's name and the start of its pin, taken from the pairing this computer saved, so a notification cannot pass as one from Windows or from another program. With the switch off, the server lists no notification tool, and a call by name shows nothing and is logged as refused.
+
+Windows shows these notifications as coming from PowerShell, as ironpet's own do until the installer registers the app. If Windows does not allow notifications for PowerShell, nothing is shown and the agent gets an error that says so. The place to allow them is Settings, System, Notifications, then PowerShell. When an administrator turned notifications off by group policy, the error says that instead. A click on a notification opens the chat.
+
+The log rows of the tool show the title and never the text.
+
+**On macOS** the notification goes to the notification centre. macOS does not tell ironpet whether it showed the notification, so the agent hears that it was handed over and where to check: System Settings, Notifications, ironpet.
+
 ## Change the hotkey
 
 Open Settings > Keyboard shortcuts, click the chip of Open chat, type the combination and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:

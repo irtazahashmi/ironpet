@@ -1,8 +1,9 @@
-//! What the app holds for "Commands and files": the switch file, the log, the registry of runs and the channel thread of the current
-//! pairing. The app calls `start` when a pairing is ready, `close` when the pairing goes away (a new server, an unpair, a refused
-//! token) and `shutdown` on quit. The Permissions page reads `snapshot`, and its toggle calls `set_switch`, the only function that
-//! writes the switch.
+//! What the app holds for the tool groups: one switch file for each group, the log, the registry of runs and the channel thread of the
+//! current pairing. The app calls `start` when a pairing is ready, `close` when the pairing goes away (a new server, an unpair, a
+//! refused token) and `shutdown` on quit. The Permissions page reads `snapshot`, and its toggles call `set_switch`, the only function
+//! that writes a switch.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -11,8 +12,10 @@ use std::time::Duration;
 
 use super::channel::{self, real::SocketConnector, Clock, Status, SystemClock};
 use super::files::Ledger;
-use super::host::{Context, ToolHost};
+use super::groups::Group;
+use super::host::{Context, Handler, ToolHost, Tools};
 use super::log::{Log, Row};
+use super::notify::{Notify, NotifyGroup};
 use super::shell::Registry;
 use super::switch::{pairing_key, SwitchStore};
 use super::text;
@@ -41,12 +44,20 @@ pub struct Snapshot {
     pub availability: Availability,
     /// The server as this computer names it (the stored name and the start of the pin).
     pub server_label: String,
-    pub switch_on: bool,
+    /// The switch of each group, in `Group::ALL` order.
+    pub switches: Vec<(Group, bool)>,
     pub channel: Status,
     /// The pairing is not pinned, so the page shows the sentence about a lapsed address.
     pub public_certificate: bool,
     /// The newest rows first.
     pub rows: Vec<Row>,
+}
+
+impl Snapshot {
+    /// Whether the switch of `group` is on for the current pairing.
+    pub fn is_on(&self, group: Group) -> bool {
+        self.switches.iter().any(|(g, on)| *g == group && *on)
+    }
 }
 
 /// The server's name as this computer shows it: the name stored with the pairing (the address's host when it has none) and the first
@@ -81,11 +92,14 @@ struct State {
 }
 
 pub struct ToolService {
-    switch: SwitchStore,
+    /// One file for each group.
+    switches: BTreeMap<Group, SwitchStore>,
     log: Arc<Log>,
     registry: Arc<Registry>,
     ledger: Arc<Ledger>,
     state: Arc<Mutex<State>>,
+    /// How this computer shows a notification, set once by the app.
+    notifier: OnceLock<Arc<dyn Notify>>,
 }
 
 static GLOBAL: OnceLock<Arc<ToolService>> = OnceLock::new();
@@ -100,12 +114,14 @@ pub fn global() -> &'static Arc<ToolService> {
 
 impl ToolService {
     pub fn new(config_dir: &Path) -> Self {
-        Self::with(SwitchStore::in_dir(config_dir), Arc::new(Log::in_dir(config_dir)), Arc::new(Registry::new()))
+        let switches = Group::ALL.into_iter().map(|group| (group, SwitchStore::for_group(config_dir, group))).collect();
+        Self::with(switches, Arc::new(Log::in_dir(config_dir)), Arc::new(Registry::new()))
     }
 
-    pub fn with(switch: SwitchStore, log: Arc<Log>, registry: Arc<Registry>) -> Self {
+    pub fn with(switches: BTreeMap<Group, SwitchStore>, log: Arc<Log>, registry: Arc<Registry>) -> Self {
         Self {
-            switch,
+            switches,
+            notifier: OnceLock::new(),
             log,
             registry,
             ledger: Arc::new(Ledger::default()),
@@ -118,6 +134,17 @@ impl ToolService {
                 public_certificate: false,
             })),
         }
+    }
+
+    /// Gives the service the way this computer shows a notification. The app calls it once, before the first `start`. Without it the
+    /// notification tool is not listed.
+    pub fn set_notifier(&self, notifier: Arc<dyn Notify>) {
+        let _ = self.notifier.set(notifier);
+    }
+
+    fn switch(&self, group: Group) -> SwitchStore {
+        // A group without a store is off: a path relative to the working directory could read someone else's file.
+        self.switches.get(&group).cloned().unwrap_or_else(SwitchStore::never_on)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -151,14 +178,19 @@ impl ToolService {
             Decision::Open => state.availability = Availability::Checking,
         }
         let stop = Arc::new(AtomicBool::new(false));
-        let handler: Arc<ToolHost> = Arc::new(ToolHost::new(
-            self.switch.clone(),
+        let context = Context { key: key.clone(), server_label: state.server_label.clone(), device_name: crate::server::this_device_name() };
+        let commands = ToolHost::new(
+            self.switch(Group::Commands),
             self.log.clone(),
             self.registry.clone(),
             self.ledger.clone(),
-            Context { key: key.clone(), server_label: state.server_label.clone(), device_name: crate::server::this_device_name() },
+            context.clone(),
             Platform::current(),
-        ).with_retired(stop.clone()));
+        )
+        .with_retired(stop.clone());
+        let notifications = NotifyGroup::new(self.switch(Group::Notifications), self.log.clone(), context, Platform::current(), self.notifier.get().cloned())
+            .with_retired(stop.clone());
+        let handler: Arc<dyn Handler> = Arc::new(Tools::new(vec![Arc::new(commands), Arc::new(notifications)]));
         let shared = self.state.clone();
         let (thread_stop, pairing) = (stop.clone(), pairing.clone());
         let thread = std::thread::Builder::new()
@@ -198,28 +230,30 @@ impl ToolService {
         self.registry.shutdown();
     }
 
-    /// The Permissions toggle. The only function that writes the switch. Turning it off stops every command and forgets the runs.
-    pub fn set_switch(&self, on: bool) -> std::io::Result<()> {
+    /// The Permissions toggle of a group. The only function that writes a switch. Turning Commands and files off stops every command and
+    /// forgets the runs.
+    pub fn set_switch(&self, group: Group, on: bool) -> std::io::Result<()> {
         let Some(key) = self.state().key.clone() else {
             return Err(std::io::Error::other("there is no pairing to turn this on for"));
         };
-        if !on {
+        let store = self.switch(group);
+        if !on && group == Group::Commands {
             // The file goes first, so a call that checks it from now on finds it off, and then the runs stop.
             // The runs stop even when the file cannot be written.
-            let written = self.switch.set(&key, false);
+            let written = store.set(&key, false);
             self.registry.turn_off();
             return written;
         }
-        self.switch.set(&key, true)
+        store.set(&key, on)
     }
 
     pub fn snapshot(&self, rows: usize) -> Snapshot {
         let state = self.state();
-        let switch_on = state.key.as_deref().is_some_and(|key| self.switch.is_on(key));
+        let switches = Group::ALL.into_iter().map(|group| (group, state.key.as_deref().is_some_and(|key| self.switch(group).is_on(key)))).collect();
         Snapshot {
             availability: state.availability.clone(),
             server_label: state.server_label.clone(),
-            switch_on,
+            switches,
             channel: state.channel.clone(),
             public_certificate: state.public_certificate,
             rows: self.log.recent(rows),
@@ -234,13 +268,13 @@ impl ToolService {
         &self.log
     }
 
-    pub fn switch_store(&self) -> &SwitchStore {
-        &self.switch
+    pub fn switch_store(&self, group: Group) -> SwitchStore {
+        self.switch(group)
     }
 }
 
 /// The channel thread: finds out whether the server is on this computer, then keeps the channel open.
-fn serve(pairing: &Pairing, trust: ServerTrust, handler: Arc<ToolHost>, stop: &AtomicBool, state: &Mutex<State>) {
+fn serve(pairing: &Pairing, trust: ServerTrust, handler: Arc<dyn Handler>, stop: &AtomicBool, state: &Mutex<State>) {
     let clock = SystemClock::default();
     let client = Client::for_pairing(pairing);
     let set = |f: &dyn Fn(&mut State)| f(&mut state.lock().unwrap_or_else(|e| e.into_inner()));
@@ -326,7 +360,7 @@ mod tests {
         service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("Cloud")));
         let snapshot = service.snapshot(20);
         assert_eq!(snapshot.availability, Availability::Checking);
-        assert!(snapshot.public_certificate && !snapshot.switch_on);
+        assert!(snapshot.public_certificate && !snapshot.is_on(Group::Commands));
         service.close();
         service.start(&pairing(Some("p1"), "https://192.0.2.1:9", Some(&"ab".repeat(32)), Some("Pinned")));
         assert!(!service.snapshot(20).public_certificate);
@@ -338,12 +372,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let service = ToolService::new(dir.path());
         service.start(&pairing(Some("first"), "https://192.0.2.1:9", None, Some("S")));
-        assert!(!service.snapshot(1).switch_on);
-        service.set_switch(true).unwrap();
-        assert!(service.snapshot(1).switch_on);
+        assert!(!service.snapshot(1).is_on(Group::Commands));
+        service.set_switch(Group::Commands, true).unwrap();
+        assert!(service.snapshot(1).is_on(Group::Commands));
         // The same address, paired again: a new id, so off.
         service.start(&pairing(Some("second"), "https://192.0.2.1:9", None, Some("S")));
-        assert!(!service.snapshot(1).switch_on);
+        assert!(!service.snapshot(1).is_on(Group::Commands));
         service.close();
     }
 
@@ -353,7 +387,7 @@ mod tests {
         let service = ToolService::new(dir.path());
         service.start(&pairing(None, "https://192.0.2.1:9", None, Some("S")));
         assert_eq!(service.snapshot(1).availability, Availability::NoServer);
-        assert!(service.set_switch(true).is_err());
+        assert!(service.set_switch(Group::Commands, true).is_err());
     }
 
     #[cfg(unix)]
@@ -362,9 +396,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let service = ToolService::new(dir.path());
         service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
-        service.set_switch(true).unwrap();
+        service.set_switch(Group::Commands, true).unwrap();
         let key = service.state().key.clone().unwrap();
-        let switch = service.switch.clone();
+        let switch = service.switch(Group::Commands);
         let gate = super::super::shell::Gate { generation: service.registry.generation(), allowed: &move || switch.is_on(&key) };
         let request = super::super::shell::RunRequest {
             key: "p1:dev-1:-".into(),
@@ -376,7 +410,7 @@ mod tests {
         };
         service.registry.run(&request, &gate, |_| {}, Arc::new(|_, _| {})).unwrap();
         assert_eq!(service.registry.count("p1:dev-1:-"), 1);
-        service.set_switch(false).unwrap();
+        service.set_switch(Group::Commands, false).unwrap();
         assert_eq!(service.registry.count("p1:dev-1:-"), 0);
         service.close();
     }
@@ -389,6 +423,54 @@ mod tests {
         let before = service.registry.generation();
         service.start(&pairing(Some("new"), "https://192.0.2.1:9", None, Some("New")));
         assert!(service.registry.generation() > before, "the old channel's runs were stopped first");
+        service.close();
+    }
+
+    #[test]
+    fn a_client_that_had_commands_on_before_this_update_still_has_it_on_and_notifications_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let pairing = pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S"));
+        let key = pairing_key(&pairing).unwrap();
+        // The file as the version before this one wrote it, with nothing else in the folder.
+        std::fs::write(dir.path().join("device-tools.json"), format!("{{\n  \"key\": \"{key}\",\n  \"on\": true\n}}")).unwrap();
+        service.start(&pairing);
+        let snapshot = service.snapshot(1);
+        assert_eq!(snapshot.switches, [(Group::Commands, true), (Group::Notifications, false)]);
+        assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
+        service.close();
+    }
+
+    #[test]
+    fn each_group_has_its_own_switch_and_only_set_switch_writes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        service.set_switch(Group::Notifications, true).unwrap();
+        let snapshot = service.snapshot(1);
+        assert!(snapshot.is_on(Group::Notifications) && !snapshot.is_on(Group::Commands));
+        assert!(dir.path().join("device-notify.json").exists() && !dir.path().join("device-tools.json").exists());
+        service.set_switch(Group::Commands, true).unwrap();
+        service.set_switch(Group::Notifications, false).unwrap();
+        let snapshot = service.snapshot(1);
+        assert!(snapshot.is_on(Group::Commands) && !snapshot.is_on(Group::Notifications));
+        // A new pairing reads off for both.
+        service.start(&pairing(Some("p2"), "https://192.0.2.1:9", None, Some("S")));
+        assert_eq!(service.snapshot(1).switches, [(Group::Commands, false), (Group::Notifications, false)]);
+        service.close();
+    }
+
+    #[test]
+    fn turning_notifications_off_does_not_stop_a_running_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
+        let before = service.registry.generation();
+        service.set_switch(Group::Notifications, true).unwrap();
+        service.set_switch(Group::Notifications, false).unwrap();
+        assert_eq!(service.registry.generation(), before);
+        service.set_switch(Group::Commands, false).unwrap();
+        assert!(service.registry.generation() > before);
         service.close();
     }
 }

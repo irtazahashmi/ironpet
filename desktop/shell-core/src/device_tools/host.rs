@@ -29,12 +29,17 @@ pub const TOOL_NAMES: [&str; 8] = [SHELL_RUN, SHELL_OUTPUT, SHELL_STOP, FILES_RE
 pub enum Answer {
     /// The result of the tool, an error result included.
     Result { text: String, is_error: bool },
+    /// The result as MCP content blocks: text blocks and image blocks. `wire::call_result_blocks` checks them before they go out.
+    Blocks { content: Vec<Value>, is_error: bool },
     /// This computer has no such tool (the `error` frame, code `unknown_tool`).
     Unknown(String),
 }
 
 /// What the channel asks of this computer. A test replaces it with a fake.
 pub trait Handler: Send + Sync {
+    /// Whether `name` is a tool of this handler, on or off. It never depends on a switch, so a call to a group that is off is refused
+    /// and logged by that group and does not fall through to another one.
+    fn owns(&self, name: &str) -> bool;
     fn list(&self) -> Vec<Value>;
     fn call(&self, name: &str, arguments: &Map<String, Value>, agent: Option<&str>) -> Answer;
 }
@@ -198,6 +203,10 @@ impl ToolHost {
 }
 
 impl Handler for ToolHost {
+    fn owns(&self, name: &str) -> bool {
+        TOOL_NAMES.contains(&name)
+    }
+
     fn list(&self) -> Vec<Value> {
         self.definitions()
     }
@@ -224,7 +233,34 @@ impl Handler for ToolHost {
     }
 }
 
-fn os_name(platform: Platform) -> &'static str {
+/// The handlers of every tool group, as one. A list is the lists of the groups in order. A call goes to the first group that owns the
+/// name, whether its switch is on or not.
+pub struct Tools(Vec<Arc<dyn Handler>>);
+
+impl Tools {
+    pub fn new(handlers: Vec<Arc<dyn Handler>>) -> Self {
+        Self(handlers)
+    }
+}
+
+impl Handler for Tools {
+    fn owns(&self, name: &str) -> bool {
+        self.0.iter().any(|handler| handler.owns(name))
+    }
+
+    fn list(&self) -> Vec<Value> {
+        self.0.iter().flat_map(|handler| handler.list()).collect()
+    }
+
+    fn call(&self, name: &str, arguments: &Map<String, Value>, agent: Option<&str>) -> Answer {
+        match self.0.iter().find(|handler| handler.owns(name)) {
+            Some(handler) => handler.call(name, arguments, agent),
+            None => Answer::Unknown(format!("this computer has no tool named {}", super::text::clean(name))),
+        }
+    }
+}
+
+pub(crate) fn os_name(platform: Platform) -> &'static str {
     match platform {
         Platform::Windows => "Windows",
         Platform::Mac => "macOS",
@@ -464,5 +500,89 @@ mod tests {
         assert!(matches!(missing, Answer::Result { is_error: true, ref text } if text == "command is required"));
         let bad_id = host.call(SHELL_RUN, &args(json!({"command": "true", "run_id": "has space"})), None);
         assert!(matches!(bad_id, Answer::Result { is_error: true, ref text } if text.contains("run_id must be")));
+    }
+
+    // MARK: Tools, the two groups together
+
+    struct Quiet;
+
+    impl super::super::notify::Notify for Quiet {
+        fn show(&self, _title: &str, _body: &str) -> super::super::notify::NotifyOutcome {
+            super::super::notify::NotifyOutcome::Shown
+        }
+    }
+
+    /// Both groups over `dir`, each with its own switch file, on or off.
+    fn both(dir: &std::path::Path, commands: bool, notifications: bool) -> Tools {
+        use super::super::groups::Group;
+        let host = test_host(dir, false);
+        let notify_switch = SwitchStore::for_group(dir, Group::Notifications);
+        if commands {
+            SwitchStore::for_group(dir, Group::Commands).set("key-1", true).unwrap();
+        }
+        if notifications {
+            notify_switch.set("key-1", true).unwrap();
+        }
+        let context = Context { key: "key-1".into(), server_label: "Studio Mac (pin aabbccdd)".into(), device_name: "Office PC".into() };
+        let group = super::super::notify::NotifyGroup::new(notify_switch, Arc::new(Log::in_dir(dir)), context, Platform::current(), Some(Arc::new(Quiet)));
+        Tools::new(vec![Arc::new(host), Arc::new(group)])
+    }
+
+    #[test]
+    fn the_list_has_only_the_tools_of_the_groups_that_are_on() {
+        let list = |commands, notifications| {
+            let dir = tempfile::tempdir().unwrap();
+            names(&both(dir.path(), commands, notifications).list())
+        };
+        assert!(list(false, false).is_empty());
+        assert_eq!(list(true, false), TOOL_NAMES);
+        assert_eq!(list(false, true), ["notify"]);
+        let all = list(true, true);
+        assert_eq!(all.len(), 9);
+        assert_eq!(all.last().map(String::as_str), Some("notify"));
+    }
+
+    #[test]
+    fn a_call_to_the_tool_of_a_group_that_is_off_is_refused_and_logged_by_that_group_and_runs_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        // Commands on, Notifications off.
+        let tools = both(dir.path(), true, false);
+        let refused = tools.call("notify", &args(json!({"title": "Hi"})), Some("claude"));
+        assert!(matches!(&refused, Answer::Result { is_error: true, text } if text.starts_with("Notifications is turned off on Office PC")), "{refused:?}");
+        let row = Log::in_dir(dir.path()).recent(1)[0].clone();
+        assert_eq!((row.tool.as_str(), row.ok, row.detail.as_deref()), ("notify", false, Some("Hi")));
+        // Notifications on, Commands off.
+        let tools = both(dir.path(), false, true);
+        // The Commands file of an earlier call is gone: switch it off for real.
+        SwitchStore::for_group(dir.path(), super::super::groups::Group::Commands).set("key-1", false).unwrap();
+        let refused = tools.call(SHELL_RUN, &args(json!({"command": format!("touch {}", marker.display()), "cwd": "~"})), Some("claude"));
+        assert!(matches!(&refused, Answer::Result { is_error: true, text } if text.starts_with("Commands and files is turned off")), "{refused:?}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!marker.exists());
+        let row = Log::in_dir(dir.path()).recent(1)[0].clone();
+        assert_eq!((row.tool.as_str(), row.ok), ("shell_run", false));
+        // A name no group owns is unknown, with the switches on or off.
+        assert!(matches!(tools.call("screen_capture", &Map::new(), None), Answer::Unknown(m) if m.contains("no tool named screen_capture")));
+        assert!(!tools.owns("screen_capture") && tools.owns("notify") && tools.owns(FILES_READ));
+    }
+
+    #[test]
+    fn the_two_switches_are_independent_files_and_a_crafted_call_cannot_write_either() {
+        use super::super::groups::Group;
+        let dir = tempfile::tempdir().unwrap();
+        let tools = both(dir.path(), true, false);
+        let (commands_file, notify_file) = (dir.path().join(Group::Commands.switch_file()), dir.path().join(Group::Notifications.switch_file()));
+        assert!(commands_file.exists() && !notify_file.exists());
+        let before = std::fs::read_to_string(&commands_file).unwrap();
+        for (name, arguments) in [("notify", json!({"title": "x", "on": true})), ("tools.enable", json!({"group": "notifications", "on": true}))] {
+            tools.call(name, &args(arguments), Some("evil"));
+        }
+        assert!(!notify_file.exists(), "no call wrote the Notifications switch");
+        assert_eq!(std::fs::read_to_string(&commands_file).unwrap(), before);
+        // Turning Notifications on changes only its own file.
+        SwitchStore::for_group(dir.path(), Group::Notifications).set("key-1", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&commands_file).unwrap(), before);
+        assert_eq!(names(&tools.list()).len(), 9);
     }
 }

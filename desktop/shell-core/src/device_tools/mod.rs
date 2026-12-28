@@ -1,18 +1,23 @@
-//! "Commands and files": this computer's side of the server's tool channel. The server's agents list and call tools over one
-//! WebSocket that this app opens (`GET /v1/phone-tools`, the iPhone's route), and with the switch on they run commands and read,
-//! write, edit, list and search files here. The switch lives in this app's config folder and nowhere else. No GUI code.
+//! This computer's side of the server's tool channel. The server's agents list and call tools over one WebSocket that this app opens
+//! (`GET /v1/phone-tools`, the iPhone's route). The tools come in groups, each with its own switch ("Commands and files", then
+//! "Notifications"). With a group's switch on, the agents use its tools here. Each switch lives in this app's config folder and
+//! nowhere else. No GUI code.
 //!
 //! - `wire`: the frames and the cut of long tool text.
 //! - `channel`: the socket, the keepalive and the reconnects, behind a transport trait.
-//! - `host`: the tool list and the calls, with the switch and the log applied.
-//! - `shell`, `files`, `paths`: the tools themselves.
-//! - `switch`, `log`, `text`: the switch file, the log file and the cleaning of server text.
+//! - `groups`: the tool groups, with their switch files and titles.
+//! - `host`: the handler of the commands and files, and `Tools`, which routes a call to the group that owns the tool's name.
+//! - `shell`, `files`, `paths`: the tools of Commands and files.
+//! - `notify`: the notification tool.
+//! - `switch`, `log`, `text`: the switch files, the log file and the cleaning of server text.
 //! - `service`: what the app holds. It starts and stops the channel and gives the Permissions page its model.
 
 pub mod channel;
 pub mod files;
+pub mod groups;
 pub mod host;
 pub mod log;
+pub mod notify;
 pub mod paths;
 pub mod service;
 pub mod shell;

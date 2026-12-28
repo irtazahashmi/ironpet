@@ -40,6 +40,40 @@ pub fn clean_to(text: &str, max: usize) -> String {
     out
 }
 
+/// Like `clean_to`, but the line breaks stay: `\r\n` and a lone `\r` become `\n`, a tab becomes a space, and other control and hidden
+/// characters go. For a notification text, which the person reads as lines.
+pub fn clean_lines_to(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    let mut cut = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let c = match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    continue;
+                }
+                '\n'
+            }
+            '\n' => '\n',
+            '\t' => ' ',
+            c if c.is_control() || is_hidden(c) => continue,
+            c => c,
+        };
+        if count == max {
+            cut = true;
+            break;
+        }
+        out.push(c);
+        count += 1;
+    }
+    if cut {
+        out.pop();
+        out.push('\u{2026}');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +94,13 @@ mod tests {
         assert_eq!(clean(&"y".repeat(200)), "y".repeat(200));
         // Multi-byte characters count as one.
         assert_eq!(clean(&"é".repeat(300)).chars().count(), 200);
+    }
+
+    #[test]
+    fn text_with_lines_keeps_the_line_breaks_and_drops_the_rest() {
+        assert_eq!(clean_lines_to("one\r\ntwo\rthree\nfour\tx\u{202E}y\u{200B}z\u{7}", 100), "one\ntwo\nthree\nfour xyz");
+        let cut = clean_lines_to(&"ab\n".repeat(1000), 10);
+        assert_eq!(cut.chars().count(), 10);
+        assert!(cut.ends_with('\u{2026}'));
     }
 }

@@ -100,6 +100,7 @@ fn main() {
         host_name: pairing.as_ref().map(connect::server_label).unwrap_or_default(),
     };
     let paired = pairing.is_some();
+    ironpet_shell_core::device_tools::service::global().set_notifier(notifier::tool_notifier(clicks_tx.clone()));
     let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
     let commands_for_state = backend.commands.clone();
     let updates = backend.updates;

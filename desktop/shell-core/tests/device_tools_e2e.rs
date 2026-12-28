@@ -1,23 +1,28 @@
 //! The tool channel against a real `IronPetHost`: the desktop client's channel module opens `GET /v1/phone-tools` through
 //! `ironpet-front` (pinned TLS on this computer's LAN address), and the host's agent calls its tools through an MCP `tools/call`
 //! posted to the agent listener with the token from the throwaway root. No model runs. It needs the Swift products, so it is ignored
-//! in a plain `cargo test`. Set `IRONPET_HOST_EXE` and `IRONPET_STUB_EXE` to `IronPetHost` and `IronPetStubAgent`.
+//! in a plain `cargo test`. Set `IRONPET_HOST_EXE` and `IRONPET_STUB_EXE` to `IronPetHost` and `IronPetStubAgent`. Run it with `--test-threads=1`: two hosts started at once
+//! fight over the front's listener and some tests then fail to pair.
 //!
 //! - S1, S2: a command and the file tools run on the client, and `files_edit` after a change on disk fails.
 //! - S3: two clients on one host, and the agent names one.
 //! - S4: a closed channel fails the call at once and nothing runs after the channel opens again.
 //! - S5: with the switch off the host lists no tool of the client.
+//! - Notifications: with a fake `Notify`, the agent's `notify` call shows a notification with the From line, follows its own switch
+//!   and is logged with the title only.
 //! - S7: the connection drops during a call, the command keeps running, and `shell_output` reads it after the reconnect.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ironpet_front::{lan_address, phone_link, Front, FrontConfig, Identity};
 use ironpet_shell_core::device_tools::channel::Status;
+use ironpet_shell_core::device_tools::groups::Group;
+use ironpet_shell_core::device_tools::notify::{Notify, NotifyOutcome};
 use ironpet_shell_core::device_tools::service::{Availability, ToolService};
 use ironpet_shell_core::secret::MemoryStore;
 use ironpet_shell_core::pairing::{pair, Pairing, PairingLink, PairingStore};
@@ -166,7 +171,10 @@ impl Rig {
         let config = self.work.path().join(format!("config-{}", name.replace(' ', "-")));
         let store = PairingStore::with_store(config.join("desktop-pairing.json"), Box::new(MemoryStore::new()));
         let pairing = pair(&link, name, &store, Duration::from_millis(200), || {}).expect("pairing over pinned TLS");
-        Client { service: ToolService::new(&config), pairing, config }
+        let service = ToolService::new(&config);
+        let shown = Arc::new(Recorder::default());
+        service.set_notifier(shown.clone());
+        Client { service, pairing, config, shown }
     }
 
     /// What `ironpet mcp` does: one JSON-RPC message to the host's agent listener with the local token.
@@ -196,7 +204,19 @@ impl Rig {
     }
 }
 
+/// A `Notify` that shows nothing and keeps what it was asked to show.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<(String, String)>>);
+
+impl Notify for Recorder {
+    fn show(&self, title: &str, body: &str) -> NotifyOutcome {
+        self.0.lock().unwrap().push((title.into(), body.into()));
+        NotifyOutcome::Shown
+    }
+}
+
 struct Client {
+    shown: Arc<Recorder>,
     service: ToolService,
     pairing: Pairing,
     config: PathBuf,
@@ -235,7 +255,7 @@ fn commands_and_files_run_on_the_client_and_follow_the_switch_and_the_channel() 
     assert!(client.service.snapshot(10).rows.is_empty());
 
     // S1: with it on, a command runs on the client and its exit code and output come back.
-    client.service.set_switch(true).unwrap();
+    client.service.set_switch(Group::Commands, true).unwrap();
     assert!(rig.tool_names().iter().any(|n| n == "test_pc__shell_run"), "{:?}", rig.tool_names());
     let (text, is_error) = rig.call("test_pc", "shell_run", json!({"command": shell("echo hello && echo oops >&2 && exit 3", "Write-Output hello; [Console]::Error.WriteLine('oops'); exit 3"), "cwd": work.path()}));
     assert!(!is_error, "{text}");
@@ -304,8 +324,8 @@ fn the_agent_names_one_of_two_clients_and_only_that_one_runs_the_call() {
     let beta = rig.client("Beta PC");
     alpha.open();
     beta.open();
-    alpha.service.set_switch(true).unwrap();
-    beta.service.set_switch(true).unwrap();
+    alpha.service.set_switch(Group::Commands, true).unwrap();
+    beta.service.set_switch(Group::Commands, true).unwrap();
     let work = tempfile::tempdir().unwrap();
     let for_beta = work.path().join("for-beta.txt");
     let (text, is_error) = rig.call("beta_pc", "files_write", json!({"path": for_beta.to_str().unwrap(), "content": "beta only"}));
@@ -317,4 +337,46 @@ fn the_agent_names_one_of_two_clients_and_only_that_one_runs_the_call() {
     assert!(text.contains("for-beta.txt"), "{text}");
     assert_eq!(alpha.service.snapshot(10).rows.len(), 1);
     assert_eq!(beta.service.snapshot(10).rows.len(), 1);
+}
+
+#[test]
+#[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
+fn a_notification_shows_on_the_client_with_the_from_line_and_follows_its_own_switch() {
+    let rig = Rig::start();
+    let client = rig.client("Test PC");
+    client.open();
+    let label = format!("Test host (pin {})", &rig.fingerprint[..8]);
+
+    // Both switches off: the host lists no tool of the client, and a call by name shows nothing and is logged as refused.
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")), "{:?}", rig.tool_names());
+    // The host does not list it, so it refuses a call by that name itself and nothing reaches the client. The refusal by the client
+    // (a crafted frame past the host) is covered by the unit tests of the group.
+    let (text, is_error) = rig.call("test_pc", "notify", json!({"title": "Nope", "text": "hidden"}));
+    assert!(is_error && text.contains("no tool"), "{text}");
+    assert!(client.shown.0.lock().unwrap().is_empty());
+    assert!(client.service.snapshot(10).rows.is_empty());
+
+    // Notifications on, Commands and files off: only notify is listed, and a command is refused.
+    client.service.set_switch(Group::Notifications, true).unwrap();
+    let names: Vec<_> = rig.tool_names().into_iter().filter(|n| n.starts_with("test_pc__")).collect();
+    assert_eq!(names, ["test_pc__notify"]);
+    let (text, is_error) = rig.call("test_pc", "notify", json!({"title": "The build on Test PC is done", "text": "All green.\nSecond line."}));
+    assert!(!is_error && text.starts_with("Shown on "), "{text}");
+    assert_eq!(
+        client.shown.0.lock().unwrap().clone(),
+        [("The build on Test PC is done".to_string(), format!("All green.\nSecond line.\n\nFrom an agent on {label}."))]
+    );
+    let rows = client.service.snapshot(10).rows;
+    assert_eq!((rows[0].tool.as_str(), rows[0].ok, rows[0].detail.as_deref()), ("notify", true, Some("The build on Test PC is done")));
+    assert!(!std::fs::read_to_string(client.service.log().path()).unwrap().contains("All green"), "the log has no text");
+    let (text, is_error) = rig.call("test_pc", "shell_run", json!({"command": "echo no", "cwd": "~"}));
+    assert!(is_error && text.contains("no tool"), "the host lists no command tool: {text}");
+
+    // Turning it off again lists nothing, and the next call shows nothing.
+    client.service.set_switch(Group::Notifications, false).unwrap();
+    assert!(rig.tool_names().iter().all(|n| !n.starts_with("test_pc__")));
+    let (_, is_error) = rig.call("test_pc", "notify", json!({"title": "Again"}));
+    assert!(is_error);
+    assert_eq!(client.shown.0.lock().unwrap().len(), 1);
+    drop(client.config);
 }

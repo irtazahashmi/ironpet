@@ -64,6 +64,49 @@ pub fn call_result(id: &str, text: &str, is_error: bool) -> String {
     json!({"kind": CALL_RESULT, "id": id, "result": {"content": [{"type": "text", "text": cut_text(text)}], "isError": is_error}}).to_string()
 }
 
+/// The image types an MCP image block may carry through the channel.
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// One content block as it goes out. A text block is cut as `call_result` cuts it. An image block with one of `IMAGE_TYPES` and some
+/// data goes through unchanged. Any other block becomes a text block that says what was left out.
+fn checked_block(block: &Value) -> Value {
+    let kind = block.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "text" => match block.get("text").and_then(Value::as_str) {
+            Some(text) => json!({"type": "text", "text": cut_text(text)}),
+            None => left_out(kind),
+        },
+        "image" => {
+            let mime = block.get("mimeType").and_then(Value::as_str).unwrap_or("");
+            let data = block.get("data").and_then(Value::as_str).unwrap_or("");
+            if IMAGE_TYPES.contains(&mime) && !data.is_empty() {
+                json!({"type": "image", "data": data, "mimeType": mime})
+            } else {
+                left_out(kind)
+            }
+        }
+        other => left_out(other),
+    }
+}
+
+fn left_out(kind: &str) -> Value {
+    let kind = super::text::clean_to(kind, 40);
+    let kind = if kind.is_empty() { "unknown".to_string() } else { kind };
+    json!({"type": "text", "text": format!("[a {kind} block was left out]")})
+}
+
+/// A `tools.call.result` with several content blocks. A frame that would pass `MAX_MESSAGE_BYTES` becomes one error text block that
+/// says how large the result was. A frame over `MAX_FRAME_BYTES` is split when it is sent, as every frame is.
+pub fn call_result_blocks(id: &str, content: &[Value], is_error: bool) -> String {
+    let blocks: Vec<Value> = content.iter().map(checked_block).collect();
+    let frame = json!({"kind": CALL_RESULT, "id": id, "result": {"content": blocks, "isError": is_error}}).to_string();
+    if frame.len() <= MAX_MESSAGE_BYTES {
+        return frame;
+    }
+    let text = format!("The result is {} bytes, more than the 1 MiB the tool channel carries.", frame.len());
+    call_result(id, &text, true)
+}
+
 pub fn error_frame(id: &str, code: &str, message: &str) -> String {
     json!({"kind": ERROR, "id": id, "code": code, "message": message}).to_string()
 }
@@ -162,5 +205,73 @@ mod tests {
         assert_eq!(parts.concat(), text.as_bytes());
         assert_eq!(fragments("hi").len(), 1);
         assert_eq!(fragments("").len(), 1);
+    }
+
+    fn blocks(content: Vec<Value>, is_error: bool) -> Value {
+        serde_json::from_str(&call_result_blocks("5", &content, is_error)).unwrap()
+    }
+
+    #[test]
+    fn a_text_block_and_an_image_block_go_out_in_one_result() {
+        let image = json!({"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"});
+        let long = "x".repeat(MAX_TEXT_BYTES + 10);
+        let frame = blocks(vec![json!({"type": "text", "text": long}), image.clone()], false);
+        assert_eq!((frame["kind"].as_str(), frame["id"].as_str()), (Some("tools.call.result"), Some("5")));
+        let content = frame["result"]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert!(content[0]["text"].as_str().unwrap().ends_with(&format!("[cut after {MAX_TEXT_BYTES} bytes]")));
+        assert_eq!(content[1], image, "the image is unchanged");
+        assert_eq!(frame["result"]["isError"], false);
+        for mime in IMAGE_TYPES {
+            let ok = blocks(vec![json!({"type": "image", "data": "AA==", "mimeType": mime})], false);
+            assert_eq!(ok["result"]["content"][0]["mimeType"], mime);
+        }
+    }
+
+    #[test]
+    fn a_block_that_is_not_text_or_a_safe_image_is_replaced_by_a_note() {
+        let frame = blocks(
+            vec![
+                json!({"type": "audio", "data": "AA==", "mimeType": "audio/wav"}),
+                json!({"type": "image", "data": "AA==", "mimeType": "image/svg+xml"}),
+                json!({"type": "image", "data": "", "mimeType": "image/png"}),
+                json!({"type": "image", "mimeType": "image/png"}),
+                json!({"type": "resource", "resource": {}}),
+                json!({"data": "x"}),
+                json!({"type": "text"}),
+            ],
+            true,
+        );
+        let texts: Vec<_> = frame["result"]["content"].as_array().unwrap().iter().map(|b| (b["type"].as_str().unwrap(), b["text"].as_str().unwrap())).collect();
+        assert_eq!(
+            texts,
+            [
+                ("text", "[a audio block was left out]"),
+                ("text", "[a image block was left out]"),
+                ("text", "[a image block was left out]"),
+                ("text", "[a image block was left out]"),
+                ("text", "[a resource block was left out]"),
+                ("text", "[a unknown block was left out]"),
+                ("text", "[a text block was left out]"),
+            ]
+        );
+        assert_eq!(frame["result"]["isError"], true);
+    }
+
+    #[test]
+    fn a_result_over_1_mib_becomes_one_error_text_block_and_a_big_one_below_it_stays() {
+        let big = json!({"type": "image", "data": "A".repeat(MAX_MESSAGE_BYTES), "mimeType": "image/png"});
+        let frame = call_result_blocks("6", &[big], false);
+        let parsed: Value = serde_json::from_str(&frame).unwrap();
+        let text = parsed["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("The result is ") && text.ends_with(" bytes, more than the 1 MiB the tool channel carries."), "{text}");
+        assert_eq!((parsed["result"]["content"].as_array().unwrap().len(), parsed["result"]["isError"].clone()), (1, json!(true)));
+        let n: usize = text.trim_start_matches("The result is ").split(' ').next().unwrap().parse().unwrap();
+        assert!(n > MAX_MESSAGE_BYTES);
+        let fits = json!({"type": "image", "data": "A".repeat(MAX_MESSAGE_BYTES - 1000), "mimeType": "image/png"});
+        let frame = call_result_blocks("7", &[fits], false);
+        assert!(frame.len() <= MAX_MESSAGE_BYTES);
+        assert!(fragments(&frame).len() > 1, "a frame over 16 KiB is still split");
+        assert!(fragments(&frame).iter().all(|p| p.len() <= MAX_FRAME_BYTES));
     }
 }

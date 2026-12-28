@@ -220,6 +220,7 @@ fn serve(transport: &mut dyn Transport, handler: &Arc<dyn Handler>, clock: &dyn 
                             }
                             let frame = match answer {
                                 Answer::Result { text, is_error } => wire::call_result(&id, &text, is_error),
+                                Answer::Blocks { content, is_error } => wire::call_result_blocks(&id, &content, is_error),
                                 Answer::Unknown(message) => wire::error_frame(&id, "unknown_tool", &message),
                             };
                             // The link may be gone by now. The answer then has nowhere to go, and the command keeps running.
@@ -423,6 +424,10 @@ mod tests {
     struct FakeHandler;
 
     impl Handler for FakeHandler {
+        fn owns(&self, name: &str) -> bool {
+            name != "nope"
+        }
+
         fn list(&self) -> Vec<Value> {
             vec![json!({"name": "files_list"})]
         }
@@ -433,6 +438,12 @@ mod tests {
             }
             if name == "nope" {
                 return Answer::Unknown("no such tool".into());
+            }
+            if name == "blocks" {
+                return Answer::Blocks {
+                    content: vec![json!({"type": "text", "text": "seen"}), json!({"type": "image", "data": "AA==", "mimeType": "image/png"}), json!({"type": "audio"})],
+                    is_error: false,
+                };
             }
             Answer::Result { text: format!("{name} {} by {}", arguments.len(), agent.unwrap_or("-")), is_error: false }
         }
@@ -570,6 +581,16 @@ mod tests {
         assert_eq!(by_id("2")["result"]["content"][0]["text"], "files_list 1 by claude");
         assert_eq!((by_id("3")["kind"].as_str(), by_id("3")["code"].as_str()), (Some("error"), Some("unknown_tool")));
         assert_eq!(frames.len(), 3);
+    }
+
+    #[test]
+    fn a_call_that_answers_blocks_goes_out_as_one_result_with_the_blocks_checked() {
+        let frames = exchange(vec![frame(json!({"kind": "tools.call", "id": "b", "name": "blocks", "arguments": {}}))], Duration::from_millis(300));
+        assert_eq!(frames.len(), 1);
+        let content = frames[0]["result"]["content"].as_array().unwrap();
+        assert_eq!(content[0], json!({"type": "text", "text": "seen"}));
+        assert_eq!(content[1], json!({"type": "image", "data": "AA==", "mimeType": "image/png"}));
+        assert_eq!(content[2]["text"], "[a audio block was left out]");
     }
 
     #[test]
