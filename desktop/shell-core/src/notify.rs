@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::models::{Automation, Bubble};
+use crate::models::{Automation, Bubble, BubbleAction};
 
 /// A window the shell can open, from the tray, the hotkey or a notification click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,6 +23,26 @@ pub struct Click {
     pub target: Target,
     pub notification: Option<String>,
     pub agent: Option<String>,
+    /// Set when the click was on a button of the notification: the press to send, instead of opening a window.
+    pub press: Option<Press>,
+}
+
+/// What a button of a notification asks the host to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Press {
+    /// `POST /v1/bubbles/:id/actions/:action`.
+    Bubble { bubble: String, action: String },
+    /// `POST /v1/automations/:id/approve`.
+    Approve(String),
+    /// `POST /v1/automations/:id/reject`.
+    Reject(String),
+}
+
+/// A button on a notification: its label and the press it sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotifyButton {
+    pub label: String,
+    pub press: Press,
 }
 
 impl NotificationRequest {
@@ -31,7 +51,14 @@ impl NotificationRequest {
             target: self.target,
             notification: self.notification.clone(),
             agent: self.agent.clone(),
+            press: None,
         }
+    }
+
+    /// The click on button `index`: the same window and pet, and the press of that button.
+    pub fn button_click(&self, index: usize) -> Option<Click> {
+        let button = self.buttons.get(index)?;
+        Some(Click { press: Some(button.press.clone()), ..self.click() })
     }
 }
 
@@ -45,6 +72,8 @@ pub struct NotificationRequest {
     pub notification: Option<String>,
     /// The pet whose chat a click opens, with `Target::Chat`. None is the first pet.
     pub agent: Option<String>,
+    /// The buttons of the notification. Only the app on the server's own computer gets any, because only it may press them.
+    pub buttons: Vec<NotifyButton>,
 }
 
 /// The id prefix of the bubble that asks to allow a Telegram user (`TelegramBridge.pairingBubbleID`).
@@ -98,18 +127,37 @@ pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
         target,
         notification: bubble.notification_id.clone(),
         agent: bubble.agent_id.clone().filter(|_| target == Target::Chat),
+        // The host lists actions only for the app on its own computer, so a list that is not empty is the permission to press them.
+        buttons: bubble.actions.iter().map(|a| bubble_button(&bubble.id, a)).collect(),
     }
 }
 
-/// An automation that needs approval becomes a notification that opens the automations screen.
-pub fn request_for_approval(automation: &Automation) -> NotificationRequest {
+fn bubble_button(bubble: &str, action: &BubbleAction) -> NotifyButton {
+    NotifyButton { label: action.title.clone(), press: Press::Bubble { bubble: bubble.to_string(), action: action.id.clone() } }
+}
+
+/// An automation that needs approval becomes a notification that opens the automations screen. `on_server_computer` is true when this
+/// app runs on the server's own computer: the notification then has Approve and Reject, and says nothing about going to the host.
+pub fn request_for_approval(automation: &Automation, on_server_computer: bool) -> NotificationRequest {
     let name = non_empty_or(automation.name.trim(), "An automation");
+    let (body, buttons) = if on_server_computer {
+        (
+            format!("{name} waits for you to approve it."),
+            vec![
+                NotifyButton { label: "Approve".into(), press: Press::Approve(automation.id.clone()) },
+                NotifyButton { label: "Reject".into(), press: Press::Reject(automation.id.clone()) },
+            ],
+        )
+    } else {
+        (format!("{name} waits for you to approve it on the host."), Vec::new())
+    };
     NotificationRequest {
         title: "Automation needs approval".into(),
-        body: shorten(&format!("{name} waits for you to approve it on the host.")),
+        body: shorten(&body),
         target: Target::Automations,
         notification: None,
         agent: None,
+        buttons,
     }
 }
 
@@ -165,7 +213,52 @@ mod tests {
             lines: vec!["main".into(), "  ".into(), "2 min ago".into()],
             notification_id: None,
             agent_id: None,
+            actions: Vec::new(),
         }
+    }
+
+    fn action(id: &str, title: &str) -> BubbleAction {
+        BubbleAction { id: id.into(), title: title.into(), style: None }
+    }
+
+    fn waiting() -> Automation {
+        Automation {
+            id: "a5".into(),
+            name: "Watch the release PR".into(),
+            enabled: true,
+            trigger: "every 10 minutes".into(),
+            next_run: None,
+            last_run: None,
+            approval: Some("pending".into()),
+            action: "shell".into(),
+            created_by: "remote:phone".into(),
+        }
+    }
+
+    #[test]
+    fn a_bubble_with_actions_becomes_buttons_that_press_it() {
+        let pairing = Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow"), action("x2", "Deny")], ..bubble() };
+        let request = request_for_bubble(&pairing);
+        assert_eq!(request.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Allow", "Deny"]);
+        let click = request.button_click(1).unwrap();
+        assert_eq!(click.press, Some(Press::Bubble { bubble: "remote-pairing:p1".into(), action: "x2".into() }));
+        assert_eq!(request.button_click(2), None);
+        assert_eq!(request.click().press, None, "a click on the body presses nothing");
+    }
+
+    #[test]
+    fn a_bubble_the_host_lists_without_actions_has_no_buttons() {
+        assert!(request_for_bubble(&Bubble { id: "remote-pairing:p1".into(), ..bubble() }).buttons.is_empty());
+    }
+
+    #[test]
+    fn an_approval_has_approve_and_reject_on_the_server_computer_only() {
+        let here = request_for_approval(&waiting(), true);
+        assert_eq!(here.buttons.iter().map(|b| b.press.clone()).collect::<Vec<_>>(), [Press::Approve("a5".into()), Press::Reject("a5".into())]);
+        assert!(!here.body.contains("on the host"));
+        let elsewhere = request_for_approval(&waiting(), false);
+        assert!(elsewhere.buttons.is_empty());
+        assert!(elsewhere.body.contains("on the host"));
     }
 
     #[test]
@@ -254,6 +347,7 @@ mod tests {
             lines: vec![],
             notification_id: None,
             agent_id: None,
+            actions: Vec::new(),
         });
         assert_eq!(request.title, "ironpet");
         assert_eq!(request.body, "");
@@ -280,7 +374,7 @@ mod tests {
             approval: Some("pending".into()),
             action: String::new(),
             created_by: String::new(),
-        });
+        }, false);
         assert_eq!(request.title, "Automation needs approval");
         assert_eq!(
             request.body,

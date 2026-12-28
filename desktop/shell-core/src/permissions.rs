@@ -153,6 +153,58 @@ pub fn page(kind: Kind, source: &dyn StatusSource) -> Page {
     }
 }
 
+// MARK: Server on this computer
+
+use crate::models::ServerPermission;
+
+pub const SERVER_GROUP_TITLE: &str = "Server on this computer";
+pub const SERVER_GROUP_NOTE: &str = "The server runs as its own program, so macOS keeps its folder permissions apart from the ones above. Agents and automations that run on the server need these.";
+pub const FULL_DISK_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+pub const FILES_AND_FOLDERS_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+
+/// One folder permission of the server as the page draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerRow {
+    pub label: String,
+    pub status: Status,
+    /// What the server says about it beyond the state: for `not_asked`, that macOS asks the first time it is needed.
+    pub detail: String,
+    pub button: Button,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerGroup {
+    pub title: &'static str,
+    pub rows: Vec<ServerRow>,
+    pub note: &'static str,
+}
+
+/// The group "Server on this computer" of the Permissions page. It shows on a Mac, for a server on this computer, when the server
+/// listed at least one permission. Paired with a server on another computer there is nothing to show, because these are the permissions
+/// of a program on this one.
+pub fn server_group(kind: Kind, on_server_computer: bool, permissions: &[ServerPermission]) -> Option<ServerGroup> {
+    if kind != Kind::Mac || !on_server_computer || permissions.is_empty() {
+        return None;
+    }
+    let rows = permissions
+        .iter()
+        .map(|p| ServerRow {
+            label: p.name.clone(),
+            status: match p.state.as_str() {
+                "granted" => Status::Allowed,
+                "denied" => Status::NotAllowed,
+                _ => Status::Unknown,
+            },
+            detail: if p.state == "not_asked" { "macOS asks the first time the server needs it.".into() } else { p.detail.clone() },
+            button: Button {
+                label: "Open System Settings",
+                url: if p.id == "full_disk_access" { FULL_DISK_URL } else { FILES_AND_FOLDERS_URL },
+            },
+        })
+        .collect();
+    Some(ServerGroup { title: SERVER_GROUP_TITLE, rows, note: SERVER_GROUP_NOTE })
+}
+
 // MARK: Tool groups
 
 use crate::device_tools::channel::Status as ChannelStatus;
@@ -479,6 +531,38 @@ mod registry {
 
 #[cfg(test)]
 mod tests {
+    fn perm(id: &str, name: &str, state: &str) -> ServerPermission {
+        ServerPermission { id: id.into(), name: name.into(), state: state.into(), detail: format!("{name} detail") }
+    }
+
+    fn four() -> Vec<ServerPermission> {
+        vec![
+            perm("full_disk_access", "Full Disk Access", "granted"),
+            perm("desktop", "Desktop folder", "denied"),
+            perm("documents", "Documents folder", "not_asked"),
+            perm("downloads", "Downloads folder", "unknown"),
+        ]
+    }
+
+    #[test]
+    fn the_server_group_lists_the_four_rows_with_their_states_on_a_mac_with_a_local_server() {
+        let group = server_group(Kind::Mac, true, &four()).unwrap();
+        assert_eq!(group.title, "Server on this computer");
+        assert_eq!(group.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Full Disk Access", "Desktop folder", "Documents folder", "Downloads folder"]);
+        assert_eq!(group.rows.iter().map(|r| r.status).collect::<Vec<_>>(), [Status::Allowed, Status::NotAllowed, Status::Unknown, Status::Unknown]);
+        assert_eq!(group.rows[0].button.url, FULL_DISK_URL);
+        assert_eq!(group.rows[1].button.url, FILES_AND_FOLDERS_URL);
+        assert!(group.rows[2].detail.contains("asks the first time"));
+    }
+
+    #[test]
+    fn there_is_no_server_group_for_another_computer_another_system_or_an_empty_list() {
+        assert!(server_group(Kind::Mac, false, &four()).is_none());
+        assert!(server_group(Kind::Windows, true, &four()).is_none());
+        assert!(server_group(Kind::LinuxX11, true, &four()).is_none());
+        assert!(server_group(Kind::Mac, true, &[]).is_none());
+    }
+
     use super::*;
     use std::cell::Cell;
 
