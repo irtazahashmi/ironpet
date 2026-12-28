@@ -76,6 +76,8 @@ package final class MeetingController: ObservableObject {
     /// Each voice's speaking times in meeting seconds, to name it from `callTimeline`.
     private var callTurns: [Int: [ClosedRange<TimeInterval>]] = [:]
     private var rosterSampler: CallRosterSampler?
+    /// Who the call app shows as speaking right now, for the recording pill.
+    package private(set) var currentSpeaker: String?
     package let myLevels = LevelBuffer()
     package let theirLevels = LevelBuffer()
 
@@ -294,7 +296,8 @@ package final class MeetingController: ObservableObject {
     /// `--test-mode`: records from WAV files instead of live sources, through the same pipeline. With `them` nil,
     /// the Them track is real: all system audio through ScreenCaptureKit. With `room`, the one file is the room
     /// microphone and there is no Them track.
-    package func startTest(mic: URL, them: URL?, room: Bool = false, appName: String, lengths: ChunkLengths, title: String? = nil) throws {
+    package func startTest(mic: URL, them: URL?, room: Bool = false, appName: String, lengths: ChunkLengths, title: String? = nil,
+                           rosterReader: CallRosterReading? = nil) throws {
         guard isEnabled(), phase == .idle || phase == .done || phase == .choosing else { return }
         reset()
         let micSource = try FileSource(url: mic)
@@ -315,7 +318,8 @@ package final class MeetingController: ObservableObject {
         Task {
             defer { if startAttempt == attempt { isStarting = false } }
             await begin(mic: LocalTrack(micSource), them: themTrack, room: room,
-                        appName: room ? AudioApps.roomMeetingName : appName, lengths: lengths, expected: expected, title: title)
+                        appName: room ? AudioApps.roomMeetingName : appName, lengths: lengths, expected: expected, title: title,
+                        rosterReader: rosterReader)
         }
     }
 
@@ -405,6 +409,7 @@ package final class MeetingController: ObservableObject {
         sampler.start { [weak self] at, speaker in
             guard let self, started == generation, phase == .recording else { return }
             callTimeline.record(at: at.timeIntervalSince(start), speaker: speaker)
+            if currentSpeaker != speaker { currentSpeaker = speaker; didChange() }
         }
     }
 
@@ -919,6 +924,7 @@ package final class MeetingController: ObservableObject {
         rosterSampler?.stop()
         rosterSampler = nil
         callTimeline = SpeakerTimeline()
+        currentSpeaker = nil
         callTurns = [:]
         summaryTimeout?.cancel()
         summaryTask?.cancel()

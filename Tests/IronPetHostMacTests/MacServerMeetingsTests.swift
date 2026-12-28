@@ -122,4 +122,93 @@ final class MacServerMeetingsTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(MeetingStore.readSummary(meeting)).contains("Ship on Friday."))
         XCTAssertTrue(transcript.contains("Speaker 1:") && transcript.contains("Speaker 2:"), transcript)
     }
+
+    // MARK: Recorder (S4, S7)
+
+    private func tone(_ name: String, seconds: Int, in dir: URL) throws -> URL {
+        let samples = (0..<(seconds * WAV.sampleRate)).map { Int16($0 / 20 % 2 == 0 ? 8000 : -8000) }
+        let url = dir.appendingPathComponent(name)
+        try WAV.encode(samples).write(to: url)
+        return url
+    }
+
+    private func started() async throws -> HostApp {
+        _ = Self.root
+        let realRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ironpet").standardizedFileURL.path
+        guard Paths.root.standardizedFileURL.path != realRoot else { throw XCTSkip("Paths.root is the real \(realRoot).") }
+        let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Recorder host", autoAllowPairing: true))
+        MacHostExtras.install(on: app)
+        try await app.start()
+        host = app
+        return app
+    }
+
+    /// S4: the server records two fake tracks, writes the meeting, makes the transcript, and names the speaker that the fake call window shows.
+    func testTheServerRecordsFakeTracksAndNamesTheSpeakerFromTheCallWindow() async throws {
+        let app = try await started()
+        let controller = try XCTUnwrap(MacServerMeetings.recorder, "the host attached no recorder")
+        XCTAssertTrue(app.api.meetings.recordingSupported)
+        controller.isEnabled = { true }
+        controller.meetingConfig = { var m = Config.Meetings(); m.autoSummary = false; return m }
+        controller.recogniseSpeakers = { true }
+        controller.speakerModelsReady = { true }
+        controller.diarizer = TwoVoices()
+        controller.makeTranscriber = {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [SegmentsStub.self]
+            return Transcriber(baseURL: "http://stub.test/v1", model: "m", apiKey: nil, session: URLSession(configuration: configuration))
+        }
+        let work = Self.root.appendingPathComponent("tracks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try controller.startTest(mic: try tone("mic.wav", seconds: 14, in: work), them: try tone("them.wav", seconds: 14, in: work),
+                                 appName: "Zoom", lengths: .test(6), rosterReader: FakeZoom(speaker: "Ines Duarte"))
+        for _ in 0..<200 where controller.phase != .recording { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(controller.phase, .recording)
+        for _ in 0..<100 where controller.currentSpeaker == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(controller.currentSpeaker, "Ines Duarte")
+        let state = try await state(of: app)
+        XCTAssertEqual(state["phase"] as? String, "recording")
+        XCTAssertEqual(state["app_name"] as? String, "Zoom")
+        XCTAssertEqual(state["current_speaker"] as? String, "Ines Duarte")
+        XCTAssertEqual(state["recording_supported"] as? Bool, true)
+        XCTAssertEqual((state["tracks"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["Me", "Them"])
+        XCTAssertNotNil(state["elapsed_seconds"] as? Int)
+        try await Task.sleep(for: .seconds(8))
+        controller.stop()
+        for _ in 0..<600 where controller.phase != .done { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(controller.phase, .done)
+        let folder = try XCTUnwrap(controller.folder)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("mic-") }, "the mic track is written")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("them-") }, "the them track is written")
+        let transcript = try XCTUnwrap(MeetingStore.readTranscript(folder))
+        XCTAssertTrue(transcript.contains("Ines Duarte"), transcript)
+    }
+
+    private func state(of app: HostApp) async throws -> [String: Any] {
+        let phone = try await PairingFlow(link: try XCTUnwrap(app.pairingLink()), deviceName: "A phone", nodeID: nil, kind: .phone, pollInterval: .milliseconds(50)).run()
+        let port = try XCTUnwrap(app.server.port)
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/meetings/state")))
+        request.setValue("Bearer \(phone.token)", forHTTPHeaderField: "Authorization")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// S7: a phone gets 404 for the start route and the state as before. The desktop app on this computer reaches the recorder.
+    func testOnlyTheDesktopAppOnThisComputerCanStartARecording() async throws {
+        let app = try await started()
+        let controller = try XCTUnwrap(MacServerMeetings.recorder)
+        controller.isEnabled = { true }
+        controller.runningApps = { [] }
+        let phone = try await PairingFlow(link: try XCTUnwrap(app.pairingLink()), deviceName: "A phone", nodeID: nil, kind: .phone, pollInterval: .milliseconds(50)).run()
+        let desktop = try await PairingFlow(link: try XCTUnwrap(app.pairingLink()), deviceName: "The desktop app", nodeID: nil, kind: .windows, pollInterval: .milliseconds(50)).run()
+        let refused = try await send(app, phone.token, "POST", "/v1/meetings/start", json: ["app": "room"])
+        XCTAssertEqual(refused, 404)
+        XCTAssertEqual(controller.phase, .idle)
+        let unknown = try await send(app, desktop.token, "POST", "/v1/meetings/start", json: ["app": "com.example.none"])
+        XCTAssertEqual(unknown, 400, "the desktop app reaches the recorder, which knows no such app")
+        let anonymous = try await send(app, "none", "POST", "/v1/meetings/start")
+        XCTAssertEqual(anonymous, 401)
+        let state = try await send(app, phone.token, "GET", "/v1/meetings/state")
+        XCTAssertEqual(state, 200)
+    }
 }

@@ -144,27 +144,4 @@ package final class MacServerCalls {
         default: return nil
         }
     }
-
-    /// Reads the call app's window once a second and records who it showed as speaking, in seconds from `start`. The speakers of the
-    /// meeting get their names from the timeline when it ends (`MeetingSpeakerTable.nameFromCall`).
-    package final class RosterSession {
-        package private(set) var timeline = SpeakerTimeline()
-        private let sampler: CallRosterSampler
-        private let start: Date
-
-        package init(reader: CallRosterReading, since start: Date) {
-            self.start = start
-            sampler = CallRosterSampler(reader: reader, frameReader: reader is ZoomRosterReader ? ZoomSpeakerFrameReader() : nil)
-        }
-
-        @MainActor
-        package func begin() {
-            sampler.start { [weak self] at, speaker in
-                guard let self else { return }
-                timeline.record(at: at.timeIntervalSince(start), speaker: speaker)
-            }
-        }
-
-        package func end() { sampler.stop() }
-    }
 }

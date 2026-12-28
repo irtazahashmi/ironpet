@@ -148,11 +148,12 @@ package struct MeetingStatus: Codable, Equatable {
 package final class MeetingsAPI {
     /// Fires before the recording, the library or a regeneration change.
     package let changes = ChangeSignal()
-    private let recorder: MeetingRecorder
+    private var recorder: MeetingRecorder
     /// False on a host with no audio capture, where the recording controls cannot work.
     package var recordingSupported: Bool { recorder.isSupported }
     private let library: MeetingLibrary
     private var forwarding: [ChangeToken] = []
+    private var recorderForwarding: [ChangeToken] = []
 
     /// Opens the chat with these files attached. The app owner sets it.
     package var askHandler: (([URL]) -> Void)?
@@ -167,15 +168,27 @@ package final class MeetingsAPI {
         // Parts of an upload that never finished are of no use after two days.
         uploads.removeStale(olderThan: 2 * 86400)
         recordings.removeStale(olderThan: 2 * 86400)
+        recorderForwarding = observe(recorder)
         forwarding = [
-            recorder.changes.observe { [weak self] in
-                self?.audio.activeFolder = self?.activeFolder
-                self?.changes.send()
-            },
             library.changes.observe { [weak self] in self?.changes.send() },
             library.regenerator.changes.observe { [weak self] in self?.changes.send() },
             library.importer.changes.observe { [weak self] in self?.changes.send() },
         ]
+    }
+
+    private func observe(_ recorder: MeetingRecorder) -> [ChangeToken] {
+        [recorder.changes.observe { [weak self] in
+            self?.audio.activeFolder = self?.activeFolder
+            self?.changes.send()
+        }]
+    }
+
+    /// Replaces the recorder a host started with. The Mac server does it once, to put the Mac's recorder in place of the one that records nothing.
+    package func attach(recorder replacement: MeetingRecorder, events: APIEventBus?) {
+        replacement.events = events
+        recorder = replacement
+        recorderForwarding = observe(replacement)
+        changes.send()
     }
 
     // MARK: Library
@@ -697,6 +710,35 @@ package final class MeetingsAPI {
     package var recentLines: [MeetingLine] { recorder.recentLines }
     package var lines: [MeetingLine] { recorder.lines }
     package var summaryState: MeetingSummaryState { recorder.summary }
+    /// Starts a recording of `app` (a bundle id, or `room` for the microphone alone), or of the source the last meeting used. It answers
+    /// when the start was accepted; a permission that is refused shows later in `notice`.
+    package func startRecording(app: String?) throws {
+        guard recorder.isSupported else { throw APIError.unavailable("this computer cannot record a meeting") }
+        guard [.idle, .done].contains(recorder.phase) else { throw APIError.conflict("a meeting is already being recorded") }
+        recorder.showPicker()
+        guard recorder.phase == .choosing else { throw APIError.unavailable("meeting transcripts are off in Settings") }
+        if let app, !app.isEmpty {
+            if app == "room" {
+                recorder.choice = .room
+            } else if let found = recorder.apps.first(where: { $0.bundleID == app }) {
+                recorder.choice = .app(found)
+            } else {
+                recorder.dismiss()
+                throw APIError.invalid("no running app \"\(app)\" to record")
+            }
+        }
+        do { try recorder.start() } catch { throw APIError.unavailable(error.localizedDescription) }
+    }
+
+    /// Who the call app shows as speaking, while a call records.
+    package var currentSpeaker: String? { recorder.currentSpeaker }
+
+    /// The newest loudness of each track, for the pill: `Me` and `Them`, or `Room` for a microphone-only meeting.
+    package var trackLevels: [(name: String, level: Float)] {
+        func level(_ buffer: LevelBuffer) -> Float { buffer.recent(1).bars.last ?? 0 }
+        return recorder.isRoom ? [("Room", level(recorder.myLevels))] : [("Me", level(recorder.myLevels)), ("Them", level(recorder.theirLevels))]
+    }
+
     /// Starts a recording. Where nothing can record, it does nothing.
     package func start() { try? recorder.start() }
     package func dismiss() { recorder.dismiss() }

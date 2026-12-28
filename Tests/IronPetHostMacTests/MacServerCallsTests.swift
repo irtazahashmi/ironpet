@@ -5,7 +5,7 @@ import IronPetKit
 @testable import IronPetMacServer
 
 /// A call app window in gallery view: the user, one person with a microphone on, and one with it off.
-private struct FakeZoom: CallRosterReading {
+struct FakeZoom: CallRosterReading {
     var bundleID: String { ZoomRosterParser.bundleID }
     var speaker: String
     func read() -> CallRoster? {
@@ -91,6 +91,8 @@ final class MacServerCallsTests: XCTestCase {
         calls.callEvent("us.zoom.xos", started: true)
         try bubbles.press(PressBubbleRequest(bubble: MacServerCalls.bubbleID, action: "ignore"))
         XCTAssertEqual(config.config.meetings.ignoredMicApps, ["us.zoom.xos"])
+        let held = MicClient(pid: 50, bundleID: "us.zoom.xos")
+        XCTAssertNil(CallApps.app(for: held, ownPID: 1, ownBundleID: "dev.ironpet", ignored: config.config.meetings.ignoredMicApps), "an ignored app is no call")
     }
 
     func testAHostWithNoRecorderOffersNothing() async {
@@ -122,16 +124,10 @@ final class MacServerCallsTests: XCTestCase {
         XCTAssertFalse(calls.monitor.isRunning)
     }
 
-    func testTheRosterSessionNamesTheSpeakerShownInTheCallWindow() async throws {
+    func testEachCallAppHasItsOwnRosterReader() async throws {
         XCTAssertTrue(MacServerCalls.rosterReader(bundleID: ZoomRosterParser.bundleID) is ZoomRosterReader)
         XCTAssertTrue(MacServerCalls.rosterReader(bundleID: TeamsRosterParser.bundleID) is TeamsRosterReader)
         XCTAssertTrue(MacServerCalls.rosterReader(bundleID: MeetRosterParser.bundleID) is MeetRosterReader)
         XCTAssertNil(MacServerCalls.rosterReader(bundleID: "com.example.other"))
-
-        let session = MacServerCalls.RosterSession(reader: FakeZoom(speaker: "Ines Duarte"), since: Date().addingTimeInterval(-5))
-        session.begin()
-        defer { session.end() }
-        for _ in 0..<40 where session.timeline.samples.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
-        XCTAssertEqual(session.timeline.samples.first?.name, "Ines Duarte")
     }
 }
