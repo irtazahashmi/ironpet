@@ -56,21 +56,21 @@ final class MacServerCallsTests: XCTestCase {
         return MacServerCalls(bubbles: bubbles, config: config, recorder: recorder, appName: { $0 == "us.zoom.xos" ? "Zoom" : $0 }, monitor: monitor)
     }
 
-    private func pollAndWait(_ calls: MacServerCalls) {
+    private func pollAndWait(_ calls: MacServerCalls) async {
         let done = expectation(description: "polled")
         calls.monitor.onPolled = { done.fulfill() }
         calls.monitor.poll()
-        wait(for: [done], timeout: 5)
+        await fulfillment(of: [done], timeout: 5)
     }
 
-    func testACallThatHoldsTheMicrophoneOffersToRecordAndRecordStartsIt() throws {
+    func testACallThatHoldsTheMicrophoneOffersToRecordAndRecordStartsIt() async throws {
         let calls = make { [MicClient(pid: 50, bundleID: "us.zoom.xos")] }
         calls.refresh()
         XCTAssertTrue(calls.monitor.isRunning)
-        pollAndWait(calls)
+        await pollAndWait(calls)
         time = time.addingTimeInterval(11)
         clock += 100
-        pollAndWait(calls)
+        await pollAndWait(calls)
         let bubble = try XCTUnwrap(store.bubbles.first { $0.id == MacServerCalls.bubbleID })
         XCTAssertEqual(bubble.title, "Looks like a call in Zoom. Record it?")
         XCTAssertEqual(bubble.actions.map(\.id), ["record", "not-now", "ignore"])
@@ -81,7 +81,7 @@ final class MacServerCallsTests: XCTestCase {
         calls.stop()
     }
 
-    func testIgnoreAddsTheAppToTheListAndNotNowSnoozesTheCall() throws {
+    func testIgnoreAddsTheAppToTheListAndNotNowSnoozesTheCall() async throws {
         let calls = make { [] }
         calls.callEvent("us.zoom.xos", started: true)
         try bubbles.press(PressBubbleRequest(bubble: MacServerCalls.bubbleID, action: "not-now"))
@@ -93,7 +93,7 @@ final class MacServerCallsTests: XCTestCase {
         XCTAssertEqual(config.config.meetings.ignoredMicApps, ["us.zoom.xos"])
     }
 
-    func testAHostWithNoRecorderOffersNothing() {
+    func testAHostWithNoRecorderOffersNothing() async {
         supported = false
         let calls = make { [] }
         calls.refresh()
@@ -102,7 +102,7 @@ final class MacServerCallsTests: XCTestCase {
         XCTAssertTrue(store.bubbles.isEmpty)
     }
 
-    func testTheEndOfARecordedCallOffersToStop() throws {
+    func testTheEndOfARecordedCallOffersToStop() async throws {
         let calls = make { [] }
         calls.callEvent("us.zoom.xos", started: true)
         try bubbles.press(PressBubbleRequest(bubble: MacServerCalls.bubbleID, action: "record"))
@@ -113,7 +113,7 @@ final class MacServerCallsTests: XCTestCase {
         XCTAssertEqual(stopped, 1)
     }
 
-    func testTurningTheOfferOffStopsTheMonitor() {
+    func testTurningTheOfferOffStopsTheMonitor() async {
         let calls = make { [] }
         calls.refresh()
         XCTAssertTrue(calls.monitor.isRunning)
