@@ -29,6 +29,13 @@ while let line = readLine() {
         let blocks = params["prompt"] as? [[String: Any]] ?? []
         let text = blocks.compactMap { $0["text"] as? String }.joined(separator: " ")
         let session = params["sessionId"] as? String ?? "stub-session"
+        // A prompt that says "run sleep 3611" starts that command as a child, which stays in the stub's process group.
+        if text.contains("run sleep 3611") {
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            child.arguments = ["3611"]
+            try? child.run()
+        }
         chunk(session, "stub reply ")
         chunk(session, "to: \(text)")
         respond(id, ["stopReason": "end_turn"])

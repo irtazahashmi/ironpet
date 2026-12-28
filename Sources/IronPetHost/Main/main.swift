@@ -6,6 +6,7 @@ import IronPetHostKit
 struct IronPetHostMain {
     /// The lock on the data folder. The process holds it until it exits, so another ironpet on the same folder sees `.running`.
     @MainActor static var instanceLock: SingleInstance?
+    @MainActor static var signalSources: [DispatchSourceSignal] = []
 
     @MainActor
     static func main() async {
@@ -50,6 +51,15 @@ struct IronPetHostMain {
         #endif
         do {
             let host = try HostApp(settings: settings)
+            // A quit from the desktop app and SIGTERM end the host the same way: stop the agents, then exit 0.
+            host.onQuit = { Task { @MainActor in await host.stop(); exit(0) } }
+            for signalNumber in [SIGTERM, SIGINT] {
+                signal(signalNumber, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
+                source.setEventHandler { host.onQuit?() }
+                source.resume()
+                Self.signalSources.append(source)
+            }
             let listening = try await host.start()
             // The front listener is on the port after this one. Without it phones cannot pair, so the reason comes first.
             if let failure = host.server.frontFailure { print("ironpet host: \(failure)") }

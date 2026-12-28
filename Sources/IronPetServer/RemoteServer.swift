@@ -588,6 +588,7 @@ package final class RemoteServer {
             return try await self.call(context) { try $0.reject(id, body) }
         }
         addResourceRoutes(to: router)
+        addServerControlRoutes(to: router)
         addChatRoutes(to: router)
         addAutomationRoutes(to: router)
         addDashboardRoutes(to: router)
@@ -1308,6 +1309,25 @@ package final class RemoteServer {
         router.delete("/v1/connections/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.connectionsCall(context) { try await $0.remove(id) }
+        }
+    }
+
+    /// What the desktop app that started this server may ask of it (`RemoteServerControl`). Nil outside `IronPetHost`.
+    package var serverControl: RemoteServerControl.Hooks?
+
+    private func addServerControlRoutes(to router: Router) {
+        router.get("/v1/server") { [self] _, context in
+            await self.serverControlCall(context, status: 200) { try await $0.info() }
+        }
+        router.post("/v1/server/quit") { [self] _, context in
+            await self.serverControlCall(context, status: 202) { try $0.quit() }
+        }
+    }
+
+    private nonisolated func serverControlCall(_ context: RemoteContext, status: Int, _ body: @MainActor (RemoteServerControl) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        return await Self.reply(status) {
+            try await body(RemoteServerControl(hooks: self.serverControl, sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)))
         }
     }
 

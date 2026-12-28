@@ -46,6 +46,10 @@ package final class HostApp {
     package let database: Database
     package let settings: HostSettings
     package let spawner: ProcessSpawner
+    /// The process groups this host started, which `stop` ends and a later host sweeps after a kill.
+    package let groups: AgentGroups
+    /// Called after `POST /v1/server/quit` has answered. `IronPetHost` stops the host and exits there.
+    package var onQuit: (() -> Void)?
     package let reviewer: InboxReviewer
     /// Background jobs. The first-run pet drawing runs as one.
     package let jobs: JobService
@@ -83,7 +87,11 @@ package final class HostApp {
                  now: @escaping () -> Date = Date.init) throws {
         self.settings = settings
         try Paths.ensureRoot()
-        let spawner = spawner ?? Self.defaultSpawner
+        // A host that was killed leaves the groups it started. They are stopped before this one starts any.
+        let groups = AgentGroups(file: Paths.root.appendingPathComponent("agent-groups.json"))
+        groups.sweep()
+        self.groups = groups
+        let spawner = GroupRecordingSpawner(inner: spawner ?? Self.defaultSpawner, groups: groups)
         self.spawner = spawner
         let events = APIEventBus()
         let clients = ClientRegistry()
@@ -199,6 +207,20 @@ package final class HostApp {
         api.attach(onboardingHost: firstRun)
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
+        server.serverControl = RemoteServerControl.Hooks(
+            info: { [weak self] in
+                let remote = ConfigStore.shared.config.remote
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
+                return ["version": self?.api.session.serverVersion ?? "dev", "build": build, "schema": AppMigrations.latestVersion,
+                        "pid": Int(getpid()), "phone": await HostPhone.current(remote: remote)]
+            },
+            quit: { [weak self] in
+                // The answer goes out first, then the host stops its agents and exits.
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    self?.onQuit?()
+                }
+            })
         server.composio = composio
         server.connections = connections
         server.composioRedirect = { HostComposioRedirect() }
@@ -388,6 +410,8 @@ package final class HostApp {
         if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }
         publishedPort = nil
         await server.stop()
+        let groups = groups
+        await Task.detached { groups.stopAll() }.value
         if ThreadStore.database === database { ThreadStore.database = nil }
         if MeetingStore.database === database { MeetingStore.database = nil }
     }
