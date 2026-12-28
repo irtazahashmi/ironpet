@@ -62,16 +62,18 @@ for nested in "$SERVER_EXECUTABLE" "$FRONT_EXECUTABLE"; do
   [ -x "$file" ] || fail "no executable at $file"
   [ "$(lipo -archs "$file")" = "arm64" ] || fail "$nested is $(lipo -archs "$file"), want arm64"
   # Only the system and the bundle: a library from Homebrew or the build machine would be missing on the user's Mac.
+  libs=$(otool -L "$file" | tail -n +2 | awk '{print $1}')
   while read -r lib; do
     case "$lib" in
       /usr/lib/* | /System/Library/* | @rpath/* | @executable_path/* | @loader_path/*) ;;
       *) fail "$nested loads $lib, which is neither the system nor the bundle" ;;
     esac
-  done < <(otool -L "$file" | tail -n +2 | awk '{print $1}')
+  done <<< "$libs"
   # An @rpath library has to be in the bundle.
   while read -r rpath; do
+    [ -n "$rpath" ] || continue
     [ -e "$APP/Contents/MacOS/${rpath#@rpath/}" ] || [ -e "$APP/Contents/Frameworks/${rpath#@rpath/}" ] || fail "$nested needs $rpath, which the bundle does not hold"
-  done < <(otool -L "$file" | tail -n +2 | awk '$1 ~ /^@rpath\// {print $1}')
+  done <<< "$(printf '%s\n' "$libs" | grep '^@rpath/' || true)"
 done
 server_mb=$(size_mb "$APP/Contents/MacOS/$SERVER_EXECUTABLE")
 echo "server $SERVER_EXECUTABLE: ${server_mb} MB (limit $SERVER_MAX_MB MB)"
@@ -96,10 +98,10 @@ if [ "$HARDENED" = yes ]; then
     codesign --verify --strict --verbose=2 "$file" 2>&1 || fail "codesign --verify failed for $name"
     info=$(codesign -dv "$file" 2>&1)
     [[ "$info" == *flags=*runtime* ]] || fail "$name has no hardened runtime"
-    [[ "$info" == *"Identifier=$identifier"* ]] || fail "$name is not signed with the identifier $identifier"
+    [[ $'\n'"$info"$'\n' == *$'\n'"Identifier=$identifier"$'\n'* ]] || fail "$name is not signed with the identifier $identifier"
     [[ "$info" == *"TeamIdentifier=$app_team"* ]] || fail "$name is not signed by the app's team $app_team"
     got=$(codesign -d --entitlements - --xml "$file" 2>/dev/null)
-    got_count=$(printf '%s' "$got" | grep -o '<key>' | wc -l | tr -d ' ')
+    got_count=$(printf '%s' "$got" | { grep -o '<key>' || true; } | wc -l | tr -d ' ')
     want_count=$(grep -c '<key>' "$entfile" || true)
     [ "$got_count" = "$want_count" ] || fail "$name has $got_count entitlements, want $want_count"
     while read -r key; do

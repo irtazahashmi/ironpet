@@ -29,6 +29,9 @@ on:
     paths:
       - "desktop/release/macos/**"
       - "desktop/release/check_schema.sh"
+      - "Package.swift"
+      - "Sources/IronPetHost/**"
+      - "Sources/IronPetCore/**"
       - "docs/release-checks/**"
       - ".github/workflows/release-mac-desktop.yml"
 
