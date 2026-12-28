@@ -46,6 +46,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # The Swift app's release pins this too: a newer toolchain links IronPetHost to a back-deployment library that macOS 14 and 15 lack,
+      # and check_mac.sh fails the bundle for it.
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
       - name: Work out the version
         id: version
         env:
