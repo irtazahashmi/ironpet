@@ -535,6 +535,9 @@ mod registry {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::cell::Cell;
+
     fn perm(id: &str, name: &str, state: &str) -> ServerPermission {
         ServerPermission { id: id.into(), name: name.into(), state: state.into(), detail: format!("{name} detail") }
     }
@@ -566,9 +569,6 @@ mod tests {
         assert!(server_group(Kind::LinuxX11, true, &four()).is_none());
         assert!(server_group(Kind::Mac, true, &[]).is_none());
     }
-
-    use super::*;
-    use std::cell::Cell;
 
     struct Fake {
         microphone: Cell<Status>,

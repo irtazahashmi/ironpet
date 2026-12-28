@@ -170,6 +170,7 @@ package final class HostApp {
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
         let secrets = FileSecretStore.host()
         server.secrets = secrets
+        server.permissionProbe = HostServerPermissionProbe.make()
         let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: composioTransport, known: ComposioKnownApps.standard())
         self.composio = composio
         connections = ConnectionsAPI(store: ConnectionStore.standard(), secrets: ConnectionSecrets(store: secrets), composio: composio)

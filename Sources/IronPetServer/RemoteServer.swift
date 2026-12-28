@@ -117,7 +117,7 @@ package final class RemoteServer {
     package var itemInterval: Duration = .milliseconds(100)
     /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
     package var secrets: (any SecretStore)?
-    /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. The Mac host sets the real one. Until then the list is empty.
+    /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. `IronPetHost` sets the real one on macOS. Until then the list is empty.
     package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
     package var identityRotated: (() -> Void)?
