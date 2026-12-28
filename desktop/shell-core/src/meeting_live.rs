@@ -1,0 +1,313 @@
+//! The recording pill and panel: what `GET /v1/meetings/state` says about the meeting being recorded, and what the panel shows and
+//! does with it. The Mac's `MeetingPanel` is the reference. No GUI code.
+//!
+//! The state carries `recording_supported`. A server that cannot record (Linux and Windows today) never gets a pill or a Start button.
+//! The elapsed time and the speaker the roster reads at this moment come from the server (`feat/1289-meetings`), and the panel falls
+//! back to `started_at` when the server sends no elapsed time.
+
+use serde::Deserialize;
+
+use crate::client::{host_message, Client};
+use crate::inbox::epoch;
+
+pub const STOP_LABEL: &str = "Stop recording";
+pub const START_LABEL: &str = "Start recording";
+
+/// One audio track of the recording with its level, 0 to 1.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct Track {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub level: f32,
+}
+
+/// `GET /v1/meetings/state`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct LiveState {
+    /// `idle`, `choosing`, `recording`, `finishing`, `summarizing` or `done`.
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub app_name: String,
+    /// When the recording began, ISO 8601.
+    pub started_at: Option<String>,
+    /// Seconds recorded so far, when the server counts them.
+    pub elapsed_seconds: Option<f64>,
+    /// Who the call roster says is speaking now.
+    #[serde(default, alias = "speaker")]
+    pub current_speaker: Option<String>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    /// False on a server that cannot record. It then offers no Start and shows no pill.
+    #[serde(default, alias = "can_record")]
+    pub recording_supported: bool,
+    #[serde(default)]
+    pub chunks_waiting: u32,
+}
+
+/// "03:05" for 185 seconds, "1:02:03" from one hour on.
+pub fn clock(seconds: f64) -> String {
+    let total = seconds.max(0.0) as i64;
+    let (h, m, s) = (total / 3600, total % 3600 / 60, total % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m:02}:{s:02}") }
+}
+
+/// What the panel draws.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Panel {
+    /// Recording: the app, the time, the speaker and the button.
+    Recording { title: String, elapsed: String, speaker: Option<String>, levels: Vec<f32> },
+    /// The recording ended and the server is working on it.
+    Working { text: &'static str },
+}
+
+impl LiveState {
+    /// Whether a meeting is recording.
+    pub fn recording(&self) -> bool {
+        self.phase == "recording"
+    }
+
+    /// Whether Start may be offered: the server can record and nothing is going on.
+    pub fn can_start(&self) -> bool {
+        self.recording_supported && matches!(self.phase.as_str(), "" | "idle" | "done")
+    }
+
+    /// Seconds recorded, from the server's count, else from `started_at` and `now` (seconds since 1970).
+    pub fn elapsed(&self, now: i64) -> f64 {
+        if let Some(seconds) = self.elapsed_seconds {
+            return seconds.max(0.0);
+        }
+        self.started_at.as_deref().and_then(epoch).map(|start| (now - start).max(0) as f64).unwrap_or(0.0)
+    }
+
+    /// The panel for this state, or none when nothing is recording or the server cannot record.
+    pub fn panel(&self, now: i64) -> Option<Panel> {
+        if !self.recording_supported {
+            return None;
+        }
+        match self.phase.as_str() {
+            "recording" => Some(Panel::Recording {
+                title: if self.app_name.is_empty() { "Recording".to_string() } else { self.app_name.clone() },
+                elapsed: clock(self.elapsed(now)),
+                speaker: self.current_speaker.clone().filter(|s| !s.trim().is_empty()),
+                levels: self.tracks.iter().map(|t| t.level.clamp(0.0, 1.0)).collect(),
+            }),
+            "finishing" => Some(Panel::Working { text: "Transcribing remaining audio\u{2026}" }),
+            "summarizing" => Some(Panel::Working { text: "Summarizing\u{2026}" }),
+            _ => None,
+        }
+    }
+}
+
+/// What the panel reads from the host and sends to it.
+pub trait LiveHost {
+    fn state(&self) -> Result<LiveState, String>;
+    fn stop(&self) -> Result<(), String>;
+    fn start(&self, app: Option<&str>) -> Result<(), String>;
+}
+
+impl LiveHost for Client {
+    fn state(&self) -> Result<LiveState, String> {
+        self.meeting_live().map_err(|e| host_message(&e))
+    }
+    fn stop(&self) -> Result<(), String> {
+        self.stop_meeting().map_err(|e| host_message(&e))
+    }
+    fn start(&self, app: Option<&str>) -> Result<(), String> {
+        self.start_meeting(app).map_err(|e| host_message(&e))
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LiveModel {
+    pub state: LiveState,
+    /// Why the state could not be read, or what the last press was refused with.
+    pub error: Option<String>,
+}
+
+impl LiveModel {
+    /// Reads the state. An unreachable host keeps the old state and records the reason.
+    pub fn refresh(&mut self, host: &dyn LiveHost) {
+        match host.state() {
+            Ok(state) => {
+                self.state = state;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Stop recording. The panel shows the working state at once and the next refresh says what the server did.
+    pub fn stop(&mut self, host: &dyn LiveHost) -> bool {
+        if !self.state.recording() {
+            return false;
+        }
+        match host.stop() {
+            Ok(()) => {
+                self.state.phase = "finishing".into();
+                self.error = None;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Start recording. Refused here, with nothing sent, when the server cannot record.
+    pub fn start(&mut self, host: &dyn LiveHost, app: Option<&str>) -> bool {
+        if !self.state.can_start() {
+            return false;
+        }
+        match host.start(app) {
+            Ok(()) => {
+                self.error = None;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Whether the panel window should be open.
+    pub fn visible(&self, now: i64) -> bool {
+        self.state.panel(now).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    struct Fake {
+        state: RefCell<Result<LiveState, String>>,
+        calls: RefCell<Vec<String>>,
+        refuse: bool,
+    }
+
+    impl Fake {
+        fn with(json: serde_json::Value) -> Self {
+            Self { state: RefCell::new(Ok(serde_json::from_value(json).unwrap())), calls: Default::default(), refuse: false }
+        }
+    }
+
+    impl LiveHost for Fake {
+        fn state(&self) -> Result<LiveState, String> {
+            self.state.borrow().clone()
+        }
+        fn stop(&self) -> Result<(), String> {
+            self.calls.borrow_mut().push("POST /v1/meetings/stop".into());
+            if self.refuse { Err("no meeting is being recorded".into()) } else { Ok(()) }
+        }
+        fn start(&self, app: Option<&str>) -> Result<(), String> {
+            self.calls.borrow_mut().push(format!("POST /v1/meetings/start {}", app.unwrap_or("-")));
+            Ok(())
+        }
+    }
+
+    fn recording() -> serde_json::Value {
+        serde_json::json!({
+            "phase": "recording", "app_name": "Zoom", "started_at": "2026-12-28T10:00:00Z", "elapsed_seconds": 185.0,
+            "current_speaker": "Sam Lee", "recording_supported": true,
+            "tracks": [{"name": "Me", "level": 0.4}, {"name": "Them", "level": 1.7}]
+        })
+    }
+
+    #[test]
+    fn a_recording_shows_the_app_the_time_the_speaker_and_the_levels() {
+        let fake = Fake::with(recording());
+        let mut model = LiveModel::default();
+        model.refresh(&fake);
+        assert_eq!(
+            model.state.panel(0),
+            Some(Panel::Recording { title: "Zoom".into(), elapsed: "03:05".into(), speaker: Some("Sam Lee".into()), levels: vec![0.4, 1.0] })
+        );
+        assert!(model.visible(0));
+    }
+
+    #[test]
+    fn the_time_falls_back_to_the_start_and_runs_past_an_hour() {
+        let state: LiveState = serde_json::from_value(serde_json::json!({"phase": "recording", "started_at": "2026-12-28T10:00:00Z", "recording_supported": true})).unwrap();
+        let start = epoch("2026-12-28T10:00:00Z").unwrap();
+        assert_eq!(state.elapsed(start + 12), 12.0);
+        assert_eq!(state.elapsed(start - 5), 0.0, "a clock behind the server's never shows a negative time");
+        assert_eq!(clock(3723.0), "1:02:03");
+        assert_eq!(clock(59.9), "00:59");
+    }
+
+    #[test]
+    fn stop_recording_sends_the_stop_route_and_shows_the_working_state_at_once() {
+        let fake = Fake::with(recording());
+        let mut model = LiveModel::default();
+        model.refresh(&fake);
+        assert!(model.stop(&fake));
+        assert_eq!(fake.calls.borrow().as_slice(), ["POST /v1/meetings/stop"]);
+        assert_eq!(model.state.panel(0), Some(Panel::Working { text: "Transcribing remaining audio\u{2026}" }));
+        assert!(!model.stop(&fake), "a second press sends nothing");
+        assert_eq!(fake.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_refused_stop_keeps_the_recording_and_the_hosts_words() {
+        let mut fake = Fake::with(recording());
+        fake.refuse = true;
+        let mut model = LiveModel::default();
+        model.refresh(&fake);
+        assert!(!model.stop(&fake));
+        assert!(model.state.recording());
+        assert_eq!(model.error.as_deref(), Some("no meeting is being recorded"));
+    }
+
+    #[test]
+    fn the_summary_step_shows_and_idle_or_done_show_nothing() {
+        let mut s: LiveState = serde_json::from_value(recording()).unwrap();
+        s.phase = "summarizing".into();
+        assert_eq!(s.panel(0), Some(Panel::Working { text: "Summarizing\u{2026}" }));
+        for phase in ["idle", "done", "choosing", ""] {
+            s.phase = phase.into();
+            assert_eq!(s.panel(0), None, "{phase}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_cannot_record_offers_no_pill_and_no_start() {
+        let fake = Fake::with(serde_json::json!({"phase": "recording", "app_name": "Zoom", "recording_supported": false}));
+        let mut model = LiveModel::default();
+        model.refresh(&fake);
+        assert_eq!(model.state.panel(0), None);
+        assert!(!model.visible(0));
+        assert!(!model.state.can_start());
+        assert!(!model.start(&fake, Some("us.zoom.xos")));
+        assert!(fake.calls.borrow().is_empty(), "nothing is sent to a server that cannot record");
+        // A state without the field, as today's servers answer, is the same.
+        assert!(!LiveState::default().can_start());
+    }
+
+    #[test]
+    fn start_is_offered_only_while_idle_and_sends_the_chosen_app() {
+        let fake = Fake::with(serde_json::json!({"phase": "idle", "recording_supported": true}));
+        let mut model = LiveModel::default();
+        model.refresh(&fake);
+        assert!(model.state.can_start());
+        assert!(model.start(&fake, Some("us.zoom.xos")));
+        assert_eq!(fake.calls.borrow().as_slice(), ["POST /v1/meetings/start us.zoom.xos"]);
+        model.state.phase = "recording".into();
+        assert!(!model.start(&fake, None));
+    }
+
+    #[test]
+    fn an_unreachable_host_keeps_the_last_state() {
+        let fake = Fake::with(recording());
+        let mut model = LiveModel::default();
+        model.refresh(&fake);
+        *fake.state.borrow_mut() = Err("the server did not answer".into());
+        model.refresh(&fake);
+        assert!(model.state.recording());
+        assert_eq!(model.error.as_deref(), Some("the server did not answer"));
+    }
+}
