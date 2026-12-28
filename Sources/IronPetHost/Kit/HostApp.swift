@@ -286,6 +286,7 @@ package final class HostApp {
             let servers = MCPEndpoint.defaultServers(executable: executable, isolatedRoot: Paths.isIsolated ? Paths.root.path : nil)
             ACPBackend.defaultMCPServers = { servers }
         }
+        showPairingBubbles(on: bubbleStore)
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }

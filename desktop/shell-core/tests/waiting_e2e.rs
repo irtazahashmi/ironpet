@@ -99,7 +99,7 @@ fn a_phones_pairing_request_is_answered_from_the_waiting_list() {
         if let Some(banner) = waiting::read(&client).unwrap().banner() {
             break banner;
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "the pairing request never showed in the waiting list");
+        assert!(started.elapsed() < Duration::from_secs(20), "the pairing request never showed in the waiting list: bubbles {:?}, phone finished {}", client.bubbles(), phone.is_finished());
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(banner.item.kind, Kind::Bubble);

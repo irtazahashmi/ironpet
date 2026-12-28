@@ -99,7 +99,10 @@ struct IronPetHostMain {
 @MainActor
 enum Prompt {
     static func watch(_ host: HostApp) {
+        // The bubble the host shows stays: the line below is added to it.
+        let bubble = host.service.onPairingRequest
         host.service.onPairingRequest = { request in
+            bubble?(request)
             print("pairing request \(request.id) from \(request.deviceName). Type: allow \(request.id)  or  deny \(request.id)")
             fflush(stdout)
         }
