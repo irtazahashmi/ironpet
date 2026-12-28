@@ -56,12 +56,22 @@ package struct SystemProcessTable: ProcessTable {
 /// Every agent and every command the host runs leads its own group, and an agent's children stay in it. The host sends a signal to the
 /// group, so what an agent started goes with it. There are no process groups on Windows, so nothing is recorded there.
 package final class AgentGroups: @unchecked Sendable {
-    package init(file: URL, table: ProcessTable = SystemProcessTable(), signalGroup: @escaping @Sendable (Int32, Int32) -> Int32 = { killpg($0, $1) },
+    package init(file: URL, table: ProcessTable = SystemProcessTable(), signalGroup: @escaping @Sendable (Int32, Int32) -> Int32 = AgentGroups.systemSignalGroup,
                  pause: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.file = file
         self.table = table
         self.signalGroup = signalGroup
         self.pause = pause
+    }
+
+    /// `killpg`, which Windows has not: there nothing is recorded, so nothing is ever signalled.
+    package static let systemSignalGroup: @Sendable (Int32, Int32) -> Int32 = {
+        #if os(Windows)
+        _ = ($0, $1)
+        return -1
+        #else
+        return killpg($0, $1)
+        #endif
     }
 
     private let file: URL

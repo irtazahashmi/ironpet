@@ -27,6 +27,12 @@ pub fn ring() {
 /// A `std::sync::mpsc::Sender` that wakes the main loop after each send.
 pub struct Tx<T>(Sender<T>);
 
+impl<T> std::fmt::Debug for Tx<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Tx")
+    }
+}
+
 impl<T> Clone for Tx<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())

@@ -152,7 +152,7 @@ impl Notify for ToolNotifier {
         }
         // The body ends with the From line, which is the second text line of the toast. The text before it is the first.
         let (text, from) = body.rsplit_once("\n\n").unwrap_or(("", body));
-        let click = Click { target: ironpet_shell_core::notify::Target::Chat, notification: None, agent: None };
+        let click = Click { target: ironpet_shell_core::notify::Target::Chat, notification: None, agent: None, press: None };
         let tx = self.clicks.clone();
         let mut toast = Toast::new(Toast::POWERSHELL_APP_ID).title(title);
         toast = if text.is_empty() { toast.text1(from) } else { toast.text1(text).text2(from) };
