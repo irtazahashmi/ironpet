@@ -135,7 +135,7 @@ jobs:
           scripts/test_bundle_vars.sh
           tools/helper-bench/test_build_bench_app.sh
           python3 -m unittest discover -s tools/helper-bench -p 'test_bench.py'
-          python3 -m unittest scripts/test_power_bench.py scripts/test_main_thread_bench.py scripts/test_ios_ui_shards.py
+          python3 -m unittest scripts/test_power_bench.py scripts/test_main_thread_bench.py scripts/test_ios_ui_shards.py scripts/test_switch_check.py
           for t in scripts/test_local_ci*.sh; do "$t" || exit 1; done
 
   # Script syntax only, when scripts/ changed without a Mac rebuild (e.g. e2e.py).
