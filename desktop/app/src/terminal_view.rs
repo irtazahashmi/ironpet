@@ -103,6 +103,7 @@ impl TerminalView {
     }
 
     /// A terminal that shows `output` and talks to nobody, for the previews.
+    #[cfg(feature = "previews")]
     pub fn preview(output: &[u8], cols: usize, rows: usize, height: f32, cx: &mut Context<Self>) -> Self {
         let mut view = Self::bare(None, height, cols, rows, cx);
         view.session.on(Incoming::Message(terminal::ServerMessage::Opened));
