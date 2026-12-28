@@ -18,6 +18,7 @@ final class MacLiveScreens {
     /// Files shared from another app that wait for the Mac, and recordings an earlier version left in the queue. They go out while the Mac answers.
     let uploads: MeetingUploadsModel
     private var reconnectTask: Task<Void, Never>?
+    private let rediscoverer: MacRediscoverer
     /// A change event of this Mac asks its sync loop to run now.
     private let nudge: SyncNudge
 
@@ -25,6 +26,7 @@ final class MacLiveScreens {
     init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync, database: StandaloneDatabase, node: @escaping () -> String?) {
         self.pairing = pairing
         self.network = network
+        rediscoverer = MacRediscoverer(model: model)
         let backend = TabsBackend.paired(pairing)
         let client = backend.client
         self.client = client
@@ -50,6 +52,8 @@ final class MacLiveScreens {
         // Set here and not in `init`: SwiftUI builds and drops instances, and only the one that starts may own the shared health.
         network.onPathReturned = { [events] in events.reconnectNow() }
         network.startPathMonitor()
+        let deviceID = pairing.deviceID
+        network.onUnanswered = { [rediscoverer] in Task { await rediscoverer.macUnanswered(deviceID: deviceID) } }
         settings.start(); pet.start()
         nudge.start()
         uploads.kick()
@@ -65,6 +69,7 @@ final class MacLiveScreens {
         uploads.stop()
         voice.stop()
         network.stopPathMonitor()
+        network.onUnanswered = nil
         pet.stop(); screen.stop(); settings.stop()
     }
 
