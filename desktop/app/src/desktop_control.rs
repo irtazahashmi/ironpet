@@ -29,3 +29,16 @@ pub fn system_source() -> Option<Arc<dyn DesktopSource>> {
         None
     }
 }
+
+/// The macOS source of screen history: Accessibility over the same `MacDesktop` reads, and the system calls for the lock screen, the key,
+/// scroll and click ages, and the power state.
+#[cfg(target_os = "macos")]
+pub fn screen_history_source() -> Arc<dyn ironpet_shell_core::screen_history::ScreenSource + Send + Sync> {
+    Arc::new(macos::history::MacScreenSource::new())
+}
+
+/// `(on battery, Low Power Mode)`.
+#[cfg(target_os = "macos")]
+pub fn power_state() -> (bool, bool) {
+    macos::history::power_state()
+}

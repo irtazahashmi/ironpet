@@ -335,8 +335,12 @@ final class SyncAppendLogTests: XCTestCase {
             ThreadStore.save(thread(items: [question]))
             let folder = try meetingFolder()
             try write("old transcript\n", "transcript.md", in: folder)
-            if case .stored(let id) = try CaptureStore(database: old).ingest(app: CaptureApp(bundleId: "a", name: "A"), title: "w", url: nil,
-                                                                              trigger: .idle, lines: ["old screen text"]) { captureID = id }
+            // The capture of an install from before the device column, written as that version did.
+            try old.write { db in
+                try db.execute("INSERT INTO capture_window(key, app, app_name, title, first_seen, last_seen) VALUES('k', 'a', 'A', 'w', 0, 0)")
+                try db.execute("INSERT INTO capture(window_id, at, app, app_name, title, trigger, text) VALUES(1, 0, 'a', 'A', 'w', 'idle', 'old screen text')")
+                captureID = (try db.rows("SELECT last_insert_rowid()")[0][0] as? Int64) ?? 0
+            }
             let state = AutomationState(database: old)
             state.record("watch-ci", .init(date: Date(), outcome: "ok", output: "old run"), agent: AgentID("agent_two"))
             state.addLog("watch-ci", date: Date(), duration: 1, outcome: "ok", summary: "old line", detail: "")

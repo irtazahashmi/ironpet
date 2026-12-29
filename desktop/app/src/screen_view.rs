@@ -204,6 +204,8 @@ impl ScreenView {
                 .into_any_element();
         }
         let recent = self.model.recent();
+        // A server on another computer holds the text, so the footer names it instead of "this PC".
+        let other_server = self.state.read(cx).setup.as_ref().filter(|setup| !setup.same_computer()).map(|setup| setup.host_name.clone());
         if let Some(r) = recent {
             let mut head = div().flex().flex_col().gap_1().px_0p5().child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.summary(self.now()))));
             if !r.enabled {
@@ -237,7 +239,7 @@ impl ScreenView {
                 list = list.child(ui::muted("No matches"));
             }
             for (ix, hit) in hits.iter().enumerate() {
-                let top = screen::capture_title(&hit.app, &hit.window, hit.url.as_deref());
+                let top = screen::with_device(screen::capture_title(&hit.app, &hit.window, hit.url.as_deref()), hit.device.as_deref());
                 list = list.child(self.row(("hit", ix).into(), hit.id, top, hit.snippet.replace('\n', " "), ironpet_shell_core::transcripts::date_label(&hit.time, offset), cx));
             }
         } else {
@@ -248,12 +250,12 @@ impl ScreenView {
                 list = list.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(text));
             }
             for (ix, c) in recent.map(|r| r.captures.as_slice()).unwrap_or(&[]).iter().enumerate() {
-                let top = screen::capture_title(&c.app, &c.window, c.url.as_deref());
+                let top = screen::with_device(screen::capture_title(&c.app, &c.window, c.url.as_deref()), c.device.as_deref());
                 list = list.child(self.row(("capture", ix).into(), c.id, top, screen::preview_line(&c.text), ironpet_shell_core::transcripts::date_label(&c.time, offset), cx));
             }
         }
         if let Some(r) = recent {
-            list = list.child(div().px_0p5().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.footer())));
+            list = list.child(div().px_0p5().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.footer_on(other_server.as_deref()))));
         }
         list.into_any_element()
     }
@@ -280,7 +282,7 @@ impl ScreenView {
                                     .text_size(crate::ui::tpx(20.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .whitespace_normal()
-                                    .child(SharedString::from(screen::capture_title(&capture.app, &capture.window, capture.url.as_deref()))),
+                                    .child(SharedString::from(screen::with_device(screen::capture_title(&capture.app, &capture.window, capture.url.as_deref()), capture.device.as_deref()))),
                             )
                             .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(SharedString::from(ironpet_shell_core::transcripts::date_label(&capture.time, offset))))
                             .children(capture.reference.clone().map(|r| {

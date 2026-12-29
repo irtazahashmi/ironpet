@@ -100,6 +100,10 @@ package final class CaptureStore: @unchecked Sendable {
                                            at REAL NOT NULL, prompt TEXT NOT NULL, answer TEXT, draft TEXT, outcome TEXT NOT NULL, detail TEXT);
             CREATE INDEX capture_reply_run_by_time ON capture_reply_run(at);
             """),
+        .init(662, "capture: the computer a capture was read on; empty means this computer", sql: """
+            ALTER TABLE capture ADD COLUMN device TEXT;
+            ALTER TABLE capture_window ADD COLUMN device TEXT;
+            """),
     ]
 
     /// What a read of the stored text may return per call. A tool result this large is already more than an agent should read at once.
@@ -130,13 +134,15 @@ package final class CaptureStore: @unchecked Sendable {
     }
 
     /// The key of a window: the app and, for a page, its address without secrets and fragment, otherwise the window title.
-    package static func windowKey(app: String, title: String, url: String?) -> String {
+    /// A capture another computer sent adds that computer's name, so the same app and title on two computers are two windows.
+    package static func windowKey(app: String, title: String, url: String?, device: String? = nil) -> String {
+        let suffix = (device?.isEmpty == false) ? "\u{1E}" + device! : ""
         if let url, !url.isEmpty {
             var page = CaptureURL.normalize(url)
             if let hash = page.firstIndex(of: "#") { page = String(page[..<hash]) }
-            return app + "\u{1F}" + page
+            return app + "\u{1F}" + page + suffix
         }
-        return app + "\u{1F}" + title
+        return app + "\u{1F}" + title + suffix
     }
 
     /// A short digest of a line. The window row keeps these instead of the text, so only new lines are ever stored.
@@ -152,7 +158,8 @@ package final class CaptureStore: @unchecked Sendable {
     /// typed), the app's window seen in the last 30 s that shares at least half of these lines is reused instead of starting a new one.
     @discardableResult
     package func ingest(app: CaptureApp, title: String?, url: String?, trigger: CaptureTrigger, lines: [String], inputLines: [String] = [],
-                tree: AXNode? = nil, now: Date = Date()) throws -> IngestResult {
+                tree: AXNode? = nil, device: String? = nil, now: Date = Date()) throws -> IngestResult {
+        let device = device?.isEmpty == true ? nil : device
         let windowTitle = CaptureRedactor.redact(title ?? "").text
         let pageURL = url.map(CaptureURL.redact)
         func clean(_ text: String) -> String { filter.filterOnWrite(CaptureRedactor.redact(text).text, app: app.bundleId) }
@@ -161,14 +168,14 @@ package final class CaptureStore: @unchecked Sendable {
         let current = clean(lines.joined(separator: "\n")).split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty && !typed.contains($0) }
         guard !current.isEmpty || tree != nil else { return .empty }
         let at = now.timeIntervalSince1970
-        var key = Self.windowKey(app: app.bundleId, title: windowTitle, url: pageURL)
+        var key = Self.windowKey(app: app.bundleId, title: windowTitle, url: pageURL, device: device)
         let digests = current.map(Self.digest)
         let prepared = tree.map { CaptureTree.prepare($0, clean: clean, cleanURL: CaptureURL.redact) }
         let blocks = prepared.map { CaptureBlocks.extract($0.tree) } ?? []
         func store(_ db: Database.Connection) throws -> IngestResult {
             if pageURL == nil, try db.rows("SELECT 1 FROM capture_window WHERE key = ?", [key]).isEmpty {
-                let recent = try db.rows("SELECT key, last_lines FROM capture_window WHERE app = ? AND url IS NULL AND last_seen >= ? ORDER BY last_seen DESC",
-                                         [app.bundleId, at - 30])
+                let recent = try db.rows("SELECT key, last_lines FROM capture_window WHERE app = ? AND url IS NULL AND last_seen >= ? AND COALESCE(device, '') = ? ORDER BY last_seen DESC",
+                                         [app.bundleId, at - 30, device ?? ""])
                 let mine = Set(digests)
                 for row in recent {
                     let theirs = Set((row[1] as? String ?? "").split(separator: "\n").map(String.init))
@@ -176,14 +183,14 @@ package final class CaptureStore: @unchecked Sendable {
                 }
             }
             try db.execute("""
-                INSERT INTO capture_window(key, app, app_name, title, url, first_seen, last_seen) VALUES(?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO capture_window(key, app, app_name, title, url, first_seen, last_seen, device) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET app_name = excluded.app_name, title = excluded.title,
                                                url = COALESCE(excluded.url, capture_window.url), last_seen = excluded.last_seen
-                """, [key, app.bundleId, app.name, windowTitle, pageURL, at, at])
+                """, [key, app.bundleId, app.name, windowTitle, pageURL, at, at, device])
             let row = try db.rows("SELECT id, last_lines, last_content FROM capture_window WHERE key = ?", [key])[0]
             let windowId = row[0] as! Int64
             let previous = Set((row[1] as? String ?? "").split(separator: "\n").map(String.init))
-            let context = TreeContext(windowId: windowId, at: at, trigger: trigger, app: app, title: windowTitle, url: pageURL)
+            let context = TreeContext(windowId: windowId, at: at, trigger: trigger, app: app, title: windowTitle, url: pageURL, device: device)
             if let prepared {
                 try updateDrafts(db, windowId: windowId, at: at, fields: Self.inputs(in: prepared.tree))
                 // The same tree apart from typed text: only the draft changed.
@@ -208,27 +215,39 @@ package final class CaptureStore: @unchecked Sendable {
 
     // MARK: Read
 
-    package static let columns = "id, at, app, app_name, title, url, trigger, text, root"
+    package static let columns = "id, at, app, app_name, title, url, trigger, text, root, device"
 
     package func capture(_ row: [Database.Value]) -> StoredCapture {
         let app = row[2] as? String ?? ""
         return StoredCapture(id: row[0] as? Int64 ?? 0, at: Date(timeIntervalSince1970: row[1] as? Double ?? 0), app: app,
                              appName: row[3] as? String ?? app, window: row[4] as? String ?? "", url: row[5] as? String,
-                             trigger: row[6] as? String ?? "", text: filter.filterOnRead(row[7] as? String ?? "", app: app), root: row[8] as? String)
+                             trigger: row[6] as? String ?? "", text: filter.filterOnRead(row[7] as? String ?? "", app: app), root: row[8] as? String,
+                             device: row.count > 9 ? row[9] as? String : nil)
     }
 
     package func capture(id: Int64) -> StoredCapture? {
         (try? database.read { try $0.rows("SELECT \(Self.columns) FROM capture WHERE id = ?", [id]) })?.first.map(capture)
     }
 
-    /// The newest captures, newest first.
-    package func recent(limit: Int = 50) -> [StoredCapture] {
-        let rows = (try? database.read { try $0.rows("SELECT \(Self.columns) FROM capture ORDER BY id DESC LIMIT ?", [limit]) }) ?? []
+    /// "This computer" in a device filter: the captures read on the computer the store is on.
+    package static let thisComputer = "this computer"
+
+    /// The clause for a device filter, with one argument. A name matches without regard to case; `thisComputer` matches captures with no device.
+    package static func deviceClause(_ column: String) -> String {
+        "(CASE WHEN ? = '\(thisComputer)' THEN \(column) IS NULL ELSE \(column) = ? COLLATE NOCASE END)"
+    }
+
+    /// The newest captures, newest first, optionally of one computer.
+    package func recent(limit: Int = 50, device: String? = nil) -> [StoredCapture] {
+        var args: [Database.Value] = [], filter = ""
+        if let device, !device.isEmpty { filter = "WHERE " + Self.deviceClause("device"); args = [device, device] }
+        args.append(limit)
+        let rows = (try? database.read { try $0.rows("SELECT \(Self.columns) FROM capture \(filter) ORDER BY id DESC LIMIT ?", args) }) ?? []
         return rows.map(capture)
     }
 
     /// Captures in a time range, oldest first, optionally of one app (bundle id or name) or one window (a part of its title or address).
-    package func list(app: String? = nil, window: String? = nil, since: Date? = nil, until: Date? = nil, limit: Int = maxListedCaptures) -> [StoredCapture] {
+    package func list(app: String? = nil, window: String? = nil, device: String? = nil, since: Date? = nil, until: Date? = nil, limit: Int = maxListedCaptures) -> [StoredCapture] {
         var clauses: [String] = [], args: [Database.Value] = []
         if let app, !app.isEmpty { clauses.append("(app = ? COLLATE NOCASE OR app_name = ? COLLATE NOCASE)"); args += [app, app] }
         if let window, !window.isEmpty {
@@ -236,6 +255,7 @@ package final class CaptureStore: @unchecked Sendable {
             let pattern = "%" + Self.likeEscaped(window) + "%"
             args += [pattern, pattern]
         }
+        if let device, !device.isEmpty { clauses.append(Self.deviceClause("device")); args += [device, device] }
         if let since { clauses.append("at >= ?"); args.append(since.timeIntervalSince1970) }
         if let until { clauses.append("at < ?"); args.append(until.timeIntervalSince1970) }
         let filter = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
@@ -251,7 +271,7 @@ package final class CaptureStore: @unchecked Sendable {
     package func captures(in range: DateInterval, textLimit: Int = 600, limit: Int = 5_000) -> [StoredCapture] {
         let rows = (try? database.read {
             try $0.rows("""
-                SELECT id, at, app, app_name, title, url, trigger, substr(text, 1, ?), NULL FROM capture
+                SELECT id, at, app, app_name, title, url, trigger, substr(text, 1, ?), NULL, device FROM capture
                 WHERE at >= ? AND at < ? ORDER BY at DESC, id DESC LIMIT ?
                 """, [textLimit, range.start.timeIntervalSince1970, range.end.timeIntervalSince1970, limit])
         }) ?? []
@@ -270,15 +290,16 @@ package final class CaptureStore: @unchecked Sendable {
     }
 
     /// Captures whose text, window title, app name or page address has every word of `query`, best match first.
-    package func search(_ query: String, app: String? = nil, since: Date? = nil, until: Date? = nil, limit: Int = 20) -> [CaptureHit] {
+    package func search(_ query: String, app: String? = nil, device: String? = nil, since: Date? = nil, until: Date? = nil, limit: Int = 20) -> [CaptureHit] {
         guard let match = Self.matchQuery(query) else { return [] }
         var clauses = ["capture_fts MATCH ?"], args: [Database.Value] = [match]
         if let app, !app.isEmpty { clauses.append("(c.app = ? COLLATE NOCASE OR c.app_name = ? COLLATE NOCASE)"); args += [app, app] }
+        if let device, !device.isEmpty { clauses.append(Self.deviceClause("c.device")); args += [device, device] }
         if let since { clauses.append("c.at >= ?"); args.append(since.timeIntervalSince1970) }
         if let until { clauses.append("c.at < ?"); args.append(until.timeIntervalSince1970) }
         args.append(max(1, min(limit, 100)))
         let sql = """
-            SELECT c.id, c.at, c.app, c.app_name, c.title, c.url, snippet(capture_fts, 0, '[', ']', '…', 24)
+            SELECT c.id, c.at, c.app, c.app_name, c.title, c.url, snippet(capture_fts, 0, '[', ']', '…', 24), c.device
             FROM capture_fts JOIN capture c ON c.id = capture_fts.rowid
             WHERE \(clauses.joined(separator: " AND ")) ORDER BY rank, c.id DESC LIMIT ?
             """
@@ -287,7 +308,7 @@ package final class CaptureStore: @unchecked Sendable {
             let app = row[2] as? String ?? ""
             return CaptureHit(id: row[0] as? Int64 ?? 0, at: Date(timeIntervalSince1970: row[1] as? Double ?? 0), app: app,
                               appName: row[3] as? String ?? app, window: row[4] as? String ?? "", url: row[5] as? String,
-                              snippet: filter.filterOnRead(row[6] as? String ?? "", app: app))
+                              snippet: filter.filterOnRead(row[6] as? String ?? "", app: app), device: row[7] as? String)
         }
     }
 

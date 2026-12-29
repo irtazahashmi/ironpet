@@ -291,6 +291,7 @@ pub fn start(pairing: Option<Pairing>, notifier: Notifier) -> Backend {
     if let Some(tools_pairing) = &pairing {
         // The tool channel stays open while the app runs, with or without a window.
         ironpet_shell_core::device_tools::service::global().start(tools_pairing);
+        ironpet_shell_core::screen_history::service::global().start(tools_pairing);
     }
     if let Some(events_pairing) = pairing.clone() {
         let events_commands = command_tx.clone();
@@ -339,6 +340,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                 if !stop.load(Ordering::SeqCst) {
                     // The server no longer knows the token: the tool channel and its commands end too.
                     ironpet_shell_core::device_tools::service::global().close();
+                    ironpet_shell_core::screen_history::service::global().close();
                     let _ = updates.send(Update::Unpaired);
                 }
                 return;
@@ -496,6 +498,7 @@ fn run_worker(
                     let events_pairing = (*next).clone();
                     thread::spawn(move || run_events(events_pairing, events_commands, events_updates, events_stop));
                     ironpet_shell_core::device_tools::service::global().start(&next);
+                    ironpet_shell_core::screen_history::service::global().start(&next);
                     client = Client::for_pairing(&next);
                     chats = ChatReader::default();
                     sheet_sha = None;

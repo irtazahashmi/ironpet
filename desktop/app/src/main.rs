@@ -45,6 +45,7 @@ mod calendar;
 mod desktop_agent;
 mod desktop_control;
 mod screen_capture;
+mod screen_history;
 mod screen_view;
 mod selectable_text;
 mod server_boot;
@@ -147,6 +148,7 @@ fn main() {
     if let Some(source) = desktop_control::system_source() {
         ironpet_shell_core::device_tools::service::global().set_desktop_source(source);
     }
+    screen_history::install();
     if let Some(source) = calendar::system_source() {
         ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
     }
@@ -484,6 +486,7 @@ fn use_start_link_arg() -> StartLink {
         || eprintln!("ironpet: waiting for you to allow this device on the host"),
         || {
             ironpet_shell_core::device_tools::service::global().close();
+            ironpet_shell_core::screen_history::service::global().close();
             // A switch to another computer asks this computer's server to quit and does not start it again.
             local.stop_for_switch(old.as_ref(), &new_base);
         },

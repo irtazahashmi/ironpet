@@ -1064,11 +1064,16 @@ fn sample_screen() -> (ironpet_shell_core::screen::Loaded, ironpet_shell_core::s
         window: window.into(),
         url: url.map(String::from),
         text: text.into(),
+        device: None,
+    };
+    let laptop = |mut c: RecentCapture| {
+        c.device = Some("Office Mac".into());
+        c
     };
     let recent = Recent {
         captures: vec![
             row(3, "2026-12-14T09:38:00Z", "Slack", "ana (DM) - Acme", "Can you review PR 4649 before lunch?\nThe deploy waits for it.\nLooks good, merging now.", None),
-            row(2, "2026-12-14T09:34:00Z", "Safari", "Add screen capture by Ana", "Add screen capture\nAna wants to merge 3 commits into main", Some("https://github.com/acme/app/pull/4649")),
+            laptop(row(2, "2026-12-14T09:34:00Z", "Safari", "Add screen capture by Ana", "Add screen capture\nAna wants to merge 3 commits into main", Some("https://github.com/acme/app/pull/4649"))),
             row(1, "2026-12-14T09:29:00Z", "Slack", "ana (DM) - Acme", "Ana\nCan you review PR 4649?", None),
         ],
         count: 3,
@@ -2758,6 +2763,8 @@ enum PagesCase {
     WritingDraft,
     /// Screen with capture off, as the Mac's `settings-window-screen` shows it: no Status, Screenshot fallback, Never capture or Data.
     ScreenOff,
+    /// Settings, Screen with the "On this computer" group, for a server on another computer.
+    ScreenHistory,
     /// Screen with capture on, scrolled to the Status, Never capture and Data sections.
     ScreenBottom,
     /// General scrolled to the agent groups: nothing downloaded, both downloads running, both failed, signed in to Claude and ChatGPT,
@@ -4422,6 +4429,19 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-screen-history",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Screen,
+        pages: PagesCase::ScreenHistory,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-screen-off",
         item: NavItem::Settings,
         collapsed: false,
@@ -5863,6 +5883,16 @@ fn open_shot(
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
                         view.preview_scroll(420.0);
+                    }
+                    PagesCase::ScreenHistory => {
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        view.preview_screen_history(ironpet_shell_core::screen_history::service::Snapshot {
+                            server: "Studio".into(),
+                            offered: true,
+                            on: true,
+                            decision_label: "On".into(),
+                            stats: ironpet_shell_core::screen_history::Stats { running: true, waiting: 3, dropped: 12, unreadable_at: vec![now - 600, now - 300], ..Default::default() },
+                        });
                     }
                     PagesCase::NoCapture => view.preview_scroll(if settings_tab == SettingsTab::Screen { 560.0 } else { 0.0 }),
                     PagesCase::WritingSlack => view.preview_writing(Some("app:com.tinyspeck.slackmacgap"), false),

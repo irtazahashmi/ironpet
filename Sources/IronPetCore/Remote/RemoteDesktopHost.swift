@@ -1152,22 +1152,63 @@ package struct RemoteDesktopHost {
 
     /// `GET /v1/screen/recent?limit=`: the Mac's Screen list, the newest captures one by one. `{captures: [{id, app, window, url, text, time}],
     /// count, last_capture, enabled, retention_days}`. `text` is the first line of the stored text, which was redacted when it was stored.
-    package func screenRecent(limit: Int) async throws -> [String: Any] {
+    package func screenRecent(limit: Int, device: String? = nil) async throws -> [String: Any] {
         try requireDesktop()
         guard let screen = api.screen else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "screen capture is not available on this host") }
         screen.refreshStatus()
-        let recent = await screen.recent(limit: min(max(limit, 1), 100))
+        let count = min(max(limit, 1), 100)
+        let recent = if let device, !device.isEmpty { await screen.recent(limit: count, device: device) } else { await screen.recent(limit: count) }
         let c = api.settings.config.screenCapture
         var out: [String: Any] = [
             "captures": recent.map { capture -> [String: Any] in
                 var row: [String: Any] = ["id": capture.id, "app": capture.appName, "window": capture.window, "time": Self.iso(capture.at),
                                           "text": capture.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""]
                 if let url = capture.url { row["url"] = url }
+                if let device = capture.device { row["device"] = device }
                 return row
             },
             "count": screen.status.captureCount, "enabled": c.enabled, "retention_days": c.retentionDays]
         if let last = screen.status.lastCapture { out["last_capture"] = Self.iso(last) }
         return out
+    }
+
+    /// `POST /v1/screen/captures`: text a desktop app on another computer read on its own screen. `{captures: [{at, app_id, app_name, title?,
+    /// url?, trigger, lines, input_lines?}]}`, at most `ScreenAPI.maxIngestCaptures` of them. They pass the pause, the app deny lists, the
+    /// private window and address checks again, and the store redacts them again. `device` is the paired device's name from this server's
+    /// own record, never a name in the body. Answers `{stored, unchanged, skipped}`.
+    package func ingestScreenCaptures(_ body: [String: Any], device: String) async throws -> [String: Any] {
+        try requireDesktop()
+        guard let screen = api.screen else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "screen capture is not available on this host") }
+        guard let items = body["captures"] as? [[String: Any]] else { throw RemoteFailure.invalid("captures is required") }
+        guard items.count <= ScreenAPI.maxIngestCaptures else { throw RemoteFailure.invalid("a call takes at most \(ScreenAPI.maxIngestCaptures) captures") }
+        var captures: [ClientCapture] = []
+        for (index, item) in items.enumerated() {
+            guard let app = item["app_id"] as? String, !app.isEmpty else { throw RemoteFailure.invalid("captures[\(index)].app_id is required") }
+            guard let trigger = item["trigger"] as? String else { throw RemoteFailure.invalid("captures[\(index)].trigger is required") }
+            guard let lines = item["lines"] as? [String] else { throw RemoteFailure.invalid("captures[\(index)].lines is required") }
+            let at = (item["at"] as? String).flatMap { Self.parseISO($0) }
+            // The sender's clock may be wrong or lie: a time in the future or older than a day is the server's time.
+            let now = Date()
+            let when = at.flatMap { $0 <= now.addingTimeInterval(60) && $0 >= now.addingTimeInterval(-86_400) ? $0 : nil }
+            captures.append(ClientCapture(app: app, appName: (item["app_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? app,
+                                          title: item["title"] as? String, url: item["url"] as? String, trigger: trigger, lines: lines,
+                                          inputLines: item["input_lines"] as? [String], at: when ?? now, redacted: true))
+        }
+        // An empty name, or the words that mean the server's own computer in a search, would label these as the server's own.
+        let trimmed = device.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty || trimmed.caseInsensitiveCompare(CaptureStore.thisComputer) == .orderedSame ? "Another computer" : trimmed
+        let result: ScreenIngestResult
+        do { result = try await screen.ingest(ScreenIngestRequest(captures: captures), device: label) } catch { throw RemoteFailure(error) }
+        return ["stored": result.stored, "unchanged": result.unchanged, "skipped": result.skipped]
+    }
+
+    private static func parseISO(_ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        for options: ISO8601DateFormatter.Options in [[.withInternetDateTime], [.withInternetDateTime, .withFractionalSeconds]] {
+            formatter.formatOptions = options
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
     }
 
     // MARK: Meetings

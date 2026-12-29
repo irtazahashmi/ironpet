@@ -4508,6 +4508,31 @@ impl SettingsView {
         sections
     }
 
+    /// "On this computer": the switch that sends this computer's screen text to a server on another computer. Not drawn for a server on
+    /// this computer, which captures for itself, nor where this system cannot read windows.
+    fn screen_history_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let snapshot = ironpet_shell_core::screen_history::service::global().snapshot();
+        #[cfg(feature = "previews")]
+        let snapshot = self.preview_history.clone().unwrap_or(snapshot);
+        if !snapshot.offered {
+            return None;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut note = format!("Screen history goes to {}.", snapshot.server);
+        if snapshot.on {
+            note.push(' ');
+            note.push_str(&snapshot.stats.summary(now));
+        }
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .py_2()
+            .child(div().flex_1().min_w(px(0.0)).text_size(crate::ui::tpx(12.0)).child("Keep screen history of this computer"))
+            .child(div().flex_none().child(ui::switch("screen-history", snapshot.on, true).on_click(cx.listener(|this, _, _, cx| this.toggle_screen_history(cx)))));
+        Some(group(Some("On this computer"), vec![row], Some(note)))
+    }
+
     fn screen_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         if let Some(wait) = self.waiting() {
             return wait;
@@ -4520,6 +4545,7 @@ impl SettingsView {
             vec![self.toggle_row("screenCapture.enabled", cx)],
             Some(SCREEN_NOTE.to_string()),
         )];
+        sections.extend(self.screen_history_group(cx));
         let mut journal = vec![self.toggle_row("journal.enabled", cx)];
         if form.bool("journal.enabled") {
             journal.push(self.stepper_row("journal.retentionDays", cx));

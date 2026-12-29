@@ -744,8 +744,9 @@ package final class RemoteServer {
             return await self.screenCall(context) { try RemoteScreen(screen: $0).search(query: query) }
         }
         router.get("/v1/screen/recent") { [self] request, context in
-            let limit = Self.query(request)["limit"]?.first.flatMap { Int($0) } ?? 50
-            return await self.journalCall(context) { try await $0.screenRecent(limit: limit) }
+            let query = Self.query(request)
+            let limit = query["limit"]?.first.flatMap { Int($0) } ?? 50, device = query["device"]?.first
+            return await self.journalCall(context) { try await $0.screenRecent(limit: limit, device: device) }
         }
         router.get("/v1/screen/apps") { [self] _, context in await self.journalCall(context) { try $0.screenApps() } }
         router.post("/v1/screen/pause") { [self] request, context in
@@ -1322,6 +1323,18 @@ package final class RemoteServer {
             return await self.desktopHost(context) { try $0.deleteCaptures(body) }
         }
         router.post("/v1/screen/resume") { [self] _, context in await self.desktopHost(context) { try $0.resumeScreen() } }
+        // Text a desktop app on another computer read on its own screen. The label is this server's record of the paired device.
+        router.post("/v1/screen/captures") { [self] request, context in
+            let body = try await Self.object(request, context)
+            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+            guard RemoteDesktopHost.isLocalDesktop(device, local: context.local) else { return await self.desktopHost(context) { try $0.requireDesktop(); return [:] } }
+            switch self.service.authorizeScreenIngest(device) {
+            case .limited(let seconds): return Self.limited(seconds)
+            case .forbidden: return Self.error(403, "forbidden", "forbidden")
+            case .allowed: break
+            }
+            return await self.desktopHost(context) { try await $0.ingestScreenCaptures(body, device: device.name) }
+        }
         router.post("/v1/inbox/review") { [self] _, context in
             await self.desktopHost(context) { host in
                 guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }

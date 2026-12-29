@@ -24,6 +24,8 @@
 //! - `check-updates` runs "Check for Updates..." (Linux and Windows, with the updater running). `wait-update-ready <seconds>` waits until Settings,
 //!   General, Updates shows "Restart to update" or the time is up. `restart-to-update` presses that button and waits for the app to
 //!   restart. `dump-updates` writes `updates.json`: the version, the state line, the button and the release link.
+//! - `screen-history on|off` sets the "On this computer" switch of Settings, Screen, and `dump-screen-history [name]` writes its state into
+//!   `<name>.json`. `show-screen <json>` writes the made-up window (`app_id`, `app_name`, `title`, `url`, `lines`, `secure_lines`). With `IRONPET_E2E_SCREEN=<file>` the app reads that file as the window in front, in place of Accessibility.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`, `quit-and-stop`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -63,6 +65,9 @@ pub enum Command {
     NewAutomation(Value),
     ReadPrompts,
     ToolsSwitch(Group, bool),
+    ScreenHistory(bool),
+    DumpScreenHistory(Option<String>),
+    ShowScreen(Value),
     AddLocalServer(Value),
     DumpToolLog,
     CheckUpdates,
@@ -169,6 +174,9 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
                     _ => return Err(at("tools-switch takes on or off, after an optional group id (commands, notifications, screen, connections, desktop, calendar)")),
                 }
             }
+            "screen-history" if matches!(rest, "on" | "off") => Command::ScreenHistory(rest == "on"),
+            "dump-screen-history" if !rest.contains(['/', '\\']) && !rest.contains(char::is_whitespace) => Command::DumpScreenHistory((!rest.is_empty()).then(|| rest.to_string())),
+            "show-screen" => Command::ShowScreen(json_of(rest)?),
             "add-local-server" => Command::AddLocalServer(json_of(rest)?),
             "dump-tool-log" if rest.is_empty() => Command::DumpToolLog,
             "check-updates" if rest.is_empty() => Command::CheckUpdates,
@@ -334,6 +342,36 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                 Command::MeetingStop => {
                     // What the pill's Stop button does for a recording on this computer.
                     cx.background_executor().spawn(async { crate::meeting_client::stop() }).await;
+                }
+                Command::ScreenHistory(on) => {
+                    // The same function the Settings, Screen switch calls.
+                    if let Err(e) = ironpet_shell_core::screen_history::service::global().set_switch(on) {
+                        eprintln!("ironpet e2e: cannot set the screen history switch: {e}");
+                    }
+                }
+                Command::ShowScreen(window) => {
+                    // The made-up window the screen history reads in place of Accessibility.
+                    match std::env::var_os("IRONPET_E2E_SCREEN") {
+                        Some(path) => {
+                            if let Err(e) = std::fs::write(&path, serde_json::to_vec(&window).unwrap_or_default()) {
+                                eprintln!("ironpet e2e: cannot write the made-up screen: {e}");
+                            }
+                        }
+                        None => eprintln!("ironpet e2e: show-screen needs IRONPET_E2E_SCREEN"),
+                    }
+                }
+                Command::DumpScreenHistory(name) => {
+                    let snapshot = ironpet_shell_core::screen_history::service::global().snapshot();
+                    let json = json!({
+                        "server": snapshot.server, "offered": snapshot.offered, "on": snapshot.on, "state": snapshot.decision_label,
+                        "waiting": snapshot.stats.waiting, "dropped": snapshot.stats.dropped, "sent": snapshot.stats.sent,
+                        "last_error": snapshot.stats.last_error,
+                    });
+                    let path = out.join(format!("{}.json", name.as_deref().unwrap_or("screen-history")));
+                    match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {
+                        Ok(()) => eprintln!("ironpet e2e: wrote {}", path.display()),
+                        Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
+                    }
                 }
                 Command::AddLocalServer(draft) => {
                     // The same function the form's Save calls.
@@ -545,7 +583,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nmeeting-switch on\nmeeting-start room\nmeeting-start\nmeeting-stop\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nscreen-history on\nshow-screen {\"app_id\": \"a\"}\ndump-screen-history named\ndump-screen-history\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nmeeting-switch on\nmeeting-start room\nmeeting-start\nmeeting-stop\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -564,6 +602,10 @@ mod tests {
                 Command::ToolsSwitch(Group::Screen, true),
                 Command::ToolsSwitch(Group::Connections, true),
                 Command::ToolsSwitch(Group::Desktop, true),
+                Command::ScreenHistory(true),
+                Command::ShowScreen(json!({"app_id": "a"})),
+                Command::DumpScreenHistory(Some("named".into())),
+                Command::DumpScreenHistory(None),
                 Command::AddLocalServer(json!({"name": "Files", "command": "python3"})),
                 Command::DumpToolLog,
                 Command::ChooseLocal,

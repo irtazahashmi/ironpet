@@ -18,6 +18,8 @@ package protocol CaptureControl: AnyObject, Sendable {
     func clearCaptures() throws
 
     func recentCaptures(limit: Int) -> [StoredCapture]
+    /// The newest captures read on one computer: its name, or `CaptureStore.thisComputer` for the server's own.
+    func recentCaptures(limit: Int, device: String) -> [StoredCapture]
     func searchCaptures(_ query: String, app: String?, since: Date?, until: Date?, limit: Int) -> [CaptureHit]
     /// The text stored for one capture. Nil when it was deleted.
     func captureText(_ id: Int64) -> String?
@@ -33,12 +35,18 @@ package protocol CaptureControl: AnyObject, Sendable {
     /// The MCP tools `screen_search` and `screen_window`, which read loose JSON arguments.
     func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure>
 
-    /// Stores captures a client took on its own screen and already redacted. Applies pause and the app deny lists, as for a capture
-    /// taken here. Throws `CapabilityError.unsupported` where nothing stores captures.
-    func ingest(_ captures: [ClientCapture]) throws -> ScreenIngestResult
+    /// Stores captures a client took on its own screen and already redacted. `device` is the name of that computer as the server knows it,
+    /// nil for a client with no device. Applies pause and the app deny lists, as for a capture taken here. Throws `CapabilityError.unsupported` where nothing stores captures.
+    func ingest(_ captures: [ClientCapture], device: String?) throws -> ScreenIngestResult
 }
 
 extension CaptureControl {
+    package func recentCaptures(limit: Int, device: String) -> [StoredCapture] {
+        recentCaptures(limit: 100).filter { capture in
+            device == CaptureStore.thisComputer ? capture.device == nil : capture.device?.caseInsensitiveCompare(device) == .orderedSame
+        }.prefix(limit).map { $0 }
+    }
+
     package var isSupported: Bool { true }
 
     /// The active-time ledger. Nil where nothing counts time.
@@ -51,7 +59,7 @@ extension CaptureControl {
     package func replyRuns() -> [StoredReplyRun] { [] }
 
     /// An adapter that does not take captures from other clients says so.
-    package func ingest(_ captures: [ClientCapture]) throws -> ScreenIngestResult {
+    package func ingest(_ captures: [ClientCapture], device: String?) throws -> ScreenIngestResult {
         throw CapabilityError.unsupported(capability: "CaptureControl.ingest", platform: PlatformName.current)
     }
 }
@@ -78,5 +86,5 @@ package final class UnsupportedCaptureControl: CaptureControl, @unchecked Sendab
     package func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure> {
         .failure(ScreenMCP.Failure(message: error.localizedDescription))
     }
-    package func ingest(_ captures: [ClientCapture]) throws -> ScreenIngestResult { throw error }
+    package func ingest(_ captures: [ClientCapture], device: String?) throws -> ScreenIngestResult { throw error }
 }

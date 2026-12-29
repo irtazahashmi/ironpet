@@ -25,12 +25,13 @@ extension ScreenMCP {
         case "screen_search":
             guard let query = text("query") else { return .failure(Failure(message: "query is required")) }
             let limit = (args["limit"] as? Int) ?? 20
-            let hits = store.search(query, app: text("app"), since: since, until: until, limit: limit)
+            let hits = store.search(query, app: text("app"), device: text("device"), since: since, until: until, limit: limit)
             let refs = store.records.refs(.screen, hits.map { String($0.id) })
             return .success(["count": hits.count, "hits": hits.map { hit -> [String: Any] in
                 var row: [String: Any] = ["id": hit.id, "time": format(hit.at, calendar), "app": hit.appName, "bundle_id": hit.app,
                                           "window": hit.window, "snippet": hit.snippet]
                 if let url = hit.url { row["url"] = url }
+                if let device = hit.device { row["device"] = device }
                 if let ref = refs[String(hit.id)] { row["ref"] = ref }
                 return row
             }])
@@ -41,7 +42,7 @@ extension ScreenMCP {
             guard let since else { return .failure(Failure(message: "give an id, or since to list a time range")) }
             let end = until ?? now
             var result: [String: Any] = ["changes": []]
-            let windows = changeList(store.changes(app: text("app"), window: text("window"), since: since, until: end), calendar)
+            let windows = changeList(store.changes(app: text("app"), window: text("window"), device: text("device"), since: since, until: end), calendar)
             result["changes"] = windows
             return .success(result)
         default:
@@ -99,6 +100,7 @@ extension ScreenMCP {
             if let shared { window["in"] = shared }
             window["changes"] = shown.map { line($0, calendar, hideContainer: shared != nil) }
             if let url = all[0].url { window["url"] = url }
+            if let device = all[0].device { window["device"] = device }
             if all.count > ranked.count { window["more"] = all.count - ranked.count }
             return window
         }

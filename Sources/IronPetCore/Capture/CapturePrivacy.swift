@@ -180,6 +180,17 @@ package final class CapturePrivacy {
         return Self.privateWindowMarkers.contains { lower.contains($0) }
     }
 
+    /// The checks a server runs again on a capture another computer sent: pause, the deny lists, a private browser window and the address.
+    /// The sender ran the same rules, and this does not trust it to have. A password field cannot be seen from here, so the sender leaves
+    /// its text out and the server never receives it.
+    package func checkClient(_ capture: ClientCapture, now: Date = Date()) -> CaptureSkip? {
+        let app = CaptureApp(bundleId: capture.app, name: capture.appName)
+        if let skip = checkApp(app, now: now) { return skip }
+        if isPrivateWindow(app: app, title: capture.title) { return .privateWindow }
+        if let url = capture.url, !url.isEmpty { return CaptureFloor.checkURL(bundleId: app.bundleId, raw: url) }
+        return CaptureFloor.isBrowser(app.bundleId) ? .unsafeURL : nil
+    }
+
     /// The checks that need the window: a private browser window, and the address.
     package func check(_ read: WindowRead, now: Date = Date()) -> CaptureSkip? {
         if let skip = checkApp(read.app, now: now) { return skip }

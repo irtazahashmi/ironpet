@@ -204,7 +204,7 @@ final class ContractCaptureControl: CaptureControl, @unchecked Sendable { // Tou
     func callTool(_ name: String, _ args: [String: Any]) -> Result<Any, ScreenMCP.Failure> { .failure(ScreenMCP.Failure(message: "not used")) }
 
     /// Captures with no lines count as skipped, as a real store reports an empty one. The rest are stored.
-    func ingest(_ captures: [ClientCapture]) throws -> ScreenIngestResult {
+    func ingest(_ captures: [ClientCapture], device: String?) throws -> ScreenIngestResult {
         guard supported else { throw CapabilityError.unsupported(capability: "CaptureControl.ingest", platform: "contract-test") }
         let empty = captures.filter { $0.lines.isEmpty }.count
         return ScreenIngestResult(stored: captures.count - empty, unchanged: 0, skipped: empty)

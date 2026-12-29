@@ -1,0 +1,150 @@
+{
+ "_about": "Read by CapturePrivacyParityTests (Swift) and the screen_history privacy tests (Rust), so the two deny lists cannot drift. Change a list in both places and here.",
+ "appFragments": [
+  "1password",
+  "onepassword",
+  "bitwarden",
+  "lastpass",
+  "dashlane",
+  "keepersecurity",
+  "keepassxc",
+  "enpass",
+  "me.proton.pass",
+  "com.apple.keychainaccess",
+  "com.apple.passwords",
+  "com.apple.loginwindow",
+  "com.apple.securityagent",
+  "com.apple.accessibility.universalaccessauthwarn",
+  "com.apple.usernotificationcenter",
+  "com.apple.systempreferences",
+  "com.okta.mobile",
+  "authy",
+  "com.proxyman",
+  "com.xk72.charles"
+ ],
+ "hostPatterns": [
+  "*.1password.com",
+  "*.bitwarden.com",
+  "*.lastpass.com",
+  "*.dashlane.com",
+  "*.keepersecurity.com",
+  "pass.proton.me"
+ ],
+ "blockedSchemes": [
+  "about",
+  "arc",
+  "blob",
+  "brave",
+  "chrome",
+  "chrome-extension",
+  "chrome-untrusted",
+  "data",
+  "devtools",
+  "edge",
+  "file",
+  "javascript",
+  "moz-extension",
+  "opera",
+  "resource",
+  "safari-web-extension",
+  "view-source",
+  "vivaldi",
+  "webkit-extension"
+ ],
+ "browsers": [
+  "app.zen-browser.zen",
+  "com.apple.safari",
+  "com.apple.safaritechnologypreview",
+  "com.brave.browser",
+  "com.brave.browser.beta",
+  "com.brave.browser.nightly",
+  "com.duckduckgo.macos.browser",
+  "com.google.chrome",
+  "com.google.chrome.beta",
+  "com.google.chrome.canary",
+  "com.google.chrome.dev",
+  "com.kagi.kagimacos",
+  "com.microsoft.edgemac",
+  "com.microsoft.edgemac.beta",
+  "com.microsoft.edgemac.dev",
+  "com.operasoftware.opera",
+  "com.vivaldi.vivaldi",
+  "company.thebrowser.browser",
+  "company.thebrowser.dia",
+  "org.chromium.chromium",
+  "org.mozilla.firefox",
+  "org.mozilla.firefoxdeveloperedition",
+  "org.mozilla.nightly"
+ ],
+ "privateWindowMarkers": [
+  "private browsing",
+  "incognito",
+  "inprivate",
+  "(private)",
+  "\u2014 private",
+  "- private",
+  "private window"
+ ],
+ "cases": [
+  {
+   "app": "com.example.notes",
+   "title": "Plan",
+   "url": null,
+   "skip": null
+  },
+  {
+   "app": "com.1password.1password",
+   "title": "Vault",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "com.apple.keychainaccess",
+   "title": "Keychain",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "com.apple.safari",
+   "title": "Docs",
+   "url": "https://vault.bitwarden.com/#/vault",
+   "skip": "deniedHost"
+  },
+  {
+   "app": "com.apple.safari",
+   "title": "Docs",
+   "url": "https://example.com/page",
+   "skip": null
+  },
+  {
+   "app": "com.apple.safari",
+   "title": "Docs",
+   "url": "file:///tmp/a.txt",
+   "skip": "unsafeURL"
+  },
+  {
+   "app": "com.apple.safari",
+   "title": "Docs",
+   "url": null,
+   "skip": "unsafeURL"
+  },
+  {
+   "app": "com.google.chrome",
+   "title": "Shopping - Incognito",
+   "url": "https://example.com",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "org.mozilla.firefox",
+   "title": "News - Private Browsing",
+   "url": "https://example.com",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "com.example.notes",
+   "title": "Private browsing tips",
+   "url": null,
+   "skip": null
+  }
+ ]
+}
