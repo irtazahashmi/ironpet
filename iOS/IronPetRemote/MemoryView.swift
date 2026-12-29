@@ -7,6 +7,7 @@ struct MemoryView: View {
     @Bindable var model: MemoryModel
     @Environment(\.petName) private var petName
     @State private var pendingForget: RemoteMemoryRow?
+    @State private var adding = false
 
     var body: some View {
         List {
@@ -39,6 +40,16 @@ struct MemoryView: View {
             if !Task.isCancelled { await model.reload() }
         }
         .task { model.start() }
+        .toolbar {
+            Button { adding = true } label: { Image(systemName: "plus") }
+                .accessibilityLabel("Add note")
+                .accessibilityIdentifier("memory-add")
+        }
+        .sheet(isPresented: $adding) {
+            MemoryNoteFormView(heading: "Add note", askTitle: true, text: "") { title, text in
+                await model.addNote(text, page: nil, title: title)
+            }
+        }
         .confirmationDialog("Forget \(pendingForget?.name ?? "this page")?", isPresented: Binding(get: { pendingForget != nil },
                                                                                                set: { if !$0 { pendingForget = nil } }),
                             titleVisibility: .visible) {
@@ -109,6 +120,67 @@ private struct MemoryRowView: View {
     }
 }
 
+/// The form that adds a note to memory or edits one: a page title (only when adding from the list) and the note. `save` gets the title
+/// and the text and returns nil when it worked, otherwise the sentence to show under the fields, with the form still open.
+struct MemoryNoteFormView: View {
+    let heading: String
+    let askTitle: Bool
+    let save: (String, String) async -> String?
+
+    @State private var title = ""
+    @State private var text: String
+    @State private var error: String?
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(heading: String, askTitle: Bool, text: String, save: @escaping (String, String) async -> String?) {
+        self.heading = heading
+        self.askTitle = askTitle
+        self.save = save
+        _text = State(initialValue: text)
+    }
+
+    private var canSave: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!askTitle || !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    if askTitle { TextField("Page title", text: $title).accessibilityIdentifier("memory-title-field") }
+                    TextField("Note", text: $text, axis: .vertical).lineLimit(3...8).accessibilityIdentifier("memory-note-field")
+                } footer: {
+                    if askTitle { Text("A note goes on the page with this title. A new title makes a new page.") }
+                }
+                if let error {
+                    Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("memory-note-error") }
+                }
+            }
+            .navigationTitle(heading)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.accessibilityIdentifier("memory-note-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await submit() } }.disabled(!canSave || saving).accessibilityIdentifier("memory-note-save")
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .accessibilityIdentifier("memory-note-form")
+    }
+
+    private func submit() async {
+        saving = true
+        error = await save(title, text)
+        saving = false
+        if error == nil { dismiss() }
+    }
+}
+
 struct MemoryTypeBadge: View {
     let text: String
     var body: some View {
@@ -148,6 +220,8 @@ struct MemoryPageView: View {
     let id: String
     @State private var showAllFacts = false
     @State private var confirmForget = false
+    @State private var addingNote = false
+    @State private var editing: RemoteMemoryFact?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openInboxItem) private var openInboxItem
 
@@ -171,9 +245,21 @@ struct MemoryPageView: View {
         .onChange(of: model.forgottenPages) { _, gone in if gone.contains(id) { dismiss() } }
         .toolbar {
             Menu {
+                Button { addingNote = true } label: { Label("Add note", systemImage: "plus") }
+                    .accessibilityIdentifier("memory-page-add")
                 Button(role: .destructive) { confirmForget = true } label: { Label("Forget page", systemImage: "trash") }
             } label: { Image(systemName: SharedSymbols.more) }
                 .accessibilityIdentifier("memory-page-menu")
+        }
+        .sheet(isPresented: $addingNote) {
+            MemoryNoteFormView(heading: "Add note", askTitle: false, text: "") { _, text in
+                await model.addNote(text, page: id, title: "")
+            }
+        }
+        .sheet(item: $editing) { fact in
+            MemoryNoteFormView(heading: "Edit note", askTitle: false, text: fact.text) { _, text in
+                await model.editFact(fact, to: text, on: id)
+            }
         }
         .confirmationDialog("Forget \(model.pages[id]?.title ?? "this page")?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget page", role: .destructive) { Task { await model.forgetPage(id) } }
@@ -208,9 +294,13 @@ struct MemoryPageView: View {
                 }
                 .swipeActions(edge: .trailing) {
                     Button("Forget", role: .destructive) { Task { await model.forget(fact, on: id) } }
+                    if model.canEdit {
+                        Button("Edit", systemImage: "pencil") { editing = fact }.tint(.blue).accessibilityIdentifier("memory-fact-edit")
+                    }
                 }
                 .contextMenu {
                     Button(fact.pinned ? "Unpin" : "Pin") { Task { await model.pin(fact, on: id) } }
+                    if model.canEdit { Button("Edit", systemImage: "pencil") { editing = fact } }
                     Button("Forget fact", role: .destructive) { Task { await model.forget(fact, on: id) } }
                 }
             }

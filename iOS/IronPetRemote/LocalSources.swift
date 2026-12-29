@@ -67,4 +67,14 @@ struct LocalMemorySource {
 
     @discardableResult
     func pinFact(_ id: String, pinned: Bool) -> Bool { (try? memory.pin(claim: id, pinned: pinned)) != nil }
+
+    /// Adds a note to the page with this id. Throws a sentence for the form when the note is empty, too long or already on the page.
+    @discardableResult
+    func addNote(_ text: String, toPage id: String) throws -> String { try memory.add(note: text, toPage: id) }
+
+    /// Adds a note to the page with this title, which becomes a topic page when it is new. Returns the page's id.
+    @discardableResult
+    func addNote(_ text: String, title: String) throws -> String { try memory.add(note: text, title: title).page }
+
+    func editFact(_ id: String, to text: String) throws { try memory.edit(claim: id, to: text) }
 }

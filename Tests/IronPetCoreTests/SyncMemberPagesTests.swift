@@ -54,6 +54,33 @@ final class SyncMemberPagesTests: XCTestCase {
         XCTAssertEqual(onMac.claims(of: "me").map(\.text), ["Works 9 to 5"])
     }
 
+    /// #1315 S5: a note added and a fact edited on the phone reach the Mac once each through its own apply code, and a fact the Mac
+    /// added shows on the phone.
+    func testANoteAndAnEditOnThePhoneReachTheMacOnceAndAFactOfTheMacReachesThePhone() async throws {
+        let mac = try Database(path: nil, migrations: AppMigrations.all)
+        let phone = StandaloneDatabase(directory: directory)
+        let memory = LocalMemory(database: phone)
+        let id = memory.write(title: "Payments", body: "Moves to Stripe in March.")
+        try mac.write { try SyncLog.apply($0, try phone.changes()) }
+        let onMac = EntityMemoryStore(database: mac)
+        XCTAssertEqual(onMac.claims(of: id).map(\.text), ["Moves to Stripe in March."])
+
+        let sent = Set(try phone.changes().map(\.id))
+        let note = try memory.add(note: "Invoices go out on Fridays.", toPage: id)
+        let edited = try memory.edit(claim: try memory.claims(of: id)[0].ref, to: "Moves to Stripe in April.")
+        let fresh = try phone.changes().filter { !sent.contains($0.id) }
+        XCTAssertEqual(fresh.filter { $0.op == .append && $0.entry == note }.count, 1)
+        XCTAssertEqual(fresh.filter { $0.op == .append && $0.entry == edited }.count, 1)
+        try mac.write { try SyncLog.apply($0, fresh) }
+        try mac.write { try SyncLog.apply($0, fresh) }
+        XCTAssertEqual(Set(onMac.claims(of: id).map(\.text)), ["Invoices go out on Fridays.", "Moves to Stripe in April."])
+        XCTAssertEqual(onMac.claims(of: id).count, 2, "a second apply adds nothing")
+
+        _ = try onMac.addClaim("Payouts take two days.", to: id).get()
+        try phone.apply(try changes(mac))
+        XCTAssertTrue(try memory.claims(of: id).map(\.text).contains("Payouts take two days."))
+    }
+
     // MARK: Aliases
 
     private let nodeA = "node_00000000000000aa", nodeB = "node_00000000000000bb"
