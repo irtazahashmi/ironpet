@@ -2,18 +2,19 @@ import IronPetKit
 import SwiftUI
 import UIKit
 
-/// The Paired devices section of mockup 04a: this phone, then each paired Mac with its status, swipe to Remove, and Pair a new device.
+/// The Paired devices section of mockup 04a: this phone, then the computer it is paired with and any that is leaving, swipe to Remove, and Pair a computer.
 /// Settings and the Device sheet both show it.
 struct PairedDevicesSection: View {
     let rows: [DeviceRow]
-    /// Set where tapping a Mac makes it the one the phone talks to.
-    var select: ((String) -> Void)?
+    /// The name of the computer this phone is paired with. When set, "Pair a computer" asks first, because the new computer replaces it.
+    var serverName: String?
     let remove: (String) -> Void
     let pair: () -> Void
     /// When set, the button opens this sheet itself. The sheet belongs to the one button because a sheet attached to a group of rows is
     /// attached to every row, and SwiftUI then dismisses it again.
     var pairSheet: (() -> AnyView)?
     @State private var showsPairSheet = false
+    @State private var confirmsReplace = false
 
     var body: some View {
         Section {
@@ -21,27 +22,31 @@ struct PairedDevicesSection: View {
                 if row.isThisDevice {
                     label(row)
                 } else {
-                    Group {
-                        if let select {
-                            Button { select(row.id) } label: { label(row) }.foregroundStyle(.primary)
-                        } else {
-                            label(row)
-                        }
-                    }
+                    label(row)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button("Remove", role: .destructive) { remove(row.id) }.accessibilityIdentifier("device-remove-\(row.id)")
                     }
                 }
             }
-            Button("Pair a computer") { if pairSheet != nil { showsPairSheet = true } else { pair() } }
+            Button("Pair a computer") { if serverName != nil { confirmsReplace = true } else { startPairing() } }
                 .accessibilityIdentifier("pair-new-device")
                 .sheet(isPresented: $showsPairSheet) { pairSheet?() }
+                .confirmationDialog(replaceTitle, isPresented: $confirmsReplace, titleVisibility: .visible) {
+                    Button("Pair a new computer") { startPairing() }.accessibilityIdentifier("pair-replace-confirm")
+                    Button("Cancel", role: .cancel) {}.accessibilityIdentifier("pair-replace-cancel")
+                } message: {
+                    Text("This iPhone syncs with one computer. \(serverName ?? "") gets this iPhone's latest changes and is then removed. Everything stays on this iPhone.")
+                }
         } header: {
             Text("Paired devices")
         } footer: {
             Text("Swipe a device to remove it.")
         }
     }
+
+    private var replaceTitle: String { "Replace \(serverName ?? "")?" }
+
+    private func startPairing() { if pairSheet != nil { showsPairSheet = true } else { pair() } }
 
     private func label(_ row: DeviceRow) -> some View {
         HStack {
@@ -64,7 +69,7 @@ private struct DeviceLabelStyle: LabelStyle {
     }
 }
 
-/// "Pair a new device": the same steps, Scan and pasted link as the first pairing screen, in a sheet. A phone only pairs to a Mac
+/// "Pair a computer": the same steps, Scan and pasted link as the first pairing screen, in a sheet. A phone only pairs to a Mac
 /// (decision 4 of sync step 3), so the link is always a Mac's.
 struct PairDeviceSheet: View {
     let paired: (PairedDevice) throws -> Void
@@ -140,12 +145,13 @@ struct DevicesPreview: View {
             SyncPeerRecord(nodeID: "node_00000000000000bb", name: "Studio test", kind: .mac, direction: .outbound, deviceID: "b", lastSuccess: morning,
                            unreachableSince: morning),
         ]
+        // "a" is the server, "b" is leaving.
         let pairings = PairedDevices(records.map {
             PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.20:7443")!), token: "", deviceID: $0.deviceID ?? "", nodeID: $0.nodeID, name: $0.name)
         })
         return NavigationStack {
             Form {
-                PairedDevicesSection(rows: DeviceRow.rows(thisDevice: "iPhone", pairings: pairings, records: records, now: now), remove: { _ in }, pair: {})
+                PairedDevicesSection(rows: DeviceRow.rows(thisDevice: "iPhone", pairings: pairings, records: records, now: now), serverName: "MacBook Pro", remove: { _ in }, pair: {})
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

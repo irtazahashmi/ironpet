@@ -47,7 +47,7 @@ struct SessionsPreview: View {
                 agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory)
             }
             sync = StandaloneSync(model: app, database: agent.database)
-            agent.macDevices = { [app] in app.syncDevices }
+            agent.macDevices = { [app] in app.server.map { [$0] } ?? [] }
             // The computer's pet, as a sync brought it (`--preview-mac-pet bunny:Bunny`).
             if let pet = value("--preview-mac-pet")?.split(separator: ":", maxSplits: 1).map(String.init), pet.count == 2 {
                 agent.database.setPet(SyncedPet(id: pet[0], name: pet[1]))

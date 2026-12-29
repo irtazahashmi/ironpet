@@ -2,7 +2,7 @@ import IronPetKit
 import SwiftUI
 import UIKit
 
-/// The steps on the Mac, Scan, the pasted link and the pairing status. "Pair a new device" in Settings shows it.
+/// The steps on the Mac, Scan, the pasted link and the pairing status. "Pair a computer" in Settings shows it.
 struct PairingControls: View {
     @Environment(\.macAccent) private var macAccent
     @Bindable var pairing: PairingModel

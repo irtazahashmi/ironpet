@@ -3,8 +3,9 @@ import IronPetKit
 import Observation
 import UIKit
 
-/// The standalone phone's sync with each Mac it is paired with: one `SyncLoop` per pairing in the Keychain (sync step 3c), and what the
-/// Devices section shows about each. A phone with no Mac paired makes none.
+/// The standalone phone's sync with its computer: one `SyncLoop` for the server (`AppModel.server`), and one for each leaving pairing
+/// (a phone that had several computers, or paired a new one) until its last run has sent this phone's changes. A phone with no
+/// computer paired makes none.
 @MainActor @Observable
 final class StandaloneSync {
     @ObservationIgnored let loops: SyncLoops
@@ -21,25 +22,31 @@ final class StandaloneSync {
     let macChats = MacChats()
     /// The latest outcome of each Mac's loop, by device id: true after a run that reached the Mac, false after one that did not.
     @ObservationIgnored private var outcomes: [String: Bool] = [:]
+    /// The scopes of the chat messages that wait to be sent to a computer. A leaving computer is removed once none is left.
+    @ObservationIgnored private let waitingScopes: (PairedDevice) -> [String]
 
     /// `applied` is called after a run that changed something here, so the inbox count follows. `deviceName` is the name the other
     /// devices show for this phone's sessions.
     /// `audio`, when given, is run by every loop after its records: the audio of meetings follows them (sync step 7c).
     init(model: AppModel, database: StandaloneDatabase, deviceName: String = PhoneDeviceName().current, audio: MeetingAudioSync? = nil,
+         waitingScopes: @escaping (PairedDevice) -> [String] = { FileOutboxStore.waitingScopes(token: $0.token) },
          applied: @escaping () -> Void = {}) {
         self.model = model
+        self.waitingScopes = waitingScopes
         self.database = database
         chats = LocalChatStore(database: database)
         chats.logDevice(name: deviceName)
         var bump: () -> Void = {}
         var ran: (String, Bool) -> Void = { _, _ in }
         var revoked: (String) -> Void = { _ in }
+        var synced: (PairedDevice) -> Void = { _ in }
         loops = SyncLoops { [weak model] device in
             let peer = IronPetClient(endpoint: device.endpoint, token: device.token, node: database.nodeID)
             let loop = SyncLoop(local: database, peer: peer, registration: SyncLoop.Registration(store: database.peers, device: device))
             loop.audio = audio
             loop.onSynced = { report in
                 ran(device.deviceID, true)
+                synced(device)
                 bump()
                 if report.applied > 0 { applied() }
             }
@@ -52,7 +59,17 @@ final class StandaloneSync {
         bump = { [weak self] in self?.revision += 1 }
         ran = { [weak self] id, worked in self?.record(deviceID: id, worked: worked) }
         revoked = { [weak self] id in Task { await self?.revoked(deviceID: id) } }
+        synced = { [weak self] device in self?.finishedRun(of: device) }
         follow(model.syncDevices)
+    }
+
+    /// A run of `device` ended in `onSynced`: it pulled and pushed in full. A leaving computer is removed now, unless a chat message
+    /// still waits for it. The removal runs in a task, because `remove` waits for the run that is calling this.
+    func finishedRun(of device: PairedDevice) {
+        guard let model, let server = model.server, server.deviceID != device.deviceID,
+              model.pairings.devices.contains(where: { $0.deviceID == device.deviceID }),
+              waitingScopes(device).isEmpty else { return }
+        Task { await remove(deviceID: device.deviceID) }
     }
 
     private func record(deviceID: String, worked: Bool) {
@@ -63,7 +80,7 @@ final class StandaloneSync {
     /// Passes the Macs' state to `health`: the newest success `sync_peers` holds for a paired Mac, and whether any paired Mac's latest
     /// run worked. No Mac, or no run yet, leaves the reachability as it was.
     func refreshHealth() {
-        let devices = model?.pairings.devices ?? []
+        let devices = model?.server.map { [$0] } ?? []
         let records = database.peers.all()
         let last = devices.compactMap { device in
             (records.first { device.nodeID != nil && $0.nodeID == device.nodeID } ?? records.first { $0.deviceID == device.deviceID })?.lastSuccess
@@ -150,7 +167,7 @@ final class StandaloneSync {
     /// The devices that run the sessions the phone shows, with whether each is reachable now (sync step 4d). It changes after each run.
     func sessionDevices(thisDevice: String, now: Date = Date()) -> PhoneSessionDevices {
         _ = revision
-        return PhoneSessionDevices(thisNode: database.nodeID, thisName: thisDevice, pairings: model?.pairings ?? PairedDevices(),
+        return PhoneSessionDevices(thisNode: database.nodeID, thisName: thisDevice, pairings: model?.server.map { PairedDevices([$0]) } ?? PairedDevices(),
                                    records: database.peers.all(), named: chats.devices(), now: now)
     }
 
@@ -188,6 +205,9 @@ struct DeviceRow: Identifiable, Equatable {
     /// "This device", or "In use" for the Mac the phone talks to.
     var trailing: String?
 
+    /// The status of a computer that is not the server.
+    static let leavingStatus = "Sends its last changes, then it is removed"
+
     var isThisDevice: Bool { id == Self.thisDeviceID }
     var symbol: String {
         switch kind {
@@ -204,7 +224,10 @@ struct DeviceRow: Identifiable, Equatable {
         for device in pairings.devices {
             let record = records.first { device.nodeID != nil && $0.nodeID == device.nodeID } ?? records.first { $0.deviceID == device.deviceID }
             let state = record?.state(now: now) ?? .unreachable(since: nil)
-            rows.append(DeviceRow(id: device.deviceID, name: record?.name ?? device.displayName, kind: .mac, status: state.label(now: now)))
+            // Every pairing but the server is leaving: it gets this phone's last changes and is then removed.
+            let leaving = pairings.current?.deviceID != device.deviceID
+            rows.append(DeviceRow(id: device.deviceID, name: record?.name ?? device.displayName, kind: .mac,
+                                  status: leaving ? Self.leavingStatus : state.label(now: now)))
         }
         return rows
     }
@@ -216,7 +239,7 @@ struct DeviceRow: Identifiable, Equatable {
         let current = pairings.current?.deviceID
         for device in pairings.devices {
             let inUse = device.deviceID == current
-            let status = inUse ? currentReachable.map { $0 ? "Reachable" : "Unreachable" } : "Tap to use this Mac"
+            let status = inUse ? currentReachable.map { $0 ? "Reachable" : "Unreachable" } : Self.leavingStatus
             rows.append(DeviceRow(id: device.deviceID, name: device.displayName, kind: .mac, status: status, trailing: inUse ? "In use" : nil))
         }
         return rows

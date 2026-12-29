@@ -52,9 +52,9 @@ struct SettingsView: View {
                 LabeledContent("Address", value: client.endpoint.baseURL.absoluteString)
                 LabeledContent("Certificate", value: client.endpoint.pin == nil ? "Standard validation" : "Pinned")
             }
-            // The phone talks to one Mac at a time (decision 7 of sync step 3): tapping another one switches to it.
+            // The phone is paired with one computer. Pairing another asks first and replaces it.
             PairedDevicesSection(rows: DeviceRow.remoteRows(thisDevice: device?.name ?? PhoneDeviceName().current, pairings: app.pairings, currentReachable: reachable),
-                                 select: { id in dismiss(); app.use(deviceID: id) },
+                                 serverName: app.server?.displayName,
                                  remove: { id in app.forget(deviceID: id) },
                                  pair: { pairing = true })
             Section {

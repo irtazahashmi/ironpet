@@ -260,16 +260,19 @@ final class StandaloneModeTests: XCTestCase {
                      nodeID: "node_00000000000000\(id)\(id)", name: "Mac \(id)")
     }
 
-    /// #666: pairing Mac A and then Mac B from standalone Settings gives the phone two Macs to sync with. The remote keeps using A.
-    func testPairingTwoMacsFromStandaloneSyncsWithBoth() throws {
+    /// #1315: pairing Mac A and then Mac B from standalone Settings makes B the server. A stays in the list as leaving, so it gets its
+    /// last changes, and the tabs switch to B.
+    func testPairingASecondMacMakesItTheServerAndTheFirstLeaves() throws {
         let store = MemoryCredentialStore()
         let model = AppModel(store: store, resumeDefaults: defaults)
         try model.addPairing(mac("a"))
         try model.addPairing(mac("b"))
         XCTAssertEqual(model.syncDevices, [mac("a"), mac("b")])
         XCTAssertEqual(store.loadAll().devices, [mac("a"), mac("b")], "both are in the Keychain")
-        XCTAssertEqual(store.load(), mac("a"), "the first Mac stays the one the tabs use")
-        XCTAssertEqual(model.phase, .paired(mac("a")), "the first pairing opens that Mac's tabs")
+        XCTAssertEqual(store.load(), mac("b"), "the new Mac is the server")
+        XCTAssertEqual(model.server, mac("b"))
+        XCTAssertEqual(model.leaving, [mac("a")])
+        XCTAssertEqual(model.phase, .paired(mac("b")), "the tabs switch to the new Mac")
     }
 
     /// #796: after the first sync with a Mac the phone has a summary of what came from it and what was merged. It shows once: a
@@ -322,7 +325,7 @@ final class StandaloneModeTests: XCTestCase {
                        "a Mac paired with its node id lists before its first sync")
         let rows = sync.rows(thisDevice: "iPhone")
         XCTAssertEqual(rows.map(\.name), ["iPhone", "Mac a", "Mac b"])
-        XCTAssertEqual(rows.map(\.status), ["Reachable", "Not synced yet", "Not synced yet"])
+        XCTAssertEqual(rows.map(\.status), ["Reachable", DeviceRow.leavingStatus, "Not synced yet"])
 
         await sync.remove(deviceID: "a")
         XCTAssertEqual(sync.loops.deviceIDs, ["b"])
@@ -390,23 +393,29 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(items.map(\.title), ["Call Anna"], "data stays")
     }
 
-    /// #666: a Mac is reachable while its last success is under 2 minutes old, then unreachable since that success.
+    /// #666: the server is reachable while its last success is under 2 minutes old, then unreachable since that success. #1315: a Mac
+    /// that is not the server is leaving and shows that instead.
     func testDeviceRowsShowReachableOrUnreachableSince() {
         let now = Date()
         let success = now.addingTimeInterval(-121)
         let records = [SyncPeerRecord(nodeID: "node_00000000000000aa", name: "Studio", kind: .mac, direction: .outbound, deviceID: "a", lastSuccess: now.addingTimeInterval(-30)),
                        SyncPeerRecord(nodeID: "node_00000000000000bb", name: "Mac b", kind: .mac, direction: .outbound, deviceID: "b", lastSuccess: success)]
-        let rows = DeviceRow.rows(thisDevice: "iPhone", pairings: PairedDevices([mac("a"), mac("b")]), records: records, now: now)
+        let rows = DeviceRow.rows(thisDevice: "iPhone", pairings: PairedDevices([mac("a"), mac("b")], currentID: "a"), records: records, now: now)
         XCTAssertEqual(rows.map(\.name), ["iPhone", "Studio", "Mac b"])
         XCTAssertEqual(rows.map(\.trailing), ["This device", nil, nil])
         XCTAssertEqual(rows.map(\.symbol), ["iphone", "laptopcomputer", "laptopcomputer"])
         XCTAssertEqual(rows[1].status, "Reachable")
-        XCTAssertEqual(rows[2].status, SyncPeerState.unreachable(since: success).label(now: now))
-        XCTAssertTrue(rows[2].status?.hasPrefix("Unreachable since") == true)
+        XCTAssertEqual(rows[2].status, "Sends its last changes, then it is removed", "B is leaving, so no reachability and no \"In use\"")
+
+        let other = DeviceRow.rows(thisDevice: "iPhone", pairings: PairedDevices([mac("a"), mac("b")], currentID: "b"), records: records, now: now)
+        XCTAssertEqual(other[1].status, DeviceRow.leavingStatus)
+        XCTAssertEqual(other[2].status, SyncPeerState.unreachable(since: success).label(now: now))
+        XCTAssertTrue(other[2].status?.hasPrefix("Unreachable since") == true)
     }
 
-    /// #666, decision 7: the phone talks to one Mac, the first or the one picked, and removing it moves on to the next.
-    func testRemoteModeUsesThePickedMacAndMovesOnWhenItIsRemoved() throws {
+    /// #666, decision 7, #1315: the phone talks to its server, the current Mac. A Mac that is not current shows as leaving and cannot be
+    /// picked. Removing the server moves on to the next.
+    func testRemoteModeUsesTheServerAndMovesOnWhenItIsRemoved() throws {
         let store = MemoryCredentialStore(mac("a"))
         try store.save(mac("b"))
         try store.save(mac("a"))
@@ -415,14 +424,11 @@ final class StandaloneModeTests: XCTestCase {
         let rows = DeviceRow.remoteRows(thisDevice: "iPhone", pairings: model.pairings, currentReachable: true)
         XCTAssertEqual(rows.map(\.trailing), ["This device", "In use", nil])
         XCTAssertEqual(rows[1].status, "Reachable")
+        XCTAssertEqual(rows[2].status, DeviceRow.leavingStatus)
 
-        model.use(deviceID: "b")
-        XCTAssertEqual(model.phase, .paired(mac("b")))
-        XCTAssertEqual(store.load(), mac("b"), "the pick is kept")
-
-        model.forget(deviceID: "b")
-        XCTAssertEqual(model.phase, .paired(mac("a")))
         model.forget(deviceID: "a")
+        XCTAssertEqual(model.phase, .paired(mac("b")))
+        model.forget(deviceID: "b")
         XCTAssertEqual(model.phase, .unpaired)
         XCTAssertTrue(store.loadAll().isEmpty)
     }

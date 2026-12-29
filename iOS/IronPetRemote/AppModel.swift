@@ -45,19 +45,34 @@ final class AppModel {
         forgets.start()
     }
 
-    /// The Macs the phone syncs its own data with, one loop each. The demo's sample Mac syncs nothing.
+    /// The one computer this phone is paired with and syncs with: the current pairing. Nil in the demo and with none paired.
+    var server: PairedDevice? {
+        if phase == .demo { return nil }
+        return pairings.current
+    }
+
+    /// The other pairings, left over from a phone that had several computers or from pairing a new one. Each gets this phone's last
+    /// changes once and is then removed (`StandaloneSync`).
+    var leaving: [PairedDevice] {
+        guard let server else { return [] }
+        return pairings.devices.filter { $0.deviceID != server.deviceID }
+    }
+
+    /// The computers that get a sync loop: the server and each leaving one. The demo's sample Mac syncs nothing.
     var syncDevices: [PairedDevice] {
         if phase == .demo { return [] }
         return pairings.devices
     }
 
-    /// A Mac paired from Settings ("Pair a new device"). It joins the list. The tabs switch to it only when the list was empty.
+    /// A computer paired from Settings ("Pair a computer"). It becomes the server, and the tabs switch to it. The computer before it
+    /// stays in the list as leaving until its last run.
     func addPairing(_ device: PairedDevice) throws {
         var devices = store.loadAll()
-        devices.add(device, makeCurrent: devices.isEmpty)
+        let before = devices.current?.deviceID
+        devices.add(device, makeCurrent: true)
         try store.saveAll(devices)
         pairings = devices
-        if phase == .unpaired, let current = devices.current { usePairing(current) }
+        if before != devices.current?.deviceID, let current = devices.current { usePairing(current) }
     }
 
     /// Forgets one Mac on this phone: its token leaves the Keychain. Returns the pairing, so the caller can stop its loop and tell the
@@ -79,19 +94,6 @@ final class AppModel {
     func forget(deviceID: String) {
         guard let device = removePairing(deviceID: deviceID) else { return }
         forgets.add(device)
-    }
-
-    /// The tabs use `deviceID` from now on (decision 7 of sync step 3: the tabs show one Mac, the one the user picks).
-    func use(deviceID: String) {
-        var devices = store.loadAll()
-        guard devices.devices.contains(where: { $0.deviceID == deviceID }), devices.current?.deviceID != deviceID else { return }
-        devices.currentID = deviceID
-        do { try store.saveAll(devices) } catch {
-            notice = error.localizedDescription
-            return
-        }
-        pairings = devices
-        if case .paired = phase { usePairing(devices.current) }
     }
 
     /// Shows the tabs for another Mac, or the phone's own when there is none. The resume point, the chat cache and the pet's widget and Live

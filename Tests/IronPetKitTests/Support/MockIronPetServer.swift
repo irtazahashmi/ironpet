@@ -24,11 +24,11 @@ final class MockIronPetServer: @unchecked Sendable {
     let deviceID = "device-1"
     /// The node id and name the mock Mac hands out with a token.
     static let macNode = "node_mockmac000000001"
-    let macNodeID = MockIronPetServer.macNode
+    let macNodeID: String
     let macName = "Mock Mac"
 
     /// The mock Mac's change log, served by the sync routes. Tests add the Mac's sessions to it.
-    let syncLog = MockSyncLog(node: MockIronPetServer.macNode)
+    let syncLog: MockSyncLog
 
     private let queue = DispatchQueue(label: "mock-ironpet-server")
     private let lock = NSLock()
@@ -100,9 +100,12 @@ final class MockIronPetServer: @unchecked Sendable {
     private let tlsIdentity: SecIdentity?
 
     /// With `tlsIdentity` the server speaks HTTPS using that certificate, for the pinning tests.
+    /// `node` is the node id of the mock Mac, for a test that pairs with two of them.
     init(suggestions: [RemoteSuggestion] = MockIronPetServer.sampleSuggestions,
-         tlsIdentity: SecIdentity? = nil) {
+         tlsIdentity: SecIdentity? = nil, node: String = MockIronPetServer.macNode) {
         self.tlsIdentity = tlsIdentity
+        macNodeID = node
+        syncLog = MockSyncLog(node: node)
         _suggestions = suggestions
     }
 
