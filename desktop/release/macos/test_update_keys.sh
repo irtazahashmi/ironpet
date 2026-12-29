@@ -37,6 +37,10 @@ for f in ironpet "$SERVER_EXECUTABLE" "$FRONT_EXECUTABLE"; do cp /usr/bin/true "
 acp="$work/acp"; mkdir "$acp"
 for adapter in claude codex pi; do echo "export default 1" > "$acp/$adapter.mjs"; done
 export ACP_DIR="$acp"
+# And the six pet sheets: files with a PNG signature.
+pets="$work/pets"; mkdir "$pets"
+for pet in ghost mochi hamster panda bunny cat; do printf '\x89PNG\r\n\x1a\nfake' > "$pets/$pet.png"; done
+export PETS_DIR="$pets"
 package() { # <out> <env...>
   out=$1; shift
   env IRONPET_ICON="$root/Resources/AppIcon.icns" "$@" bash "$here/package_mac.sh" "$bin/ironpet" "$bin/$SERVER_EXECUTABLE" "$bin/$FRONT_EXECUTABLE" 1.2.3 77 "$out" > "$work/package.out" 2>&1 \

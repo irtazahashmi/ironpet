@@ -9,6 +9,7 @@
 #      and that a window with WM_CLASS ai.ironpet.desktop exists (an app with no display backend runs on with no window)
 #      the same start must also run the server: IronPetHost is a running process and the app wrote its pairing file
 #   4. sends a chat message to /usr/lib/ironpet/IronPetHost (check_chat.sh, stub mode): the reply must not say that the adapter is missing
+#      and starts it again with check_pets.sh: the gallery lists the six pets from /usr/lib/ironpet/pets, and a picked Bunny stays
 #   5. does the same under weston --backend=headless (the window is the app_id in the Wayland trace), when weston can start there. If it cannot, the script says why and goes on.
 # The app has no pairing in the container, so it starts the server it bundles, pairs with it and opens its window.
 # This container has no Node 22 (apt's nodejs is 18), so the chat check proves that the server finds the adapter, and the turn then ends
@@ -33,12 +34,16 @@ if [ "${1:-}" = "--inside" ]; then
 
   note "files"
   for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front \
-    /usr/lib/ironpet/acp/claude.mjs /usr/lib/ironpet/acp/codex.mjs /usr/lib/ironpet/acp/pi.mjs /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
+    /usr/lib/ironpet/acp/claude.mjs /usr/lib/ironpet/acp/codex.mjs /usr/lib/ironpet/acp/pi.mjs /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
     /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
     if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
   done
   for f in /usr/lib/ironpet/acp/{claude,codex,pi}.mjs; do
     [ -s "$f" ] || bad "$f is empty"
+  done
+  # A missing sheet is already reported above, so only a sheet that exists can be empty here.
+  for f in /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png; do
+    if [ -f "$f" ] && [ ! -s "$f" ]; then bad "$f is empty"; fi
   done
 
   # The app and the server report one release version: the one in the package, which IronPetHost.version holds.
@@ -61,6 +66,8 @@ if [ "${1:-}" = "--inside" ]; then
   echo "package: $deb_bytes bytes"
   echo "Installed-Size: $installed_kib KiB"
   for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do echo "$f: $(stat -c %s "$f") bytes"; done
+  echo "the six pet sheets: $(cat /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png | wc -c) bytes"
+
   if [ "$deb_bytes" -gt 83886080 ]; then bad "the package is over 80 MB"; fi
   if [ "$installed_kib" -gt 256000 ]; then bad "Installed-Size is over 250 MB"; fi
   if [ "$(stat -c %s /usr/lib/ironpet/IronPetHost)" -gt 136314880 ]; then bad "IronPetHost is over 130 MB"; fi
@@ -124,6 +131,10 @@ if [ "${1:-}" = "--inside" ]; then
   # Chat needs an agent's adapter. The chat check starts the installed server in a data folder of its own and asks the stub agent.
   note "chat with the installed server"
   bash /pkg/check_chat.sh /usr/lib/ironpet/IronPetHost || bad "check_chat.sh failed: chat with the installed server does not find its adapter"
+
+  # The gallery of the installed server holds the six pets, from /usr/lib/ironpet/pets, and a pet the user picked survives a restart.
+  note "pets of the installed server"
+  bash /pkg/check_pets.sh /usr/lib/ironpet/IronPetHost --folder /usr/lib/ironpet/pets --restart || bad "check_pets.sh failed: the installed server's gallery is not the six pets of the package"
 
   # Starts the app and checks that it is still running after 15 seconds, printed no "panicked" and opened its window. A process
   # that idles with no window passes the first two checks, so the third is the one that counts.
@@ -200,5 +211,5 @@ deb="${1:?usage: check_deb.sh <deb>}"
 test -f "$deb" || { echo "error: $deb is not a file" >&2; exit 1; }
 here="$(cd "$(dirname "$0")" && pwd)"
 deb="$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb")"
-docker run --rm -v "$deb":/pkg/"$(basename "$deb")":ro -v "$here/check_deb.sh":/pkg/check_deb.sh:ro -v "$here/../check_chat.sh":/pkg/check_chat.sh:ro ubuntu:24.04 \
+docker run --rm -v "$deb":/pkg/"$(basename "$deb")":ro -v "$here/check_deb.sh":/pkg/check_deb.sh:ro -v "$here/../check_chat.sh":/pkg/check_chat.sh:ro -v "$here/../check_pets.sh":/pkg/check_pets.sh:ro ubuntu:24.04 \
   bash /pkg/check_deb.sh --inside /pkg/"$(basename "$deb")"

@@ -4,6 +4,9 @@ name: Release Linux
 # uploads both as the workflow artifact `linux-dist`. It publishes nothing. release.yml calls it on every release, and its
 # publish-linux job attaches the files to the draft release. See CONTRIBUTING.md > Releasing the Linux app.
 #
+# The six pet sheets the package carries in /usr/lib/ironpet/pets are drawn by tools/make_pet.swift, which needs AppKit, so the `pets`
+# job draws them on a macOS runner and the `linux` job downloads them.
+#
 # This workflow holds no secret, uses no environment and has contents: read.
 #
 # To try it without a release, run it from the Actions tab (it takes a version, which only names the package). A pull request that
@@ -29,6 +32,12 @@ on:
       - 'desktop/release/check_acp.sh'
       - 'desktop/release/check_chat.sh'
       - 'desktop/release/test_check_acp.sh'
+      - 'desktop/release/check_pets_dir.sh'
+      - 'desktop/release/check_pets.sh'
+      - 'desktop/release/test_check_pets.sh'
+      - 'scripts/draw_pets.sh'
+      - 'tools/make_pet.swift'
+      - 'Sources/IronPetHost/Kit/HostPetAssets.swift'
       - 'scripts/build_adapters.sh'
       - 'sidecar/**'
       - 'desktop/release/test_schema_rule.sh'
@@ -41,7 +50,30 @@ permissions:
   contents: read
 
 jobs:
+  # The sheets are drawn on a Mac and checked by scripts/draw_pets.sh. This job has no secrets and no environment.
+  pets:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Draw the pets
+        run: |
+          set -euo pipefail
+          ./scripts/draw_pets.sh pets
+          ls -l pets
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-pets
+          path: pets
+          if-no-files-found: error
+          retention-days: 1
+
   linux:
+    needs: pets
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -115,6 +147,7 @@ jobs:
           bash desktop/release/test_package.sh
           bash desktop/release/linux/test_version.sh
           bash desktop/release/test_check_acp.sh
+          bash desktop/release/test_check_pets.sh
 
       # The server is built first in swift:6.1-noble, the image ci.yml builds IronPetCore in, and links the Swift runtime statically. Its
       # schema number goes to the app's build (IRONPET_SCHEMA), which build_app.sh checks before it runs cargo.
@@ -148,10 +181,18 @@ jobs:
       - name: Build the chat adapters
         run: ./scripts/build_adapters.sh adapters
 
+      # The six sheets of the `pets` job. package_deb.sh installs them in /usr/lib/ironpet/pets and stops when one is missing, empty or
+      # not a PNG.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: linux-pets
+          path: pets
+
       - name: Package
         env:
           VERSION: ${{ steps.version.outputs.version }}
           ACP_DIR: adapters
+          PETS_DIR: pets
           HOST_BINARY: IronPetHost.linux
           FRONT_BINARY: desktop/target/release/ironpet-front
         run: ./desktop/release/linux/package_deb.sh desktop/target/release/ironpet "$VERSION" dist

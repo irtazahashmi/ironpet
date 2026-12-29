@@ -9,6 +9,7 @@
 # (a developer machine runs it as `buildslot --`).
 # ACP_DIR is the folder with the built chat adapters (claude.mjs, codex.mjs, pi.mjs). Unset, the script builds them with
 # scripts/build_adapters.sh (needs npm and bun) into <out-dir>/acp-build before anything else and uses that folder.
+# PETS_DIR is the folder with the six bundled pet sheets. Unset, the script draws them with scripts/draw_pets.sh into <out-dir>/pets.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
@@ -28,6 +29,11 @@ if [ -z "${ACP_DIR:-}" ]; then
   ACP_DIR="$OUT/acp-build"
 fi
 export ACP_DIR
+if [ -z "${PETS_DIR:-}" ]; then
+  "$root/scripts/draw_pets.sh" "$OUT/pets"
+  PETS_DIR="$OUT/pets"
+fi
+export PETS_DIR
 # shellcheck disable=SC2086
 ${IRONPET_SWIFT_WRAPPER:-} swift build -c release --product "$SERVER_EXECUTABLE"
 # shellcheck disable=SC2086

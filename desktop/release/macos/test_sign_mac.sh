@@ -231,7 +231,10 @@ if [ "$(uname)" = Darwin ]; then
   # package_mac.sh needs the chat adapters; any non-empty file does here.
   mkdir "$real/acp"
   for adapter in claude codex pi; do echo "export default 1" > "$real/acp/$adapter.mjs"; done
-  ACP_DIR="$real/acp" IRONPET_ICON="$root/Resources/AppIcon.icns" bash "$here/package_mac.sh" "$real/ironpet" "$real/$SERVER_EXECUTABLE" "$real/$FRONT_EXECUTABLE" 1.2.3 7 "$real/pkg" > "$real/package.out" 2>&1 || { cat "$real/package.out"; fail "package_mac.sh failed"; }
+  # It also needs the six pet sheets: files with a PNG signature.
+  mkdir "$real/pets"
+  for pet in ghost mochi hamster panda bunny cat; do printf '\x89PNG\r\n\x1a\nfake' > "$real/pets/$pet.png"; done
+  ACP_DIR="$real/acp" PETS_DIR="$real/pets" IRONPET_ICON="$root/Resources/AppIcon.icns" bash "$here/package_mac.sh" "$real/ironpet" "$real/$SERVER_EXECUTABLE" "$real/$FRONT_EXECUTABLE" 1.2.3 7 "$real/pkg" > "$real/package.out" 2>&1 || { cat "$real/package.out"; fail "package_mac.sh failed"; }
   [ -d "$real/pkg/$APP_NAME.app" ] || fail "package_mac.sh made no bundle"
   # The stand-in binary is not built for macOS 14, so only the bundle's own keys and signature are checked here.
   # S1: the server and the front are in the bundle next to the app's program, each with its identifier, and the bundle verifies.

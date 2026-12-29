@@ -9,6 +9,10 @@
 # installed in /usr/lib/ironpet/acp, beside IronPetHost, where the server looks (ACPRuntime.adapterFile). A missing or empty adapter
 # stops the script before any other work.
 #
+# PETS_DIR is required too: the folder with the six bundled pet sheets ghost.png to cat.png (scripts/draw_pets.sh, which needs a Mac).
+# They are installed in /usr/lib/ironpet/pets, beside IronPetHost, where HostPetAssets looks. A missing, empty or non-PNG sheet stops
+# the script before any other work.
+#
 # Writes <out-dir>/IronPet-<version>-linux-<arch>.deb and the .deb.sha256 beside it, where <arch> is what `dpkg --print-architecture`
 # says (amd64 on a release runner). The package has the binary, a desktop entry, the icons and the copyright file. The desktop
 # entry's file id and its icon name are the app_id that the app's windows set ("ai.ironpet.desktop"), so GNOME matches a running
@@ -18,6 +22,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 acp_dir="${ACP_DIR:?set ACP_DIR to the folder with claude.mjs, codex.mjs and pi.mjs (scripts/build_adapters.sh)}"
 "$here/../check_acp_dir.sh" "$acp_dir"
+pets_dir="${PETS_DIR:?set PETS_DIR to the folder with the six pet sheets (scripts/draw_pets.sh)}"
+"$here/../check_pets_dir.sh" "$pets_dir"
 
 binary="${1:?usage: package_deb.sh <binary> <version> <out-dir>}"
 version="${2:?usage: package_deb.sh <binary> <version> <out-dir>}"
@@ -64,6 +70,10 @@ install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
 mkdir -p "$stage/usr/lib/ironpet/acp"
 for adapter in claude codex pi; do
   install -m 0644 "$acp_dir/$adapter.mjs" "$stage/usr/lib/ironpet/acp/$adapter.mjs"
+done
+mkdir -p "$stage/usr/lib/ironpet/pets"
+for pet in ghost mochi hamster panda bunny cat; do
+  install -m 0644 "$pets_dir/$pet.png" "$stage/usr/lib/ironpet/pets/$pet.png"
 done
 install -m 0644 "$here/$app_id.desktop" "$stage/usr/share/applications/$app_id.desktop"
 for size in 48 128 256 512; do

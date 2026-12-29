@@ -49,7 +49,10 @@ done
 ok "package_mac.sh and package_deb.sh need ACP_DIR"
 
 # A good folder gets past the adapter check: the next error is about the binary.
-ACP_DIR="$good" bash "$here/macos/package_mac.sh" /nope/app /nope/host /nope/front 1.2.3 7 "$work/out" > /dev/null 2> "$work/err"
+# The pet sheets come next, so the folder has the six (a PNG signature is all check_pets_dir.sh asks for).
+pets="$work/pets"; mkdir -p "$pets"
+for pet in ghost mochi hamster panda bunny cat; do printf '\x89PNG\r\n\x1a\nfake' > "$pets/$pet.png"; done
+ACP_DIR="$good" PETS_DIR="$pets" bash "$here/macos/package_mac.sh" /nope/app /nope/host /nope/front 1.2.3 7 "$work/out" > /dev/null 2> "$work/err"
 grep -q "no binary at /nope/app" "$work/err" || { cat "$work/err"; fail "package_mac.sh did not go on past a complete adapter folder"; }
 ok "package_mac.sh goes on when all adapters are there"
 

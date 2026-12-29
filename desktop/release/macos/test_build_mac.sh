@@ -15,7 +15,8 @@ cp "$here"/*.sh "$here"/*.entitlements "$tree/desktop/release/macos/"
 cp "$here/../check_schema.sh" "$tree/desktop/release/"
 mkdir -p "$tree/scripts"
 printf '#!/bin/bash\necho "adapters $*" >> "$STUB_LOG"\n' > "$tree/scripts/build_adapters.sh"; chmod +x "$tree/scripts/build_adapters.sh"
-printf '#!/bin/bash\necho "package $*" >> "$STUB_LOG"\n' > "$tree/desktop/release/macos/package_mac.sh"
+printf '#!/bin/bash\necho "pets $*" >> "$STUB_LOG"\n' > "$tree/scripts/draw_pets.sh"; chmod +x "$tree/scripts/draw_pets.sh"
+printf '#!/bin/bash\necho "package $* PETS_DIR=${PETS_DIR-unset}" >> "$STUB_LOG"\n' > "$tree/desktop/release/macos/package_mac.sh"
 
 stubs="$work/stubs"; bin="$work/bin"
 mkdir -p "$stubs" "$bin"
@@ -62,6 +63,14 @@ run given FAKE_SCHEMA=41 ACP_DIR="$work/given-acp"
 [ "$status" = 0 ] || { cat "$out"; fail "given: exit $status"; }
 if grep -q '^adapters' "$log"; then fail "given: the adapters were built although ACP_DIR is set"; fi
 ok "a set ACP_DIR is used and the adapters are not built again"
+
+run drawn FAKE_SCHEMA=41
+grep -q "^pets $work/out/pets$" "$log" || { cat "$log"; fail "drawn: the pets were not drawn into the out dir"; }
+grep -q "PETS_DIR=$work/out/pets$" "$log" || { cat "$log"; fail "drawn: package_mac.sh did not get PETS_DIR"; }
+run petsgiven FAKE_SCHEMA=41 PETS_DIR="$work/given-pets"
+if grep -q '^pets' "$log"; then fail "petsgiven: the pets were drawn although PETS_DIR is set"; fi
+grep -q "PETS_DIR=$work/given-pets$" "$log" || { cat "$log"; fail "petsgiven: package_mac.sh did not get the given PETS_DIR"; }
+ok "the pets are drawn into the out dir unless PETS_DIR is set, and package_mac.sh gets the folder"
 
 run stale FAKE_SCHEMA=41 IRONPET_VERSION=9.9.9 IRONPET_BUILD=99
 grep -q "IRONPET_VERSION=1.2.3 IRONPET_BUILD=7$" "$log" || { cat "$log"; fail "stale: the argument did not win over the environment"; }
