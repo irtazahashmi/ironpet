@@ -3,6 +3,7 @@
 
 pub mod agent_setup;
 pub mod api_keys;
+pub mod ask_pairing;
 pub mod atlas;
 pub mod automation_editor;
 pub mod browse;
@@ -26,7 +27,9 @@ pub mod desktop_agent_ui;
 pub mod desktop_settings;
 pub mod device_tools;
 pub mod devices;
+pub mod discovery;
 pub mod events;
+pub mod first_start;
 pub mod host_parts;
 pub mod hotkey;
 pub mod inbox;

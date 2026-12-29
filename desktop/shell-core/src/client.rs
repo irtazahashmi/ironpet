@@ -288,6 +288,18 @@ impl Client {
         Self::decode(self.finish_hiding(request.call(), &[secret])?)
     }
 
+    /// `POST /v1/pair/ask`: asks the server to show an Allow request for this computer. Sends no token and no code.
+    pub fn pair_ask(&self, body: &crate::ask_pairing::AskRequest) -> Result<crate::ask_pairing::AskAccepted, ClientError> {
+        let value = serde_json::to_value(body).map_err(|e| ClientError::Decode(e.to_string()))?;
+        self.post("/v1/pair/ask", value)
+    }
+
+    /// `POST /v1/pair/:id/reveal`: the value the ask committed to, so the server can show the same six digits.
+    pub fn pair_reveal(&self, id: &str, secret: &str, nonce: &str) -> Result<(), ClientError> {
+        let request = self.request("POST", &format!("/v1/pair/{}/reveal", path_segment(id))).set("X-Pairing-Secret", secret);
+        self.finish_hiding(request.send_json(json!({ "nonce": nonce })), &[secret]).map(|_| ())
+    }
+
     /// `GET /v1/devices/me`: the cheapest call that needs the token. It tells the shell whether a stored pairing still works.
     pub fn check_token(&self) -> Result<(), ClientError> {
         self.finish(self.request("GET", "/v1/devices/me").call()).map(|_| ())

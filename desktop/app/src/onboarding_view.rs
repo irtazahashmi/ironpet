@@ -1,7 +1,7 @@
 //! The first-run window, as the Mac draws it: a header with the paw, the name and a dot pager, the pet's chat bubbles with the
 //! step's controls under them, and a footer with the privacy line and the buttons. Each step is a function in `steps.rs`.
 
-mod parts;
+pub(crate) mod parts;
 mod steps;
 
 use gpui::{

@@ -31,7 +31,37 @@ pub enum ServerTrust {
     WebPki,
     /// No TLS. Allowed only for an address on this computer.
     PlainLocal,
+    /// TLS that accepts any certificate and records its SHA-256 in the given place. Only the ask of a first start uses it, for a
+    /// server nothing is known about yet. It carries no token and no code. What it records becomes the pin of every later call.
+    AcceptAny(SeenCertificate),
 }
+
+/// Where a connection with `ServerTrust::AcceptAny` leaves the SHA-256 of the certificate the server presented.
+#[derive(Debug, Clone, Default)]
+pub struct SeenCertificate(Arc<std::sync::Mutex<Option<String>>>);
+
+impl SeenCertificate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The SHA-256 of the last certificate seen, as lowercase hex.
+    pub fn fingerprint(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn record(&self, value: String) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(value);
+    }
+}
+
+impl PartialEq for SeenCertificate {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SeenCertificate {}
 
 impl ServerTrust {
     /// The trust of a base URL and the fingerprint of its pairing. A fingerprint on an `https` URL always pins, also when it is
@@ -93,6 +123,10 @@ pub fn client_config(trust: &ServerTrust) -> io::Result<Option<Arc<ClientConfig>
             let verifier = PinnedVerifier { pin: pin.to_ascii_lowercase(), provider };
             Some(Arc::new(builder.dangerous().with_custom_certificate_verifier(Arc::new(verifier)).with_no_client_auth()))
         }
+        ServerTrust::AcceptAny(seen) => {
+            let verifier = RecordingVerifier { seen: seen.clone(), provider };
+            Some(Arc::new(builder.dangerous().with_custom_certificate_verifier(Arc::new(verifier)).with_no_client_auth()))
+        }
     })
 }
 
@@ -121,6 +155,38 @@ impl ServerCertVerifier for PinnedVerifier {
         } else {
             Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))
         }
+    }
+
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[derive(Debug)]
+struct RecordingVerifier {
+    seen: SeenCertificate,
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for RecordingVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        self.seen.record(fingerprint(end_entity.as_ref()));
+        Ok(ServerCertVerified::assertion())
     }
 
     fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
@@ -231,7 +297,7 @@ pub fn connect_stream(address: &str, trust: &ServerTrust, connect_timeout: Durat
         return Ok(Stream::Plain(tcp));
     };
     let name = match trust {
-        ServerTrust::Pinned(_) => pinned_server_name(),
+        ServerTrust::Pinned(_) | ServerTrust::AcceptAny(_) => pinned_server_name(),
         _ => ServerName::try_from(host.clone()).map_err(|_| refuse("the server name is not valid"))?,
     };
     let mut conn = ClientConnection::new(config, name).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;

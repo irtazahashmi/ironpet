@@ -35,6 +35,12 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>@NAME@ looks for your IronPet server on this network.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ironpet._tcp</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>@NAME@ listens through the microphone for voice in the chat, for "Hey" followed by your pet's name, and for meeting transcripts, only when you turn those on in Settings.</string>
 	<key>NSScreenCaptureUsageDescription</key>

@@ -31,6 +31,49 @@ pub struct Found {
     pub pending: Option<Pending<Boot>>,
 }
 
+impl Found {
+    /// A start that started nothing: the first-start question comes first.
+    pub fn none() -> Self {
+        Found { link: None, screen: None, backup: None, pending: None }
+    }
+}
+
+/// The start after the person chose "Run IronPet on this computer" on the first-start screen. It runs what `boot` runs: a fast start
+/// pairs with the link the server printed and `on_ready` opens the app, and a slow or failed start hands over to the same windows as
+/// any start. `release` closes the first-start window right before the app or one of those windows opens.
+pub fn start_local_after_choice(cx: &mut App, state: &Entity<AppState>, release: Box<dyn FnOnce(&mut App)>, on_ready: Box<dyn FnOnce(&mut App)>) {
+    enum Next {
+        Settled(Settled),
+        Pending(Pending<Boot>),
+    }
+    let task = cx.background_executor().spawn(async move {
+        match with_patience(PATIENCE, || local().boot(false)) {
+            Patient::Done(boot) => Next::Settled(settle(boot, false)),
+            Patient::Pending(pending) => Next::Pending(pending),
+        }
+    });
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        let next = task.await;
+        let _ = cx.update(|cx| {
+            release(cx);
+            match next {
+                Next::Settled(Ok((pairing, backup, _))) => {
+                    state.update(cx, |s, cx| s.use_server(&pairing, cx));
+                    supervise();
+                    if let Some(path) = backup {
+                        open_backup_notice(cx, &state, &path);
+                    }
+                    on_ready(cx);
+                }
+                Next::Settled(Err(screen)) => open_screen(cx, &state, &screen, on_ready),
+                Next::Pending(pending) => open_pending(cx, &state, pending, on_ready),
+            }
+        });
+    })
+    .detach();
+}
+
 /// Starts or finds the server when the pairing allows it. Waits at most `PATIENCE` for it.
 pub fn boot() -> Found {
     boot_with_patience(PATIENCE)

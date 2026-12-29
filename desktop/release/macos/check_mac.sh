@@ -40,6 +40,9 @@ for usage in NSMicrophoneUsageDescription NSScreenCaptureUsageDescription NSCale
   [ -n "$text" ] || fail "no $usage"
   [[ "$text" == "$APP_NAME"* ]] || fail "$usage does not start with the app's name: $text"
 done
+# The first-start screen browses the network for `_ironpet._tcp`. Without these two keys macOS never shows the Local Network prompt and
+# the browse finds nothing.
+"$here/check_local_network.sh" "$PLIST" || exit 1
 # The Mac app owns the ironpet:// scheme.
 all_keys=$(plutil -p "$PLIST")
 for banned in CFBundleURLTypes CFBundleDocumentTypes SUEnableAutomaticChecks SUAllowsAutomaticUpdates; do

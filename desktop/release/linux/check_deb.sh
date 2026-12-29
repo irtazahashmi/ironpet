@@ -145,6 +145,12 @@ if [ "${1:-}" = "--inside" ]; then
     log="/tmp/ironpet-$label.err"
     rm -rf /tmp/home && mkdir -p /tmp/home
     export HOME=/tmp/home XDG_CONFIG_HOME=/tmp/home/.config XDG_DATA_HOME=/tmp/home/.local/share
+    # A clean start asks "Where IronPet runs" and starts no server until the person chooses. The check makes that choice the way the
+    # screen saves it (server_choice local), so the app starts its server and pairs as before. Both checks below still count.
+    if [ "$kind" = x11 ]; then
+      mkdir -p "$XDG_CONFIG_HOME/IronPet"
+      printf '{"server_choice":"local"}\n' > "$XDG_CONFIG_HOME/IronPet/desktop-settings.json"
+    fi
     if [ "$kind" = x11 ]; then
       # The window check runs in the same display, before the app is stopped.
       "$@" sh -c 'ironpet 2> "$0" & pid=$!; sleep 15

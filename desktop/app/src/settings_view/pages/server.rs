@@ -8,6 +8,8 @@ use super::{button, framed, group, line, muted, SettingsView};
 use crate::connect::{connect, server_label, CONNECT_HELP, WAITING};
 use crate::ui;
 
+const RUN_HERE: &str = "Run IronPet on this computer";
+
 /// What the Server group shows and the Connect field's progress.
 #[derive(Default)]
 pub(in crate::settings_view) struct ServerPanel {
@@ -153,10 +155,74 @@ impl SettingsView {
             );
         }
         rows.push(connect_row);
+        // Back to a server of this app, when the app uses another computer's server and has a server program to run.
+        if !status.same_computer && (cfg!(feature = "previews") || ironpet_shell_core::local_server::local().has_server()) {
+            rows.push(
+                div().flex().items_center().gap_3().py_2().child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(div().text_size(crate::ui::tpx(12.0)).child(RUN_HERE))
+                        .child(muted(ironpet_shell_core::first_start::run_here_detail(&status.name))),
+                )
+                .child(button("server-run-here", if busy { "Starting\u{2026}" } else { RUN_HERE }, p.text).on_click(cx.listener(|this, _, _, cx| this.run_here(cx)))),
+            );
+        }
         if let Some((ok, text)) = self.server.note.clone() {
             rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(SharedString::from(text)));
         }
         group(Some("Server"), rows, status.full_control_hint())
+    }
+
+    /// "Run IronPet on this computer": starts the server of this app and pairs with it. The remote pairing stays until that works.
+    pub(in crate::settings_view) fn run_here(&mut self, cx: &mut Context<Self>) {
+        if self.server.busy {
+            return;
+        }
+        self.server.busy = true;
+        self.server.note = Some((true, "Starting IronPet on this computer\u{2026}".into()));
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            ironpet_shell_core::local_server::local()
+                .switch_to_local(&ironpet_shell_core::server::this_device_name(), || ironpet_shell_core::device_tools::service::global().close())
+                .map_err(|e| e.to_string())
+        });
+        let state = self.state.clone();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if let Ok(pairing) = &result {
+                ironpet_shell_core::desktop_settings::SettingsStore::remember_server_choice(true);
+                let _ = state.update(cx, |state, cx| state.use_server(pairing, cx));
+                crate::server_boot::supervise();
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.server.busy = false;
+                match result {
+                    Ok(pairing) => {
+                        let name = server_label(&pairing);
+                        this.server.note = Some((true, format!("Connected to {name}.")));
+                        this.server.status = None;
+                        this.model.set_host(name);
+                        this.pages = ironpet_shell_core::pages::PagesModel::new();
+                        this.queue.clear();
+                        this.load_tab(cx);
+                        this.refresh_server(cx);
+                    }
+                    Err(e) => this.server.note = Some((false, e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Test hook: presses "Run IronPet on this computer".
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_run_here(&mut self, cx: &mut Context<Self>) {
+        self.run_here(cx);
     }
 
     /// Pairs with the server of the typed link. The old pairing stays until the new one works.

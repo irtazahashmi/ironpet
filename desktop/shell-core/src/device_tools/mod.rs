@@ -49,7 +49,8 @@ pub struct Failure(pub String);
 pub fn trust_allows_tools(trust: &ServerTrust) -> bool {
     match trust {
         ServerTrust::Pinned(_) | ServerTrust::WebPki => true,
-        ServerTrust::PlainLocal => false,
+        // The trust of an ask checks nothing, so no channel ever opens on it.
+        ServerTrust::PlainLocal | ServerTrust::AcceptAny(_) => false,
     }
 }
 

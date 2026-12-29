@@ -510,6 +510,60 @@ pub fn start_server(plain: &Plain, io: &dyn Io) -> Started {
     }
 }
 
+/// Why "Run IronPet on this computer" in Settings did not switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalSwitchError {
+    /// The server did not start. The window for that screen says why.
+    Screen(Screen),
+    /// The server runs and printed no loopback link to pair with.
+    NoLink,
+    /// The pairing with the loopback link failed. The text is the reason.
+    Pair(String),
+    /// This app cannot start a server of its own. The text says why.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for LocalSwitchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Screen(screen) => {
+                let content = crate::server_screens::ScreenModel::for_screen(screen).content();
+                write!(f, "{}. {}", content.title, content.paragraphs.first().cloned().unwrap_or_default())
+            }
+            Self::NoLink => f.write_str("The server on this computer started but gave no link to pair with."),
+            Self::Pair(reason) => write!(f, "The server on this computer did not accept this app. {reason}"),
+            Self::Unavailable(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// "Run IronPet on this computer" while the pairing names another computer. The server starts as on a first start (`plain` has no
+/// pairing file, so it prints a fresh link), `pair` turns the printed loopback link into the saved pairing, and the remote pairing
+/// stays in place until `pair` has saved the new one. When the start or the pairing fails, `stop` quits the server this call started
+/// and the remote pairing is untouched.
+pub fn switch_to_local(
+    plain: &Plain,
+    io: &dyn Io,
+    pair: impl FnOnce(&str) -> Result<Pairing, String>,
+    stop: impl FnOnce(),
+) -> Result<Pairing, LocalSwitchError> {
+    match start_server(plain, io) {
+        Started::Running { link: Some(link), started_here, .. } => pair(&link).map_err(|reason| {
+            if started_here {
+                stop();
+            }
+            LocalSwitchError::Pair(reason)
+        }),
+        Started::Running { started_here, .. } => {
+            if started_here {
+                stop();
+            }
+            Err(LocalSwitchError::NoLink)
+        }
+        Started::Screen(screen) => Err(LocalSwitchError::Screen(screen)),
+    }
+}
+
 /// The most times a start waits for an earlier server of this app and launches again.
 const MAX_HOLDER_ROUNDS: u32 = 3;
 
@@ -1535,6 +1589,85 @@ mod tests {
         let spec = io.launched.borrow()[0].clone();
         assert_eq!(spec.args, ["--port", "47380", "--auto-allow"]);
         assert!(spec.out_log.ends_with("host.log") && spec.err_log.ends_with("host.err.log"));
+    }
+
+    fn remote_pairing() -> Pairing {
+        Pairing {
+            base_url: "https://192.0.2.10:47382".into(),
+            token: "remote-token-123".into(),
+            device_id: "dev_remote".into(),
+            node_id: None,
+            host_name: Some("Studio".into()),
+            fingerprint: Some("ab".repeat(32)),
+            pairing_id: None,
+        }
+    }
+
+    fn local_pairing() -> Pairing {
+        Pairing { base_url: "http://127.0.0.1:47380".into(), token: "local-token-456".into(), device_id: "dev_local".into(), fingerprint: None, ..remote_pairing() }
+    }
+
+    #[test]
+    fn the_switch_back_starts_the_server_and_pairs_with_the_link_it_printed() {
+        let io = Fake::new(Existing::Nothing);
+        *io.log.borrow_mut() = "ironpet host listening port=47380\npairing loopback ironpet://pair?u=a&c=b\n".into();
+        let (mut linked, mut stopped) = (None, false);
+        let result = switch_to_local(
+            &plain(false),
+            &io,
+            |link| {
+                linked = Some(link.to_string());
+                Ok(local_pairing())
+            },
+            || stopped = true,
+        );
+        assert_eq!(result.unwrap().base_url, "http://127.0.0.1:47380");
+        assert_eq!(linked.as_deref(), Some("ironpet://pair?u=a&c=b"));
+        assert!(!stopped);
+        assert_eq!(io.launched.borrow()[0].args, ["--port", "47380", "--auto-allow"]);
+    }
+
+    #[test]
+    fn a_failed_pairing_stops_the_server_it_started_and_a_failed_start_starts_nothing_to_stop() {
+        let io = Fake::new(Existing::Nothing);
+        *io.log.borrow_mut() = "ironpet host listening port=47380\npairing loopback ironpet://pair?u=a&c=b\n".into();
+        let mut stopped = false;
+        let failed = switch_to_local(&plain(false), &io, |_| Err("Refused.".into()), || stopped = true);
+        assert_eq!(failed, Err(LocalSwitchError::Pair("Refused.".into())));
+        assert!(stopped, "the server this call started is stopped again");
+        assert!(failed.unwrap_err().to_string().contains("Refused."));
+
+        // The server exits at its start: the window for that screen, and nothing to stop.
+        let io = Fake::new(Existing::Nothing);
+        io.exit.set(Some(1));
+        *io.err.borrow_mut() = "boom\n".into();
+        let mut stopped = false;
+        let failed = switch_to_local(&plain(false), &io, |_| panic!("no pairing without a server"), || stopped = true);
+        assert!(matches!(failed, Err(LocalSwitchError::Screen(_))), "{failed:?}");
+        assert!(!stopped);
+    }
+
+    #[test]
+    fn the_remote_pairing_is_kept_until_the_loopback_pairing_is_saved() {
+        // The pairing step is the one that writes the file. It runs with the remote pairing still stored.
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::pairing::PairingStore::with_store(dir.path().join("p.json"), Box::new(crate::secret::MemoryStore::new()));
+        store.save(&remote_pairing()).unwrap();
+        let io = Fake::new(Existing::Nothing);
+        *io.log.borrow_mut() = "ironpet host listening port=47380\npairing loopback ironpet://pair?u=a&c=b\n".into();
+        let stored_during = std::cell::RefCell::new(None);
+        let failed = switch_to_local(
+            &plain(false),
+            &io,
+            |_| {
+                *stored_during.borrow_mut() = store.load().unwrap().map(|p| p.base_url);
+                Err("The link was already used.".into())
+            },
+            || {},
+        );
+        assert!(failed.is_err());
+        assert_eq!(stored_during.borrow().as_deref(), Some("https://192.0.2.10:47382"));
+        assert_eq!(store.load().unwrap().unwrap().base_url, "https://192.0.2.10:47382", "the remote pairing is still there after the failure");
     }
 
     #[test]

@@ -45,6 +45,12 @@ use crate::windows::{open_target, Windows};
 pub enum Command {
     Open(NavItem, Option<SettingsTab>),
     Connect(String),
+    /// On the first-start screen: picks "Run IronPet on this computer" and presses Continue.
+    ChooseLocal,
+    /// On the first-start screen: opens the link field, enters the link and presses Connect.
+    ChoiceLink(String),
+    /// In Settings, Devices, Server: presses "Run IronPet on this computer".
+    RunHere,
     Send(String),
     SetSetting(Value),
     SavePrompt(String, String),
@@ -128,6 +134,9 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
         let command = match word {
             "open" => parse_open(rest).ok_or_else(|| at(&format!("cannot open {rest:?}")))?,
             "connect" if !rest.is_empty() => Command::Connect(rest.to_string()),
+            "run-here" if rest.is_empty() => Command::RunHere,
+            "choice-link" if !rest.is_empty() => Command::ChoiceLink(rest.to_string()),
+            "choose-local" if rest.is_empty() => Command::ChooseLocal,
             "send" if !rest.is_empty() => Command::Send(rest.to_string()),
             "set-setting" => Command::SetSetting(json_of(rest)?),
             "new-automation" => Command::NewAutomation(json_of(rest)?),
@@ -238,6 +247,18 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                     }
                     cx.background_executor().timer(Duration::from_millis(1500)).await;
                 }
+                Command::RunHere => {
+                    let handle = windows.borrow().main;
+                    if let Some(handle) = handle {
+                        let _ = cx.update(|cx| handle.update(cx, |view, _, cx| view.e2e_settings().update(cx, |settings, cx| settings.e2e_run_here(cx))));
+                    }
+                }
+                Command::ChoiceLink(link) => {
+                    let _ = cx.update(|cx| crate::server_choice_view::e2e_use_link(cx, &link));
+                }
+                Command::ChooseLocal => {
+                    let _ = cx.update(|cx| crate::server_choice_view::e2e_choose_local(cx));
+                }
                 Command::Connect(link) => {
                     let handle = windows.borrow().main;
                     if let Some(handle) = handle {
@@ -320,12 +341,13 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                 }
                 Command::Snapshot(name) => {
                     last = name.clone();
-                    let handle = windows.borrow().main;
+                    // Before the app is open, the first-start window is the one to draw.
+                    let handle = windows.borrow().main.map(gpui::AnyWindowHandle::from).or_else(crate::server_choice_view::current);
                     let image = handle
                         .and_then(|h| {
                             cx.update(|cx| {
                                 // Not `WindowHandle::update`: that holds the main view, which the draw needs.
-                                gpui::AnyWindowHandle::from(h).update(cx, |_, window, cx| {
+                                h.update(cx, |_, window, cx| {
                                     // A window that is covered, or whose session is not active, is not redrawn by the system. Draw
                                     // the frame now, so the picture shows the page the last command opened.
                                     let arena = window.draw(cx);
@@ -438,7 +460,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -459,6 +481,8 @@ mod tests {
                 Command::ToolsSwitch(Group::Desktop, true),
                 Command::AddLocalServer(json!({"name": "Files", "command": "python3"})),
                 Command::DumpToolLog,
+                Command::ChooseLocal,
+                Command::RunHere,
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
                 Command::Snapshot("s8-down".into()),
