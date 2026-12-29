@@ -73,6 +73,8 @@ impl GlobalHotkey {
     /// combination another app already holds leaves that one without a hotkey. Both are said on stderr.
     pub fn register(chat: Option<&str>, settings: &DesktopSettings) -> Option<Self> {
         let requests = requests(chat, settings);
+        // A new registration forgets the combinations the last one could not take.
+        crate::shortcut_status::set_failed(Vec::new());
         #[cfg(target_os = "linux")]
         {
             use ironpet_shell_core::shortcut_backend::{choose, Backend, Session};
@@ -81,6 +83,7 @@ impl GlobalHotkey {
             let inner = match choose(session, true) {
                 Backend::X11Grab => match Grab::register(requests) {
                     Some(grab) => {
+                        crate::shortcut_status::set_failed(grab.failed.clone());
                         crate::shortcut_status::set(Backend::X11Grab, Vec::new(), Default::default());
                         Inner::Grab(grab)
                     }
@@ -101,7 +104,9 @@ impl GlobalHotkey {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            Some(Self { inner: Inner::Grab(Grab::register(requests)?) })
+            let grab = Grab::register(requests)?;
+            crate::shortcut_status::set_failed(grab.failed.clone());
+            Some(Self { inner: Inner::Grab(grab) })
         }
     }
 
@@ -126,6 +131,8 @@ struct Grab {
     _manager: GlobalHotKeyManager,
     chat: Option<u32>,
     shortcuts: Vec<(u32, Shortcut)>,
+    /// The shortcuts the system refused, by portal id, so Settings can say another app holds the combination.
+    failed: Vec<&'static str>,
 }
 
 impl Grab {
@@ -136,13 +143,14 @@ impl Grab {
             EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push(event);
             crate::signal::ring();
         }));
-        let mut me = Self { _manager: manager, chat: None, shortcuts: Vec::new() };
+        let mut me = Self { _manager: manager, chat: None, shortcuts: Vec::new(), failed: Vec::new() };
         for (shortcut, hotkey) in requests {
-            if let Some(id) = me.add(&hotkey, shortcut.title()) {
-                match shortcut {
+            match me.add(&hotkey, shortcut.title()) {
+                Some(id) => match shortcut {
                     Shortcut::OpenChat => me.chat = Some(id),
                     _ => me.shortcuts.push((id, shortcut)),
-                }
+                },
+                None => me.failed.push(ironpet_shell_core::shortcut_backend::portal_id(shortcut)),
             }
         }
         Some(me)
@@ -184,33 +192,33 @@ mod tests {
         requests.iter().map(|(s, _)| *s).collect()
     }
 
-    /// The Desktop agent shortcut is on by default on a Mac only.
-    fn with_agent(mut list: Vec<Shortcut>) -> Vec<Shortcut> {
+    /// The Mac registers the two screen pictures before the reply draft, and the desktop agent last. Copy version and the meeting are
+    /// off by default everywhere.
+    fn on_this_system(list: Vec<Shortcut>) -> Vec<Shortcut> {
         if cfg!(target_os = "macos") {
-            list.push(Shortcut::DesktopAgent);
+            let mut out = vec![Shortcut::CaptureWindow, Shortcut::CaptureRegion, Shortcut::ReplyDraft];
+            out.extend(list);
+            out.push(Shortcut::DesktopAgent);
+            out
+        } else {
+            list
         }
-        list
     }
 
     #[test]
     fn the_defaults_register_the_chat_and_the_voice_shortcuts_but_not_the_meeting() {
         let requests = requests(None, &DesktopSettings::default());
-        let mut expected = vec![Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken];
-        // Reply drafts are on by default on a Mac only.
-        if cfg!(target_os = "macos") {
-            expected.push(Shortcut::ReplyDraft);
-        }
-        assert_eq!(shortcuts(&requests), with_agent(expected));
+        let mut expected = on_this_system(vec![Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]);
+        expected.insert(0, Shortcut::OpenChat);
+        assert_eq!(shortcuts(&requests), expected);
+        assert!(!shortcuts(&requests).contains(&Shortcut::CopyVersion));
     }
 
     #[test]
     fn open_chat_off_registers_no_chat_entry() {
         let settings = DesktopSettings { hotkey: Some(String::new()), ..DesktopSettings::default() };
-        let mut expected = vec![Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken];
-        if cfg!(target_os = "macos") {
-            expected.push(Shortcut::ReplyDraft);
-        }
-        assert_eq!(shortcuts(&requests(None, &settings)), with_agent(expected));
+        let expected = on_this_system(vec![Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]);
+        assert_eq!(shortcuts(&requests(None, &settings)), expected);
     }
 
     #[test]

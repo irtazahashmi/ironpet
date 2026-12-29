@@ -7,12 +7,14 @@ use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
 use std::fmt::Display;
 
 /// One row of the menu, free of any D-Bus type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SniItem {
     Item {
         action: MenuAction,
         label: &'static str,
     },
+    /// A disabled row that shows text, such as the version.
+    Info(String),
     Separator,
 }
 
@@ -22,6 +24,7 @@ pub fn sni_items(pet_visible: bool) -> Vec<SniItem> {
         .into_iter()
         .map(|entry| match entry {
             MenuEntry::Item { action, label } => SniItem::Item { action, label },
+            MenuEntry::Info(text) => SniItem::Info(text),
             MenuEntry::Separator => SniItem::Separator,
         })
         .collect()
@@ -31,7 +34,7 @@ pub fn sni_items(pet_visible: bool) -> Vec<SniItem> {
 pub fn activation(pet_visible: bool, index: usize) -> Option<MenuAction> {
     match sni_items(pet_visible).get(index)? {
         SniItem::Item { action, .. } => Some(*action),
-        SniItem::Separator => None,
+        SniItem::Info(_) | SniItem::Separator => None,
     }
 }
 
@@ -112,6 +115,7 @@ mod linux {
                         ..Default::default()
                     }
                     .into(),
+                    SniItem::Info(text) => ksni::menu::StandardItem { label: text, enabled: false, ..Default::default() }.into(),
                     SniItem::Separator => ksni::MenuItem::Separator,
                 })
                 .collect()
@@ -177,6 +181,7 @@ mod tests {
                     ) => {
                         assert_eq!((action, label), (a, l));
                     }
+                    (SniItem::Info(a), MenuEntry::Info(b)) => assert_eq!(a, b),
                     (SniItem::Separator, MenuEntry::Separator) => {}
                     other => panic!("mismatch: {other:?}"),
                 }
@@ -186,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_click_yields_the_action_windows_yields() {
-        let actions: Vec<_> = (0..8).map(|i| activation(true, i)).collect();
+        let actions: Vec<_> = (0..11).map(|i| activation(true, i)).collect();
         assert_eq!(
             actions,
             vec![
@@ -196,11 +201,14 @@ mod tests {
                 Some(MenuAction::Waiting),
                 Some(MenuAction::TogglePet),
                 None,
+                None,
+                Some(MenuAction::CopyVersion),
+                None,
                 Some(MenuAction::Quit),
                 Some(MenuAction::QuitAndStop),
             ]
         );
-        assert_eq!(activation(true, 8), None);
+        assert_eq!(activation(true, 11), None);
     }
 
     #[test]

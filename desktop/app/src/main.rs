@@ -30,6 +30,8 @@ mod pill;
 mod global_esc;
 #[cfg(target_os = "macos")]
 mod reply_overlay;
+#[cfg(target_os = "macos")]
+mod screen_ask;
 mod main_window;
 mod notifications_view;
 mod notifier;
@@ -311,6 +313,22 @@ fn main() {
                                     }
                                 }
                             }
+                            hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::CopyVersion => {
+                                if press.down {
+                                    copy_version(cx);
+                                }
+                            }
+                            #[cfg(target_os = "macos")]
+                            hotkey::Pressed::Voice(press)
+                                if matches!(
+                                    press.shortcut,
+                                    ironpet_shell_core::shortcuts::Shortcut::CaptureWindow | ironpet_shell_core::shortcuts::Shortcut::CaptureRegion
+                                ) =>
+                            {
+                                if press.down {
+                                    screen_ask::press(cx, &poll_state, &poll_windows, press.shortcut == ironpet_shell_core::shortcuts::Shortcut::CaptureRegion);
+                                }
+                            }
                             hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::DesktopAgent => {
                                 desktop_agent.update(cx, |a, cx| a.press(press, cx));
                             }
@@ -396,6 +414,7 @@ fn run_action(
                 }
             }
         }
+        MenuAction::CopyVersion => copy_version(cx),
         MenuAction::Quit => cx.quit(),
         MenuAction::QuitAndStop => server_boot::quit_and_stop(cx),
         window => {
@@ -442,6 +461,11 @@ fn use_start_link_arg() -> StartLink {
         eprintln!("ironpet: {reason}");
     }
     result
+}
+
+/// Puts the version text ("IronPet 0.1.15, build 42") on the clipboard.
+fn copy_version(cx: &mut App) {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(ironpet_shell_core::bundled_server::copy_version_text()));
 }
 
 /// The pairing to start with, and the notes the Connect window shows. A saved pairing comes first, which includes one the start link
@@ -516,6 +540,9 @@ mod tray {
                         } else if action == MenuAction::Waiting {
                             waiting = Some(item);
                         }
+                    }
+                    MenuEntry::Info(text) => {
+                        let _ = menu.append(&MenuItem::new(text, false, None));
                     }
                     MenuEntry::Separator => {
                         let _ = menu.append(&PredefinedMenuItem::separator());

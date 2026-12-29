@@ -14,7 +14,7 @@ use image::RgbaImage;
 use ironpet_shell_core::device_tools::screen::ScreenSource;
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg(windows)]
 mod windows;
 /// The window list helpers the desktop tools share with the screen tool (Windows).

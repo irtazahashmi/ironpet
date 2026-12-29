@@ -251,6 +251,7 @@ impl SettingsView {
         let shortcut_input = |cx: &mut Context<Self>| cx.new(|cx| TextInput::new("Off", cx));
         let (sc_chat, sc_voice, sc_dictation, sc_spoken, sc_meeting, sc_reply, sc_desktop_agent) =
             (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
+        let (sc_capture_window, sc_capture_region, sc_copy_version) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let voice_rename = cx.new(|cx| TextInput::new("Name", cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
@@ -291,6 +292,9 @@ impl SettingsView {
         on_enter(cx, &sc_meeting, |t, cx| t.save_shortcut(Shortcut::Meeting, cx));
         on_enter(cx, &sc_reply, |t, cx| t.save_shortcut(Shortcut::ReplyDraft, cx));
         on_enter(cx, &sc_desktop_agent, |t, cx| t.save_shortcut(Shortcut::DesktopAgent, cx));
+        on_enter(cx, &sc_capture_window, |t, cx| t.save_shortcut(Shortcut::CaptureWindow, cx));
+        on_enter(cx, &sc_capture_region, |t, cx| t.save_shortcut(Shortcut::CaptureRegion, cx));
+        on_enter(cx, &sc_copy_version, |t, cx| t.save_shortcut(Shortcut::CopyVersion, cx));
         on_enter(cx, &voice_rename, |t, cx| t.commit_voice_rename(cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
@@ -350,6 +354,9 @@ impl SettingsView {
             shortcut_meeting: Synced::new(sc_meeting),
             shortcut_reply_draft: Synced::new(sc_reply),
             shortcut_desktop_agent: Synced::new(sc_desktop_agent),
+            shortcut_capture_window: Synced::new(sc_capture_window),
+            shortcut_capture_region: Synced::new(sc_capture_region),
+            shortcut_copy_version: Synced::new(sc_copy_version),
             speaker_names: Default::default(),
             voice_rename,
             rule_project,
@@ -633,6 +640,9 @@ impl SettingsView {
             Shortcut::Meeting => &self.inputs.shortcut_meeting,
             Shortcut::ReplyDraft => &self.inputs.shortcut_reply_draft,
             Shortcut::DesktopAgent => &self.inputs.shortcut_desktop_agent,
+            Shortcut::CaptureWindow => &self.inputs.shortcut_capture_window,
+            Shortcut::CaptureRegion => &self.inputs.shortcut_capture_region,
+            Shortcut::CopyVersion => &self.inputs.shortcut_copy_version,
         }
     }
 
@@ -645,6 +655,9 @@ impl SettingsView {
             Shortcut::Meeting => &mut self.inputs.shortcut_meeting,
             Shortcut::ReplyDraft => &mut self.inputs.shortcut_reply_draft,
             Shortcut::DesktopAgent => &mut self.inputs.shortcut_desktop_agent,
+            Shortcut::CaptureWindow => &mut self.inputs.shortcut_capture_window,
+            Shortcut::CaptureRegion => &mut self.inputs.shortcut_capture_region,
+            Shortcut::CopyVersion => &mut self.inputs.shortcut_copy_version,
         }
     }
 
@@ -2099,7 +2112,13 @@ impl SettingsView {
                 this.set_theme(choice, cx);
             }
         });
-        sections.push(group(Some("Shortcuts"), vec![self.shortcut_link_row(Shortcut::OpenChat, cx)], None));
+        // Open chat, then the two screen pictures where this system offers them, then Copy version, as the Mac's General page.
+        let shortcut_rows: Vec<Div> = [Shortcut::OpenChat, Shortcut::CaptureWindow, Shortcut::CaptureRegion, Shortcut::CopyVersion]
+            .into_iter()
+            .filter(|s| s.offered())
+            .map(|s| self.shortcut_link_row(s, cx))
+            .collect();
+        sections.push(group(Some("Shortcuts"), shortcut_rows, None));
         sections.push(group(
             Some("App"),
             vec![

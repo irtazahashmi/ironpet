@@ -19,7 +19,7 @@ use ironpet_shell_core::models::Approval;
 use ironpet_shell_core::transcript::{self, MarkdownCache, Row};
 
 use crate::selectable_text::{self, SelectableText};
-use crate::state::AppState;
+use crate::state::{AppState, ChatRequest};
 use ironpet_shell_core::transcript::Block;
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
@@ -216,6 +216,8 @@ pub struct ChatView {
     attachments: Attachments,
     /// Why the last attach or send of files did not go, under the chips.
     attach_error: Option<String>,
+    /// Screen Recording is not allowed, so the notice and its button show under the chips until a picture attaches.
+    screen_permission: bool,
     /// The options popover, while it is open.
     popover: Option<OptionsModel>,
     /// The row of the settings popover whose choices are listed.
@@ -255,6 +257,9 @@ enum Picture {
 
 /// How often a picture is asked for again after the host refuses a burst of requests.
 const PICTURE_RETRIES: u32 = 5;
+/// The line under the chips when a screen shortcut found Screen Recording not allowed, and the button beside it.
+const SCREEN_PERMISSION_NOTICE: &str = "Allow Screen Recording for ironpet, then try again.";
+const SCREEN_PERMISSION_BUTTON: &str = "Open System Settings";
 
 /// How long to wait before asking again after `error`, or none when it is no refusal or `tries` asks have been made already.
 fn picture_retry(error: &ironpet_shell_core::client::ClientError, tries: u32) -> Option<std::time::Duration> {
@@ -275,6 +280,7 @@ impl ChatView {
             this.sync_pet(cx);
             this.voice_chat_changed(cx);
             this.take_voice_presses(cx);
+            this.take_chat_requests(cx);
             this.sync_background_ticker(cx);
             cx.notify();
         })
@@ -310,6 +316,7 @@ impl ChatView {
             offset_secs: None,
             attachments: Attachments::new(),
             attach_error: None,
+            screen_permission: false,
             popover: None,
             open_section: None,
             voice: voice::VoiceState::new(),
@@ -328,6 +335,7 @@ impl ChatView {
         view.sync_pet(cx);
         view.load_voice_settings(cx);
         view.take_voice_presses(cx);
+        view.take_chat_requests(cx);
         view.start_wispr(cx);
         view
     }
@@ -413,6 +421,16 @@ impl ChatView {
                 }
             }
         }
+    }
+
+    /// A screen picture attached by a shortcut, with the Screen Recording notice under it, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_screen_ask(&mut self, cx: &mut Context<Self>) {
+        if let Ok(key) = self.attachments.begin("screen-2026-12-29T10-15-00-000.png", 912_384) {
+            self.attachments.finished(key, Ok(format!("up-{key}")));
+        }
+        self.screen_permission = true;
+        cx.notify();
     }
 
     /// A recording in progress (`true`) or a host that has no voice, for previews.
@@ -518,6 +536,24 @@ impl ChatView {
             });
         })
         .detach();
+    }
+
+    /// Does what a shortcut asked while the window was closed or in the background: a picture becomes a chip, with nothing sent, and
+    /// a missing Screen Recording permission shows its notice.
+    fn take_chat_requests(&mut self, cx: &mut Context<Self>) {
+        let requests = self.state.update(cx, |s, _| std::mem::take(&mut s.chat_requests));
+        for request in requests {
+            match request {
+                ChatRequest::Attach(path) => {
+                    self.screen_permission = false;
+                    self.attach_paths(vec![path], cx);
+                }
+                ChatRequest::ScreenPermission => {
+                    self.screen_permission = true;
+                    cx.notify();
+                }
+            }
+        }
     }
 
     /// Adds a chip and an upload for each file, as the attach button does.
@@ -1733,7 +1769,9 @@ impl Render for ChatView {
             let typing = chat.running()
                 && chat.approvals().is_empty()
                 && !matches!(rows.last(), Some(Row::Assistant { .. } | Row::Widget { .. }));
-            let status: SharedString = if let Some(error) = self.attach_error.clone() {
+            let status: SharedString = if self.screen_permission {
+                SCREEN_PERMISSION_NOTICE.into()
+            } else if let Some(error) = self.attach_error.clone() {
                 error.into()
             } else if let Some(error) = self.attachments.error() {
                 error.into()
@@ -1918,9 +1956,29 @@ impl Render for ChatView {
             .children(self.background_capsule(&background, cx).map(|capsule| div().flex().flex_col().px(side).pb_2().child(capsule)))
             .when(!status.is_empty(), |col| {
                 col.child(
-                    div().flex().px(side).pb_1p5().child(
-                        over_messages().min_w_0().px_2().py_0p5().truncate().text_xs().text_color(rgb(p.muted)).child(status),
-                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px(side)
+                        .pb_1p5()
+                        .child(over_messages().min_w_0().px_2().py_0p5().truncate().text_xs().text_color(rgb(p.muted)).child(status))
+                        .when(self.screen_permission, |row| {
+                            row.child(
+                                div()
+                                    .id("open-screen-recording")
+                                    .debug_selector(|| "open-screen-recording".to_string())
+                                    .flex_none()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_md()
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .text_color(rgb(p.accent))
+                                    .child(SCREEN_PERMISSION_BUTTON)
+                                    .on_click(cx.listener(|_, _, _, cx| cx.open_url(ironpet_shell_core::permissions::SCREEN_RECORDING_URL))),
+                            )
+                        }),
                 )
             })
             .child(

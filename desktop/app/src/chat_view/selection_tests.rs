@@ -701,6 +701,33 @@ fn the_menu_reads_an_assistant_or_widget_message_but_not_a_user_one(cx: &mut Tes
 }
 
 #[gpui::test]
+fn a_screen_request_attaches_a_picture_without_sending_and_a_missing_permission_shows_its_notice_and_button(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[message("m0", "user", 0, "hello")]);
+    let file = std::env::temp_dir().join(format!("ironpet-ask-{}.png", std::process::id()));
+    image::RgbaImage::new(60, 30).save(&file).unwrap();
+    rig.state.update(&mut rig.vcx, |state, cx| {
+        state.chat_requests.push(crate::state::ChatRequest::Attach(file.clone()));
+        cx.notify();
+    });
+    rig.draw();
+    let _ = std::fs::remove_file(&file);
+    assert!(rig.view(|view, _, _| view.attachments.chips().len() == 1), "the picture is a chip");
+    assert!(rig.view(|view, _, cx| view.input.read(cx).text().is_empty()), "nothing was typed");
+    assert!(rig.state.read_with(&rig.vcx, |s, _| s.chat_requests.is_empty()), "the request was taken");
+    assert!(rig.vcx.debug_bounds("open-screen-recording").is_none());
+
+    rig.state.update(&mut rig.vcx, |state, cx| {
+        state.chat_requests.push(crate::state::ChatRequest::ScreenPermission);
+        cx.notify();
+    });
+    rig.draw();
+    assert!(rig.view(|view, _, _| view.screen_permission));
+    assert_eq!(SCREEN_PERMISSION_NOTICE, "Allow Screen Recording for ironpet, then try again.");
+    assert_eq!(SCREEN_PERMISSION_BUTTON, "Open System Settings");
+    assert!(rig.vcx.debug_bounds("open-screen-recording").is_some(), "the button shows");
+}
+
+#[gpui::test]
 fn the_end_of_the_chat_keeps_the_same_gap_above_the_composer(cx: &mut TestAppContext) {
     let items: Vec<_> = (0..30)
         .map(|n| message(&format!("m{n}"), if n % 2 == 0 { "user" } else { "assistant" }, n, "A line of text in a message."))
