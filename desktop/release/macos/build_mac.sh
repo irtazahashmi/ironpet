@@ -7,6 +7,8 @@
 # <version> and <build-number> are exported as IRONPET_VERSION and IRONPET_BUILD for `cargo build`.
 # IRONPET_TARGET (default aarch64-apple-darwin) is the Rust target. IRONPET_SWIFT_WRAPPER is a command put in front of swift build
 # (a developer machine runs it as `buildslot --`).
+# ACP_DIR is the folder with the built chat adapters (claude.mjs, codex.mjs, pi.mjs). Unset, the script builds them with
+# scripts/build_adapters.sh (needs npm and bun) into <out-dir>/acp-build before anything else and uses that folder.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
@@ -20,6 +22,12 @@ TARGET="${IRONPET_TARGET:-aarch64-apple-darwin}"
 fail() { echo "error: $*" >&2; exit 1; }
 
 cd "$root"
+# First, so a machine without npm or bun stops before the long builds.
+if [ -z "${ACP_DIR:-}" ]; then
+  "$root/scripts/build_adapters.sh" "$OUT/acp-build"
+  ACP_DIR="$OUT/acp-build"
+fi
+export ACP_DIR
 # shellcheck disable=SC2086
 ${IRONPET_SWIFT_WRAPPER:-} swift build -c release --product "$SERVER_EXECUTABLE"
 # shellcheck disable=SC2086

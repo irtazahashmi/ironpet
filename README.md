@@ -87,7 +87,7 @@ flowchart LR
 - Hooks only report status for agents you started yourself. They never block an agent: one-second timeout, always succeed. A chat that ironpet runs over ACP sets `IRONPET_ACP_RUN=1`, and the hook script skips it, so the run is not listed twice.
 - Chat approvals are ACP `session/request_permission` requests that ironpet answers. An agent that never sends one runs its tools without asking, and ironpet cannot change that; see [SECURITY.md](SECURITY.md).
 - The agent process stays alive between messages. Stop sends `session/cancel`. Reopening a thread from history uses `session/load`.
-- `sidecar/` holds the Claude Code, Codex and Pi adapters. `scripts/bundle.sh` bundles each into one `.mjs` file (Bun is needed to build, not to run) and copies them to `IronPet.app/Contents/Resources/acp/`.
+- `sidecar/` holds the Claude Code, Codex and Pi adapters. `scripts/bundle.sh` bundles each into one `.mjs` file (Bun is needed to build, not to run) and copies them to `IronPet.app/Contents/Resources/acp/`. The desktop packages carry them too: `IronPet Desktop.app/Contents/Resources/acp/` on macOS, `/usr/lib/ironpet/acp/` in the Linux `.deb` and `acp/` in the Windows zip.
 - Everything is local. Chat goes through your existing agent logins; ironpet has no API keys of its own.
 
 [SPEC.md](SPEC.md) has the full design and the decisions behind it, and [SECURITY.md](SECURITY.md) everything ironpet reads and writes.

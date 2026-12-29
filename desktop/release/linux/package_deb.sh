@@ -5,16 +5,23 @@
 # the app looks for them (shell-core/src/bundled_server.rs). IRONPET_SCHEMA is optional. When set, it has to be the schema
 # of that IronPetHost (../check_schema.sh), the number the app was built with.
 #
+# ACP_DIR is required too: the folder with the built chat adapters claude.mjs, codex.mjs and pi.mjs (scripts/build_adapters.sh). They are
+# installed in /usr/lib/ironpet/acp, beside IronPetHost, where the server looks (ACPRuntime.adapterFile). A missing or empty adapter
+# stops the script before any other work.
+#
 # Writes <out-dir>/IronPet-<version>-linux-<arch>.deb and the .deb.sha256 beside it, where <arch> is what `dpkg --print-architecture`
 # says (amd64 on a release runner). The package has the binary, a desktop entry, the icons and the copyright file. The desktop
 # entry's file id and its icon name are the app_id that the app's windows set ("ai.ironpet.desktop"), so GNOME matches a running
 # window to the entry. Needs dpkg-dev (dpkg-deb, dpkg-shlibdeps).
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+acp_dir="${ACP_DIR:?set ACP_DIR to the folder with claude.mjs, codex.mjs and pi.mjs (scripts/build_adapters.sh)}"
+"$here/../check_acp_dir.sh" "$acp_dir"
+
 binary="${1:?usage: package_deb.sh <binary> <version> <out-dir>}"
 version="${2:?usage: package_deb.sh <binary> <version> <out-dir>}"
 out="${3:?usage: package_deb.sh <binary> <version> <out-dir>}"
-here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 app_id="ai.ironpet.desktop"
 
@@ -54,6 +61,10 @@ strip --strip-unneeded "$stage/usr/lib/ironpet/IronPetHost"
 printf '%s\n' "$version" > "$stage/usr/lib/ironpet/IronPetHost.version"
 chmod 0644 "$stage/usr/lib/ironpet/IronPetHost.version"
 install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
+mkdir -p "$stage/usr/lib/ironpet/acp"
+for adapter in claude codex pi; do
+  install -m 0644 "$acp_dir/$adapter.mjs" "$stage/usr/lib/ironpet/acp/$adapter.mjs"
+done
 install -m 0644 "$here/$app_id.desktop" "$stage/usr/share/applications/$app_id.desktop"
 for size in 48 128 256 512; do
   dir="$stage/usr/share/icons/hicolor/${size}x${size}/apps"

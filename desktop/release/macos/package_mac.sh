@@ -5,13 +5,18 @@
 # The server and the front go to Contents/MacOS next to the app, where the app looks for them. Sparkle.framework goes to
 # Contents/Frameworks without its XPC services, as the Swift app's bundle.sh does, from IRONPET_SPARKLE_FRAMEWORK or the SwiftPM artifacts
 # (swift build resolves them). Each program is stripped and signed with its own identifier, then the app is signed, the same inside-out
-# order as sign_mac.sh. IRONPET_SCHEMA (set by build_mac.sh) and IRONPET_SPARKLE_PUBLIC_KEY (the Swift app's public key) go into
+# order as sign_mac.sh. ACP_DIR (required) is the folder with the built chat adapters claude.mjs, codex.mjs and pi.mjs
+# (scripts/build_adapters.sh); they go to Contents/Resources/acp, where the server looks (ACPRuntime.adapterFile), and a missing or
+# empty one stops the script before any other work. IRONPET_SCHEMA (set by build_mac.sh) and IRONPET_SPARKLE_PUBLIC_KEY (the Swift app's public key) go into
 # Info.plist when set; without the key the app turns updates off and says so. The display name is in names.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 # shellcheck source=names.sh
 . "$here/names.sh"
+
+ACP_DIR="${ACP_DIR:?set ACP_DIR to the folder with claude.mjs, codex.mjs and pi.mjs (scripts/build_adapters.sh)}"
+"$here/../check_acp_dir.sh" "$ACP_DIR"
 
 BINARY="${1:?usage: package_mac.sh <binary> <server> <front> <version> <build-number> <out-dir>}"
 SERVER="${2:?server (IronPetHost)}"
@@ -45,6 +50,11 @@ for pair in "$SERVER:$SERVER_EXECUTABLE" "$FRONT:$FRONT_EXECUTABLE"; do
   strip -x "$APP/Contents/MacOS/${pair##*:}"
 done
 cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
+# Data files, not code: Resources, never Contents/MacOS, where codesign would take them for code.
+mkdir -p "$APP/Contents/Resources/acp"
+for adapter in claude codex pi; do
+  install -m 0644 "$ACP_DIR/$adapter.mjs" "$APP/Contents/Resources/acp/$adapter.mjs"
+done
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
 # The app is not sandboxed, so Sparkle's XPC services (which only a sandboxed app needs) stay out of the bundle.

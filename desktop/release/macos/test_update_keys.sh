@@ -33,6 +33,10 @@ render_swift "$KEY"
 # The desktop bundle, from the real packaging script and stand-in programs.
 bin="$work/bin"; mkdir "$bin"
 for f in ironpet "$SERVER_EXECUTABLE" "$FRONT_EXECUTABLE"; do cp /usr/bin/true "$bin/$f"; done
+# package_mac.sh needs the chat adapters; any non-empty file does here.
+acp="$work/acp"; mkdir "$acp"
+for adapter in claude codex pi; do echo "export default 1" > "$acp/$adapter.mjs"; done
+export ACP_DIR="$acp"
 package() { # <out> <env...>
   out=$1; shift
   env IRONPET_ICON="$root/Resources/AppIcon.icns" "$@" bash "$here/package_mac.sh" "$bin/ironpet" "$bin/$SERVER_EXECUTABLE" "$bin/$FRONT_EXECUTABLE" 1.2.3 77 "$out" > "$work/package.out" 2>&1 \
