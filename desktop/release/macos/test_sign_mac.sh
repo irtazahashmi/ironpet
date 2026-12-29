@@ -58,12 +58,12 @@ mkdir -p "$sparkle_b/Updater.app"
 echo updater > "$sparkle_b/Autoupdate"
 
 # The release guard reads docs/release-checks/1289.md next to the scripts' repository root and has no override, so each case runs a
-# copy of the scripts in its own tree: one with every row passed, one with the real file (every row open).
+# copy of the scripts in its own tree: one with every row passed, one built from the real file with every row set to open.
 make_tree() { # <name> <passed|real>
   mkdir -p "$work/$1/desktop/release/macos" "$work/$1/docs/release-checks"
   cp "$here"/*.sh "$here"/*.entitlements "$work/$1/desktop/release/macos/"
   if [ "$2" = passed ]; then sed 's/| open |/| passed |/' "$root/docs/release-checks/1289.md" > "$work/$1/docs/release-checks/1289.md"
-  else cp "$root/docs/release-checks/1289.md" "$work/$1/docs/release-checks/1289.md"; fi
+  else sed 's/| passed |/| open |/' "$root/docs/release-checks/1289.md" > "$work/$1/docs/release-checks/1289.md"; fi
 }
 make_tree passed_tree passed
 make_tree open_tree real
@@ -132,7 +132,7 @@ run bad_nested_id "${signed[@]}" FAKE_SERVER_ID=com.example.other
 [ "$status" != 0 ] || fail "bad_nested_id: a server with another identifier did not fail"
 ok "a server signed with another identifier fails"
 
-# S3: the guard. The tree with the real file has every row open.
+# S3: the guard. The tree built from the real file has every row open.
 sdir="$work/open_tree/desktop/release/macos"
 run guard "${signed[@]}"
 [ "$status" = 1 ] || { cat "$work/guard.out"; fail "guard: with open rows signing exited $status, want 1"; }

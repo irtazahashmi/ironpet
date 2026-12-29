@@ -1,0 +1,8 @@
+## row 2, step B: quit the app and stop its server, then open the app again
+stopping ironpet-front pid 975
+stopping IronPetHost pid 1048
+nothing of IronPet Desktop is running
+ 1108 Tue Dec 29 10:29:34 2026     zsh -c osascript -e "tell application \"IronPet Desktop\" to quit"; sleep 3
+ 1121 Tue Dec 29 10:29:41 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet
+ 1127 Tue Dec 29 10:29:41 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+ 1176 Tue Dec 29 10:29:41 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls 

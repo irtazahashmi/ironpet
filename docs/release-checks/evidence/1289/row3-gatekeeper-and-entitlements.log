@@ -1,0 +1,23 @@
+## Gatekeeper: assessments enabled (the image ships with it off; turned on in the VM with the made-up admin account before this run)
+### spctl dmg
+~/Downloads/IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg: rejected
+source=Notarized Developer ID
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 3
+### spctl app
+<mount of the test build>/IronPet Desktop.app: rejected
+source=Notarized Developer ID
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 3
+
+### entitlements of <mount of the test build>/IronPet Desktop.app
+warning: Specifying ':' in the path is deprecated and will not work in a future release
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/><key>com.apple.security.personal-information.calendars</key><true/></dict></plist>
+
+### entitlements of <mount of the test build>/IronPet Desktop.app/Contents/MacOS/IronPetHost
+warning: Specifying ':' in the path is deprecated and will not work in a future release
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.automation.apple-events</key><true/><key>com.apple.security.device.audio-input</key><true/></dict></plist>
+
+### entitlements of <mount of the test build>/IronPet Desktop.app/Contents/MacOS/ironpet-front
+warning: Specifying ':' in the path is deprecated and will not work in a future release
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict></dict></plist>

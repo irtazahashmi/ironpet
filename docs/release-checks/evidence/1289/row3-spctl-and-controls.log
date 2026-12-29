@@ -1,0 +1,37 @@
+## Gatekeeper assessment in the VM: assessments enabled. Controls are other notarized apps.
+### spctl open primary-signature IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg
+IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg: rejected
+source=Notarized Developer ID
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 3
+### spctl open primary-signature IronPet-0.1.15.dmg
+IronPet-0.1.15.dmg: rejected
+source=Notarized Developer ID
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 3
+### spctl exec, control: tart.app (notarized, another vendor)
+~/ctl/tart.app: rejected
+source=Notarized Developer ID
+origin=Developer ID Application: Cirrus Labs, Inc. (9M2P8L4D89)
+exit 3
+### spctl exec, control: IronPet 0.1.15 (release-signed Swift app)
+<mount of the Swift 0.1.15 dmg>/IronPet.app: rejected
+source=Notarized Developer ID
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 3
+### spctl exec, test build app
+<mount of the test build>/IronPet Desktop.app: rejected
+source=Notarized Developer ID
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 3
+### the notarized code requirement, which reads the stapled ticket, on each bundle
+exit 0 <mount of the test build>/IronPet Desktop.app
+exit 0 <mount of the test build>/IronPet Desktop.app/Contents/MacOS/IronPetHost
+exit 0 <mount of the test build>/IronPet Desktop.app/Contents/MacOS/ironpet-front
+exit 0 ~/ctl/tart.app
+exit 0 <mount of the Swift 0.1.15 dmg>/IronPet.app
+### syspolicyd, last lines of a rejection
+2026-12-29 10:01:34.972 Df syspolicyd[243:1f31] [com.apple.securityd:gk] rejecting due to lack of matching active rule
+2026-12-29 10:01:34.984 Df syspolicyd[243:1f31] [com.apple.securityd:gk] rejecting due to lack of matching active rule
+2026-12-29 10:01:35.026 Df syspolicyd[243:1f31] [com.apple.securityd:gk] rejecting due to lack of matching active rule
+2026-12-29 10:01:35.026 Df syspolicyd[243:1f31] [com.apple.securityd:security_exception] MacOS error: -67018
