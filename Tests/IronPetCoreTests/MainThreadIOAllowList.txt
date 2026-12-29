@@ -1,3 +1,4 @@
+# The remaining lines were decided one by one in #1285 and only go down.
 7 Sources/IronPet/App/AppDelegate.swift
 1 Sources/IronPet/App/AppIcon.swift
 2 Sources/IronPet/App/BenchDesktopRoutes.swift
@@ -17,7 +18,6 @@
 4 Sources/IronPetCore/API/AutomationsAPI.swift
 6 Sources/IronPetCore/API/DashboardsAPI.swift
 2 Sources/IronPetCore/API/JobHostAPI.swift
-3 Sources/IronPetCore/API/MeetingsAPI.swift
 2 Sources/IronPetCore/API/PetAPI.swift
 8 Sources/IronPetCore/API/RPC/RPCDispatcher.swift
 7 Sources/IronPetCore/API/SettingsAPI.swift
@@ -49,7 +49,7 @@
 2 Sources/IronPetCore/Jobs/AssistantMCP.swift
 4 Sources/IronPetCore/Jobs/JobService.swift
 1 Sources/IronPetCore/Keys/APIKeys.swift
-6 Sources/IronPetCore/Meeting/MeetingImporter.swift
+5 Sources/IronPetCore/Meeting/MeetingImporter.swift
 5 Sources/IronPetCore/Meeting/MeetingRegenerator.swift
 14 Sources/IronPetCore/Memory/EntityMemoryStore.swift
 1 Sources/IronPetCore/Memory/MemoryMCP.swift
@@ -63,13 +63,13 @@
 3 Sources/IronPetCore/Remote/RemoteAutomations.swift
 5 Sources/IronPetCore/Remote/RemoteChat.swift
 1 Sources/IronPetCore/Remote/RemoteDashboards.swift
-3 Sources/IronPetCore/Remote/RemoteDesktopHost.swift
+2 Sources/IronPetCore/Remote/RemoteDesktopHost.swift
 4 Sources/IronPetCore/Remote/RemotePhoneSettings.swift
 1 Sources/IronPetCore/Remote/RemoteSync.swift
 2 Sources/IronPetCore/Remote/RemoteTools.swift
 2 Sources/IronPetCore/Sessions/SessionStore.swift
 12 Sources/IronPetCore/Support/Config.swift
-6 Sources/IronPetCore/Sync/MeetingProcessingMac.swift
+3 Sources/IronPetCore/Sync/MeetingProcessingMac.swift
 2 Sources/IronPetCore/Sync/SyncAlertsMac.swift
 2 Sources/IronPetCore/Sync/SyncClients.swift
 1 Sources/IronPetCore/Sync/SyncCodingSessionsMac.swift
@@ -84,7 +84,6 @@
 9 Sources/IronPetCore/Voice/WordList.swift
 2 Sources/IronPetKit/PhoneToolChannel.swift
 8 Sources/IronPetServer/RemoteServer.swift
-1 iOS/IronPetRemote/ChatView.swift
 4 iOS/IronPetRemote/FilePreview.swift
 1 iOS/IronPetRemote/MermaidView.swift
 1 iOS/IronPetRemote/PhoneAgent/PhoneChatServer.swift

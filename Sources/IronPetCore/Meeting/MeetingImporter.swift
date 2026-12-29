@@ -69,7 +69,7 @@ package final class MeetingImporter {
     /// and `date` is when the recording started. They go through the same chunker and regenerator as an imported file.
     @discardableResult
     package func importRecording(chunks: [URL], date: Date) async throws -> MeetingRecord {
-        let seconds = chunks.reduce(0.0) { $0 + (((try? Data(contentsOf: $1)).flatMap { WAV.duration(of: $0) }) ?? 0) }
+        let seconds = await Task.detached { MeetingChunkLengths.seconds(of: chunks) }.value
         return try await build(label: "The recording", date: { date }, check: {
             guard seconds <= Self.maxSeconds else { throw self.fail(MeetingUploadLimits.tooLong("The recording")) }
         }) { folder in

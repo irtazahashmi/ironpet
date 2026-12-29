@@ -1122,7 +1122,7 @@ package struct RemoteDesktopHost {
         _ = try await transcriptRecord(id)
         let url: URL
         do { url = try await api.meetings.audioFile(id) } catch { throw RemoteFailure(error) }
-        return try Data(contentsOf: url)
+        return try await MeetingImportFile.read(url)
     }
 
     /// `POST /v1/meetings/:id/title` with `{title}`, `POST /v1/meetings/:id/speaker` with `{label, name}` and

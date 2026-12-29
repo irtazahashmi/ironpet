@@ -759,16 +759,32 @@ final class ChatModel: SocketModel {
     // MARK: Composer
 
     func attach(data: Data, fileName: String, contentType: String) {
-        guard canAttach else { return }
+        guard canTake(fileName: fileName, contentType: contentType, size: data.count) else { return }
+        attachments.append(PendingAttachment(fileName: fileName, contentType: contentType, data: data, isImage: contentType.hasPrefix("image/")))
+    }
+
+    /// Files from the Files picker, in picked order. A file over the limit comes without its bytes and gets the same message.
+    func attach(picked: [PickedFile]) {
+        for file in picked {
+            if file.oversize {
+                _ = canTake(fileName: file.fileName, contentType: file.contentType, size: Self.maxUploadBytes + 1)
+            } else if let data = file.data {
+                attach(data: data, fileName: file.fileName, contentType: file.contentType)
+            }
+        }
+    }
+
+    private func canTake(fileName: String, contentType: String, size: Int) -> Bool {
+        guard canAttach else { return false }
         guard canAttachFiles || contentType.hasPrefix("image/") else {
             errorMessage = "The agent on this phone reads photos only."
-            return
+            return false
         }
-        guard data.count <= Self.maxUploadBytes else {
+        guard size <= Self.maxUploadBytes else {
             errorMessage = "\(fileName) is larger than 20 MB, which the Mac does not accept."
-            return
+            return false
         }
-        attachments.append(PendingAttachment(fileName: fileName, contentType: contentType, data: data, isImage: contentType.hasPrefix("image/")))
+        return true
     }
 
     /// A pasted image. It is converted to JPEG (PNG with transparency), shrunk to 2048 px and stripped of metadata off the main

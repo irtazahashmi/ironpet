@@ -148,13 +148,7 @@ struct ChatView: View {
             .sheet(item: $record) { RecordSheet(client: model.client, id: $0.id) }
             .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 guard case .success(let urls) = result else { return }
-                for url in urls {
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    guard let data = try? Data(contentsOf: url) else { continue }
-                    let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                    model.attach(data: data, fileName: url.lastPathComponent, contentType: type)
-                }
+                Task { model.attach(picked: await PickedFiles.load(urls)) }
             }
             .fullScreenCover(isPresented: $showCamera) {
                 CameraPicker(onCapture: { image in
