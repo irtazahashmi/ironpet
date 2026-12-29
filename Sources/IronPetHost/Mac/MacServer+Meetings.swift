@@ -100,5 +100,7 @@ package enum MacServerMeetings {
         regenerator.decodeAudio = { try AACMeetingAudio.writeChunks(from: $0, into: $1) }
         api.meetings.compactAudio()
         api.attach(meetingProcessing: database, decode: { try AACMeetingAudio.decode($0) })
+        // Meetings the last run left unfinished. Only the job host makes meeting text; another Mac leaves it to the host.
+        if api.runsJobs { Task { await api.meetings.finishUnfinished() } }
     }
 }

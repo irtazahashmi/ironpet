@@ -1,7 +1,18 @@
 import Foundation
 import IronPetKit
 
-package enum MeetingPhase: String { case idle, choosing, recording, finishing, summarizing, done }
+package enum MeetingPhase: String {
+    case idle, choosing, recording, finishing, summarizing, done
+
+    /// Only a running recording holds the microphone. `finishing` begins after the sources have stopped, so the microphone is free
+    /// while the last chunks are transcribed and the summary is made.
+    package var holdsMicrophone: Bool { self == .recording }
+
+    /// Why voice must stay quiet because of a meeting, or nil. A start that is still opening the microphone counts as a recording.
+    package static func voiceQuietReason(_ phase: MeetingPhase, isStarting: Bool) -> String? {
+        phase.holdsMicrophone || isStarting ? "a meeting recording" : nil
+    }
+}
 
 package enum MeetingSummaryState: Equatable {
     case none, running, ready(URL), failed(String)
@@ -75,6 +86,8 @@ package protocol MeetingRecorder: AnyObject {
 }
 
 extension MeetingRecorder {
+    /// Why voice must stay quiet because of this meeting, or nil (`MeetingPhase.voiceQuietReason`).
+    package var voiceQuietReason: String? { MeetingPhase.voiceQuietReason(phase, isStarting: isStarting) }
     package nonisolated var isSupported: Bool { true }
     package var isStarting: Bool { false }
     package var isRoom: Bool { false }

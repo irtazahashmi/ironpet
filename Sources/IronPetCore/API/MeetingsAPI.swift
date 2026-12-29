@@ -544,6 +544,30 @@ package final class MeetingsAPI {
         if !ok { throw APIError.failed(library.regenerator.errors[record.id] ?? "The meeting could not be rebuilt.") }
     }
 
+    /// The launch sweep: finishes every meeting the app left unfinished (`MeetingUnfinished`), one after the other. A folder with a
+    /// saved summary is left as it is, one with a complete transcript gets its summary only, and any other is transcribed again from its
+    /// chunks. Each goes through the regenerator, as Regenerate does, so the result is logged and offered the same way. The marker is
+    /// removed after each try, so a failed rebuild is not repeated at every launch: its reason is in `regenerationErrors`.
+    package func finishUnfinished() async {
+        let root = library.root
+        let folders = await Task.detached { MeetingUnfinished.markedFolders(in: root) }.value
+        for folder in folders {
+            await library.writesFinished()
+            guard folder.standardizedFileURL.path != activeFolder?.standardizedFileURL.path else { continue }
+            let found = await Task.detached { () -> (MeetingRecord, MeetingUnfinished.Work)? in
+                guard let work = MeetingUnfinished.work(for: folder), let record = MeetingLibrary.record(folder) else { return nil }
+                return (record, work)
+            }.value
+            // A summary-only rebuild sends the transcript to the agent, so it follows the automatic summary setting.
+            if let (record, work) = found, work == .full || library.regenerator.meetingConfig().autoSummary {
+                // One rebuild at a time. No await between this wait and the call, so a Regenerate cannot start in between.
+                while library.regenerator.activeID != nil { try? await Task.sleep(for: .milliseconds(500)) }
+                await library.regenerator.regenerate(record, mode: work == .full ? .full : .summaryOnly, activeFolder: activeFolder)
+            }
+            await Task.detached { MeetingUnfinished.clear(folder) }.value
+        }
+    }
+
     // MARK: Import
 
     /// The file extensions an import accepts.

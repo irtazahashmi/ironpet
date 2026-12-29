@@ -778,6 +778,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             MainActor.assumeIsolated { _ = self?.api.meetings.removeExpiredAudio() }
         })
         api.attach(meetingProcessing: database, decode: { try AACMeetingAudio.decode($0) })
+        // Meetings the last run left unfinished. Only the job host makes meeting text; another Mac leaves it to the host.
+        if api.runsJobs { Task { await api.meetings.finishUnfinished() } }
         meeting.processesHere = { [weak self] in self?.api?.runsJobs ?? true }
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
@@ -980,7 +982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.petFrame = { [weak self] in self?.activeAnchorFrame() ?? .zero }
         controller.quietReason = { [weak self] in
             guard let self else { return nil }
-            if [.recording, .finishing].contains(meeting.phase) || meeting.isStarting { return "a meeting recording" }
+            if let reason = meeting.voiceQuietReason { return reason }
             let calls = callMonitor.flatMap { $0.isRunning ? $0.detector.activeApps : nil } ?? speechMic.calls()
             return calls.isEmpty ? nil : "a call"
         }

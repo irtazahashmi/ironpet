@@ -154,6 +154,13 @@ package final class MeetingController: ObservableObject {
     private var timer: Timer?
     private var pumping = false
     private var inFlight: Task<Void, Never>?
+    /// Ends the attempt that `inFlight` runs when it has not answered after `chunkTimeout`.
+    private var attemptTimer: Task<Void, Never>?
+    /// Names the attempt that is in flight. A result for an older one (cancelled, or timed out) is ignored.
+    private var attemptToken = 0
+    /// How long one transcription attempt of a chunk may take. HTTP gives up after 120 s a request, with at most two requests, and a
+    /// chunk is at most 300 s of audio, so a normal attempt is far below this.
+    package var chunkTimeout: TimeInterval = 600
     private var summaryRunner: ACPBackend?
     private var summaryTimeout: Task<Void, Never>?
     private var summaryTask: Task<Void, Never>?
@@ -342,6 +349,9 @@ package final class MeetingController: ObservableObject {
         }
         reset(keepStarting: true)
         processingHere = processesHere()
+        // A quit or crash leaves this file, and the next launch finishes the meeting (`MeetingsAPI.finishUnfinished`). A Mac that only
+        // keeps the recording makes no text, so there is nothing to finish.
+        if processingHere { MeetingUnfinished.mark(folder) }
         let started = generation
         // A title given at the start, such as a calendar event's, is the accepted title from the first second.
         if let title { try? MeetingSuggestions.setTitle(title, in: folder) }
@@ -581,6 +591,15 @@ package final class MeetingController: ObservableObject {
         let chunk = jobs[index].chunk
         let make = makeTranscriber
         let generation = self.generation
+        attemptToken += 1
+        let token = attemptToken
+        attemptTimer?.cancel()
+        let limit = chunkTimeout
+        attemptTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(limit))
+            guard !Task.isCancelled else { return }
+            self?.attemptTimedOut(token: token, generation: generation, limit: limit)
+        }
         // Only the other side of the call, or the room, is split into speakers, and only when the feature is on and its
         // models are already downloaded. Otherwise nothing is called.
         let diarizer: SpeakerDiarizing? = chunk.track.hasSeveralVoices && recogniseSpeakers() && speakerModelsReady() ? self.diarizer : nil
@@ -596,13 +615,16 @@ package final class MeetingController: ObservableObject {
             } catch {
                 result = .failure(error)
             }
-            await self?.completed(chunk, attempts: attempts, generation: generation, result, speakers: speakers)
+            await self?.completed(chunk, attempts: attempts, generation: generation, token: token, result, speakers: speakers)
         }
     }
 
-    private func completed(_ chunk: ChunkInfo, attempts: Int, generation: Int, _ result: Result<[TimedSegment], Error>,
+    private func completed(_ chunk: ChunkInfo, attempts: Int, generation: Int, token: Int, _ result: Result<[TimedSegment], Error>,
                            speakers: ChunkDiarization? = nil) {
-        guard generation == self.generation else { return }
+        // An attempt that timed out was cancelled and replaced. Its late answer, or its cancellation, must not touch the new attempt.
+        guard generation == self.generation, token == attemptToken, pumping else { return }
+        attemptTimer?.cancel()
+        attemptTimer = nil
         pumping = false
         guard let index = jobs.firstIndex(where: { $0.chunk.url == chunk.url }), phase != .idle else { return }
         switch result {
@@ -624,18 +646,48 @@ package final class MeetingController: ObservableObject {
         case .failure(let error) where error is CancellationError:
             jobs[index].state = .waiting(attempts: attempts, lastError: nil, notBefore: .distantPast)
         case .failure(let error):
-            let reason = error.localizedDescription
-            if finalPass {
-                jobs[index].state = .failed(reason: reason)
-                writeTranscript()
-            } else {
-                jobs[index].state = .waiting(attempts: attempts + 1, lastError: reason,
-                                             notBefore: Date().addingTimeInterval(backoff(attempts + 1)))
-            }
+            attemptFailed(at: index, attempts: attempts, reason: error.localizedDescription)
         }
         objectWillChange.send()
         didChange()
         pump()
+    }
+
+    /// The last pass gives a chunk one try and then marks it failed. Before it, the chunk waits and is tried again.
+    private func attemptFailed(at index: Int, attempts: Int, reason: String) {
+        if finalPass {
+            jobs[index].state = .failed(reason: reason)
+            writeTranscript()
+        } else {
+            jobs[index].state = .waiting(attempts: attempts + 1, lastError: reason,
+                                         notBefore: Date().addingTimeInterval(backoff(attempts + 1)))
+        }
+    }
+
+    /// The attempt in flight did not answer within `chunkTimeout`: cancels it and goes on as for any other failure, so a chunk that
+    /// never answers cannot keep the meeting in `finishing`.
+    private func attemptTimedOut(token: Int, generation: Int, limit: TimeInterval) {
+        guard generation == self.generation, token == attemptToken, pumping,
+              let index = jobs.firstIndex(where: { if case .running = $0.state { return true } else { return false } }),
+              case .running(let attempts) = jobs[index].state else { return }
+        inFlight?.cancel()
+        inFlight = nil
+        attemptTimer = nil
+        attemptToken += 1
+        pumping = false
+        attemptFailed(at: index, attempts: attempts, reason: Self.timeoutReason(limit))
+        objectWillChange.send()
+        didChange()
+        pump()
+    }
+
+    package nonisolated static func timeoutReason(_ seconds: TimeInterval) -> String {
+        if seconds >= 60 {
+            let minutes = Int((seconds / 60).rounded())
+            return "transcription did not finish within \(minutes) minute\(minutes == 1 ? "" : "s")"
+        }
+        let whole = Int(seconds.rounded())
+        return "transcription did not finish within \(whole) second\(whole == 1 ? "" : "s")"
     }
 
     /// When recording has ended and no chunk is left to try, finishes the meeting.
@@ -777,7 +829,7 @@ package final class MeetingController: ObservableObject {
         // Left for the job host: no transcript or summary is made here, and the log gets the recording as it is.
         guard processingHere else {
             SyncFiles.shared?.scheduleMeetings(meetingsRoot)
-            setPhase(.done)
+            finishMeeting()
             return
         }
         // A last pass over the whole meeting, so a voice recognised late is named in the early chunks too.
@@ -794,18 +846,30 @@ package final class MeetingController: ObservableObject {
         SyncFiles.shared?.scheduleMeetings(meetingsRoot)
         let config = meetingConfig()
         guard config.autoSummary, !lines.isEmpty else {
-            setPhase(.done)
+            finishMeeting()
             return
         }
         summarize(config)
     }
 
+    /// The meeting is done: it has what it will get, so the launch sweep has nothing to finish.
+    private func finishMeeting() {
+        if let folder { MeetingUnfinished.clear(folder) }
+        setPhase(.done)
+    }
+
     /// Runs the chosen agent on the transcript and writes its answer to `summary.md`.
     package func summarize(_ config: Config.Meetings? = nil) {
-        guard let folder, let transcriptURL, let text = try? String(contentsOf: transcriptURL, encoding: .utf8) else { return }
+        guard let folder else { return }
         let config = config ?? meetingConfig()
         lastSummaryRequest = (config.summaryAgent, config.summaryModel)
         namesChangedSinceSummary = false
+        // The text is in the database, and there is no transcript.md while it is. A meeting with no text at all still ends, so the
+        // phase never stays in `finishing`.
+        guard let text = MeetingStore.readTranscript(folder), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            summary = .failed("The meeting has no transcript to summarise.")
+            return finishMeeting()
+        }
         summary = .running
         setPhase(.summarizing)
         guard let agent = findSummaryAgent(config.summaryAgent) else {
@@ -872,7 +936,7 @@ package final class MeetingController: ObservableObject {
                 summary = .failed("Could not write summary.md: \(error.localizedDescription)")
             }
         }
-        setPhase(.done)
+        finishMeeting()
     }
 
     package static func summaryPrompt(transcript: String, notes: String? = nil, suggest: Bool = false) -> String {
@@ -921,6 +985,8 @@ package final class MeetingController: ObservableObject {
         }
         keyCache.forget()
         inFlight?.cancel()
+        attemptTimer?.cancel()
+        attemptTimer = nil
         timer?.invalidate()
         timer = nil
         rosterSampler?.stop()
