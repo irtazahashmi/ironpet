@@ -269,6 +269,9 @@ pub enum Outcome {
     Cancelled,
     /// The helper found the file different from the one the app verified (exit 3). Nothing was installed.
     Changed,
+    /// The update could not start and nothing was touched: the install folder is not writable. The text is shown as it is, with the link
+    /// to the release page.
+    Blocked(String),
     Failed(String),
 }
 
@@ -665,6 +668,11 @@ impl Updater {
                 self.set(State::Failed { text, page: None }, on_change);
                 false
             }
+            Outcome::Blocked(text) => {
+                self.next_check = now + RETRY_AFTER_FAILURE_SECS;
+                self.set(State::Failed { text, page: Some(release_page(&version)) }, on_change);
+                false
+            }
             Outcome::Failed(line) => {
                 let _ = std::fs::remove_file(&path);
                 self.next_check = now + RETRY_AFTER_FAILURE_SECS;
@@ -672,6 +680,25 @@ impl Updater {
                 false
             }
         }
+    }
+}
+
+/// The page of a release on GitHub.
+pub fn release_page(version: &str) -> String {
+    format!("https://github.com/irtazahashmi/ironpet/releases/tag/v{version}")
+}
+
+impl Updater {
+    /// The files could not be replaced (a file in use, a full disk) and the old app was put back. The update stays ready, with the
+    /// reason, so it can be tried again.
+    pub fn install_undone(&mut self, why: String, on_change: &mut dyn FnMut(&State)) {
+        let State::Installing { version, path, sha256 } = self.state.clone() else { return };
+        self.set(State::Ready { version, path, sha256, note: Some(why) }, on_change);
+    }
+
+    /// Shows a failure the updater did not cause itself, such as an update that was undone at the start of the app.
+    pub fn show_failure(&mut self, text: String, on_change: &mut dyn FnMut(&State)) {
+        self.set(State::Failed { text, page: None }, on_change);
     }
 }
 

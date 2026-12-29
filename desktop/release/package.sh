@@ -17,6 +17,7 @@
 #   DLL_DIRS     folders to search for DLLs, separated by ":", first match wins (Swift runtime, SDK, vcpkg)
 #   SYSTEM_DIR   Windows' System32 folder. A DLL found there and not in DLL_DIRS is Windows' own and stays out, except the
 #                Visual C++ runtime (vcruntime*, msvcp*, concrt*), which a clean machine may lack and which is copied.
+#   ALLOW_E2E_HOOKS 1 lets a build with the e2e-hooks feature be staged. Only the update check of desktop-update.yml sets it.
 #   OBJDUMP      a tool that prints "DLL Name: x.dll" lines for `-p file` (llvm-objdump from the Swift toolchain)
 # A DLL that is in neither DLL_DIRS nor SYSTEM_DIR stops the script, because the app would not start without it.
 set -euo pipefail
@@ -42,7 +43,8 @@ done
 
 # The test-only e2e-hooks build can switch "Commands and files" on and read its log, so it never ships. Its script driver reads
 # IRONPET_E2E_SCRIPT, a name that is in the binary only when the feature is on.
-if grep -aq IRONPET_E2E_SCRIPT "$DESKTOP_EXE"; then
+# desktop-update.yml stages such a build on purpose (ALLOW_E2E_HOOKS=1) to update it on a runner. Its zip never leaves the job.
+if [ "${ALLOW_E2E_HOOKS:-}" != 1 ] && grep -aq IRONPET_E2E_SCRIPT "$DESKTOP_EXE"; then
   echo "error: $DESKTOP_EXE was built with the e2e-hooks feature, which a release must not have" >&2
   exit 1
 fi

@@ -18,7 +18,7 @@ on:
         required: true
         type: string
       update_key:
-        description: The public key (base64) of the update signature, recorded in the app for the update that task adds. Empty is fine.
+        description: The public key (base64) of the update signature, recorded in the app, which checks the signature of an update with it. Empty is fine.
         required: false
         type: string
         default: ''
@@ -148,7 +148,7 @@ jobs:
         env:
           # The release version the app records. The update notice compares it with the latest release, and the app replaces a running server of another version.
           IRONPET_VERSION: ${{ steps.version.outputs.version }}
-          # The public key of the update signature, a public value. The Windows app still shows only the notice.
+          # The public key of the update signature, a public value. The Windows app downloads and installs a signed zip with it.
           IRONPET_UPDATE_PUBLIC_KEY: ${{ inputs.update_key }}
         run: |
           set -euo pipefail

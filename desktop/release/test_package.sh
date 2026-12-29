@@ -58,9 +58,10 @@ echo "export {}" > acp/pi.mjs
 echo "app IRONPET_E2E_SCRIPT" > ironpet.exe
 if run 2> log; then echo "FAIL: an e2e-hooks build was staged" >&2; exit 1; fi
 grep -q 'e2e-hooks' log
+(export ALLOW_E2E_HOOKS=1; run 2> log) || { cat log >&2; echo "FAIL: ALLOW_E2E_HOOKS=1 did not stage an e2e-hooks build" >&2; exit 1; }
 echo app > ironpet.exe
 run 2> log
-echo "ok   refuses a build with the e2e-hooks feature"
+echo "ok   refuses a build with the e2e-hooks feature unless the update check allows it"
 
 # The schema rule: the zip is not staged when IRONPET_SCHEMA is set and is not a number or not what the host prints, or when the host
 # prints no number. An unset IRONPET_SCHEMA is the host's number.

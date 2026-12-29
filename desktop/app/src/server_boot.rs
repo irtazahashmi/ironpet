@@ -118,6 +118,14 @@ pub fn stop_local_server() {
     local().quit_and_stop();
 }
 
+/// After an update that could not be installed: the local server starts again and the supervisor watches it, as before the update.
+#[cfg(windows)]
+pub fn resume_local_server() {
+    let _ = local().resume_after_switch();
+    let remote = SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load().remote_enabled;
+    let _ = local().apply_front(remote);
+}
+
 /// "A backup of your data is in <path>." Shown once, on the start that made the backup.
 pub fn open_backup_notice(cx: &mut App, state: &Entity<AppState>, path: &str) {
     open_model(cx, state, ScreenModel::backup_made(path), |_| {});

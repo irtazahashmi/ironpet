@@ -1,14 +1,16 @@
 name: Desktop update
 
-# Runs the app's own update on Linux end to end, with nothing published. It builds two test versions of the desktop app (0.0.1 and
+# Runs the app's own update on Linux and on Windows end to end, with nothing published. It builds two test versions of the desktop app (0.0.1 and
 # 0.0.2, both with the e2e-hooks feature and the public half of a key pair that this job makes and throws away), packs each as a .deb,
 # signs the second with the private half, and serves a fake release list and that deb on 127.0.0.1. Then desktop/release/linux/check_update.sh
 # installs 0.0.1 in a fresh ubuntu:24.04 container, starts it under Xvfb and drives it through its script driver: check, download,
 # "Restart to update". The check wants dpkg at 0.0.2, a new app process, IronPetHost at 0.0.2, and the pairing file and
-# desktop-settings.json as they were. The Windows job comes with the Windows installer.
+# desktop-settings.json as they were. The Windows job does the same on windows-2022 with the zip: it unzips 0.0.1, serves the signed
+# 0.0.2 zip, drives the app the same way, and then wants the new ironpet.exe running as a new process, IronPetHost at 0.0.2, the same
+# pairing file and settings, and no `.update-old`, `.update-new`, journal or download left.
 #
 # The key pair is made in the job and never leaves it. No secret, no environment, contents: read. It never touches a release.
-# The packages carry the e2e-hooks build, which package_deb.sh refuses unless ALLOW_E2E_HOOKS=1, so they stay in this job.
+# The packages carry the e2e-hooks build, which package_deb.sh and package.sh refuse unless ALLOW_E2E_HOOKS=1, so they stay in this job.
 
 on:
   pull_request:
@@ -26,6 +28,11 @@ on:
       - 'desktop/app/src/settings_view/pages/updates.rs'
       - 'desktop/release/linux/**'
       - 'desktop/release/sign_updates.sh'
+      - 'desktop/release/package.sh'
+      - 'desktop/release/test_package.sh'
+      - 'desktop/release/IronPet.cmd'
+      - 'desktop/release/IronPet.ps1'
+      - 'desktop/app/src/server_boot.rs'
       - 'desktop/release/check_schema.sh'
       - 'desktop/release/check_version.sh'
       - '.github/workflows/desktop-update.yml'
@@ -144,3 +151,262 @@ jobs:
             "e2e/dist/IronPet-$OLD_VERSION-linux-amd64.deb" \
             "e2e/dist/IronPet-$NEW_VERSION-linux-amd64.deb" \
             "e2e/dist/IronPet-$NEW_VERSION-linux-amd64.deb.sig"
+
+  windows:
+    runs-on: windows-2022 # windows-latest fails with STL1000 on Swift 6.1
+    timeout-minutes: 150
+    env:
+      # SQLite for CSQLite comes from vcpkg, which the runner image has at C:\vcpkg. See CONTRIBUTING.md, Windows app.
+      VCPKG_SQLITE: C:\vcpkg\installed\x64-windows
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The steps of release-windows.yml, in the same order.
+      - name: Install the Swift toolchain
+        uses: compnerd/gha-setup-swift@581df1ffa3f3e786ddc73ff37364ee231f9644c5 # v0.3.0
+        with:
+          branch: swift-6.1-release
+          tag: 6.1-RELEASE
+
+      - name: Install SQLite
+        shell: bash
+        run: vcpkg install "sqlite3[fts5,json1]:x64-windows"
+
+      - name: Cache the release build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-windows-update-${{ hashFiles('desktop/Cargo.lock') }}
+
+      # A throwaway key pair, as in the Linux job. The public half is base64 of the last 32 bytes of the DER.
+      - name: Make a throwaway key
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p e2e
+          openssl genpkey -algorithm ed25519 -out e2e/key.pem
+          openssl pkey -in e2e/key.pem -pubout -outform DER | tail -c 32 | base64 -w0 > e2e/public.b64
+          test "$(base64 -d < e2e/public.b64 | wc -c)" = 32
+          echo "public key: $(cat e2e/public.b64)"
+
+      # The server is built once. Both versions of the app use this one file.
+      - name: Build the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-c release -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib")
+          swift build --product IronPetHost "${flags[@]}"
+          echo "HOST_EXE=$(swift build --show-bin-path "${flags[@]}")/IronPetHost.exe" >> "$GITHUB_ENV"
+
+      - name: Work out the schema of the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          schema="$(./desktop/release/check_schema.sh "$HOST_EXE")"
+          echo "IRONPET_SCHEMA=$schema" >> "$GITHUB_ENV"
+
+      # package.sh wants the chat adapters and the six pet sheets. The server of this check never chats, so stand-ins do.
+      - name: Make stand-ins for the adapters and the pet sheets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p e2e/acp e2e/pets
+          for adapter in claude codex pi; do echo "// stand-in" > "e2e/acp/$adapter.mjs"; done
+          for pet in ghost mochi hamster panda bunny cat; do
+            echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg== | base64 -d > "e2e/pets/$pet.png"
+          done
+
+      # ironpet.exe is built twice: the second build only recompiles what reads the version. The e2e-hooks feature gives it the script
+      # driver, and the key is the public half of the throwaway pair.
+      - name: Build and pack both versions
+        shell: bash
+        env:
+          ALLOW_E2E_HOOKS: '1'
+        run: |
+          set -euo pipefail
+          IRONPET_UPDATE_PUBLIC_KEY="$(cat e2e/public.b64)"
+          export IRONPET_UPDATE_PUBLIC_KEY
+          # Where the DLLs of the Swift runtime, the Swift SDK and SQLite are. package.sh copies the ones the executables load.
+          dirs=""
+          if [ -n "${SDKROOT:-}" ]; then dirs="$(cygpath -u "$SDKROOT")/usr/bin"; fi
+          for root in "$(cygpath -u "$LOCALAPPDATA")/Programs/Swift" "/c/Program Files/Swift"; do
+            if [ -d "$root" ]; then
+              while IFS= read -r d; do dirs="$dirs:$d"; done < <(find "$root" -iname '*.dll' -printf '%h\n' | sort -u)
+            fi
+          done
+          dirs="$dirs:$(cygpath -u "$VCPKG_SQLITE")/bin"
+          export DLL_DIRS="${dirs#:}"
+          SYSTEM_DIR="$(cygpath -u "$SYSTEMROOT")/System32"
+          export SYSTEM_DIR
+          export FRONT_EXE=desktop/target/release/ironpet-front.exe PETS_DIR=e2e/pets ACP_DIR=e2e/acp OBJDUMP=llvm-objdump
+          mkdir -p e2e/dist
+          for version in "$OLD_VERSION" "$NEW_VERSION"; do
+            (cd desktop && IRONPET_VERSION="$version" cargo build --release -p ironpet-desktop -p ironpet-front --locked --features ironpet-desktop/e2e-hooks)
+            cp desktop/target/release/ironpet.exe "e2e/ironpet-$version.exe"
+            IRONPET_VERSION="$version" DESKTOP_EXE="e2e/ironpet-$version.exe" ./desktop/release/package.sh "e2e/stage-$version/IronPet"
+          done
+          ls -l e2e/stage-*/IronPet
+
+      - name: Zip both versions and sign the new one
+        shell: bash
+        run: |
+          set -euo pipefail
+          for version in "$OLD_VERSION" "$NEW_VERSION"; do
+            zip="e2e/dist/IronPet-$version-windows-x64-unsigned.zip"
+            # The same command as release-windows.yml: the root of the zip is the IronPet folder.
+            pwsh -NoProfile -Command "Compress-Archive -Path 'e2e/stage-$version/IronPet' -DestinationPath '$zip'"
+          done
+          zip="e2e/dist/IronPet-$NEW_VERSION-windows-x64-unsigned.zip"
+          openssl pkeyutl -sign -inkey e2e/key.pem -rawin -in "$zip" -out e2e/sig.bin
+          base64 -w0 e2e/sig.bin > "$zip.sig"
+          test "$(base64 -d < "$zip.sig" | wc -c)" = 64
+          ls -l e2e/dist
+
+      # What a user does: unzip 0.0.1, start it, press "Restart to update" once 0.0.2 is downloaded. The feed is on 127.0.0.1 and
+      # holds the new zip with its signature. The data and the settings go to folders of the job.
+      - name: Update from the old version to the new one
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = $env:OLD_VERSION; $new = $env:NEW_VERSION
+          $work = Join-Path $env:RUNNER_TEMP 'update-check'
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $failures = @()
+          function Check($ok, $text) { if ($ok) { "ok: $text" } else { "FAIL: $text"; $script:failures += $text } }
+
+          $install = Join-Path $work 'app'
+          Expand-Archive "e2e/dist/IronPet-$old-windows-x64-unsigned.zip" -DestinationPath $install
+          $folder = Join-Path $install 'IronPet'
+          $exe = Join-Path $folder 'ironpet.exe'
+          Check ((& $exe --version) -eq $old) "the unzipped app is $old"
+
+          $env:IRONPET_ROOT = Join-Path $work 'data'
+          $env:APPDATA = Join-Path $work 'appdata'
+          $config = Join-Path $env:APPDATA 'IronPet'
+          New-Item -ItemType Directory -Force -Path $config | Out-Null
+          # The first start is past onboarding, and the file holds values that the update must not change.
+          Set-Content -Path (Join-Path $config 'desktop-settings.json') -Value '{"onboarding_done":true,"auto_hide":true}'
+
+          $feed = Join-Path $work 'feed'
+          New-Item -ItemType Directory -Force -Path "$feed/v$new" | Out-Null
+          $asset = "IronPet-$new-windows-x64-unsigned.zip"
+          Copy-Item "e2e/dist/$asset" "$feed/v$new/$asset"
+          Copy-Item "e2e/dist/$asset.sig" "$feed/v$new/$asset.sig"
+          $base = "http://127.0.0.1:8123/v$new/$asset"
+          $releases = @(@{
+            tag_name = "v$new"; html_url = "https://github.com/irtazahashmi/ironpet/releases/tag/v$new"; draft = $false; prerelease = $false
+            assets = @(@{ name = $asset; browser_download_url = $base }, @{ name = "$asset.sig"; browser_download_url = "$base.sig" })
+          })
+          # ConvertTo-Json writes a single release as an object, and the app reads an array.
+          '[' + ($releases[0] | ConvertTo-Json -Depth 6 -Compress) + ']' | Set-Content -Path (Join-Path $feed 'releases')
+          $server = Start-Process -FilePath python -ArgumentList '-m', 'http.server', '8123', '--bind', '127.0.0.1' -WorkingDirectory $feed -PassThru -WindowStyle Hidden
+          try {
+            for ($i = 0; $i -lt 20; $i++) { try { Invoke-WebRequest -Uri http://127.0.0.1:8123/releases -UseBasicParsing | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }
+
+            $out = Join-Path $work 'out'
+            New-Item -ItemType Directory -Force -Path $out | Out-Null
+            $script = Join-Path $work 'update.script'
+            Set-Content -Path $script -Value "open settings.general`ncheck-updates`nwait-update-ready 180`ndump-updates`nrestart-to-update"
+            $env:IRONPET_E2E_SCRIPT = $script
+            $env:IRONPET_E2E_OUT = $out
+            $env:IRONPET_UPDATE_FEED = 'http://127.0.0.1:8123/releases'
+            $oldApp = Start-Process -FilePath $exe -PassThru -RedirectStandardError (Join-Path $work 'old-app.err')
+            Remove-Item Env:IRONPET_E2E_SCRIPT, Env:IRONPET_E2E_OUT
+            "old app: process $($oldApp.Id)"
+
+            $pairing = Join-Path $config 'desktop-pairing.json'
+            $settings = Join-Path $config 'desktop-settings.json'
+            for ($i = 0; $i -lt 120 -and -not ((Test-Path $pairing) -and (Get-Item $pairing).Length -gt 0); $i++) { Start-Sleep -Seconds 1 }
+            Copy-Item $pairing (Join-Path $work 'pairing.before')
+            $settingsBefore = (Get-Content -Raw $settings | ConvertFrom-Json | Select-Object onboarding_done, auto_hide | ConvertTo-Json -Compress)
+
+            # The old app updates, stops its server, swaps the files, starts the new version and quits. Wait for the old process
+            # to go and a process of the new ironpet.exe to come.
+            $newApp = $null
+            for ($i = 0; $i -lt 300; $i++) {
+              $newApp = Get-Process -Name ironpet -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $oldApp.Id -and $_.Path -eq $exe } | Select-Object -First 1
+              if ($newApp -and $oldApp.HasExited) { break }
+              Start-Sleep -Seconds 1
+            }
+            # The new app starts IronPetHost a few seconds after it starts itself, and the host needs a moment to listen. Ask until
+            # it answers with a version, for up to two minutes, and keep the last reason for the log.
+            #
+            # The pairing file keeps the token as text, or on Windows as hex of what DPAPI made of it (`token_protected`), so a request
+            # with `$p.token` sent an empty bearer token and got 401 every time. Decrypt it as the same user.
+            function Get-PairingToken($stored) {
+              if ($stored.token) { return $stored.token }
+              if (-not $stored.token_protected) { throw "desktop-pairing.json holds no token (token_in: $($stored.token_in))" }
+              Add-Type -AssemblyName System.Security.Cryptography.ProtectedData -ErrorAction SilentlyContinue
+              $bytes = [Convert]::FromHexString($stored.token_protected)
+              $plain = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+              return [System.Text.Encoding]::UTF8.GetString($plain)
+            }
+            Start-Sleep -Seconds 10
+            $p = Get-Content -Raw $pairing | ConvertFrom-Json
+            $serverInfo = $null
+            $lastAnswer = 'no request was made'
+            for ($i = 0; $i -lt 120 -and -not ($serverInfo -and $serverInfo.version); $i++) {
+              try {
+                $token = Get-PairingToken $p
+                $response = Invoke-WebRequest -Uri "$($p.base_url)/v1/server" -Headers @{ Authorization = "Bearer $token" } -SkipHttpErrorCheck -TimeoutSec 5 -UseBasicParsing
+                $lastAnswer = "HTTP $($response.StatusCode): $($response.Content)"
+                if ($response.StatusCode -eq 200) { $serverInfo = $response.Content | ConvertFrom-Json }
+              } catch { $lastAnswer = "request failed: $($_.Exception.Message)" }
+              if (-not ($serverInfo -and $serverInfo.version)) { Start-Sleep -Seconds 1 }
+            }
+            if (-not ($serverInfo -and $serverInfo.version)) {
+              "--- GET /v1/server at $($p.base_url) never answered with a version. Last answer: $lastAnswer"
+              foreach ($dir in (Join-Path $env:USERPROFILE '.ironpet'), (Join-Path $env:LOCALAPPDATA 'IronPet'), $config) {
+                foreach ($name in 'host.log', 'host.err.log') {
+                  $file = Join-Path $dir $name
+                  if (Test-Path $file) { "--- $file"; Get-Content $file -Tail 40 }
+                }
+              }
+              "--- IronPetHost processes"; Get-Process -Name IronPetHost -ErrorAction SilentlyContinue | Select-Object Id, Path | Format-Table | Out-String
+              "---"
+            }
+            $settingsAfter = (Get-Content -Raw $settings | ConvertFrom-Json | Select-Object onboarding_done, auto_hide | ConvertTo-Json -Compress)
+
+            "--- old app stderr"; Get-Content (Join-Path $work 'old-app.err') -ErrorAction SilentlyContinue | Select-Object -First 80; "---"
+            if ($failures.Count -gt 0) {
+              foreach ($dir in (Join-Path $env:USERPROFILE '.ironpet'), (Join-Path $env:LOCALAPPDATA 'IronPet'), $config) {
+                foreach ($name in 'host.log', 'host.err.log') {
+                  $file = Join-Path $dir $name
+                  if (Test-Path $file) { "--- $file"; Get-Content $file -Tail 40 }
+                }
+              }
+              "--- install folder"; Get-ChildItem -Force $folder | Select-Object Name, Length | Format-Table | Out-String
+              "--- processes"; Get-Process -Name ironpet, IronPetHost, ironpet-front -ErrorAction SilentlyContinue | Select-Object Id, Name, Path | Format-Table | Out-String
+            }
+            "--- updates.json"; Get-Content (Join-Path $out 'updates.json') -ErrorAction SilentlyContinue
+            $shown = Get-Content -Raw (Join-Path $out 'updates.json') -ErrorAction SilentlyContinue | ConvertFrom-Json
+            Check ($shown -and $shown.line -eq "IronPet $new is ready" -and $shown.button.enabled) "Settings showed `"IronPet $new is ready`" with Restart to update"
+            Check ((& $exe --version) -eq $new) "ironpet.exe in the folder is $new"
+            Check ($oldApp.HasExited) 'the old app quit'
+            Check ($null -ne $newApp -and $newApp.Id -ne $oldApp.Id) "a new ironpet.exe process ran ($($newApp.Id))"
+            Check ($serverInfo -and $serverInfo.version -eq $new) "IronPetHost reports $new ($($serverInfo.version))"
+            $hostProcess = Get-Process -Name IronPetHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $folder 'IronPetHost.exe') }
+            Check ($null -ne $hostProcess) 'IronPetHost runs from the install folder'
+            Check ((Get-FileHash $pairing).Hash -eq (Get-FileHash (Join-Path $work 'pairing.before')).Hash) 'the pairing file is unchanged'
+            Check ($settingsBefore -eq $settingsAfter) "desktop-settings.json is unchanged ($settingsAfter)"
+            foreach ($left in '.update-old', '.update-new', '.update-journal.json') { Check (-not (Test-Path (Join-Path $folder $left))) "$left is gone" }
+            Check (-not (Test-Path (Join-Path $config "updates/$asset"))) 'the downloaded zip is gone'
+            Check (-not (Get-ChildItem (Join-Path $config 'updates') -Filter *.part -ErrorAction SilentlyContinue)) 'no .part file is left'
+            Check ((Get-Content -Raw (Join-Path $folder 'IronPetHost.version')).Trim() -eq $new) "IronPetHost.version is $new"
+          } finally {
+            # Only the processes of this folder, by their ids.
+            $ids = Get-Process -Name ironpet, IronPetHost, ironpet-front -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($folder) } | ForEach-Object { $_.Id }
+            foreach ($id in $ids) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
+          if ($failures.Count -gt 0) { "check_update: FAILED"; exit 1 }
+          'check_update: all checks passed'

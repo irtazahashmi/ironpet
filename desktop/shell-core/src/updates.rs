@@ -4,14 +4,15 @@
 //! `appcast-desktop.xml`, and takes only archives named `IronPet-Desktop-<version>.zip`, so the Swift app's update never reaches it. The
 //! Swift app's feed is `appcast.xml` and is not touched.
 //!
-//! Linux, when the app can update itself (`self_update`): it downloads a signed release and installs it when the person asks.
+//! Linux and Windows, when the app can update itself (`self_update`): it downloads a signed release and installs it when the person asks.
 //!
-//! Windows, and Linux when the app cannot update itself: the app installs nothing. Once at start and then once a day it reads the latest published release, and when that
+//! Windows and Linux when the app cannot update itself: the app installs nothing. Once at start and then once a day it reads the latest published release, and when that
 //! version is newer than its own it shows "A new version is available" with the link to the release page (`Notices`).
 
 use serde_json::Value;
 
 pub mod self_update;
+pub mod windows_install;
 
 /// Every archive the desktop app accepts starts with this. The Swift app's archives are `IronPet-<version>.zip`.
 pub const DESKTOP_ARCHIVE_PREFIX: &str = "IronPet-Desktop-";
