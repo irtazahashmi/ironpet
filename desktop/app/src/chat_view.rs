@@ -39,6 +39,7 @@ mod widgets;
 #[cfg(test)]
 mod selection_tests;
 
+pub(crate) use tools::spinner;
 pub(crate) use markdown::{blocks_view, blocks_view_sized, styled, Headings, Look};
 use markdown::{blocks_view_selectable, Select};
 

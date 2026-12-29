@@ -109,7 +109,7 @@ extension AppDelegate {
         controller.settings = settingsModel
         controller.chatMood = { [weak session] in session?.mood }
         controller.onAsk = { [weak self] prompt in self?.ask(prompt) }
-        controller.onSay = { [weak self] text in self?.announcer.say(text) }
+        controller.onSay = { [weak self] text in self?.announcer.say(text, agent: slot.agentID) }
         controller.onTellGhost = { [weak self] text in self?.sendToChat(text, show: true, title: "Tasks", busyBody: "Send it to the chat?") }
         controller.onOpenThread = { [weak self] id in
             guard let self, let thread = ThreadStore.header(id) else { return }

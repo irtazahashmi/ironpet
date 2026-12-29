@@ -46,3 +46,50 @@ final class BubblePlacementTests: XCTestCase {
         XCTAssertEqual(fallback.y, 875, accuracy: 0.01)
     }
 }
+
+final class BubblePlacementAvoidTests: XCTestCase {
+    private let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 875)
+    private let pet = DesktopRect(x: 1200, y: 100, width: 150, height: 150)
+    private let size = (width: 300.0, height: 120.0)
+
+    private func place(avoiding field: DesktopRect?) -> BubblePlacement.Result {
+        BubblePlacement.place(anchor: .pet(pet), size: size, screen: screen, tailFromBottom: 28, avoid: field)
+    }
+
+    func testDefaultSpotWhenItMissesTheField() {
+        let plain = BubblePlacement.place(anchor: .pet(pet), size: size, screen: screen, tailFromBottom: 28)
+        XCTAssertEqual(place(avoiding: DesktopRect(x: 100, y: 400, width: 400, height: 40)), plain)
+    }
+
+    func testPetsOtherSideWhenTheDefaultHitsTheField() {
+        // Default spot: x 922...1222, y 165...285, left of the pet. The field sits there.
+        let field = DesktopRect(x: 900, y: 200, width: 200, height: 40)
+        let placed = place(avoiding: field)
+        XCTAssertTrue(placed.petOnLeft)
+        XCTAssertEqual(placed.originX, 1140, accuracy: 0.01)
+        XCTAssertEqual(placed.originY, 165, accuracy: 0.01)
+    }
+
+    func testAboveTheFieldWhenBothSidesHitIt() {
+        // A wide field that crosses both the default spot and the other side.
+        let field = DesktopRect(x: 600, y: 200, width: 840, height: 40)
+        let placed = place(avoiding: field)
+        XCTAssertFalse(placed.petOnLeft)
+        XCTAssertEqual(placed.originX, 922, accuracy: 0.01)
+        XCTAssertEqual(placed.originY, 248, accuracy: 0.01)
+    }
+
+    func testBelowTheFieldWhenAboveDoesNotFit() {
+        let field = DesktopRect(x: 600, y: 800, width: 840, height: 40)
+        let tall = DesktopRect(x: 0, y: 0, width: 1440, height: 875)
+        let placed = BubblePlacement.place(anchor: .pet(DesktopRect(x: 1200, y: 640, width: 150, height: 150)), size: size,
+                                           screen: tall, tailFromBottom: 28, avoid: field)
+        XCTAssertEqual(placed.originY, 672, accuracy: 0.01)
+    }
+
+    func testDefaultWhenNothingFits() {
+        let field = DesktopRect(x: 0, y: 0, width: 1440, height: 875)
+        let plain = BubblePlacement.place(anchor: .pet(pet), size: size, screen: screen, tailFromBottom: 28)
+        XCTAssertEqual(place(avoiding: field), plain)
+    }
+}

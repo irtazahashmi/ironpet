@@ -2817,7 +2817,7 @@ struct PetScene: View {
     var body: some View {
         let size = CGSize(width: Atlas.cell.width * 0.9, height: Atlas.cell.height * 0.9)
         HStack(alignment: .bottom, spacing: -30) {
-            BubbleStackView(api: BubblesAPI(store: store))
+            BubbleStackView(api: BubblesAPI(store: store), filter: BubbleFilter())
                 .padding(.bottom, size.height * 0.62 - BubbleStackView.tailFromBottom)
             Group {
                 if let image = atlas?.frame(row, frame) {

@@ -21,18 +21,20 @@ extension BubbleTint {
 
 struct BubbleStackView: View {
     @ObservedObject var api: BubblesAPI
+    @ObservedObject var filter: BubbleFilter
     /// The meeting controller a `.meeting` bubble draws. A closure, since the app creates it after the panel.
     var meetings: () -> MeetingsAPI? = { nil }
     static let padding: CGFloat = 14
     static let tailFromBottom: CGFloat = padding + 20
 
     var body: some View {
+        let shown = api.bubbles.filter { !filter.hidden.contains($0.id) }
         let alignment: HorizontalAlignment = api.anchoredToMenuBar ? .trailing : (api.petOnLeft ? .leading : .trailing)
         let insertionAnchor: UnitPoint = api.anchoredToMenuBar ? .top : (api.petOnLeft ? .bottomLeading : .bottomTrailing)
         VStack(alignment: alignment, spacing: 8) {
-            ForEach(api.bubbles) { bubble in
+            ForEach(shown) { bubble in
                 let tail: HorizontalEdge? = api.anchoredToMenuBar ? nil
-                    : (bubble.id == api.bubbles.last?.id ? (api.petOnLeft ? .leading : .trailing) : nil)
+                    : (bubble.id == shown.last?.id ? (api.petOnLeft ? .leading : .trailing) : nil)
                 BubbleView(bubble: bubble, tail: tail, api: api, meetings: meetings)
                     .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: insertionAnchor)
                                                 .combined(with: .opacity),
@@ -40,7 +42,7 @@ struct BubbleStackView: View {
             }
         }
         .padding(Self.padding)
-        .animation(.spring(duration: 0.3, bounce: 0.25), value: api.bubbles.map(\.id))
+        .animation(.spring(duration: 0.3, bounce: 0.25), value: shown.map(\.id))
         .onHover { api.setHovering($0) }
     }
 }

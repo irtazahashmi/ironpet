@@ -271,11 +271,11 @@ final class Announcer {
         JobBubbles.briefBubble(brief, automation: automation, now: now, calendar: calendar, open: open)
     }
 
-    /// Small talk from the Actions menu.
-    func say(_ text: String) {
+    /// Small talk from the Actions menu. `agent` is the pet that says it, so its chat can hide the bubble while that chat is on screen.
+    func say(_ text: String, agent: String? = nil) {
         guard !Self.holdsBubble(id: "say", desktopModeOn: desktopModeOn()) else { return }
         bubbles.show(BubbleDraft(id: "say", symbol: SharedSymbols.pet, tint: .accent, title: ConfigStore.shared.config.pet.name, body: text,
-                            expires: Date().addingTimeInterval(8)))
+                            expires: Date().addingTimeInterval(8), agentID: Self.bubbleAgent(agent)))
     }
 
     private func chime() {

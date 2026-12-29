@@ -219,10 +219,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var petMoveObserver: NSObjectProtocol?
     private var petResizeObserver: NSObjectProtocol?
 
-    /// The bubbles hide while the window shows a section that covers them. Reads the pet's state, so it runs on every tick and on every refresh.
+    /// Tells the bubble panel which chat is on screen and where its composer is, so it leaves out the bubbles that repeat that chat and
+    /// keeps off the text field. Runs on every pet tick and every refresh, so it builds nothing while no chat is on screen, and the
+    /// panel redraws only when a value changed.
     private func syncBubbleSuppression() {
-        let suppressed = pet.suppressesBubbles
-        if bubblePanel.isSuppressed != suppressed { bubblePanel.isSuppressed = suppressed }
+        guard let agent = pet.chatOnScreen else {
+            if bubblePanel.openChat != nil { bubblePanel.openChat = nil }
+            if bubblePanel.avoid != nil { bubblePanel.avoid = nil }
+            return
+        }
+        let approvals = Set(chatSession(agent)?.approvals.map(\.id) ?? [])
+        let chat = OpenChat(agentID: agent, approvals: approvals)
+        if bubblePanel.openChat != chat { bubblePanel.openChat = chat }
+        // The composer's frame matters only while a bubble could cover it.
+        let avoid = bubblePanel.hasBubbles ? pet.composerFrame : nil
+        if bubblePanel.avoid != avoid { bubblePanel.avoid = avoid }
     }
 
     /// Background polls that run less often on battery, in Low Power Mode and when the Mac runs hot (`RepeatingJob`).
@@ -2263,6 +2274,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     guard let store = self?.announcer.bubbles,
                           let action = store.bubbles.first(where: { $0.id == id })?.actions.first(where: { $0.title == title }) else { return false }
                     return (try? store.actions.runAction(bubble: id, action: action.id)) != nil
+                },
+                showBubble: { [weak self] id, title in
+                    self?.announcer.bubbles.show(BubbleDraft(id: id, symbol: "bell", tint: .accent, title: title,
+                                                             expires: Date().addingTimeInterval(120)))
                 }
             ))
             control.onMeetingSummaryText = { [weak self] text, meeting in self?.suggestTasks(fromSummary: text, meeting: meeting) }
@@ -2291,6 +2306,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 default: state["activationPolicy"] = "prohibited"
                 }
                 state["menuBarVisible"] = self.menuBar.isVisible
+                if self.pet.hasBuiltWindow {
+                    state["windowKey"] = self.pet.window.isKeyWindow
+                    state["composerFocused"] = self.pet.window.composerHasFocus
+                }
+                state["bubblePanelVisible"] = self.bubblePanel.panel.isVisible
+                state["bubblePanelKey"] = self.bubblePanel.panel.isKeyWindow
+                state["bubblesListed"] = self.bubblePanel.shownIDs
                 return state
             }
             control.closeWindow = { [weak self] which in
