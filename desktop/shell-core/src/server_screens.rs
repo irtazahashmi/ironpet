@@ -81,6 +81,11 @@ impl ScreenModel {
         Self::new(Step::Notice, "Your data is backed up", vec![bs::backup_notice(path)])
     }
 
+    /// A link given at start did not work. The saved server stays.
+    pub fn start_link_refused(reason: &str, kept: &str) -> Self {
+        Self::new(Step::Notice, "ironpet kept its server", vec![reason.to_string(), format!("ironpet is still connected to {kept}.")])
+    }
+
     /// The server stopped five times in five minutes.
     pub fn gave_up(log: &std::path::Path) -> Self {
         Self::new(
@@ -142,6 +147,14 @@ mod tests {
         let content = model.content();
         assert_eq!(content.title, "Close the old app first");
         assert_eq!(content.button.as_deref(), Some("Try again"));
+    }
+
+    #[test]
+    fn a_refused_start_link_names_the_reason_and_the_kept_server() {
+        let content = ScreenModel::start_link_refused("The pairing link expired.", "Studio").content();
+        assert_eq!(content.title, "ironpet kept its server");
+        assert_eq!(content.paragraphs, vec!["The pairing link expired.".to_string(), "ironpet is still connected to Studio.".to_string()]);
+        assert_eq!(content.button.as_deref(), Some("Close"));
     }
 
     #[test]

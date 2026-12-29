@@ -40,7 +40,7 @@ With the server on this PC you pair nothing by hand. The first start starts the 
 ironpet.exe --pair "ironpet://pair?u=http://127.0.0.1:PORT&c=CODE"
 ```
 
-You can set `IRONPET_PAIR_LINK` instead of the flag. The server asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. Windows encrypts the token in that file for your account, so the file does not work on another account or another PC. If the host forgets the device, the next start asks for a link again.
+You can set `IRONPET_PAIR_LINK` instead of the flag. The server asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. A link given at start also works when a pairing is saved. The app connects to the server of the link and replaces the saved pairing once that server has allowed the app. A link that is refused, already used or expired keeps the saved server, and a window says why. Windows encrypts the token in that file for your account, so the file does not work on another account or another PC. If the host forgets the device, the next start asks for a link again.
 
 A link with `http` works only for a host on the same PC (`127.0.0.1`, `[::1]` or `localhost`). A host on another computer needs an `https` link, which the next section explains.
 

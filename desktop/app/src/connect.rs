@@ -63,7 +63,7 @@ pub fn connect<V: 'static>(
 
 /// The name of a server as a person reads it.
 pub fn server_label(pairing: &Pairing) -> String {
-    pairing.host_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| pairing.base_url.clone())
+    ironpet_shell_core::server::server_label(pairing)
 }
 
 /// What runs once when the connection worked.
@@ -210,7 +210,7 @@ impl Render for ConnectView {
 }
 
 /// Opens the Connect window. `on_connected` runs when a connection worked, and the window closes.
-pub fn open_connect_window(cx: &mut App, state: &Entity<AppState>, token_notice: Option<String>, on_connected: impl FnOnce(&mut App) + 'static) -> Rc<RefCell<Option<WindowHandle<ConnectView>>>> {
+pub fn open_connect_window(cx: &mut App, state: &Entity<AppState>, token_notice: Option<String>, link_note: Option<String>, on_connected: impl FnOnce(&mut App) + 'static) -> Rc<RefCell<Option<WindowHandle<ConnectView>>>> {
     cx.activate(true);
     let slot: Rc<RefCell<Option<WindowHandle<ConnectView>>>> = Rc::new(RefCell::new(None));
     let closer = slot.clone();
@@ -233,7 +233,12 @@ pub fn open_connect_window(cx: &mut App, state: &Entity<AppState>, token_notice:
         let done = done.borrow_mut().take().expect("the window is built once");
         cx.new(|cx| match token_notice.clone() {
             Some(notice) => ConnectView::token_locked(state, notice, done, cx),
-            None => ConnectView::new(state, done, cx),
+            None => {
+                let mut view = ConnectView::new(state, done, cx);
+                // Why the link the app was started with did not work.
+                view.note = link_note.clone().map(|n| (false, n));
+                view
+            }
         })
     });
     let filled = slot.clone();

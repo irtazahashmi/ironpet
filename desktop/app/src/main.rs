@@ -1,5 +1,6 @@
 //! ironpet desktop shell. It shows a tray icon, the pet window and one main window, and talks to the host only through the API in
-//! `docs/protocol.md`. Run it once with `--pair <link>` (or `IRONPET_PAIR_LINK`); later starts use the stored pairing.
+//! `docs/protocol.md`. Start it with `--pair <link>` (or `IRONPET_PAIR_LINK`) to connect to the server of that link, also when a
+//! pairing is saved; a start without a link uses the stored pairing.
 
 mod actions_view;
 mod app_icons;
@@ -73,7 +74,7 @@ use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
 use ironpet_shell_core::nav::PetChoice;
 use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::pairing::{Pairing, PairingStore};
-use ironpet_shell_core::server::{self, Start};
+use ironpet_shell_core::server::{self, Start, StartLink};
 
 use crate::state::{AppState, Setup};
 use crate::windows::{open_pet, open_target, open_target_for, Windows};
@@ -101,11 +102,13 @@ fn main() {
     e2e::require_throwaway_keychain();
     // On macOS the files of an older build move from the shared `IronPet` folder to the app's own, before anything reads them.
     ironpet_shell_core::config_move::move_for_this_account();
+    // A link given at start wins over the saved pairing. It is used before the bundled server starts, see `use_start_link`.
+    let start_link = use_start_link_arg();
     // The server that comes with the app starts first, when the pairing allows it. A first start gives the link to pair with.
     let found = server_boot::boot();
     let (found_screen, found_backup) = (found.screen.clone(), found.backup.clone());
     // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
-    let (pairing, token_notice) = connect_or_pair(found.link.clone());
+    let (pairing, token_notice, link_note) = connect_or_pair(found.link.clone(), &start_link);
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
     let settings_at_start = SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load();
     if let Some(pairing) = &pairing {
@@ -178,11 +181,14 @@ fn main() {
                 Some(screen) => server_boot::open_screen(cx, &state, screen, open_app),
                 None if paired => open_app(cx),
                 None => {
-                    connect::open_connect_window(cx, &state, token_notice.clone(), open_app);
+                    connect::open_connect_window(cx, &state, token_notice.clone(), link_note.clone(), open_app);
                 }
             }
             if let Some(path) = &found_backup {
                 server_boot::open_backup_notice(cx, &state, path);
+            }
+            if let StartLink::Refused { reason, kept: Some(kept) } = &start_link {
+                server_boot::open_link_notice(cx, &state, reason, kept);
             }
             if found_screen.is_none() {
                 server_boot::supervise();
@@ -390,37 +396,74 @@ fn run_action(
     }
 }
 
-/// The stored pairing, or a new pairing from `--pair <link>` / `IRONPET_PAIR_LINK`. With neither, the app opens its Connect window.
-/// With a pairing whose token its store cannot give, the window says so and offers Try again. That is not the same as no pairing.
-fn connect_or_pair(started_link: Option<String>) -> (Option<Pairing>, Option<String>) {
+/// The link the app was started with: `--pair <link>` or `IRONPET_PAIR_LINK`.
+fn start_link_arg() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == "--pair").and_then(|i| args.get(i + 1).cloned()).or_else(|| std::env::var("IRONPET_PAIR_LINK").ok())
+}
+
+/// Uses the link the app was started with, if any, and replaces a saved pairing with it once its server allows this app. This runs
+/// before the bundled server starts. A refused link is reported on stderr and the saved pairing stays.
+fn use_start_link_arg() -> StartLink {
+    let Some(link) = start_link_arg().filter(|l| !l.trim().is_empty()) else {
+        return StartLink::NoLink;
+    };
     let Some(path) = PairingStore::default_path() else {
-        eprintln!("ironpet: cannot find the folder for the pairing file");
-        return (None, None);
+        return StartLink::Refused { reason: "Cannot find the folder for the pairing file.".into(), kept: None };
     };
     let store = PairingStore::system(path);
-    let args: Vec<String> = std::env::args().collect();
-    let link = args
-        .iter()
-        .position(|a| a == "--pair")
-        .and_then(|i| args.get(i + 1).cloned())
-        .or_else(|| std::env::var("IRONPET_PAIR_LINK").ok())
-        // The link of the server this app just started, on the first start.
-        .or(started_link);
+    // The old pairing holds the token of this computer's own server, if that is the server it names.
+    let old = store.load().ok().flatten();
+    let new_base = ironpet_shell_core::pairing::PairingLink::parse(link.trim()).map(|l| l.base_url).unwrap_or_default();
+    let local = ironpet_shell_core::local_server::local();
+    let result = server::use_start_link(
+        &store,
+        Some(&link),
+        &server::this_device_name(),
+        Duration::from_secs(1),
+        || eprintln!("ironpet: waiting for you to allow this device on the host"),
+        || {
+            ironpet_shell_core::device_tools::service::global().close();
+            // A switch to another computer asks this computer's server to quit and does not start it again.
+            local.stop_for_switch(old.as_ref(), &new_base);
+        },
+    );
+    if let StartLink::Refused { reason, .. } = &result {
+        eprintln!("ironpet: {reason}");
+    }
+    result
+}
+
+/// The pairing to start with, and the notes the Connect window shows. A saved pairing comes first, which includes one the start link
+/// just saved. Only with none does the app pair with the link the bundled server gave on its first start, and a start link that was
+/// refused with nothing saved blocks that, so the app does not quietly pair with the local server. With no pairing the app opens its
+/// Connect window. With a pairing whose token its store cannot give, the window says so and offers Try again. That is not the same as
+/// no pairing. The last value says why a start link did not work.
+fn connect_or_pair(started_link: Option<String>, start_link: &StartLink) -> (Option<Pairing>, Option<String>, Option<String>) {
+    let Some(path) = PairingStore::default_path() else {
+        eprintln!("ironpet: cannot find the folder for the pairing file");
+        return (None, None, None);
+    };
+    let store = PairingStore::system(path);
+    let (link, link_note) = match start_link {
+        StartLink::Refused { reason, kept: None } => (None, Some(reason.clone())),
+        _ => (started_link, None),
+    };
     match server::start(&store, link.as_deref(), &server::this_device_name(), Duration::from_secs(1), || {
         eprintln!("ironpet: waiting for you to allow this device on the host");
     }) {
         // A pairing saved before pairing ids existed gets its id now. The switch "Commands and files" is keyed to it.
-        Start::Paired(p) if p.pairing_id.is_none() => (store.ensure_pairing_id().or(Some(p)), None),
-        Start::Paired(p) => (Some(p), None),
+        Start::Paired(p) if p.pairing_id.is_none() => (store.ensure_pairing_id().or(Some(p)), None, None),
+        Start::Paired(p) => (Some(p), None, None),
         Start::NeedsLink { note } => {
-            if let Some(note) = note {
+            if let Some(note) = &note {
                 eprintln!("ironpet: {note}");
             }
-            (None, None)
+            (None, None, link_note.or(note))
         }
         Start::TokenUnavailable { message } => {
             eprintln!("ironpet: {message}");
-            (None, Some(message))
+            (None, Some(message), None)
         }
     }
 }
