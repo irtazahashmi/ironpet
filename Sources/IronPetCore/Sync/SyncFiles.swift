@@ -197,40 +197,46 @@ package final class SyncFiles: @unchecked Sendable {
         defer { removal.unlock() }
         let stamp = Self.meetingStamp(folder)
         guard let record = meetingSnapshot(folder) else { return }
-        self.record(record, path: Self.key(folder), stamp: stamp, recheck: { Self.meetingStamp(folder) }, agent: .default)
+        // The recheck runs inside the database write, and the stamp of a database-backed meeting reads the database.
+        self.record(record, path: Self.key(folder), stamp: stamp, recheck: MeetingStore.database == nil ? { Self.meetingStamp(folder) } : nil, agent: .default)
     }
 
     private func meetingSnapshot(_ folder: URL) -> SyncLog.Snapshot? {
         guard MeetingLibrary.date(folderName: folder.lastPathComponent) != nil,
               (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
               let ref = MeetingIdentity.ref(folder: folder, records: RecordRefs(database: database)) else { return nil }
-        var texts: [String: Database.Value] = [:]
-        for (field, file) in Self.meetingFiles {
-            var text = try? String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
-            if field == "title" { text = text?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            texts[field] = text
-        }
+        // The title, transcript and summary are read where the app keeps them: the `meetings` table, or the files when there is no database.
+        let title = MeetingSuggestions.title(in: folder)
+        let transcript = MeetingStore.readTranscript(folder)
+        let summary = MeetingStore.readSummary(folder)
         // A meeting keeps the recorder it was first logged with. The first log of a meeting with none is by the Mac that recorded it.
         let node = nodeID
         let recorder = meetingRecorders()[ref] ?? node
         // Notes are logged only once the file exists, so a folder sync has not written yet never logs them as cleared.
         let notes: [(String, Database.Value)] = (try? String(contentsOf: folder.appendingPathComponent(MeetingNotes.fileName), encoding: .utf8))
             .map { [(MeetingNotes.field, $0)] } ?? []
+        let claimed = (try? database.read { try MeetingProcessing.fields($0, ref: ref)?.processedBy }) ?? nil
         guard let recorder, recorder == node, let started = MeetingLibrary.date(folderName: folder.lastPathComponent) else {
-            return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [("title", texts["title"] ?? nil)] + notes)
+            var fields: [(String, Database.Value)] = [("title", title)] + notes
+            // This Mac processed a meeting another device recorded: its saved text is the log's, and the log may still hold the empty
+            // text an earlier version left there. Text this Mac has not saved is never logged as missing.
+            if claimed == node {
+                if let transcript, !transcript.isEmpty { fields.append(("transcript", transcript)) }
+                if let summary, !summary.isEmpty { fields.append(("summary", summary)) }
+            }
+            return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
         }
         // Another device processed this meeting: its transcript and summary are the log's, and a file this Mac has not written yet must
         // not log them as missing.
-        let claimed = (try? database.read { try MeetingProcessing.fields($0, ref: ref)?.processedBy }) ?? nil
         var fields: [(String, Database.Value)] = [("recorder", recorder), ("started_at", started.timeIntervalSince1970)] + notes
         if let duration = MeetingDuration.of(folder: folder) { fields.append(("duration", duration)) }
         if let claimed, claimed != node {
-            fields.append(("title", texts["title"] ?? nil))
+            fields.append(("title", title))
             return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
         }
-        for (field, _) in Self.meetingFiles { fields.append((field, texts[field] ?? nil)) }
-        // A transcript on disk is this Mac's own work, so it is the claim, unless the log has one already.
-        if claimed == nil, texts["transcript"] != nil { fields.append((MeetingProcessing.processedByField, node)) }
+        fields += [("title", title), ("transcript", transcript), ("summary", summary)]
+        // A transcript saved here is this Mac's own work, so it is the claim, unless the log has one already.
+        if claimed == nil, transcript != nil { fields.append((MeetingProcessing.processedByField, node)) }
         return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
     }
 
@@ -883,13 +889,29 @@ package final class SyncFiles: @unchecked Sendable {
         return "\((attributes[.size] as? NSNumber)?.int64Value ?? 0):\(modified.timeIntervalSince1970)"
     }
 
-    /// The stamps of a meeting's text files, with the version of the fields logged. Raising the
-    /// version makes the catch-up log every meeting again, which gave meetings the `recorder`, `started_at` and `duration` fields.
+    /// The stamp of a meeting: the version of the fields logged, then the title, transcript and summary, then the notes file when there
+    /// is one. With a database behind `MeetingStore`, those three parts are a digest of the stored text (`-` for none), because the text
+    /// is not in a file. Without one they are the stamps of the files. Raising the version makes the catch-up log every meeting again.
+    /// `v2` gave meetings the `recorder`, `started_at` and `duration` fields. `v3` logs the stored text, which repairs a log that holds
+    /// `null` or an empty text for a meeting whose transcript is only in the database (#1360).
     static func meetingStamp(_ folder: URL) -> String {
-        var parts = ["v2"] + meetingFiles.map { stamp(folder.appendingPathComponent($0.file)) }
+        var parts = ["v3"]
+        if MeetingStore.database != nil {
+            parts += [MeetingSuggestions.title(in: folder), MeetingStore.readTranscript(folder), MeetingStore.readSummary(folder)].map(digest)
+        } else {
+            parts += meetingFiles.map { stamp(folder.appendingPathComponent($0.file)) }
+        }
         // Only a meeting with notes has a fifth part, so adding notes did not log every meeting again.
         let notes = folder.appendingPathComponent(MeetingNotes.fileName)
         if FileManager.default.fileExists(atPath: notes.path) { parts.append(stamp(notes)) }
         return parts.joined(separator: "|")
+    }
+
+    /// A stable digest of a text: its length and a 64-bit FNV-1a hash of its UTF-8 bytes. `hashValue` differs on every launch.
+    static func digest(_ text: String?) -> String {
+        guard let text else { return "-" }
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        return "\(text.utf8.count):\(String(hash, radix: 16))"
     }
 }

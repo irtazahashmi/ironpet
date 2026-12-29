@@ -69,11 +69,11 @@
 2 Sources/IronPetCore/Remote/RemoteTools.swift
 2 Sources/IronPetCore/Sessions/SessionStore.swift
 12 Sources/IronPetCore/Support/Config.swift
-3 Sources/IronPetCore/Sync/MeetingProcessingMac.swift
+1 Sources/IronPetCore/Sync/MeetingProcessingMac.swift
 2 Sources/IronPetCore/Sync/SyncAlertsMac.swift
 2 Sources/IronPetCore/Sync/SyncClients.swift
 1 Sources/IronPetCore/Sync/SyncCodingSessionsMac.swift
-7 Sources/IronPetCore/Sync/SyncMeetings.swift
+4 Sources/IronPetCore/Sync/SyncMeetings.swift
 1 Sources/IronPetCore/Sync/SyncPetStateMac.swift
 1 Sources/IronPetCore/Sync/SyncThreads.swift
 1 Sources/IronPetCore/Sync/SyncTodayMac.swift

@@ -34,11 +34,12 @@ package final class MeetingProcessingMac {
     }
 
     /// Whether the audio of a meeting is here, so it can be processed: the compressed file that sync delivered, or the WAV chunks of a
-    /// meeting this Mac recorded while it was not the host (it kept the recording and made no text). A folder that has a transcript
-    /// already, or is being recorded now, is not offered: its text is made, or being made, here.
+    /// meeting this Mac recorded while it was not the host (it kept the recording and made no text). A folder with a saved transcript
+    /// (in the `meetings` table, or `transcript.md` without a database), or one being recorded now, is not offered: its text is made, or
+    /// being made, here, and whatever the log says, it is not made twice.
     package nonisolated static func hasAudio(ref: String, root: URL, isActive: (URL) -> Bool = { _ in false }) -> Bool {
         guard let folder = folder(ref: ref, root: root), !isActive(folder),
-              !FileManager.default.fileExists(atPath: folder.appendingPathComponent("transcript.md").path) else { return false }
+              MeetingStore.readTranscript(folder) == nil else { return false }
         return FileManager.default.fileExists(atPath: folder.appendingPathComponent(audioName).path) || !MeetingAudioChunks.groups(in: folder).isEmpty
     }
 
@@ -92,8 +93,12 @@ package final class MeetingProcessingMac {
         guard await regenerator.regenerate(record, mode: .full, appName: !chunked ? "Meeting" : AudioApps.roomMeetingName) else {
             throw RegenerationError(message: regenerator.errors[record.id] ?? "The meeting could not be processed.")
         }
-        let transcript = (try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)) ?? ""
-        let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8)
+        // Read where the regenerator saved them: the `meetings` table, or the files when there is no database. A run that saved no text
+        // fails, so the claim is released and no empty transcript reaches the log.
+        guard let transcript = MeetingStore.readTranscript(folder), !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RegenerationError(message: "The meeting has no transcript after it was processed.")
+        }
+        let summary = MeetingStore.readSummary(folder)
         return MeetingProcessing.Output(transcript: transcript, summary: summary)
     }
 }
