@@ -8,13 +8,16 @@ use gpui::{div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, SharedS
 use ironpet_shell_core::bundled_server::{self as bs, Screen};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
-use ironpet_shell_core::local_server::{local, Boot, Event};
+use ironpet_shell_core::local_server::{local, with_patience, Boot, Event, Patient, Pending};
 use ironpet_shell_core::pairing::{Pairing, PairingStore};
 use ironpet_shell_core::server::{self, Start};
 use ironpet_shell_core::server_screens::{Content, ScreenModel, Step};
 
 use crate::state::AppState;
 use crate::ui::{self, button, muted};
+
+/// How long the app waits for the server at its start before it opens the window that says the server is still starting.
+pub const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What the start-up of the app found, for `main`.
 pub struct Found {
@@ -24,14 +27,21 @@ pub struct Found {
     pub screen: Option<Screen>,
     /// The folder of a backup the server made on this start.
     pub backup: Option<String>,
+    /// The start has not finished after `PATIENCE`. It goes on in the background, and the waiting window takes its result.
+    pub pending: Option<Pending<Boot>>,
 }
 
-/// Starts or finds the server when the pairing allows it. Blocks until it answers (at most 30 s).
+/// Starts or finds the server when the pairing allows it. Waits at most `PATIENCE` for it.
 pub fn boot() -> Found {
-    match local().boot(false) {
-        Boot::NotLocal => Found { link: None, screen: None, backup: None },
-        Boot::Running { link, backup } => Found { link, screen: None, backup },
-        Boot::Screen(screen) => Found { link: None, screen: Some(screen), backup: None },
+    boot_with_patience(PATIENCE)
+}
+
+pub fn boot_with_patience(patience: Duration) -> Found {
+    match with_patience(patience, || local().boot(false)) {
+        Patient::Done(Boot::NotLocal) => Found { link: None, screen: None, backup: None, pending: None },
+        Patient::Done(Boot::Running { link, backup }) => Found { link, screen: None, backup, pending: None },
+        Patient::Done(Boot::Screen(screen)) => Found { link: None, screen: Some(screen), backup: None, pending: None },
+        Patient::Pending(pending) => Found { link: None, screen: None, backup: None, pending: Some(pending) },
     }
 }
 
@@ -74,6 +84,29 @@ pub fn open_screen(cx: &mut App, state: &Entity<AppState>, screen: &Screen, on_r
     open_model(cx, state, ScreenModel::for_screen(screen), on_ready);
 }
 
+/// The window that says the server is still starting. It takes the result of the start that `boot` left pending, pairs and opens the
+/// app through `on_ready`, or shows the window for what the start found.
+pub fn open_pending(cx: &mut App, state: &Entity<AppState>, pending: Pending<Boot>, on_ready: impl FnOnce(&mut App) + 'static) {
+    let model = ScreenModel::starting(local().log_path().as_deref());
+    open_model_with(cx, state, model, Some(pending), on_ready);
+}
+
+/// What a finished start gives the window: the pairing, the backup it made and the Keychain prompts to expect.
+type Settled = Result<(Pairing, Option<String>, u64), Screen>;
+
+fn settle(boot: Boot, take_over: bool) -> Settled {
+    match boot {
+        Boot::Running { link, backup } => pair_with(link)
+            .map(|pairing| {
+                let prompts = if take_over { bs::expected_key_prompts(&Client::for_pairing(&pairing)).unwrap_or(0) } else { 0 };
+                (pairing, backup, prompts)
+            })
+            .map_err(|e| Screen::StartFailed { log: local().log_path().unwrap_or_default(), detail: e }),
+        Boot::Screen(screen) => Err(screen),
+        Boot::NotLocal => Err(Screen::StartFailed { log: Default::default(), detail: "This app has no server program next to it.".into() }),
+    }
+}
+
 fn pair_with(link: Option<String>) -> Result<Pairing, String> {
     let path = PairingStore::default_path().ok_or("Cannot find the folder for the pairing file.")?;
     match server::start(&PairingStore::system(path), link.as_deref(), &server::this_device_name(), Duration::from_secs(1), || {}) {
@@ -96,11 +129,26 @@ pub struct ScreenView {
     /// The pairing the take-over made, for the last step.
     pairing: Option<Pairing>,
     takeover: bs::Takeover,
+    /// A start that `main` left running when it opened this window.
+    pending: Option<Pending<Boot>>,
 }
 
 impl ScreenView {
     pub fn new(state: Entity<AppState>, model: ScreenModel, on_ready: Ready) -> Self {
-        Self { state, model, on_ready: Some(on_ready), pairing: None, takeover: bs::Takeover::new() }
+        Self { state, model, on_ready: Some(on_ready), pairing: None, takeover: bs::Takeover::new(), pending: None }
+    }
+
+    /// Waits for the start in the background, then runs the same steps as a press of Try again.
+    fn await_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending.take() else { return };
+        self.model.busy = true;
+        let task = cx.background_spawn(async move {
+            let boot = pending.wait().unwrap_or_else(|| {
+                Boot::Screen(Screen::StartFailed { log: local().log_path().unwrap_or_default(), detail: "The server start stopped without a result.".into() })
+            });
+            settle(boot, false)
+        });
+        self.finish_start(task, false, window, cx);
     }
 
     /// For the previews: a window that does nothing.
@@ -132,7 +180,7 @@ impl ScreenView {
             }
             Step::Keys { .. } => self.import(cx),
             Step::Done => self.finish(window, cx),
-            Step::Starting | Step::Importing => {}
+            Step::Starting | Step::Waiting | Step::Importing => {}
         }
     }
 
@@ -140,16 +188,13 @@ impl ScreenView {
     fn start(&mut self, take_over: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.model.busy = true;
         cx.notify();
-        let task = cx.background_spawn(async move {
-            match local().boot(true) {
-                Boot::Running { link, backup } => pair_with(link).map(|pairing| {
-                    let prompts = if take_over { bs::expected_key_prompts(&Client::for_pairing(&pairing)).unwrap_or(0) } else { 0 };
-                    (pairing, backup, prompts)
-                }).map_err(|e| Screen::StartFailed { log: bs::data_folder().unwrap_or_default().join("host.log"), detail: e }),
-                Boot::Screen(screen) => Err(screen),
-                Boot::NotLocal => Err(Screen::StartFailed { log: Default::default(), detail: "This app has no server program next to it.".into() }),
-            }
-        });
+        let task = cx.background_spawn(async move { settle(local().boot(true), take_over) });
+        self.finish_start(task, take_over, window, cx);
+    }
+
+    /// The steps after a start settled: use the pairing, start the supervisor, show the backup notice and close, or show the window
+    /// for the screen it found.
+    fn finish_start(&mut self, task: gpui::Task<Settled>, take_over: bool, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -306,6 +351,10 @@ impl Render for ScreenView {
 }
 
 fn open_model(cx: &mut App, state: &Entity<AppState>, model: ScreenModel, on_ready: impl FnOnce(&mut App) + 'static) {
+    open_model_with(cx, state, model, None, on_ready);
+}
+
+fn open_model_with(cx: &mut App, state: &Entity<AppState>, model: ScreenModel, pending: Option<Pending<Boot>>, on_ready: impl FnOnce(&mut App) + 'static) {
     cx.activate(true);
     let state = state.clone();
     let height = if matches!(model.step, Step::Intro) { 420.0 } else { 280.0 };
@@ -316,10 +365,18 @@ fn open_model(cx: &mut App, state: &Entity<AppState>, model: ScreenModel, on_rea
         app_id: Some("ai.ironpet.desktop".into()),
         ..Default::default()
     };
-    let slot = std::cell::RefCell::new(Some((model, Box::new(on_ready) as Ready)));
-    let handle = cx.open_window(options, move |_, cx| {
-        let (model, ready) = slot.borrow_mut().take().expect("the window is built once");
-        cx.new(|_| ScreenView::new(state, model, ready))
+    let slot = std::cell::RefCell::new(Some((model, Box::new(on_ready) as Ready, pending)));
+    let handle = cx.open_window(options, move |window, cx| {
+        let (model, ready, pending) = slot.borrow_mut().take().expect("the window is built once");
+        let view = cx.new(|_| {
+            let mut view = ScreenView::new(state, model, ready);
+            view.pending = pending;
+            view
+        });
+        if view.read(cx).pending.is_some() {
+            view.update(cx, |this, cx| this.await_pending(window, cx));
+        }
+        view
     });
     cx.spawn(async move |_| {
         if let Err(e) = handle.await {

@@ -55,8 +55,22 @@ pub const fn release_version(version: &'static str) -> Option<&'static str> {
 pub const BUNDLED_SCHEMA: Option<&str> = option_env!("IRONPET_SCHEMA");
 
 pub const DEFAULT_PORT: u16 = 47380;
-/// How long the app waits for the server to print its pairing link, or to listen.
-pub const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the app waits for a server it started to print its pairing link, or to listen, while its process lives. A first start
+/// opens the database, makes the backup and may migrate, which takes minutes on a large folder.
+pub const START_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long the app waits for an earlier server of this app to let go of the data folder before it starts a new one.
+pub const HOLDER_WAIT: Duration = Duration::from_secs(60);
+/// How many times the app starts a server that stops at its start (any status but 3, 4 and 5) before it says so.
+pub const START_ATTEMPTS: u32 = 3;
+/// A pairing link of an interrupted first start is reused only while that server is younger than this. The server's code lives 300 s
+/// from the moment it printed it, which is after the launch.
+pub const REUSE_LINK_AGE: Duration = Duration::from_secs(240);
+/// The file in the app's config folder that names the server the app started last.
+pub const SERVER_FILE: &str = "server.pid";
+/// The file in the data folder whose holder runs the data. It holds the holder's pid.
+pub const LOCK_FILE: &str = "instance.lock";
+/// The program name in the command line of the bundled server.
+pub const SERVER_PROGRAM: &str = "IronPetHost";
 /// How long the app waits for a replaced server to free its port.
 pub const PORT_FREE_TIMEOUT: Duration = Duration::from_secs(15);
 /// A server that does not answer for this long is started again.
@@ -233,6 +247,8 @@ pub enum Screen {
     NewerData,
     /// The server did not start or stopped, and `log` has the reason.
     StartFailed { log: PathBuf, detail: String },
+    /// The server stopped at each of `starts` starts. `detail` is the last line it wrote.
+    KeepsStopping { log: PathBuf, starts: u32, detail: String },
     /// The macOS take-over: the first open of the Swift app's folder.
     TakeOver,
 }
@@ -313,6 +329,7 @@ pub fn server_args(port: u16, pairing_file_exists: bool) -> Vec<String> {
 pub trait Proc {
     /// `Some(code)` once the process ended. -1 when a signal ended it.
     fn exit_code(&mut self) -> Option<i32>;
+    fn pid(&self) -> u32;
 }
 
 /// What the start-up needs from the system. A test replaces it.
@@ -326,6 +343,41 @@ pub trait Io {
     fn read_from(&self, path: &Path, offset: u64) -> String;
     fn now(&self) -> Instant;
     fn sleep(&self, how_long: Duration);
+    /// Seconds since 1970, for the age of a server that an earlier run of the app started.
+    fn unix_now(&self) -> u64;
+    fn read_text(&self, path: &Path) -> Option<String>;
+    fn write_text(&self, path: &Path, text: &str);
+    fn remove_file(&self, path: &Path);
+    /// Whether `pid` is a live process of the bundled server.
+    fn is_own_server(&self, pid: u32) -> bool;
+    /// Asks the process `pid` to stop (SIGTERM, `taskkill` on Windows).
+    fn terminate(&self, pid: u32);
+}
+
+/// What `server.pid` holds: the server the app launched last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerFile {
+    pub pid: u32,
+    /// Seconds since 1970 at the launch.
+    pub started: u64,
+    /// The length of `host.log` at the launch, where this server's output begins.
+    pub log_offset: u64,
+}
+
+impl ServerFile {
+    pub fn render(&self) -> String {
+        format!("{}\n{}\n{}\n", self.pid, self.started, self.log_offset)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.lines().map(str::trim);
+        Some(Self { pid: lines.next()?.parse().ok()?, started: lines.next()?.parse().ok()?, log_offset: lines.next()?.parse().ok()? })
+    }
+}
+
+/// The pid `instance.lock` holds, when it holds one. The Swift app and the bundled server both write theirs.
+pub fn lock_holder(text: &str) -> Option<u32> {
+    text.split_whitespace().next()?.parse().ok().filter(|pid| *pid > 0)
 }
 
 /// What a start settled on.
@@ -345,6 +397,10 @@ pub struct Plain {
     /// Where `host.log` and `host.err.log` go.
     pub log_dir: PathBuf,
     pub data_folder: PathBuf,
+    /// The app's config folder, where `server.pid` lives.
+    pub config_dir: PathBuf,
+    /// How many times a server that stops at its start is launched before the "keeps stopping" window. The supervisor passes 1.
+    pub attempts: u32,
     pub app_version: String,
     pub app_build: Option<String>,
     pub bundled_schema: Option<u64>,
@@ -373,34 +429,186 @@ pub fn start_server(plain: &Plain, io: &dyn Io) -> Started {
         }
         Plan::Start => {}
     }
-    let from = io.file_len(&out_log);
-    let err_from = io.file_len(&err_log);
-    let spec = LaunchSpec {
-        exe: plain.server_exe.clone(),
-        args: server_args(plain.port, plain.pairing_file_exists),
-        out_log: out_log.clone(),
-        err_log: err_log.clone(),
-    };
-    let mut process = match io.launch(&spec) {
-        Ok(p) => p,
-        Err(e) => {
-            return Started::Screen(Screen::StartFailed { log: out_log, detail: format!("Cannot start {}: {e}", plain.server_exe.display()) })
+    let pid_file = plain.config_dir.join(SERVER_FILE);
+    if let Some(settled) = settle_own_server(plain, io, &pid_file, &out_log) {
+        return settled;
+    }
+    let attempts = plain.attempts.max(1);
+    let (mut failures, mut holder_rounds) = (0u32, 0u32);
+    loop {
+        let from = io.file_len(&out_log);
+        let err_from = io.file_len(&err_log);
+        let spec = LaunchSpec {
+            exe: plain.server_exe.clone(),
+            args: server_args(plain.port, plain.pairing_file_exists),
+            out_log: out_log.clone(),
+            err_log: err_log.clone(),
+        };
+        let mut process = match io.launch(&spec) {
+            Ok(p) => p,
+            Err(e) => {
+                return Started::Screen(Screen::StartFailed { log: out_log, detail: format!("Cannot start {}: {e}", plain.server_exe.display()) })
+            }
+        };
+        let file = ServerFile { pid: process.pid(), started: io.unix_now(), log_offset: from };
+        io.write_text(&pid_file, &file.render());
+        match wait_ready(plain, io, &out_log, &err_log, from, err_from, process.as_mut()) {
+            Wait::Ready(facts) => {
+                return Started::Running { link: facts.link, backup: facts.backup, tls_folder: facts.tls_folder, started_here: true };
+            }
+            Wait::TimedOut => return Started::Screen(timed_out(out_log)),
+            Wait::Exited(code, tail) => {
+                io.remove_file(&pid_file);
+                match code {
+                    EXIT_FOLDER_HELD => {
+                        // Another process holds the data. The bundled server of an earlier run lets go soon, the Swift app does not.
+                        let holder = lock_holder_of(plain, io).filter(|pid| io.is_own_server(*pid));
+                        let Some(holder) = holder else { return Started::Screen(Screen::CloseOldApp) };
+                        holder_rounds += 1;
+                        if holder_rounds > MAX_HOLDER_ROUNDS || !wait_gone(io, holder, HOLDER_WAIT) {
+                            return Started::Screen(Screen::StartFailed {
+                                log: out_log,
+                                detail: format!("The server that ran before did not let go of your data within {} seconds.", HOLDER_WAIT.as_secs()),
+                            });
+                        }
+                    }
+                    EXIT_BACKUP_FAILED | EXIT_NEWER_DATA => return Started::Screen(screen_for_exit(code, &tail, &plain.data_folder, &out_log)),
+                    other => {
+                        failures += 1;
+                        if failures >= attempts {
+                            if attempts == 1 {
+                                return Started::Screen(screen_for_exit(other, &tail, &plain.data_folder, &out_log));
+                            }
+                            let detail = last_line(&tail).unwrap_or_else(|| format!("The server stopped with status {other}."));
+                            return Started::Screen(Screen::KeepsStopping { log: out_log, starts: failures, detail });
+                        }
+                    }
+                }
+            }
         }
-    };
+    }
+}
+
+/// The most times a start waits for an earlier server of this app and launches again.
+const MAX_HOLDER_ROUNDS: u32 = 3;
+
+fn timed_out(log: PathBuf) -> Screen {
+    Screen::StartFailed {
+        log,
+        detail: format!("The server did not start within {} minutes.", START_TIMEOUT.as_secs() / 60),
+    }
+}
+
+fn lock_holder_of(plain: &Plain, io: &dyn Io) -> Option<u32> {
+    io.read_text(&plain.data_folder.join(LOCK_FILE)).and_then(|t| lock_holder(&t))
+}
+
+/// An earlier server of this app that still runs: the one `server.pid` names, else the one that holds the lock.
+fn own_server(plain: &Plain, io: &dyn Io, pid_file: &Path) -> Option<(u32, Option<ServerFile>)> {
+    let file = io.read_text(pid_file).and_then(|t| ServerFile::parse(&t));
+    if let Some(f) = file.filter(|f| io.is_own_server(f.pid)) {
+        return Some((f.pid, Some(f)));
+    }
+    lock_holder_of(plain, io).filter(|pid| io.is_own_server(*pid)).map(|pid| (pid, None))
+}
+
+fn wait_gone(io: &dyn Io, pid: u32, limit: Duration) -> bool {
+    let deadline = io.now() + limit;
+    while io.is_own_server(pid) {
+        if io.now() >= deadline {
+            return false;
+        }
+        io.sleep(Duration::from_millis(200));
+    }
+    true
+}
+
+/// Looks for a server of this app that runs already, before anything is launched, so a second one never opens the data. `Some` is the
+/// answer of the start. `None` means nothing is left to wait for and the caller launches.
+fn settle_own_server(plain: &Plain, io: &dyn Io, pid_file: &Path, out_log: &Path) -> Option<Started> {
+    let (pid, file) = own_server(plain, io, pid_file)?;
+    let err_log = plain.log_dir.join("host.err.log");
+    if plain.pairing_file_exists {
+        // The pairing works with it once it answers.
+        let deadline = io.now() + HOLDER_WAIT;
+        loop {
+            if io.port_open(plain.port) {
+                return Some(Started::Running { link: None, backup: None, tls_folder: None, started_here: false });
+            }
+            if !io.is_own_server(pid) {
+                return None;
+            }
+            if io.now() >= deadline {
+                return Some(Started::Screen(Screen::StartFailed {
+                    log: out_log.to_path_buf(),
+                    detail: format!("The server is running and did not answer within {} seconds.", HOLDER_WAIT.as_secs()),
+                }));
+            }
+            io.sleep(Duration::from_millis(200));
+        }
+    }
+    // No pairing yet: the code of that server is still good only while it is young.
+    if let Some(f) = file.filter(|f| io.unix_now().saturating_sub(f.started) < REUSE_LINK_AGE.as_secs()) {
+        let mut adopted = Adopted { pid, io };
+        match wait_ready(plain, io, out_log, &err_log, f.log_offset, 0, &mut adopted) {
+            Wait::Ready(facts) => {
+                return Some(Started::Running { link: facts.link, backup: facts.backup, tls_folder: facts.tls_folder, started_here: false });
+            }
+            Wait::TimedOut => return Some(Started::Screen(timed_out(out_log.to_path_buf()))),
+            // It ended while the app waited. Start another.
+            Wait::Exited(..) => return None,
+        }
+    }
+    io.terminate(pid);
+    if wait_gone(io, pid, HOLDER_WAIT) {
+        io.remove_file(pid_file);
+        return None;
+    }
+    Some(Started::Screen(Screen::StartFailed {
+        log: out_log.to_path_buf(),
+        detail: format!("The server that ran before did not stop within {} seconds.", HOLDER_WAIT.as_secs()),
+    }))
+}
+
+/// A server an earlier run started, watched like a process this run started.
+struct Adopted<'a> {
+    pid: u32,
+    io: &'a dyn Io,
+}
+
+impl Proc for Adopted<'_> {
+    fn exit_code(&mut self) -> Option<i32> {
+        (!self.io.is_own_server(self.pid)).then_some(-1)
+    }
+
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+}
+
+enum Wait {
+    Ready(LogFacts),
+    /// The process ended with this status. The text is its error output.
+    Exited(i32, String),
+    TimedOut,
+}
+
+/// Waits until the server listens (a first start: until it printed its pairing link), its process ends, or `START_TIMEOUT` passes.
+fn wait_ready(plain: &Plain, io: &dyn Io, out_log: &Path, err_log: &Path, from: u64, err_from: u64, process: &mut dyn Proc) -> Wait {
     let deadline = io.now() + START_TIMEOUT;
     loop {
-        let facts = read_log(&io.read_from(&out_log, from));
+        let facts = read_log(&io.read_from(out_log, from));
         if let Some(code) = process.exit_code() {
-            let tail = io.read_from(&err_log, err_from);
-            let tail = if tail.trim().is_empty() { io.read_from(&out_log, from) } else { tail };
-            return Started::Screen(screen_for_exit(code, &tail, &plain.data_folder, &out_log));
+            let tail = io.read_from(err_log, err_from);
+            let tail = if tail.trim().is_empty() { io.read_from(out_log, from) } else { tail };
+            return Wait::Exited(code, tail);
         }
         let ready = if plain.pairing_file_exists { facts.listening || io.port_open(plain.port) } else { facts.link.is_some() };
         if ready {
-            return Started::Running { link: facts.link, backup: facts.backup, tls_folder: facts.tls_folder, started_here: true };
+            return Wait::Ready(facts);
         }
         if io.now() >= deadline {
-            return Started::Screen(Screen::StartFailed { log: out_log, detail: "The server did not start within 30 seconds.".into() });
+            return Wait::TimedOut;
         }
         io.sleep(Duration::from_millis(200));
     }
@@ -744,6 +952,10 @@ impl Proc for Child {
     fn exit_code(&mut self) -> Option<i32> {
         self.0.try_wait().ok().flatten().map(|s| s.code().unwrap_or(-1))
     }
+
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
 }
 
 /// Starts `spec` detached from this process: its own session on macOS and Linux, its own group with no window on Windows. Output
@@ -824,18 +1036,50 @@ impl Io for SystemIo {
     fn sleep(&self, how_long: Duration) {
         std::thread::sleep(how_long);
     }
+
+    fn unix_now(&self) -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
+
+    fn read_text(&self, path: &Path) -> Option<String> {
+        std::fs::read_to_string(path).ok()
+    }
+
+    fn write_text(&self, path: &Path, text: &str) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
+    }
+
+    fn remove_file(&self, path: &Path) {
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn is_own_server(&self, pid: u32) -> bool {
+        process_is(pid, SERVER_PROGRAM)
+    }
+
+    fn terminate(&self, pid: u32) {
+        terminate(pid);
+    }
 }
 
 // MARK: Processes by pid
 
-/// Whether `pid` is a running process whose command line contains `name`.
+/// Whether `pid` is a running process whose command line contains `name`. A process that ended and was not waited for (a zombie) is
+/// not running.
 pub fn process_is(pid: u32, name: &str) -> bool {
     #[cfg(unix)]
     {
         std::process::Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "command="])
+            .args(["-p", &pid.to_string(), "-o", "stat=", "-o", "command="])
             .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).contains(name))
+            .map(|o| {
+                let text = String::from_utf8_lossy(&o.stdout);
+                let line = text.trim_start();
+                !line.starts_with('Z') && line.contains(name)
+            })
             .unwrap_or(false)
     }
     #[cfg(windows)]
@@ -1075,34 +1319,78 @@ mod tests {
         quit: Cell<bool>,
         listening: Cell<bool>,
         exit: Cell<Option<i32>>,
+        /// The exit status of the launches in turn. When it is empty, `exit` applies.
+        exits: RefCell<VecDeque<Option<i32>>>,
         log: RefCell<String>,
+        /// The log shows only once the clock reaches this.
+        log_after: Cell<Option<Instant>>,
         err: RefCell<String>,
         launched: RefCell<Vec<LaunchSpec>>,
         clock: Cell<Instant>,
+        start: Instant,
         port_stays_open: bool,
+        files: RefCell<std::collections::HashMap<PathBuf, String>>,
+        /// Own servers that run, with the time they stop running (None: for ever).
+        alive: RefCell<std::collections::HashMap<u32, Option<Instant>>>,
+        terminated: RefCell<Vec<u32>>,
+        /// A terminated server stops this long after the signal. None: it ignores it.
+        stops_after: Cell<Option<Duration>>,
+        terminated_at: Cell<Duration>,
+        /// Files that appear when the first launch happens (a lock that another process took in the meantime).
+        on_launch: RefCell<Vec<(String, String)>>,
     }
+
+    const UNIX_AT_START: u64 = 1_800_000_000;
 
     impl Fake {
         fn new(existing: Existing) -> Self {
+            let now = Instant::now();
             Self {
                 existing,
                 quit: Cell::new(false),
                 listening: Cell::new(false),
                 exit: Cell::new(None),
+                exits: RefCell::default(),
                 log: RefCell::default(),
+                log_after: Cell::new(None),
                 err: RefCell::default(),
                 launched: RefCell::default(),
-                clock: Cell::new(Instant::now()),
+                clock: Cell::new(now),
+                start: now,
                 port_stays_open: false,
+                files: RefCell::default(),
+                alive: RefCell::default(),
+                terminated: RefCell::default(),
+                stops_after: Cell::new(Some(Duration::ZERO)),
+                terminated_at: Cell::new(Duration::ZERO),
+                on_launch: RefCell::default(),
             }
+        }
+
+        fn elapsed(&self) -> Duration {
+            self.clock.get() - self.start
+        }
+
+        fn put(&self, path: &str, text: &str) {
+            self.files.borrow_mut().insert(PathBuf::from(path), text.to_string());
+        }
+
+        /// An own server `age` seconds old, as `server.pid` names it.
+        fn own_server(&self, pid: u32, age: u64, until: Option<Duration>) {
+            let file = ServerFile { pid, started: UNIX_AT_START - age, log_offset: 0 };
+            self.put("/config/server.pid", &file.render());
+            self.alive.borrow_mut().insert(pid, until.map(|d| self.start + d));
         }
     }
 
-    struct FakeProc(Option<i32>);
+    struct FakeProc(Option<i32>, u32);
 
     impl Proc for FakeProc {
         fn exit_code(&mut self) -> Option<i32> {
             self.0
+        }
+        fn pid(&self) -> u32 {
+            self.1
         }
     }
 
@@ -1114,23 +1402,63 @@ mod tests {
             self.quit.set(true);
         }
         fn port_open(&self, _: u16) -> bool {
-            if self.quit.get() && self.launched.borrow().is_empty() { self.port_stays_open } else { self.listening.get() }
+            if self.launched.borrow().is_empty() { self.quit.get() && self.port_stays_open } else { self.listening.get() }
         }
         fn launch(&self, spec: &LaunchSpec) -> std::io::Result<Box<dyn Proc>> {
             self.launched.borrow_mut().push(spec.clone());
-            Ok(Box::new(FakeProc(self.exit.get())))
+            for (path, text) in self.on_launch.borrow_mut().drain(..) {
+                self.put(&path, &text);
+            }
+            let exit = self.exits.borrow_mut().pop_front().unwrap_or_else(|| self.exit.get());
+            let pid = 5000 + self.launched.borrow().len() as u32;
+            if exit.is_none() {
+                self.alive.borrow_mut().insert(pid, None);
+            }
+            Ok(Box::new(FakeProc(exit, pid)))
         }
         fn file_len(&self, _: &Path) -> u64 {
             0
         }
         fn read_from(&self, path: &Path, _: u64) -> String {
-            if path.to_string_lossy().ends_with("host.err.log") { self.err.borrow().clone() } else { self.log.borrow().clone() }
+            if path.to_string_lossy().ends_with("host.err.log") {
+                self.err.borrow().clone()
+            } else if self.log_after.get().is_some_and(|at| self.clock.get() < at) {
+                String::new()
+            } else {
+                self.log.borrow().clone()
+            }
         }
         fn now(&self) -> Instant {
             self.clock.get()
         }
         fn sleep(&self, how_long: Duration) {
             self.clock.set(self.clock.get() + how_long);
+        }
+        fn unix_now(&self) -> u64 {
+            UNIX_AT_START + self.elapsed().as_secs()
+        }
+        fn read_text(&self, path: &Path) -> Option<String> {
+            self.files.borrow().get(path).cloned()
+        }
+        fn write_text(&self, path: &Path, text: &str) {
+            self.files.borrow_mut().insert(path.to_path_buf(), text.to_string());
+        }
+        fn remove_file(&self, path: &Path) {
+            self.files.borrow_mut().remove(path);
+        }
+        fn is_own_server(&self, pid: u32) -> bool {
+            let Some(until) = self.alive.borrow().get(&pid).copied() else { return false };
+            if until.is_some_and(|t| self.clock.get() >= t) {
+                return false;
+            }
+            match (self.terminated.borrow().contains(&pid), self.stops_after.get()) {
+                (true, Some(after)) => self.elapsed() < self.terminated_at.get() + after,
+                _ => true,
+            }
+        }
+        fn terminate(&self, pid: u32) {
+            self.terminated.borrow_mut().push(pid);
+            self.terminated_at.set(self.elapsed());
         }
     }
 
@@ -1141,6 +1469,8 @@ mod tests {
             pairing_file_exists,
             log_dir: "/data".into(),
             data_folder: "/data".into(),
+            config_dir: "/config".into(),
+            attempts: START_ATTEMPTS,
             app_version: "1.2.0".into(),
             app_build: None,
             bundled_schema: Some(5),
@@ -1212,11 +1542,216 @@ mod tests {
         assert_eq!(start_server(&plain(false), &io), Started::Screen(Screen::NewerData));
     }
 
+    const READY_LOG: &str = "ironpet host listening port=47380\npairing loopback ironpet://pair?u=a&c=b\n";
+
     #[test]
-    fn a_server_that_never_listens_fails_after_30_seconds_with_the_log_path() {
+    fn a_server_that_never_listens_fails_after_5_minutes_with_the_log_path() {
         let io = Fake::new(Existing::Nothing);
         let started = start_server(&plain(false), &io);
-        assert!(matches!(started, Started::Screen(Screen::StartFailed { log, .. }) if log.ends_with("host.log")));
+        let Started::Screen(Screen::StartFailed { log, detail }) = started else { panic!("{started:?}") };
+        assert!(log.ends_with("host.log"));
+        assert!(detail.contains("5 minutes"), "{detail}");
+        assert!(io.elapsed() >= Duration::from_secs(300) && io.elapsed() < Duration::from_secs(301), "{:?}", io.elapsed());
+        assert_eq!(io.launched.borrow().len(), 1, "a server that lives is not started again");
+    }
+
+    #[test]
+    fn s1_a_first_start_that_needs_60_seconds_pairs_with_its_link() {
+        let io = Fake::new(Existing::Nothing);
+        *io.log.borrow_mut() = READY_LOG.into();
+        io.log_after.set(Some(io.start + Duration::from_secs(60)));
+        let started = start_server(&plain(false), &io);
+        assert!(matches!(&started, Started::Running { link: Some(l), started_here: true, .. } if l == "ironpet://pair?u=a&c=b"), "{started:?}");
+        assert!(io.elapsed() >= Duration::from_secs(60));
+        assert_eq!(io.launched.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_launch_writes_server_pid_with_its_pid_time_and_log_offset() {
+        let io = Fake::new(Existing::Nothing);
+        *io.log.borrow_mut() = READY_LOG.into();
+        start_server(&plain(false), &io);
+        let file = ServerFile::parse(&io.read_text(Path::new("/config/server.pid")).unwrap()).unwrap();
+        assert_eq!((file.pid, file.started, file.log_offset), (5001, UNIX_AT_START, 0));
+    }
+
+    #[test]
+    fn s3_an_interrupted_first_start_under_240_seconds_old_is_waited_for_and_gives_its_link() {
+        let io = Fake::new(Existing::Unknown);
+        io.own_server(4242, 100, None);
+        *io.log.borrow_mut() = READY_LOG.into();
+        io.log_after.set(Some(io.start + Duration::from_secs(20)));
+        let started = start_server(&plain(false), &io);
+        assert!(matches!(&started, Started::Running { link: Some(l), started_here: false, .. } if l == "ironpet://pair?u=a&c=b"), "{started:?}");
+        assert!(io.launched.borrow().is_empty(), "no second server");
+        assert!(io.terminated.borrow().is_empty());
+    }
+
+    #[test]
+    fn s3_one_older_than_240_seconds_is_stopped_waited_for_and_started_again_with_auto_allow() {
+        let io = Fake::new(Existing::Unknown);
+        io.own_server(4242, 250, None);
+        io.stops_after.set(Some(Duration::from_secs(3)));
+        *io.log.borrow_mut() = READY_LOG.into();
+        let started = start_server(&plain(false), &io);
+        assert!(matches!(&started, Started::Running { link: Some(_), started_here: true, .. }), "{started:?}");
+        assert_eq!(*io.terminated.borrow(), [4242]);
+        assert!(io.elapsed() >= Duration::from_secs(3), "it waited for the old one to go");
+        assert_eq!(io.launched.borrow()[0].args, ["--port", "47380", "--auto-allow"]);
+    }
+
+    #[test]
+    fn s3_a_server_named_only_by_the_lock_has_an_unknown_age_and_is_stopped_before_a_new_start() {
+        let io = Fake::new(Existing::Unknown);
+        io.alive.borrow_mut().insert(777, None);
+        io.put("/data/instance.lock", "777\n");
+        *io.log.borrow_mut() = READY_LOG.into();
+        let started = start_server(&plain(false), &io);
+        assert!(matches!(started, Started::Running { started_here: true, .. }));
+        assert_eq!(*io.terminated.borrow(), [777]);
+    }
+
+    #[test]
+    fn an_old_server_that_ignores_the_stop_gives_up_after_60_seconds_and_launches_nothing() {
+        let io = Fake::new(Existing::Unknown);
+        io.own_server(4242, 500, None);
+        io.stops_after.set(None);
+        let started = start_server(&plain(false), &io);
+        assert!(matches!(started, Started::Screen(Screen::StartFailed { .. })), "{started:?}");
+        assert!(io.launched.borrow().is_empty());
+        assert!(io.elapsed() >= HOLDER_WAIT);
+    }
+
+    #[test]
+    fn with_a_pairing_an_own_server_that_is_still_starting_is_waited_for_and_never_launched_over() {
+        let io = Fake::new(Existing::Unknown);
+        io.own_server(4242, 30, None);
+        // It listens after 20 seconds.
+        let listens_at = io.start + Duration::from_secs(20);
+        let started = {
+            struct Late<'a>(&'a Fake, Instant);
+            impl Io for Late<'_> {
+                fn existing(&self, p: u16) -> Existing { self.0.existing(p) }
+                fn quit_running(&self, p: u16) { self.0.quit_running(p) }
+                fn port_open(&self, _: u16) -> bool { self.0.clock.get() >= self.1 }
+                fn launch(&self, s: &LaunchSpec) -> std::io::Result<Box<dyn Proc>> { self.0.launch(s) }
+                fn file_len(&self, p: &Path) -> u64 { self.0.file_len(p) }
+                fn read_from(&self, p: &Path, o: u64) -> String { self.0.read_from(p, o) }
+                fn now(&self) -> Instant { self.0.now() }
+                fn sleep(&self, d: Duration) { self.0.sleep(d) }
+                fn unix_now(&self) -> u64 { self.0.unix_now() }
+                fn read_text(&self, p: &Path) -> Option<String> { self.0.read_text(p) }
+                fn write_text(&self, p: &Path, t: &str) { self.0.write_text(p, t) }
+                fn remove_file(&self, p: &Path) { self.0.remove_file(p) }
+                fn is_own_server(&self, p: u32) -> bool { self.0.is_own_server(p) }
+                fn terminate(&self, p: u32) { self.0.terminate(p) }
+            }
+            start_server(&plain(true), &Late(&io, listens_at))
+        };
+        assert!(matches!(started, Started::Running { link: None, started_here: false, .. }), "{started:?}");
+        assert!(io.launched.borrow().is_empty());
+    }
+
+    #[test]
+    fn with_a_pairing_an_own_server_that_does_not_answer_for_60_seconds_is_not_launched_over() {
+        let io = Fake::new(Existing::Unknown);
+        io.own_server(4242, 30, None);
+        let started = start_server(&plain(true), &io);
+        assert!(matches!(started, Started::Screen(Screen::StartFailed { .. })), "{started:?}");
+        assert!(io.launched.borrow().is_empty());
+    }
+
+    #[test]
+    fn s4_a_server_that_holds_the_data_for_20_seconds_is_waited_for_before_the_launch() {
+        let io = Fake::new(Existing::Unknown);
+        io.listening.set(true);
+        io.alive.borrow_mut().insert(900, Some(io.start + Duration::from_secs(20)));
+        io.put("/data/instance.lock", "900\n");
+        let started = start_server(&plain(true), &io);
+        assert!(matches!(started, Started::Running { started_here: true, .. }), "{started:?}");
+        assert_eq!(io.launched.borrow().len(), 1);
+        assert!(io.elapsed() >= Duration::from_secs(20), "it waited while the holder lived: {:?}", io.elapsed());
+        assert!(io.terminated.borrow().is_empty(), "a server with a pairing is waited for, not stopped");
+    }
+
+    #[test]
+    fn s4_a_holder_that_appears_after_the_check_gives_exit_3_and_the_start_waits_and_launches_again() {
+        let io = Fake::new(Existing::Unknown);
+        io.listening.set(true);
+        *io.exits.borrow_mut() = VecDeque::from([Some(3), None]);
+        io.alive.borrow_mut().insert(900, Some(io.start + Duration::from_secs(20)));
+        io.on_launch.borrow_mut().push(("/data/instance.lock".into(), "900\n".into()));
+        let started = start_server(&plain(true), &io);
+        assert!(matches!(started, Started::Running { started_here: true, .. }), "{started:?}");
+        assert_eq!(io.launched.borrow().len(), 2);
+        assert!(io.elapsed() >= Duration::from_secs(20), "it waited while the holder lived: {:?}", io.elapsed());
+    }
+
+    #[test]
+    fn s4_the_wait_for_the_holder_gives_up_after_60_seconds_naming_the_log() {
+        let io = Fake::new(Existing::Nothing);
+        io.exit.set(Some(3));
+        io.alive.borrow_mut().insert(900, None);
+        io.on_launch.borrow_mut().push(("/data/instance.lock".into(), "900\n".into()));
+        let started = start_server(&plain(true), &io);
+        let Started::Screen(Screen::StartFailed { log, .. }) = started else { panic!("{started:?}") };
+        assert!(log.ends_with("host.log"));
+        assert!(io.elapsed() >= HOLDER_WAIT && io.elapsed() < HOLDER_WAIT + Duration::from_secs(2));
+        assert_eq!(io.launched.borrow().len(), 1);
+    }
+
+    #[test]
+    fn s5_exit_3_with_a_lock_pid_that_is_not_the_bundled_server_shows_close_the_old_app_at_once() {
+        let io = Fake::new(Existing::Nothing);
+        io.exit.set(Some(3));
+        // The Swift app's pid: alive, but not an IronPetHost.
+        io.put("/data/instance.lock", "123\n");
+        assert_eq!(start_server(&plain(false), &io), Started::Screen(Screen::CloseOldApp));
+        // An unreadable lock.
+        io.put("/data/instance.lock", "not a pid");
+        assert_eq!(start_server(&plain(false), &io), Started::Screen(Screen::CloseOldApp));
+        assert_eq!(io.elapsed(), Duration::ZERO, "no waiting");
+    }
+
+    #[test]
+    fn s6_a_launch_that_exits_1_every_time_is_launched_3_times_then_says_it_keeps_stopping() {
+        let io = Fake::new(Existing::Nothing);
+        io.exit.set(Some(1));
+        *io.err.borrow_mut() = "boom: cannot open the database\n".into();
+        let started = start_server(&plain(false), &io);
+        let Started::Screen(Screen::KeepsStopping { log, starts, detail }) = started else { panic!("{started:?}") };
+        assert!(log.ends_with("host.log"));
+        assert_eq!((starts, detail.as_str()), (3, "boom: cannot open the database"));
+        assert_eq!(io.launched.borrow().len(), 3);
+    }
+
+    #[test]
+    fn the_supervisors_restart_launches_once_and_keeps_the_plain_failure_window() {
+        let io = Fake::new(Existing::Nothing);
+        io.exit.set(Some(1));
+        let started = start_server(&Plain { attempts: 1, ..plain(true) }, &io);
+        assert!(matches!(started, Started::Screen(Screen::StartFailed { .. })), "{started:?}");
+        assert_eq!(io.launched.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_launch_that_fails_once_and_then_runs_ends_running() {
+        let io = Fake::new(Existing::Nothing);
+        io.listening.set(true);
+        *io.exits.borrow_mut() = VecDeque::from([Some(1), None]);
+        assert!(matches!(start_server(&plain(true), &io), Started::Running { started_here: true, .. }));
+        assert_eq!(io.launched.borrow().len(), 2);
+    }
+
+    #[test]
+    fn the_server_file_round_trips_and_the_lock_gives_its_first_number() {
+        let file = ServerFile { pid: 12, started: 34, log_offset: 56 };
+        assert_eq!(ServerFile::parse(&file.render()), Some(file));
+        assert_eq!(ServerFile::parse("12\nx\n3\n"), None);
+        assert_eq!(lock_holder("4711\n"), Some(4711));
+        assert_eq!(lock_holder(""), None);
+        assert_eq!(lock_holder("abc"), None);
+        assert_eq!(lock_holder("0"), None);
     }
 
     #[test]

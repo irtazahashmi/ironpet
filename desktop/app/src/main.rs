@@ -107,6 +107,7 @@ fn main() {
     // The server that comes with the app starts first, when the pairing allows it. A first start gives the link to pair with.
     let found = server_boot::boot();
     let (found_screen, found_backup) = (found.screen.clone(), found.backup.clone());
+    let mut found_pending = found.pending;
     // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
     let (pairing, token_notice, link_note) = connect_or_pair(found.link.clone(), &start_link);
     // Phones reach the host through this while the app runs. The app owns it, so quitting the app closes the LAN port.
@@ -172,15 +173,23 @@ fn main() {
                     }
                 }
             };
-            match &found_screen {
+            // The start of the server takes its time: the app opens as soon as the waiting window gets the server's answer.
+            let pending = found_pending.take();
+            let is_pending = pending.is_some();
+            match (&found_screen, pending) {
+                (_, Some(pending)) if paired => {
+                    open_app(cx);
+                    server_boot::open_pending(cx, &state, pending, |_| {});
+                }
+                (_, Some(pending)) => server_boot::open_pending(cx, &state, pending, open_app),
                 // A window about the server comes first. With a pairing the app opens as well and shows that it cannot reach the server.
-                Some(screen) if paired => {
+                (Some(screen), None) if paired => {
                     open_app(cx);
                     server_boot::open_screen(cx, &state, screen, |_| {});
                 }
-                Some(screen) => server_boot::open_screen(cx, &state, screen, open_app),
-                None if paired => open_app(cx),
-                None => {
+                (Some(screen), None) => server_boot::open_screen(cx, &state, screen, open_app),
+                (None, None) if paired => open_app(cx),
+                (None, None) => {
                     connect::open_connect_window(cx, &state, token_notice.clone(), link_note.clone(), open_app);
                 }
             }
@@ -190,7 +199,8 @@ fn main() {
             if let StartLink::Refused { reason, kept: Some(kept) } = &start_link {
                 server_boot::open_link_notice(cx, &state, reason, kept);
             }
-            if found_screen.is_none() {
+            // While the start is pending the waiting window starts the supervisor, after the start ended.
+            if found_screen.is_none() && !is_pending {
                 server_boot::supervise();
             }
 

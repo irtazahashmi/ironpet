@@ -38,6 +38,39 @@ pub enum FrontStatus {
     Failed(String),
 }
 
+/// What `with_patience` found: the work finished in time, or it still runs.
+pub enum Patient<T> {
+    Done(T),
+    Pending(Pending<T>),
+}
+
+/// Work that runs on its own thread after the caller stopped waiting.
+pub struct Pending<T>(std::sync::mpsc::Receiver<T>);
+
+impl<T> Pending<T> {
+    /// Blocks until the work ends. `None` when its thread died without a result.
+    pub fn wait(self) -> Option<T> {
+        self.0.recv().ok()
+    }
+}
+
+/// Runs `work` on a thread and waits at most `patience` for its result. The work goes on after that, and `Pending::wait` takes
+/// its result.
+pub fn with_patience<T: Send + 'static>(patience: Duration, work: impl FnOnce() -> T + Send + 'static) -> Patient<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().name("ironpet.boot".into()).spawn(move || {
+        let _ = tx.send(work());
+    });
+    if spawned.is_err() {
+        // No thread, no result: `Pending::wait` answers `None` at once.
+        return Patient::Pending(Pending(std::sync::mpsc::channel().1));
+    }
+    match rx.recv_timeout(patience) {
+        Ok(result) => Patient::Done(result),
+        Err(_) => Patient::Pending(Pending(rx)),
+    }
+}
+
 pub struct Local {
     /// False while the pairing names another computer: nothing starts and the supervisor idles.
     enabled: AtomicBool,
@@ -68,6 +101,11 @@ fn paths() -> Option<Paths> {
     Some(Paths { pairing_file, config_dir, data_folder: bs::data_folder()? })
 }
 
+/// Where the server's output goes. Before the first open of an existing folder that is the app's own folder.
+fn log_file(paths: &Paths) -> PathBuf {
+    if bs::is_first_open_of_existing_folder(&paths.data_folder) { paths.config_dir.join("host.log") } else { paths.data_folder.join("host.log") }
+}
+
 fn stored_pairing(file: &std::path::Path) -> Option<Pairing> {
     PairingStore::system(file).load().ok().flatten()
 }
@@ -83,6 +121,11 @@ impl Local {
         bs::api_port(env.as_deref(), bs::pairing_base_url(&paths.pairing_file).as_deref())
     }
 
+    /// The server's `host.log`, for the window that says the server is still starting.
+    pub fn log_path(&self) -> Option<PathBuf> {
+        paths().map(|p| log_file(&p))
+    }
+
     /// Whether the macOS take-over screen comes first: the Swift app's folder holds data the server has not opened yet.
     pub fn needs_takeover(&self) -> bool {
         cfg!(target_os = "macos")
@@ -94,6 +137,12 @@ impl Local {
     /// Starts or finds the server when the pairing allows it. With `takeover_confirmed` false, a first open of the Swift app's folder
     /// returns the take-over screen and starts nothing.
     pub fn boot(&self, takeover_confirmed: bool) -> Boot {
+        self.boot_with(takeover_confirmed, bs::START_ATTEMPTS)
+    }
+
+    /// `boot` with the number of times a server that stops at its start is launched. The supervisor passes 1: it counts its own
+    /// starts (five in five minutes).
+    pub fn boot_with(&self, takeover_confirmed: bool, attempts: u32) -> Boot {
         let Some(paths) = paths() else { return Boot::NotLocal };
         let base = bs::pairing_base_url(&paths.pairing_file);
         if !bs::wants_local_server(base.as_deref()) {
@@ -118,6 +167,8 @@ impl Local {
             // A first open of an existing folder writes nothing in it before the backup is made, not even a log.
             log_dir: if first_open { paths.config_dir.clone() } else { paths.data_folder.clone() },
             data_folder: paths.data_folder.clone(),
+            config_dir: paths.config_dir.clone(),
+            attempts,
             app_version: bs::APP_VERSION.to_string(),
             app_build: bs::APP_BUILD.map(str::to_string),
             bundled_schema: bs::BUNDLED_SCHEMA.and_then(|s| s.parse().ok()),
@@ -151,7 +202,7 @@ impl Local {
                 let alive = bs::port_is_open(this.port(&paths));
                 match supervisor.observe(Instant::now(), alive) {
                     Tick::Idle => {}
-                    Tick::Restart => match this.boot(true) {
+                    Tick::Restart => match this.boot_with(true, 1) {
                         Boot::Screen(screen) => {
                             on_event(Event::Screen(screen));
                             this.started_supervisor.store(false, Ordering::SeqCst);
@@ -162,9 +213,7 @@ impl Local {
                         }
                     },
                     Tick::GiveUp => {
-                        // Before the first open of an existing folder the log is in the app's own folder.
-                        let log = if bs::is_first_open_of_existing_folder(&paths.data_folder) { paths.config_dir.join("host.log") } else { paths.data_folder.join("host.log") };
-                        on_event(Event::GaveUp { log });
+                        on_event(Event::GaveUp { log: log_file(&paths) });
                     }
                 }
             }
@@ -261,4 +310,34 @@ fn wait_listening(addr: SocketAddr) -> bool {
         std::thread::sleep(Duration::from_millis(150));
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_that_ends_within_the_patience_gives_its_result() {
+        assert!(matches!(with_patience(Duration::from_secs(5), || 7), Patient::Done(7)));
+    }
+
+    #[test]
+    fn work_that_takes_longer_is_pending_and_keeps_running_to_its_result() {
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let patient = with_patience(Duration::from_millis(50), move || {
+            let _ = gate.recv();
+            "late"
+        });
+        let Patient::Pending(pending) = patient else { panic!("expected pending") };
+        release.send(()).unwrap();
+        assert_eq!(pending.wait(), Some("late"));
+    }
+
+    #[test]
+    fn work_that_panics_gives_no_result() {
+        let Patient::Pending(pending) = with_patience(Duration::from_millis(500), || -> u8 { panic!("no result") }) else {
+            panic!("expected pending")
+        };
+        assert_eq!(pending.wait(), None);
+    }
 }

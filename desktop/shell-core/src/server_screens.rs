@@ -14,6 +14,8 @@ pub enum Step {
     Intro,
     /// The server starts and makes its backup.
     Starting,
+    /// The server takes its time to start. The window has no button and closes when the server answers.
+    Waiting,
     /// The server is up. The person sees how many Keychain prompts to expect and presses Import.
     Keys { prompts: u64 },
     Importing,
@@ -68,12 +70,28 @@ impl ScreenModel {
                 "The server did not start",
                 vec![detail.clone(), format!("The log is {}.", log.display())],
             ),
+            Screen::KeepsStopping { log, starts, detail } => Self::new(
+                Step::Notice,
+                "The server keeps stopping",
+                vec![
+                    format!("ironpet started the server {starts} times and it stopped each time."),
+                    detail.clone(),
+                    format!("The log is {}.", log.display()),
+                ],
+            ),
             Screen::TakeOver => Self::new(
                 Step::Intro,
                 "Use your IronPet data",
                 vec![bs::TAKEOVER_WHAT_HAPPENS.into()],
             ),
         }
+    }
+
+    /// The server has not answered after a few seconds. `log` is where it writes.
+    pub fn starting(log: Option<&std::path::Path>) -> Self {
+        let mut body = vec!["The first start can take a few minutes. ironpet opens when the server is ready.".to_string()];
+        body.extend(log.map(|l| format!("The log is {}.", l.display())));
+        Self::new(Step::Waiting, "Starting the server", body)
     }
 
     /// "A backup of your data is in <path>."
@@ -110,6 +128,10 @@ impl ScreenModel {
             Step::Intro => {
                 content.question = Some((bs::TAKEOVER_LOGIN_ITEM.into(), bs::TAKEOVER_LOGIN_ITEM_DETAIL.into(), self.stop_login_item));
                 content.button = Some("Continue".into());
+            }
+            Step::Waiting => {
+                content.button = None;
+                content.busy = true;
             }
             Step::Starting => {
                 content.paragraphs = vec!["Making a backup of your data and starting the server\u{2026}".into()];
@@ -162,6 +184,37 @@ mod tests {
         let content = ScreenModel::for_screen(&Screen::BackupFailed { reason: "disk full".into(), folder: "/Users/a/.ironpet".into() }).content();
         let text = content.paragraphs.join(" ");
         assert!(text.contains("disk full") && text.contains("/Users/a/.ironpet") && text.contains("unchanged"), "{text}");
+        assert_eq!(content.button.as_deref(), Some("Close"));
+    }
+
+    #[test]
+    fn s2_the_waiting_window_says_the_server_is_still_starting_and_names_the_log() {
+        let content = ScreenModel::starting(Some(std::path::Path::new("/Users/a/.ironpet/host.log"))).content();
+        assert_eq!(content.title, "Starting the server");
+        assert_eq!(
+            content.paragraphs,
+            [
+                "The first start can take a few minutes. ironpet opens when the server is ready.",
+                "The log is /Users/a/.ironpet/host.log."
+            ]
+        );
+        assert_eq!(content.button, None, "nothing to press while it starts");
+        assert_eq!(ScreenModel::starting(None).content().paragraphs.len(), 1);
+    }
+
+    #[test]
+    fn s6_the_keeps_stopping_window_names_the_count_the_last_line_and_the_log() {
+        let screen = Screen::KeepsStopping { log: "/Users/a/.ironpet/host.log".into(), starts: 3, detail: "cannot open the database".into() };
+        let content = ScreenModel::for_screen(&screen).content();
+        assert_eq!(content.title, "The server keeps stopping");
+        assert_eq!(
+            content.paragraphs,
+            [
+                "ironpet started the server 3 times and it stopped each time.",
+                "cannot open the database",
+                "The log is /Users/a/.ironpet/host.log."
+            ]
+        );
         assert_eq!(content.button.as_deref(), Some("Close"));
     }
 
