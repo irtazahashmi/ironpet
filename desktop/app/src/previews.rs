@@ -1270,6 +1270,7 @@ impl Render for MenuPreview {
                     list.child(div().px_4().py_1p5().child(ironpet_shell_core::waiting::tray_label(self.waiting)))
                 }
                 MenuEntry::Item { label, .. } => list.child(div().px_4().py_1p5().child(label)),
+                MenuEntry::Info(text) => list.child(div().px_4().py_1p5().text_color(rgb(0x8a8a8a)).child(text)),
                 MenuEntry::Separator => list.child(div().my_1().h(px(1.0)).bg(rgb(0xd0d0d0))),
             };
         }
@@ -2086,6 +2087,8 @@ enum PanelCase {
     AutomationsApprove,
     /// Two files attached to a message and a third uploading.
     ChatAttach,
+    /// A screen picture attached by a shortcut, and the notice that Screen Recording is not allowed.
+    ChatScreenAsk,
     /// A chat after a file that does not open from the chat was shown in its folder.
     ChatFileShown,
     /// A chat with two pictures drawn and a file chip.
@@ -2214,6 +2217,8 @@ enum PagesCase {
     ConnectCategory,
     /// Meetings scrolled down to Keep recordings, the summary and the Start or stop shortcut.
     MeetingsBottom,
+    /// General scrolled to its Shortcuts group.
+    GeneralShortcuts,
     /// A host without screen capture or meeting recording (the Windows and Linux host).
     NoCapture,
     /// The Forget Everything question is open on the Memory tab.
@@ -2266,7 +2271,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 168] = [
+const SHOTS: [Shot; 170] = [
     Shot {
         name: "main-waiting-one",
         item: NavItem::Chat,
@@ -2500,6 +2505,19 @@ const SHOTS: [Shot; 168] = [
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::ChatAttach,
+    },
+    Shot {
+        name: "main-chat-screen-ask",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatScreenAsk,
     },
     Shot {
         name: "main-chat-file-shown",
@@ -3123,6 +3141,19 @@ const SHOTS: [Shot; 168] = [
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::PetImagesBuild,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-shortcuts",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::GeneralShortcuts,
         panel: PanelCase::None,
     },
     Shot {
@@ -4387,6 +4418,7 @@ fn open_shot(
                 let mut view = ChatView::for_preview(state.clone(), window, open_tools, cx);
                 match panel {
                     PanelCase::ChatAttach => view.preview_attachments(cx),
+                    PanelCase::ChatScreenAsk => view.preview_screen_ask(cx),
                     PanelCase::ChatFileShown => view.preview_file_shown(),
                     PanelCase::ChatPictures => view.preview_pictures(),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
@@ -4673,6 +4705,7 @@ fn open_shot(
                     PagesCase::ConnectList | PagesCase::SignOutConfirm => view.preview_scroll(560.0),
                     PagesCase::ConnectCategory => view.preview_scroll(120.0),
                     PagesCase::MeetingsBottom => view.preview_scroll(900.0),
+                    PagesCase::GeneralShortcuts => view.preview_scroll(700.0),
                     PagesCase::WritingDraft => {
                         view.preview_draft(1);
                         view.preview_scroll(300.0);

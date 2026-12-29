@@ -40,6 +40,27 @@ pub fn version_line() -> String {
     }
 }
 
+/// The version as the tray shows it: "IronPet 0.1.15", or "IronPet dev" for a local build.
+pub fn version_label() -> String {
+    version_label_of(APP_VERSION)
+}
+
+/// What Copy version puts on the clipboard: the label, then ", build N" when the package has a build number.
+pub fn copy_version_text() -> String {
+    copy_version_text_of(APP_VERSION, APP_BUILD)
+}
+
+fn version_label_of(version: &str) -> String {
+    format!("IronPet {version}")
+}
+
+fn copy_version_text_of(version: &str, build: Option<&str>) -> String {
+    match build {
+        Some(build) if !build.is_empty() => format!("{}, build {build}", version_label_of(version)),
+        _ => version_label_of(version),
+    }
+}
+
 /// `Some(version)` unless it is "dev" or empty.
 pub const fn release_version(version: &'static str) -> Option<&'static str> {
     let (v, d) = (version.as_bytes(), DEV_VERSION.as_bytes());
@@ -1192,6 +1213,17 @@ pub fn quit_and_stop(pairing: Option<&Pairing>, port: u16, front: &FrontFile) {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn the_copy_text_is_the_label_with_the_build_when_there_is_one() {
+        assert_eq!(copy_version_text_of("0.1.15", Some("42")), "IronPet 0.1.15, build 42");
+        assert_eq!(copy_version_text_of("0.1.15", None), "IronPet 0.1.15");
+        assert_eq!(copy_version_text_of("0.1.15", Some("")), "IronPet 0.1.15");
+        assert_eq!(copy_version_text_of(DEV_VERSION, None), "IronPet dev");
+        assert_eq!(version_label_of("0.1.15"), "IronPet 0.1.15");
+        assert!(version_label().starts_with("IronPet "));
+        assert!(copy_version_text().starts_with(&version_label()));
+    }
 
     fn info(version: &str, schema: Option<u64>) -> ServerInfo {
         ServerInfo { version: version.into(), build: None, schema, pid: Some(1), phone: None, machine_name: None, node_id: None }

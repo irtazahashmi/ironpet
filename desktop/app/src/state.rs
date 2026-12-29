@@ -35,6 +35,17 @@ impl Setup {
     }
 }
 
+/// A request for the chat window from a global shortcut (Ask about front window, Ask about a region). The window takes it when it is
+/// open, or when it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum ChatRequest {
+    /// Attach this picture to the message being written. Nothing is sent.
+    Attach(std::path::PathBuf),
+    /// Screen Recording is not allowed: say so, with a button to the system page.
+    ScreenPermission,
+}
+
 pub struct AppState {
     /// A file the person asked to open that is on the server's computer. The main window shows it with a Copy path button.
     pub on_server_file: Option<ironpet_shell_core::where_is::OnServer>,
@@ -58,6 +69,8 @@ pub struct AppState {
     pub shortcuts_changed: bool,
     /// Presses of the voice note and spoken message shortcuts that the chat window has not handled yet.
     pub voice_presses: Vec<ironpet_shell_core::shortcuts::Press>,
+    /// What a shortcut asks the chat window to do once it is open: attach a picture, or show the Screen Recording notice.
+    pub chat_requests: Vec<ChatRequest>,
     /// The notification a toast click asked to open. The Notifications screen takes it when it is shown.
     pub pending_notification: Option<String>,
     /// What the person chose in Settings. The main window resolves it against the system appearance.
@@ -95,6 +108,7 @@ impl AppState {
             on_server_file: None,
             shortcuts_changed: false,
             voice_presses: Vec::new(),
+            chat_requests: Vec::new(),
             pending_notification: None,
             theme: ThemeChoice::System,
             chrome: Chrome::default(),

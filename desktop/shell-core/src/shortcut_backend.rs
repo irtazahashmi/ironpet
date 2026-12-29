@@ -70,6 +70,9 @@ pub fn needs_portal(session: Session) -> bool {
 /// The line Settings shows next to a shortcut that cannot register.
 pub const UNAVAILABLE_NOTE: &str = "This shortcut is not available on this desktop.";
 
+/// The line Settings shows next to a shortcut whose combination another app already holds, so the grab was refused.
+pub const IN_USE_NOTE: &str = "In use by another app; pick another.";
+
 /// The line for a shortcut under `backend`, or `None` when it works. `bound` is whether the portal accepted this shortcut.
 pub fn unavailable_note(backend: Backend, bound: bool) -> Option<&'static str> {
     match backend {
@@ -86,6 +89,9 @@ pub fn portal_id(shortcut: Shortcut) -> &'static str {
         Shortcut::Voice => "voice",
         Shortcut::Dictation => "dictation",
         Shortcut::Spoken => "spoken",
+        Shortcut::CaptureWindow => "capture-window",
+        Shortcut::CaptureRegion => "capture-region",
+        Shortcut::CopyVersion => "copy-version",
         Shortcut::ReplyDraft => "reply-draft",
         Shortcut::Meeting => "meeting",
         Shortcut::DesktopAgent => "desktop-agent",

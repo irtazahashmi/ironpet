@@ -41,7 +41,7 @@ The package is not signed. Check it against the `.sha256` file from the same rel
 - **No automatic updates.** The app installs nothing by itself. Once a day it asks GitHub for the latest published release, and when that is newer it shows "A new version is available" under Settings, General, Updates with a button that opens the release page. The desktop notification for it is not shown yet, because the app has no Linux notifier of its own (see above). Install the newer `.deb` over the old one. Turn the check off with Tell me when a new version is available in the same place.
 - **Only x86_64.** There is no arm64 package.
 - **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
-- **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the five shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
+- **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the six shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
 
 ## Permissions
 
@@ -84,7 +84,7 @@ The tray needs a session D-Bus and a desktop that shows StatusNotifierItem icons
 
 ## Global shortcuts
 
-The five shortcuts of Settings > Keyboard shortcuts (Open chat, which is Ctrl+Alt+Space by default, Voice note, Dictation, Spoken message and Start or stop a meeting) work from any app. You change a shortcut, turn it off, reset it to its default, or reset all five at once on that page, and the app refuses a combination another shortcut already uses. How they register depends on the session type, which the app reads from `XDG_SESSION_TYPE` (`WAYLAND_DISPLAY` and `DISPLAY` when that is unset).
+The six shortcuts of Settings > Keyboard shortcuts (Open chat, which is Ctrl+Alt+Space by default, Copy version, which has no default, Voice note, Dictation, Spoken message and Start or stop a meeting) work from any app. You change a shortcut, turn it off, reset it to its default, or reset all six at once on that page, and the app refuses a combination another shortcut already uses. How they register depends on the session type, which the app reads from `XDG_SESSION_TYPE` (`WAYLAND_DISPLAY` and `DISPLAY` when that is unset).
 
 | Session | How the shortcuts register |
 |---|---|

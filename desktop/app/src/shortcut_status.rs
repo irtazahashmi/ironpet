@@ -15,6 +15,8 @@ struct Status {
     requested: Vec<&'static str>,
     /// The trigger the portal bound for each, as text.
     bound: HashMap<&'static str, String>,
+    /// The shortcuts the grab backend could not register because another app holds the combination, by portal id.
+    failed: Vec<&'static str>,
 }
 
 static STATUS: Mutex<Option<Status>> = Mutex::new(None);
@@ -28,13 +30,26 @@ fn with<T>(f: impl FnOnce(&mut Status) -> T) -> T {
 /// for each (empty for the X11 grab).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn set(backend: Backend, requested: Vec<&'static str>, bound: HashMap<&'static str, String>) {
-    with(|s| *s = Status { backend: Some(backend), requested, bound });
+    with(|s| {
+        s.backend = Some(backend);
+        s.requested = requested;
+        s.bound = bound;
+    });
+}
+
+/// Records which shortcuts the grab backend could not register, by portal id. Each registration replaces the earlier list, so a
+/// combination that registers now loses its note.
+pub fn set_failed(failed: Vec<&'static str>) {
+    with(|s| s.failed = failed);
 }
 
 /// The line to show next to a shortcut that has no registration on this desktop.
 pub fn note(shortcut: Shortcut) -> Option<&'static str> {
     let id = shortcut_backend::portal_id(shortcut);
     with(|s| {
+        if s.failed.contains(&id) {
+            return Some(shortcut_backend::IN_USE_NOTE);
+        }
         let backend = s.backend?;
         if backend == Backend::Portal && !s.requested.contains(&id) {
             // Off, so nothing was asked for.
@@ -76,5 +91,17 @@ mod tests {
 
         set(Backend::X11Grab, vec![], HashMap::new());
         assert_eq!(note(Shortcut::Voice), None);
+
+        // The grab could not register two combinations. Windows and macOS have no backend, and the note shows there too.
+        set_failed(vec!["voice", "capture-window"]);
+        assert_eq!(note(Shortcut::Voice), Some(shortcut_backend::IN_USE_NOTE));
+        assert_eq!(note(Shortcut::Dictation), None);
+        // Setting the backend again keeps the failures of the registration it belongs to.
+        set(Backend::X11Grab, vec![], HashMap::new());
+        assert_eq!(note(Shortcut::Voice), Some(shortcut_backend::IN_USE_NOTE));
+        // A new registration that worked clears them.
+        set_failed(Vec::new());
+        assert_eq!(note(Shortcut::Voice), None);
+        assert_eq!(shortcut_backend::IN_USE_NOTE, "In use by another app; pick another.");
     }
 }

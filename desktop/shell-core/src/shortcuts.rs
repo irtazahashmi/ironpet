@@ -1,5 +1,5 @@
-//! The shortcuts of the Keyboard shortcuts page. Five are global: open the chat, the voice note, dictation into any app, the spoken
-//! message and the meeting's Start or stop. Each is a combination the person types, kept in the desktop app's own settings because a
+//! The shortcuts of the Keyboard shortcuts page. Ten are global on a Mac build, six elsewhere: open the chat, the two screen pictures, the reply draft,
+//! copy version, the voice note, dictation into any app, the spoken message, the meeting's Start or stop and the desktop agent. Each is a combination the person types, kept in the desktop app's own settings because a
 //! shortcut belongs to the computer that registers it. The rest are fixed keys of the shell's own windows, listed read-only. This module
 //! decides the defaults, which settings field holds which shortcut, the groups of the page, and refuses a combination another
 //! shortcut already uses in an overlapping place, as the Mac does.
@@ -18,6 +18,12 @@ pub enum Shortcut {
     Dictation,
     /// Records one spoken message and sends it to the chat.
     Spoken,
+    /// Attaches a picture of the front window to the chat. macOS only.
+    CaptureWindow,
+    /// Attaches a picture of an area the person selects. macOS only.
+    CaptureRegion,
+    /// Copies the app's version text to the clipboard.
+    CopyVersion,
     /// Drafts a reply for the field in focus in another app, as the Mac's reply draft shortcut does. macOS only.
     ReplyDraft,
     /// The Meetings page's Start or stop. Off until the person sets one.
@@ -60,16 +66,20 @@ impl Scope {
 impl Shortcut {
     /// Every global shortcut, in the order of the page.
     #[cfg(not(target_os = "macos"))]
-    pub const ALL: [Shortcut; 5] = [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
-    /// Reply drafts and the voice agent run only in a Mac server (Accessibility, the microphone), so the other platforms do not list their
-    /// shortcuts.
+    pub const ALL: [Shortcut; 6] =
+        [Shortcut::OpenChat, Shortcut::CopyVersion, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
+    /// Reply drafts, the voice agent and the screen pictures run only in a Mac build (Accessibility, the microphone, Screen Recording),
+    /// so the other platforms do not list their shortcuts.
     #[cfg(target_os = "macos")]
-    pub const ALL: [Shortcut; 7] = [
+    pub const ALL: [Shortcut; 10] = [
         Shortcut::OpenChat,
+        Shortcut::CaptureWindow,
+        Shortcut::CaptureRegion,
+        Shortcut::ReplyDraft,
+        Shortcut::CopyVersion,
         Shortcut::Voice,
         Shortcut::Dictation,
         Shortcut::Spoken,
-        Shortcut::ReplyDraft,
         Shortcut::Meeting,
         Shortcut::DesktopAgent,
     ];
@@ -90,6 +100,9 @@ impl Shortcut {
             Shortcut::Voice => "Voice note",
             Shortcut::Dictation => "Dictation",
             Shortcut::Spoken => "Spoken message",
+            Shortcut::CaptureWindow => "Ask about front window",
+            Shortcut::CaptureRegion => "Ask about a region",
+            Shortcut::CopyVersion => "Copy version",
             Shortcut::ReplyDraft => "Reply draft",
             Shortcut::Meeting => "Start or stop a meeting",
             Shortcut::DesktopAgent => "Desktop agent",
@@ -103,6 +116,9 @@ impl Shortcut {
             Shortcut::Voice => "Starts and stops a voice note.",
             Shortcut::Dictation => "Types what you say into the focused field of any app.",
             Shortcut::Spoken => "Records one spoken message and sends it to the chat.",
+            Shortcut::CaptureWindow => "Attaches a picture of the front window to the chat.",
+            Shortcut::CaptureRegion => "Attaches a picture of the area you select to the chat.",
+            Shortcut::CopyVersion => "Copies the version of IronPet to the clipboard.",
             Shortcut::ReplyDraft => "Writes a reply into the focused field of another app.",
             Shortcut::Meeting => "Stops the meeting that is recording.",
             Shortcut::DesktopAgent => "Records a request and lets the desktop agent carry it out.",
@@ -126,6 +142,12 @@ impl Shortcut {
             // The Mac sets none, so a combination is never taken from another app until the person picks one.
             Shortcut::Meeting => "",
             Shortcut::DesktopAgent => "Ctrl+Alt+D",
+            // The Mac's ⌥⇧⌘G and ⌃⌥⌘G, written in the order the chip shows the modifiers. Offered only on a Mac build.
+            Shortcut::CaptureWindow if cfg!(target_os = "macos") => "Alt+Shift+Cmd+G",
+            Shortcut::CaptureRegion if cfg!(target_os = "macos") => "Ctrl+Alt+Cmd+G",
+            Shortcut::CaptureWindow | Shortcut::CaptureRegion => "",
+            // The Mac sets none.
+            Shortcut::CopyVersion => "",
         }
     }
 
@@ -136,6 +158,9 @@ impl Shortcut {
             Shortcut::Voice => settings.voice_hotkey.as_deref(),
             Shortcut::Dictation => settings.dictation_hotkey.as_deref(),
             Shortcut::Spoken => settings.spoken_hotkey.as_deref(),
+            Shortcut::CaptureWindow => settings.capture_window_hotkey.as_deref(),
+            Shortcut::CaptureRegion => settings.capture_region_hotkey.as_deref(),
+            Shortcut::CopyVersion => settings.copy_version_hotkey.as_deref(),
             Shortcut::ReplyDraft => settings.reply_draft_hotkey.as_deref(),
             Shortcut::Meeting => settings.meeting_hotkey.as_deref(),
             Shortcut::DesktopAgent => settings.desktop_agent_hotkey.as_deref(),
@@ -148,6 +173,9 @@ impl Shortcut {
             Shortcut::Voice => &mut settings.voice_hotkey,
             Shortcut::Dictation => &mut settings.dictation_hotkey,
             Shortcut::Spoken => &mut settings.spoken_hotkey,
+            Shortcut::CaptureWindow => &mut settings.capture_window_hotkey,
+            Shortcut::CaptureRegion => &mut settings.capture_region_hotkey,
+            Shortcut::CopyVersion => &mut settings.copy_version_hotkey,
             Shortcut::ReplyDraft => &mut settings.reply_draft_hotkey,
             Shortcut::Meeting => &mut settings.meeting_hotkey,
             Shortcut::DesktopAgent => &mut settings.desktop_agent_hotkey,
@@ -323,22 +351,29 @@ mod tests {
     }
 
     fn titles_offered() -> Vec<&'static str> {
-        let mut expected = vec!["Open chat", "Voice note", "Dictation", "Spoken message"];
         if cfg!(target_os = "macos") {
-            expected.push("Reply draft");
+            vec![
+                "Open chat",
+                "Ask about front window",
+                "Ask about a region",
+                "Reply draft",
+                "Copy version",
+                "Voice note",
+                "Dictation",
+                "Spoken message",
+                "Start or stop a meeting",
+                "Desktop agent",
+            ]
+        } else {
+            vec!["Open chat", "Copy version", "Voice note", "Dictation", "Spoken message", "Start or stop a meeting"]
         }
-        expected.push("Start or stop a meeting");
-        if cfg!(target_os = "macos") {
-            expected.push("Desktop agent");
-        }
-        expected
     }
 
     #[test]
     fn the_defaults_parse_and_differ_from_each_other() {
         let settings = DesktopSettings::default();
         let mut seen = Vec::new();
-        for shortcut in Shortcut::offered_all().filter(|s| *s != Shortcut::Meeting) {
+        for shortcut in Shortcut::offered_all().filter(|s| *s != Shortcut::Meeting && *s != Shortcut::CopyVersion) {
             let hotkey = shortcut.hotkey(&settings).expect("a default that parses");
             assert!(!seen.contains(&hotkey), "{shortcut:?} repeats a combination");
             seen.push(hotkey);
@@ -358,13 +393,23 @@ mod tests {
 
         let settings = DesktopSettings::default();
         let shown: Vec<String> = Shortcut::ALL.iter().map(|s| s.text(&settings)).collect();
-        let mut defaults = vec!["Ctrl+Alt+Space", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M"];
-        if cfg!(target_os = "macos") {
-            // Reply drafts, then the meeting (off by default), then the desktop agent.
-            defaults.extend(["Ctrl+Alt+R", "", "Ctrl+Alt+D"]);
+        let defaults: Vec<&str> = if cfg!(target_os = "macos") {
+            // Open chat, the two screen pictures, reply draft, copy version (off), voice, dictation, spoken, meeting (off), desktop agent.
+            vec![
+                "Ctrl+Alt+Space",
+                "Alt+Shift+Cmd+G",
+                "Ctrl+Alt+Cmd+G",
+                "Ctrl+Alt+R",
+                "",
+                "Ctrl+Alt+V",
+                "Ctrl+Shift+Space",
+                "Ctrl+Alt+M",
+                "",
+                "Ctrl+Alt+D",
+            ]
         } else {
-            defaults.push("");
-        }
+            vec!["Ctrl+Alt+Space", "", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""]
+        };
         assert_eq!(shown, defaults);
         let keys: Vec<String> = fixed_keys().into_iter().map(|k| k.keys).collect();
         let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
@@ -387,6 +432,43 @@ mod tests {
         assert!(settings.hotkey.is_none() && settings.meeting_hotkey.is_none());
         reset(&mut settings, Shortcut::DesktopAgent);
         assert_eq!(settings.desktop_agent_hotkey, None);
+    }
+
+    #[test]
+    fn the_screen_and_version_shortcuts_are_saved_in_their_own_fields() {
+        let mut settings = DesktopSettings::default();
+        assert_eq!(Shortcut::CaptureWindow.title(), "Ask about front window");
+        assert_eq!(Shortcut::CaptureRegion.title(), "Ask about a region");
+        assert_eq!(Shortcut::CopyVersion.title(), "Copy version");
+        assert_eq!(Shortcut::CopyVersion.text(&settings), "");
+        assert_eq!(Shortcut::CopyVersion.hotkey(&settings), None);
+        set(&mut settings, Shortcut::CaptureWindow, "Ctrl+Alt+J").unwrap();
+        set(&mut settings, Shortcut::CaptureRegion, "Ctrl+Alt+K").unwrap();
+        set(&mut settings, Shortcut::CopyVersion, "Ctrl+Alt+U").unwrap();
+        assert_eq!(settings.capture_window_hotkey.as_deref(), Some("Ctrl+Alt+J"));
+        assert_eq!(settings.capture_region_hotkey.as_deref(), Some("Ctrl+Alt+K"));
+        assert_eq!(settings.copy_version_hotkey.as_deref(), Some("Ctrl+Alt+U"));
+        assert!(settings.hotkey.is_none() && settings.meeting_hotkey.is_none() && settings.desktop_agent_hotkey.is_none());
+        // Off, then back to the default.
+        set(&mut settings, Shortcut::CaptureWindow, "").unwrap();
+        assert_eq!(Shortcut::CaptureWindow.hotkey(&settings), None);
+        for shortcut in [Shortcut::CaptureWindow, Shortcut::CaptureRegion, Shortcut::CopyVersion] {
+            reset(&mut settings, shortcut);
+            assert_eq!(shortcut.saved(&settings), None);
+        }
+        // Two shortcuts cannot share a combination.
+        set(&mut settings, Shortcut::CopyVersion, "Ctrl+Alt+U").unwrap();
+        assert_eq!(set(&mut settings, Shortcut::Voice, "Ctrl+Alt+U"), Err("Ctrl+Alt+U is already used by Copy version.".into()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_mac_defaults_of_the_screen_shortcuts_are_the_same_as_the_swift_apps() {
+        let settings = DesktopSettings::default();
+        assert_eq!(Shortcut::CaptureWindow.text(&settings), "Alt+Shift+Cmd+G");
+        assert_eq!(Shortcut::CaptureRegion.text(&settings), "Ctrl+Alt+Cmd+G");
+        assert!(Shortcut::CaptureWindow.hotkey(&settings).is_some());
+        assert!(Shortcut::CaptureRegion.hotkey(&settings).is_some());
     }
 
     #[test]
@@ -477,6 +559,9 @@ mod tests {
         set(&mut settings, Shortcut::Spoken, "Ctrl+Alt+H").unwrap();
         set(&mut settings, Shortcut::Meeting, "Ctrl+Alt+N").unwrap();
         set(&mut settings, Shortcut::ReplyDraft, "Ctrl+Alt+G").unwrap();
+        set(&mut settings, Shortcut::CaptureWindow, "Ctrl+Alt+1").unwrap();
+        set(&mut settings, Shortcut::CaptureRegion, "Ctrl+Alt+2").unwrap();
+        set(&mut settings, Shortcut::CopyVersion, "Ctrl+Alt+3").unwrap();
         reset_all(&mut settings);
         for shortcut in Shortcut::ALL {
             assert_eq!(shortcut.saved(&settings), None, "{shortcut:?}");
