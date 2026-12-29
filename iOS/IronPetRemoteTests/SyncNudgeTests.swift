@@ -2,8 +2,8 @@ import IronPetKit
 import XCTest
 @testable import IronPetRemote
 
-/// #927: the event socket is only a nudge. A Mac's change event asks its sync loop to run now, once for a burst, and an event about
-/// something that is not synced asks nothing.
+/// #927: the event socket is only a nudge. The socket opening or resyncing, and a Mac's change event, ask its sync loop to run now, once
+/// for a burst, and an event about something that is not synced asks nothing.
 @MainActor
 final class SyncNudgeTests: XCTestCase {
     private final class ManualEvents: EventSignalSource, @unchecked Sendable {
@@ -12,6 +12,7 @@ final class SyncNudgeTests: XCTestCase {
         init() { (stream, continuation) = AsyncStream.makeStream() }
         func signals() -> AsyncStream<EventSignal> { stream }
         func emit(_ kind: String, seq: Int) { continuation.yield(.event(RemoteEvent(seq: seq, kind: kind, id: nil))) }
+        func send(_ signal: EventSignal) { continuation.yield(signal) }
     }
 
     private func waitUntil(_ timeout: Double = 5, _ condition: @MainActor () -> Bool) async throws {
@@ -57,6 +58,56 @@ final class SyncNudgeTests: XCTestCase {
         events.emit(RemoteEvent.chatItem, seq: 3)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(syncs, 0)
+    }
+
+    func testTheSocketOpeningAsksForOneSync() async throws {
+        let events = ManualEvents()
+        var syncs = 0
+        let nudge = SyncNudge(events: events, debounce: .milliseconds(20), nudge: { syncs += 1 })
+        nudge.start()
+        defer { nudge.stop() }
+        events.send(.connected)
+        try await waitUntil { syncs > 0 }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(syncs, 1)
+    }
+
+    func testAResyncAsksForOneSync() async throws {
+        let events = ManualEvents()
+        var syncs = 0
+        let nudge = SyncNudge(events: events, debounce: .milliseconds(20), nudge: { syncs += 1 })
+        nudge.start()
+        defer { nudge.stop() }
+        events.send(.resync)
+        try await waitUntil { syncs > 0 }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(syncs, 1)
+    }
+
+    func testAResumedSocketADropAndAnUnauthorizedReplyAskNothing() async throws {
+        let events = ManualEvents()
+        var syncs = 0
+        let nudge = SyncNudge(events: events, debounce: .milliseconds(20), nudge: { syncs += 1 })
+        nudge.start()
+        defer { nudge.stop() }
+        events.send(.resumed(replayed: 3))
+        events.send(.disconnected)
+        events.send(.unauthorized)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(syncs, 0)
+    }
+
+    func testTheSocketOpeningAndAnEventInOneBurstAskForOneSync() async throws {
+        let events = ManualEvents()
+        var syncs = 0
+        let nudge = SyncNudge(events: events, debounce: .milliseconds(50), nudge: { syncs += 1 })
+        nudge.start()
+        defer { nudge.stop() }
+        events.send(.connected)
+        events.emit(RemoteEvent.settingsChanged, seq: 1)
+        try await waitUntil { syncs > 0 }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(syncs, 1)
     }
 
     /// The nudge reaches the Mac's loop through `StandaloneSync`, and a Mac with no loop is ignored.
