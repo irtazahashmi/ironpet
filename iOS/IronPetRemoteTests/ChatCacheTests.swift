@@ -121,4 +121,29 @@ final class ChatCacheTests: XCTestCase {
         XCTAssertNotEqual(cache.load()?.etag, oldETag, "the saved ETag follows the new page")
         XCTAssertEqual(cache.load()?.snapshot.items.count, 6)
     }
+
+    /// #1315 S5: with the Mac away, a chat that shows messages kept on the phone keeps showing them. The full-page error covers only a
+    /// chat with nothing to show.
+    func testAChatWithMessagesKeptOnThePhoneHasNoFullPageErrorWhenTheMacIsAway() async throws {
+        let away = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x")
+        func chat() -> ChatModel { ChatModel(client: away, events: NoEvents(), session: "mac-thread-1", onUnauthorized: {}) }
+
+        let empty = chat()
+        await empty.refresh()
+        XCTAssertTrue(empty.showsLoadError, "nothing to show and no answer is the full-page error")
+
+        let synced = chat()
+        synced.showSyncedCopy([StoredChatMessage(id: "m-1", role: .user, text: "What is on today?"),
+                               StoredChatMessage(id: "m-2", role: .assistant, text: "Two meetings and a review."),
+                               StoredChatMessage(id: "m-3", role: .tool, text: "ran a tool")])
+        await synced.refresh()
+        XCTAssertEqual(synced.items.map(\.text), ["What is on today?", "Two meetings and a review."], "the synced copy shows, text lines only")
+        XCTAssertFalse(synced.showsLoadError)
+
+        let cached = chat()
+        cached.useCache(MemoryChatCache(SavedChat(etag: nil, snapshot: server.chat, hasOlderHistory: false)))
+        await cached.refresh()
+        XCTAssertEqual(cached.items.count, 5)
+        XCTAssertFalse(cached.showsLoadError, "the saved page stays in view with the Mac away")
+    }
 }

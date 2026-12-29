@@ -457,6 +457,7 @@ final class ChatModel: SocketModel {
         else { return false }
         if case .snapshot(let fresh, let newETag) = result {
             if fresh.threadID == id {
+                dropSyncedCopy()
                 sessionOpen = true
                 cursor = nil
                 var page = fresh
@@ -468,6 +469,7 @@ final class ChatModel: SocketModel {
             } else {
                 sessionOpen = false
                 guard let saved = await read({ try await self.client.chatThread(id: id, limit: Self.pageSize, agentId: self.agentId) }) else { return false }
+                dropSyncedCopy()
                 var page = fresh
                 page.threadID = id
                 page.title = saved.thread.title
@@ -592,6 +594,30 @@ final class ChatModel: SocketModel {
         saved.activity = nil
         saved.runStarted = nil
         return saved
+    }
+
+    /// A chat that shows messages kept on the phone (the saved page, or the synced copy of a session) is not a chat that never loaded, so the
+    /// full-page error stays away and the strip says the Mac is not reachable.
+    override var showsLoadError: Bool { super.showsLoadError && items.isEmpty }
+
+    /// True while the messages on screen are the synced copy of a session, put there by `showSyncedCopy`, and no read has replaced them.
+    @ObservationIgnored private var showsSyncedCopy = false
+
+    /// Clears the synced copy once the Mac's page is about to replace it. A read that fails halfway keeps the copy on screen.
+    private func dropSyncedCopy() {
+        guard showsSyncedCopy else { return }
+        items = []
+        showsSyncedCopy = false
+    }
+
+    /// Shows the phone's synced copy of a session, so opening it with the Mac away shows the messages saved last time. The first read
+    /// that works replaces them with the Mac's page. Only a chat with nothing shown takes it, and only text lines: an image or a tool
+    /// line stays on the Mac until it answers.
+    func showSyncedCopy(_ messages: [StoredChatMessage]) {
+        guard snapshot == nil, items.isEmpty else { return }
+        items = messages.filter { $0.image == nil && ($0.role == .user || $0.role == .assistant) }
+            .map { RemoteChatItem(id: $0.id, kind: $0.role.rawValue, text: $0.text) }
+        showsSyncedCopy = !items.isEmpty
     }
 
     /// Shows the chat saved last time, at once, and saves each page the Mac answers from now on. Only a launch with nothing shown loads it.

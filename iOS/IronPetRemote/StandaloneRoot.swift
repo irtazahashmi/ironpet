@@ -164,6 +164,7 @@ struct MacSessionChatView: View {
         // The chat outlives this screen while a message in it waits for the Mac, and comes back when the session is opened again.
         let model = agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device)
         model.ranOnLabels = sync.sessionDevices(thisDevice: PhoneDeviceName().current).ranOnLabels(sessionOwner: session.owner)
+        model.showSyncedCopy(session.messages)
         _model = State(initialValue: model)
     }
 
