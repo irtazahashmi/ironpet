@@ -91,6 +91,55 @@ final class DesktopAgentRunnerTests: XCTestCase {
         XCTAssertTrue(order.contains { $0.hasPrefix("finished/stopped") || $0.hasPrefix("failed/") || $0 == "idle/off" }, "\(order)")
     }
 
+    func testAStopByEscEndsTheTaskAsStoppedByEscAndTheShortcutDoesNot() async throws {
+        for (by, expected) in [("esc", DesktopTask.Stopper.esc), (nil, .shortcut)] as [(String?, DesktopTask.Stopper)] {
+            provider = FakeProvider([[call("press", ["id": 2, "needs_confirmation": true])], [done()]])
+            let task = try XCTUnwrap(runner.start(transcript: "cancel the review"))
+            try await waitUntil("the question shows") { self.runner.view.mode == .asking }
+            if by == "esc" { runner.stop(reason: "Esc", by: .esc) } else { runner.stop() }
+            await task.value
+            XCTAssertEqual(agent.currentTask?.ending, .stopped(by: expected), "by \(by ?? "nothing")")
+            XCTAssertTrue(screen.performed.isEmpty)
+        }
+    }
+
+    func testTheFlameStaysBesideThePointerOnTheSideFacingTheMiddleAndGoesWithTheRequest() async throws {
+        runner.displays = { [DesktopRect(x: 0, y: 0, width: 1440, height: 900), DesktopRect(x: 1440, y: 0, width: 1920, height: 1080)] }
+        let started = expectation(description: "the step runs")
+        screen.performHook = { _ in started.fulfill(); try? await Task.sleep(nanoseconds: 1_000_000_000) }
+        provider = FakeProvider([[call("press", ["id": 2])], [done()]])
+        let task = try XCTUnwrap(runner.start(transcript: "press cancel"))
+        await fulfillment(of: [started], timeout: 5)
+        runner.pointerMoved(DesktopPoint(x: 300, y: 300))
+        let first = try XCTUnwrap(runner.view.flame)
+        XCTAssertEqual(first, DesktopPointerCompanion.anchor(pointer: DesktopPoint(x: 300, y: 300), displays: runner.displays(), current: nil).point)
+        XCTAssertNotEqual(first, DesktopPoint(x: 300, y: 300), "the anchor, not the raw pointer")
+        XCTAssertGreaterThan(first.x, 300, "left of the middle: the flame is on its right")
+        runner.pointerMoved(DesktopPoint(x: 2000, y: 300))
+        let second = try XCTUnwrap(runner.view.flame)
+        XCTAssertGreaterThan(second.x, 1440, "the flame is on the second display, where the pointer is")
+        runner.stop()
+        await task.value
+        XCTAssertNil(runner.view.flame, "the flame goes home when the task ends")
+    }
+
+    func testAScrollAfterTheRequestEndedClearsTheDrawingAndTheRunnerSaysWhenInkShows() async throws {
+        var shown: [Bool] = []
+        runner.onInkShown = { shown.append($0) }
+        let window = DesktopRect(x: 0, y: 0, width: 800, height: 600)
+        runner.drawing([DesktopDrawShape(kind: .box, rect: window)], message: nil, window: window, app: "Notes")
+        XCTAssertEqual(shown, [true])
+        XCTAssertFalse(agent.isRunning, "no request runs")
+        runner.receive(.scroll, userData: 0)
+        XCTAssertNil(runner.view.ink)
+        XCTAssertEqual(shown, [true, false])
+        // The runner's own scroll events do not clear it.
+        runner.drawing([DesktopDrawShape(kind: .box, rect: window)], message: nil, window: window, app: "Notes")
+        runner.receive(.scroll, userData: DesktopInputGuard.ownEventMarker)
+        XCTAssertNotNil(runner.view.ink)
+        XCTAssertEqual(shown, [true, false, true], "a new drawing replaces nothing, so it is one start")
+    }
+
     func testStopEndsARunningRequest() async throws {
         let started = expectation(description: "the step runs")
         screen.performHook = { _ in started.fulfill(); try? await Task.sleep(nanoseconds: 1_000_000_000) }

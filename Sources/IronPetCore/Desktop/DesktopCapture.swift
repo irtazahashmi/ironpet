@@ -254,6 +254,12 @@ package enum DesktopRecordingGeometry {
     }
 
     /// The windows a recording of a display leaves out: ironpet's own, and the refused ones.
+    package static func excludedWindows(all: [(id: UInt32, pid: Int32, bundleId: String?)], ownPid: Int32, refused: [UInt32]) -> [UInt32] {
+        var seen = Set<UInt32>()
+        return (DesktopOverlayWindows.excluded(windows: all, ownPid: ownPid) + refused.filter { id in all.contains { $0.id == id } })
+            .filter { seen.insert($0).inserted }
+    }
+
     package static func excludedWindows(all: [(id: UInt32, pid: Int32)], ownPid: Int32, refused: [UInt32]) -> [UInt32] {
         var seen = Set<UInt32>()
         return (DesktopOverlayWindows.excluded(windows: all, ownPid: ownPid) + refused.filter { id in all.contains { $0.id == id } })

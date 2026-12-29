@@ -2,11 +2,17 @@
 //! module records the request when the Desktop agent shortcut is pressed, sends it, and draws what the server says: the avatar, the
 //! card that asks before a risky step, and the marker where the agent acts. Nothing opens on Linux or Windows, whose servers have no
 //! voice agent.
+//!
+//! The flame rests beside the pet (or where the person dropped it) and flies to the element the agent works on and back. Esc is read
+//! from the keyboard state, as the spoken conversation does, and only while there is a recording to drop, a task to stop or a drawing
+//! to clear, so an app in front keeps its Esc whenever there is nothing here to end. This app does not take the key from that app, as
+//! the Mac app's hot key does while a task runs.
 
 pub mod chip;
 pub mod ink;
 pub mod views;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -15,15 +21,18 @@ use gpui::{
     WindowHandle, WindowKind, WindowOptions,
 };
 use ironpet_shell_core::client::ClientError;
-use ironpet_shell_core::desktop_agent::{wav_bytes, Action, AgentModel, CardModel, FlameHome, Mode, OnPress, Point as ScreenPoint, Rect};
+use ironpet_shell_core::desktop_agent::{wav_bytes, Action, AgentModel, CardModel, EscAction, FlameHome, Mode, OnPress, Point as ScreenPoint, Rect};
 use ironpet_shell_core::desktop_agent_ui::{self as ui, Display};
 use ironpet_shell_core::shortcuts::Press;
+use ironpet_shell_core::spoken::KeyEdge;
+use ironpet_shell_core::watched_key::{from_settings, STOP_DESKTOP_AGENT_ID};
 
 use chip::{chip_height, ChipView, CHIP_W};
 use ink::InkView;
 use views::{card_height, AvatarView, CardView, MarkerView, AVATAR_H, AVATAR_W, CARD_W, CIRCLE_AT};
 
 use crate::state::AppState;
+use crate::windows::Windows;
 use crate::voice_io::{Mic, MicEvent};
 
 /// The space between the windows and the display's right edge, and above its bottom edge.
@@ -43,6 +52,18 @@ enum Slot<V> {
 
 pub struct Agent {
     state: Entity<AppState>,
+    /// The pet's window, read for the flame's resting place beside it.
+    windows: Rc<RefCell<Windows>>,
+    pet_bounds: Option<Rect>,
+    pet_watched: Option<gpui::WindowId>,
+    rest_side: Option<ui::Side>,
+    /// Counts the flights, so a new one ends the one that runs.
+    flight_gen: u32,
+    esc_running: bool,
+    /// Counts the drawings and fades, so a fade ends when a new drawing replaces its windows.
+    fade_gen: u32,
+    marker_display: Option<usize>,
+    avatar_hover: bool,
     open_settings: Rc<dyn Fn(&mut App)>,
     mic: Option<Mic>,
     samples: Vec<i16>,
@@ -80,11 +101,20 @@ struct InkWin {
 }
 
 /// Makes the controller at start. `open_settings` opens the app's Settings window for a card's Open Settings button.
-pub fn make(state: &Entity<AppState>, open_settings: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Entity<Agent> {
+pub fn make(state: &Entity<AppState>, windows: Rc<RefCell<Windows>>, open_settings: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Entity<Agent> {
     cx.new(|cx| {
         cx.observe(state, |this: &mut Agent, _, cx| this.sync(cx)).detach();
         Agent {
             state: state.clone(),
+            windows,
+            pet_bounds: None,
+            pet_watched: None,
+            rest_side: None,
+            flight_gen: 0,
+            esc_running: false,
+            fade_gen: 0,
+            marker_display: None,
+            avatar_hover: false,
             open_settings,
             mic: None,
             samples: Vec::new(),
@@ -195,6 +225,7 @@ impl Agent {
                 self.samples.clear();
                 self.heard_listening = false;
                 self.ensure_pump(cx);
+                self.ensure_esc(cx);
             }
             Err(e) => {
                 // The server shows Listening until it is told otherwise.
@@ -276,7 +307,7 @@ impl Agent {
             return;
         }
         let model = self.model(cx);
-        // A recording ends here when the server went back to idle: Esc twice, the x of another client, or a stop.
+        // A recording ends here when the server went back to idle: the x of another client, or a stop.
         if self.mic.is_some() {
             if model.view().mode == Mode::Listening {
                 self.heard_listening = true;
@@ -288,17 +319,27 @@ impl Agent {
         let Some(primary) = cx.primary_display() else { return };
         let display = primary.bounds();
         let displays = Self::displays(cx);
+        let frames: Vec<Rect> = displays.iter().map(|d| d.visible).collect();
         let (dx, dy) = (f32::from(display.origin.x), f32::from(display.origin.y));
         let (dw, dh) = (f32::from(display.size.width), f32::from(display.size.height));
-        // Where the flame rests: the spot the person dragged it to, else the bottom right of the main display.
+        let main_display = Rect { x: dx as f64, y: dy as f64, width: dw as f64, height: dh as f64 };
+        let frame_of = |p: ScreenPoint| ui::display_index(p, &frames).map(|i| frames[i]).unwrap_or(main_display);
+        self.watch_pet(cx);
+        // Where the flame rests: the spot the person dragged it to, else beside the pet, else the bottom right of the main display.
         let home = model.flame_home().and_then(|h| h.resolve(&displays));
-        let home_display = home
-            .and_then(|p| ui::display_index(p, &displays.iter().map(|d| d.visible).collect::<Vec<_>>()))
-            .map(|i| displays[i].visible)
-            .unwrap_or(Rect { x: dx as f64, y: dy as f64, width: dw as f64, height: dh as f64 });
-        let avatar_rect = match home {
-            Some(point) => ui::avatar_rect(point, (AVATAR_W as f64, AVATAR_H as f64), CIRCLE_AT, &home_display),
-            None => Rect { x: (dx + dw - MARGIN - AVATAR_W) as f64, y: (dy + dh - LIFT - AVATAR_H) as f64, width: AVATAR_W as f64, height: AVATAR_H as f64 },
+        let pet = self.pet_rect(cx);
+        let rest_center = ui::rest_center(home, pet, &frames, &mut self.rest_side);
+        let default_rect = Rect { x: (dx + dw - MARGIN - AVATAR_W) as f64, y: (dy + dh - LIFT - AVATAR_H) as f64, width: AVATAR_W as f64, height: AVATAR_H as f64 };
+        let rest_rect = match rest_center {
+            Some(point) => ui::avatar_rect(point, (AVATAR_W as f64, AVATAR_H as f64), CIRCLE_AT, &frame_of(point)),
+            None => default_rect,
+        };
+        let home_display = frame_of(ui::circle_center(&rest_rect, CIRCLE_AT));
+        // During a task the flame flies to the element and back.
+        let flying = model.view().flame.map(|f| ui::flame_target(f, &frames));
+        let avatar_rect = match flying {
+            Some(point) => ui::avatar_rect(point, (AVATAR_W as f64, AVATAR_H as f64), CIRCLE_AT, &frame_of(point)),
+            None => rest_rect,
         };
         let card_now = self.card_now(cx);
         let card_h = card_now.as_ref().map(card_height).unwrap_or(0.0);
@@ -312,23 +353,26 @@ impl Agent {
         if card_now.is_some() {
             sizes.push((CARD_W as f64, card_h as f64));
         }
-        let stacked = ui::stack_beside(&avatar_rect, &home_display, &sizes, 12.0);
+        let stacked = ui::stack_beside(&rest_rect, &home_display, &sizes, 12.0);
         let mut stacked = stacked.into_iter();
         let chip_rect = chip_lines.is_some().then(|| stacked.next()).flatten();
         let card_rect = card_now.is_some().then(|| stacked.next()).flatten();
 
         if model.avatar_visible() {
-            // A moved spot moves the window. While it is being dragged the window is the person's.
-            if !self.dragging && moved(self.avatar_at, avatar_rect) {
-                close(&mut self.avatar, cx);
+            // A moved spot moves the window. While it is being dragged the window is the person's. A flight that already goes to this
+            // spot runs on, so each state change does not restart it.
+            if !self.dragging && matches!(self.avatar, Slot::Open(_)) && moved(self.avatar_at, avatar_rect) {
+                self.avatar_at = Some(avatar_rect);
+                self.fly_avatar(avatar_rect, cx);
             }
             if matches!(self.avatar, Slot::Closed) {
                 self.avatar = Slot::Opening;
+                self.avatar_hover = false;
                 self.avatar_at = Some(avatar_rect);
                 let (state, agent) = (self.state.clone(), cx.entity());
                 self.open(
                     rect_bounds(avatar_rect),
-                    false,
+                    true,
                     move |window, cx| {
                         let view = cx.new(|_| AvatarView { state, agent: agent.clone(), pressed: None });
                         view.update(cx, |_, vcx| {
@@ -346,6 +390,7 @@ impl Agent {
             }
         } else {
             close(&mut self.avatar, cx);
+            self.flight_gen = self.flight_gen.wrapping_add(1);
         }
         // A window keeps the height it opened with, so a card of another height is a new window.
         if let Some(rect) = card_rect {
@@ -378,22 +423,37 @@ impl Agent {
         } else {
             close(&mut self.chip, cx);
         }
-        // The marker covers the display and lets every click through.
-        if model.marker().is_some() {
+        // The marker covers the display that holds its target and lets every click through. A target on another display reopens it there.
+        if let Some(shown) = model.marker() {
+            let at = match &shown {
+                ironpet_shell_core::desktop_agent::Marker::Outline { frame, .. } => frame.center(),
+                ironpet_shell_core::desktop_agent::Marker::Ring { point, .. } => *point,
+            };
+            let index = ui::display_index(at, &frames);
+            if matches!(self.marker, Slot::Open(_)) && self.marker_display != index {
+                close(&mut self.marker, cx);
+            }
             if matches!(self.marker, Slot::Closed) {
                 self.marker = Slot::Opening;
+                self.marker_display = index;
                 let state = self.state.clone();
-                let bounds = Bounds::new(display.origin, display.size);
-                self.open(bounds, true, move |_, cx| cx.new(|_| MarkerView { state }), |this, h| this.marker = h, cx);
+                let frame = index.map(|i| frames[i]).unwrap_or(main_display);
+                self.open(rect_bounds(frame), true, move |_, cx| cx.new(|_| MarkerView { state, origin: (frame.x, frame.y) }), |this, h| this.marker = h, cx);
             }
         } else {
             close(&mut self.marker, cx);
+            self.marker_display = None;
         }
         self.sync_ink(&model, cx);
         // The areas of the avatar, the card and the chip, so a click of the agent never lands on them.
         let mut areas = Vec::new();
         if !matches!(self.avatar, Slot::Closed) {
-            areas.push(avatar_rect);
+            // Away from its resting place only the circle is in the way, not the whole window the label hangs in.
+            areas.push(match flying {
+                Some(point) => ui::circle_frame(point),
+                None => avatar_rect,
+            });
+            self.ensure_pointer(cx);
         }
         if !matches!(self.card, Slot::Closed) {
             areas.extend(card_rect);
@@ -409,7 +469,129 @@ impl Agent {
                 });
             }
         }
+        self.ensure_esc(cx);
         cx.notify();
+    }
+
+    /// The pet window's bounds, from its last move or read now.
+    fn pet_rect(&mut self, cx: &mut Context<Self>) -> Option<Rect> {
+        if self.pet_bounds.is_none() {
+            let pet = self.windows.try_borrow().ok()?.pet?;
+            let bounds = pet.update(cx, |_, window, _| window.bounds()).ok()?;
+            self.pet_bounds = Some(bounds_rect(bounds));
+        }
+        self.pet_bounds
+    }
+
+    /// Follows the pet window's moves, once for each window.
+    fn watch_pet(&mut self, cx: &mut Context<Self>) {
+        let Some(pet) = self.windows.try_borrow().ok().and_then(|w| w.pet) else { return };
+        if self.pet_watched == Some(pet.window_id()) {
+            return;
+        }
+        self.pet_watched = Some(pet.window_id());
+        self.pet_bounds = None;
+        let agent = cx.entity();
+        let _ = pet.update(cx, |_, window, vcx| {
+            vcx.observe_window_bounds(window, move |_, window, vcx| {
+                let bounds = bounds_rect(window.bounds());
+                agent.update(vcx, |a, acx| a.pet_moved(bounds, acx));
+            })
+            .detach();
+        });
+    }
+
+    /// The pet moved or was resized: a flame that rests beside it follows.
+    fn pet_moved(&mut self, bounds: Rect, cx: &mut Context<Self>) {
+        if self.pet_bounds == Some(bounds) {
+            return;
+        }
+        self.pet_bounds = Some(bounds);
+        if self.model(cx).avatar_visible() {
+            self.sync(cx);
+        }
+    }
+
+    /// Moves the avatar window to `to` in `ui::flight`'s steps, 0.2 s in all, or at once with Reduce Motion. A later flight ends this one.
+    fn fly_avatar(&mut self, to: Rect, cx: &mut Context<Self>) {
+        let Slot::Open(handle) = &self.avatar else { return };
+        let handle = *handle;
+        self.flight_gen = self.flight_gen.wrapping_add(1);
+        let generation = self.flight_gen;
+        let primary_height = cx.primary_display().map(|d| f32::from(d.bounds().size.height) as f64).unwrap_or(0.0);
+        let goal = ScreenPoint { x: to.x, y: to.y };
+        let from = handle
+            .update(cx, |_, window, _| bounds_rect(window.bounds()))
+            .map(|b| ScreenPoint { x: b.x, y: b.y })
+            .unwrap_or(goal);
+        let steps = ui::flight(from, goal, reduce_motion());
+        if steps.len() == 1 {
+            let _ = handle.update(cx, |_, window, _| move_window(window, goal, AVATAR_H as f64, primary_height));
+            return;
+        }
+        let interval = Duration::from_secs_f64(ui::FLY_SECONDS / steps.len() as f64);
+        cx.spawn(async move |this, cx| {
+            for step in steps {
+                cx.background_executor().timer(interval).await;
+                let go = this.update(cx, |this, _| this.flight_gen == generation && !this.dragging);
+                if !matches!(go, Ok(true)) {
+                    return;
+                }
+                let _ = handle.update(cx, |_, window, _| move_window(window, step, AVATAR_H as f64, primary_height));
+            }
+        })
+        .detach();
+    }
+
+    /// Watches Esc while there is a recording to drop, a task to stop or a drawing to clear, and not otherwise. It reads the keyboard
+    /// state, so the app in front gets the key in every case.
+    fn ensure_esc(&mut self, cx: &mut Context<Self>) {
+        if self.esc_running || !self.model(cx).esc_wanted(self.mic.is_some()) {
+            return;
+        }
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        self.esc_running = true;
+        cx.spawn(async move |this, cx| {
+            // The key of the `listening.stopDesktopAgent` row, Esc unless the settings say otherwise. Read off the main thread.
+            let key = cx
+                .background_executor()
+                .spawn(async move { setup.client.settings().map(|s| from_settings(&s, STOP_DESKTOP_AGENT_ID)).unwrap_or_default() })
+                .await;
+            // An Esc already held when this starts is not a press.
+            let mut edge = KeyEdge::new(crate::global_esc::down(&key));
+            loop {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                let keep = this.update(cx, |this, cx| {
+                    if !this.model(cx).esc_wanted(this.mic.is_some()) {
+                        this.esc_running = false;
+                        return false;
+                    }
+                    if edge.rose(crate::global_esc::down(&key)) {
+                        this.esc_pressed(cx);
+                    }
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// One press of Esc: drops the recording, else clears the drawing when no task runs, else stops the task.
+    fn esc_pressed(&mut self, cx: &mut Context<Self>) {
+        let action = self.model(cx).on_esc(self.mic.is_some());
+        match action {
+            EscAction::DropRecording => self.drop_recording(cx),
+            EscAction::ClearInk | EscAction::Stop => {
+                let Some(setup) = self.state.read(cx).setup.clone() else { return };
+                std::thread::spawn(move || {
+                    let _ = if action == EscAction::Stop { setup.client.desktop_agent_stop_by_esc() } else { setup.client.desktop_agent_clear_ink(false) };
+                });
+            }
+            EscAction::Ignore => {}
+        }
     }
 
     /// The displays as the flame's saved spot sees them: UUID in upper case, frame, main or not.
@@ -434,10 +616,17 @@ impl Agent {
         if key == self.ink_key {
             return;
         }
+        let before = self.ink_key;
+        self.ink_key = key;
+        self.fade_gen = self.fade_gen.wrapping_add(1);
+        // The drawing ended: its windows fade out over 0.8 s. A new drawing, or the same one without its message, replaces them at once.
+        if ui::ink_change_fades(before, key, !self.ink_wins.is_empty()) {
+            self.fade_ink(cx);
+            return;
+        }
         for win in std::mem::take(&mut self.ink_wins) {
             let _ = win.handle.update(cx, |_, window, _| window.remove_window());
         }
-        self.ink_key = key;
         let Some(shown) = model.ink().cloned() else { return };
         let displays = Self::displays(cx);
         let frames: Vec<Rect> = displays.iter().map(|d| d.visible).collect();
@@ -467,7 +656,7 @@ impl Agent {
                 move |window, cx| {
                     crate::pet_frame::strip_frame(window);
                     prepare_ink(window);
-                    cx.new(|_| InkView { agent, ink, frame, shown: part, shown_at, hover: false })
+                    cx.new(|_| InkView { agent, ink, frame, shown: part, shown_at, hover: false, fading_since: None })
                 },
             );
             cx.spawn(async move |this, cx| {
@@ -485,6 +674,39 @@ impl Agent {
             })
             .detach();
         }
+    }
+
+    /// Fades the drawing's windows out and removes them. A new drawing before it ends removes them at once (`sync_ink`).
+    fn fade_ink(&mut self, cx: &mut Context<Self>) {
+        let generation = self.fade_gen;
+        let began = Instant::now();
+        for win in &self.ink_wins {
+            let _ = win.handle.update(cx, |view, _, _| view.fading_since = Some(began));
+        }
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(16)).await;
+            let keep = this.update(cx, |this, cx| {
+                if this.fade_gen != generation {
+                    return false;
+                }
+                let over = began.elapsed().as_secs_f64() >= ui::FADE_OUT;
+                for win in &this.ink_wins {
+                    if over {
+                        let _ = win.handle.update(cx, |_, window, _| window.remove_window());
+                    } else {
+                        let _ = win.handle.update(cx, |_, _, vcx| vcx.notify());
+                    }
+                }
+                if over {
+                    this.ink_wins.clear();
+                }
+                !over
+            });
+            if !matches!(keep, Ok(true)) {
+                break;
+            }
+        })
+        .detach();
     }
 
     /// While the big message shows, the pointer is watched: on the message the window takes clicks (the x), everywhere else they pass.
@@ -511,7 +733,7 @@ impl Agent {
 
     fn pointer_tick(&mut self, cx: &mut Context<Self>) -> bool {
         let mouse = global_mouse();
-        let mut alive = false;
+        let mut alive = self.avatar_pointer(mouse, cx);
         for win in self.ink_wins.iter().filter(|w| w.has_message) {
             let live = win
                 .handle
@@ -537,9 +759,36 @@ impl Agent {
         alive
     }
 
+    /// The avatar window takes the mouse only while the pointer is on the circle (grown by 8 points) or the x, or a drag is on. Everywhere
+    /// else the clicks pass to the app below. True while the avatar is open.
+    fn avatar_pointer(&mut self, mouse: Option<(f64, f64)>, cx: &mut Context<Self>) -> bool {
+        let Slot::Open(handle) = &self.avatar else { return false };
+        let handle = *handle;
+        let hit = self.dragging
+            || match (mouse, self.avatar_at) {
+                (Some((x, y)), Some(at)) => {
+                    let x_button = Rect { x: AVATAR_W as f64 - 22.0, y: 0.0, width: 22.0, height: 22.0 };
+                    ui::avatar_hit(ScreenPoint { x: x - at.x, y: y - at.y }, CIRCLE_AT, &x_button)
+                }
+                _ => false,
+            };
+        if hit == self.avatar_hover {
+            return true;
+        }
+        self.avatar_hover = hit;
+        let _ = handle.update(cx, |_, window, _| set_ignore_mouse(window, !hit));
+        true
+    }
+
     /// The x on the big message: it goes, and the marks stay when there are any. Without marks the drawing ends.
     pub fn message_closed(&mut self, cx: &mut Context<Self>) {
         let marks_left = self.model(cx).ink().is_some_and(|i| !i.shapes.is_empty());
+        if !marks_left {
+            // The message goes at once, with no fade.
+            for win in std::mem::take(&mut self.ink_wins) {
+                let _ = win.handle.update(cx, |_, window, _| window.remove_window());
+            }
+        }
         self.state.update(cx, |s, _| s.desktop_agent_clear_ink(marks_left));
     }
 
@@ -652,6 +901,7 @@ impl Agent {
             },
             move |window, cx| {
                 crate::pet_frame::strip_frame(window);
+                keep_out_of_screenshots(window);
                 if click_through {
                     ignore_mouse(window);
                 }
@@ -675,6 +925,15 @@ impl Agent {
 
 fn rect_bounds(rect: Rect) -> Bounds<Pixels> {
     Bounds::new(point(px(rect.x as f32), px(rect.y as f32)), size(px(rect.width as f32), px(rect.height.max(1.0) as f32)))
+}
+
+fn bounds_rect(bounds: Bounds<Pixels>) -> Rect {
+    Rect {
+        x: f32::from(bounds.origin.x) as f64,
+        y: f32::from(bounds.origin.y) as f64,
+        width: f32::from(bounds.size.width) as f64,
+        height: f32::from(bounds.size.height) as f64,
+    }
 }
 
 /// Whether a window opened at `was` is more than two points from where it should be now.
@@ -718,6 +977,76 @@ fn ignore_mouse(_window: &Window) {}
 
 #[cfg(not(target_os = "macos"))]
 fn set_ignore_mouse(_window: &Window, _ignore: bool) {}
+
+/// Leaves the window out of every screenshot and screen recording, so the agent never sees its own flame, card or marks.
+#[cfg(target_os = "macos")]
+fn keep_out_of_screenshots(window: &Window) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return };
+    // SAFETY: the handle holds the window's NSView, alive while `window` is borrowed, and this runs on the main thread.
+    unsafe {
+        let view = appkit.ns_view.as_ptr() as *mut AnyObject;
+        let panel: *mut AnyObject = msg_send![view, window];
+        if !panel.is_null() {
+            // NSWindowSharingNone.
+            let _: () = msg_send![panel, setSharingType: 0usize];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_out_of_screenshots(_window: &Window) {}
+
+/// Moves the window so its top left corner is at `to` (y down from the main display's top left). AppKit's origin is the window's bottom
+/// left corner, y up from the main display's bottom left.
+#[cfg(target_os = "macos")]
+fn move_window(window: &Window, to: ScreenPoint, height: f64, primary_height: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::NSPoint;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return };
+    // SAFETY: the handle holds the window's NSView, alive while `window` is borrowed, and this runs on the main thread.
+    unsafe {
+        let view = appkit.ns_view.as_ptr() as *mut AnyObject;
+        let panel: *mut AnyObject = msg_send![view, window];
+        if !panel.is_null() {
+            let origin = NSPoint { x: to.x, y: primary_height - to.y - height };
+            let _: () = msg_send![panel, setFrameOrigin: origin];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn move_window(_window: &Window, _to: ScreenPoint, _height: f64, _primary_height: f64) {}
+
+/// Whether the person asked the system for less motion.
+#[cfg(target_os = "macos")]
+fn reduce_motion() -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+
+    // SAFETY: a plain query of the shared workspace, made on the main thread.
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        if workspace.is_null() {
+            return false;
+        }
+        let reduce: Bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+        reduce.as_bool()
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reduce_motion() -> bool {
+    false
+}
 
 /// An ink window passes clicks, sits one level under the avatar's and stays out of screenshots, as the Mac's ink panels do.
 #[cfg(target_os = "macos")]

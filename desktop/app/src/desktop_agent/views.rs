@@ -233,16 +233,59 @@ impl Render for CardView {
     }
 }
 
+/// The marker with its frame or point moved into the display's own coordinates.
+fn shifted(marker: Marker, origin: (f64, f64)) -> Marker {
+    match marker {
+        Marker::Outline { mut frame, label, effect } => {
+            frame.x -= origin.0;
+            frame.y -= origin.1;
+            Marker::Outline { frame, label, effect }
+        }
+        Marker::Ring { mut point, label, effect } => {
+            point.x -= origin.0;
+            point.y -= origin.1;
+            Marker::Ring { point, label, effect }
+        }
+    }
+}
+
 /// The marker window's content.
 pub struct MarkerView {
     pub state: gpui::Entity<crate::state::AppState>,
+    /// The top left corner of the display the window covers, in screen points. The marker is drawn from there.
+    pub origin: (f64, f64),
 }
 
 impl Render for MarkerView {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         match self.state.read(cx).desktop_agent.marker() {
-            Some(shown) => marker(&shown),
+            Some(shown) => marker(&shifted(shown, self.origin)),
             None => div(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ironpet_shell_core::desktop_agent::{Point, Rect};
+    use ironpet_shell_core::desktop_agent_ui::display_index;
+
+    #[test]
+    fn a_target_on_the_second_display_opens_the_marker_there_and_is_drawn_from_that_displays_corner() {
+        let frames = [Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }, Rect { x: 1440.0, y: 0.0, width: 1920.0, height: 1080.0 }];
+        let target = Marker::Outline { frame: Rect { x: 1540.0, y: 100.0, width: 200.0, height: 40.0 }, label: "Send".into(), effect: "click".into() };
+        let centre = Point { x: 1640.0, y: 120.0 };
+        let index = display_index(centre, &frames).unwrap();
+        assert_eq!(index, 1);
+        let origin = (frames[index].x, frames[index].y);
+        match shifted(target, origin) {
+            Marker::Outline { frame, .. } => assert_eq!((frame.x, frame.y), (100.0, 100.0)),
+            _ => panic!("an outline"),
+        }
+        match shifted(Marker::Ring { point: Point { x: 1500.0, y: 50.0 }, label: String::new(), effect: String::new() }, origin) {
+            Marker::Ring { point, .. } => assert_eq!((point.x, point.y), (60.0, 50.0)),
+            _ => panic!("a ring"),
         }
     }
 }

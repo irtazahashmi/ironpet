@@ -122,6 +122,9 @@ package final class DesktopAgentRunner {
     package private(set) var history: [DesktopAgentView] = []
     /// Called after each change, with the new view.
     package var onChange: (DesktopAgentView) -> Void = { _ in }
+    /// Called when marks start or stop showing. The Mac server watches the user's input while they show, so a scroll clears them.
+    package var onInkShown: (Bool) -> Void = { _ in }
+    private var inkWasShown = false
     /// The part the last published change was about: `state`, `ink` or `chip`. It is set before `onChange` runs.
     package private(set) var lastPart = "state"
     /// Turns a recording into words. Throws a sentence for the card.
@@ -266,10 +269,18 @@ package final class DesktopAgentRunner {
         return was
     }
 
-    /// The flame follows the pointer the agent moves. Called from the Mac's pointer driver.
+    /// The displays' frames in global top-left points, set by the Mac server. They place the flame beside the pointer.
+    package var displays: () -> [DesktopRect] = { [] }
+    /// The side of the pointer the flame is on, kept while the pointer stays near the middle of its display.
+    private var flameSide: DesktopHelperSide?
+
+    /// The flame follows the pointer the agent moves, beside it and not on it (`DesktopPointerCompanion`). Called from the Mac's
+    /// pointer driver.
     package func pointerMoved(_ point: DesktopPoint) {
         guard view.mode == .working else { return }
-        view.flame = point
+        let anchor = DesktopPointerCompanion.anchor(pointer: point, displays: displays(), current: flameSide)
+        flameSide = anchor.side
+        view.flame = anchor.point
         publish()
     }
 
@@ -435,6 +446,7 @@ package final class DesktopAgentRunner {
         view.card = nil
         view.target = nil
         view.flame = nil
+        flameSide = nil
         view.canResume = false
         publish()
     }
@@ -487,6 +499,7 @@ package final class DesktopAgentRunner {
         }
         view.target = nil
         view.flame = nil
+        flameSide = nil
         publish()
         if inkLife != nil { inkFinishedAt = now() }
         settle(after: silent ? 0 : DesktopAvatarHold.seconds(ended), cardHold: hold)
@@ -612,6 +625,10 @@ package final class DesktopAgentRunner {
         let setting = config().desktopControl.showStatusLabel
         view.label = DesktopStatusModel.make(look: view.look, step: statusStep, modeOn: view.mode != .idle, setting: setting)
         view.revision += 1
+        if (view.ink != nil) != inkWasShown {
+            inkWasShown = view.ink != nil
+            onInkShown(inkWasShown)
+        }
         history.append(view)
         if history.count > Self.historyLimit { history.removeFirst(history.count - Self.historyLimit) }
         onChange(view)

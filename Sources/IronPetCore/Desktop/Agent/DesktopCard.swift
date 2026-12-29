@@ -168,7 +168,19 @@ package enum DesktopCardPlacement {
 /// The agent's own overlay windows (avatar, card, outline) are left out of its screenshots: a window of this process is never part of a
 /// picture of a display.
 package enum DesktopOverlayWindows {
+    /// The bundle id prefix of the IronPet desktop app (Windows and Linux builds draw the same windows on a Mac server).
+    package static let desktopAppPrefix = "ai.ironpet.desktop"
+
+    package static func isDesktopApp(bundleId: String?) -> Bool {
+        bundleId?.hasPrefix(desktopAppPrefix) ?? false
+    }
+
     package static func excluded(windows: [(id: UInt32, pid: Int32)], ownPid: Int32) -> [UInt32] {
         windows.filter { $0.pid == ownPid }.map(\.id)
+    }
+
+    /// The windows of this process and of the desktop app, which draws the flame, the card and the ink for this server.
+    package static func excluded(windows: [(id: UInt32, pid: Int32, bundleId: String?)], ownPid: Int32) -> [UInt32] {
+        windows.filter { $0.pid == ownPid || isDesktopApp(bundleId: $0.bundleId) }.map(\.id)
     }
 }

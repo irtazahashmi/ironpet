@@ -139,8 +139,14 @@ package final class MacServerDesktopAgent {
         agent.modeOn = { false }
         agent.onState = { [weak self, weak runner] state in
             runner?.stateChanged(state)
-            self?.inputWatch(state != .idle)
+            self?.stateIdle = state == .idle
+            self?.inputWatch()
         }
+        runner.onInkShown = { [weak self] shown in
+            self?.inkShowing = shown
+            self?.inputWatch()
+        }
+        runner.displays = { Self.displayFrames() }
 
         let tools = DesktopService(shared)
         service = tools
@@ -163,10 +169,27 @@ package final class MacServerDesktopAgent {
         Task { await codex.shutdown() }
     }
 
-    /// The monitor of the user's own input runs only while a request does.
-    private func inputWatch(_ running: Bool) {
+    private var stateIdle = true
+    private var inkShowing = false
+
+    /// Whether the user's own input is watched: while a request runs, and while marks show with nothing running, so a scroll clears them.
+    package nonisolated static func watchesInput(idle: Bool, inkShowing: Bool) -> Bool { !idle || inkShowing }
+
+    /// The displays in global top-left points, the space of the accessibility points.
+    private static func displayFrames() -> [DesktopRect] {
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &ids, &count)
+        return ids.prefix(Int(count)).map {
+            let rect = CGDisplayBounds($0)
+            return DesktopRect(x: rect.origin.x, y: rect.origin.y, width: rect.width, height: rect.height)
+        }
+    }
+
+    private func inputWatch() {
         guard dependencies.watchInput else { return }
-        if running {
+        if Self.watchesInput(idle: stateIdle, inkShowing: inkShowing) {
             if monitor == nil { monitor = MacInputMonitor { [weak self] event, data in self?.runner?.receive(event, userData: data) } }
             monitor?.start()
         } else {

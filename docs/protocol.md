@@ -564,7 +564,7 @@ On a Mac server the voice agent that controls the Mac runs in the server, with t
 | `GET /v1/desktop-agent` | The view to draw now. |
 | `POST /v1/desktop-agent/listening` | The recording began: the avatar shows Listening. |
 | `POST /v1/desktop-agent/start` | The recording ended. The body is the clip (`audio/wav`, 16 kHz mono) or JSON `{"transcript": "..."}`. Answers 202 `{"started": true}` at once and 409 `conflict` while another request runs. The request's states follow as events. |
-| `POST /v1/desktop-agent/stop` | Stops what runs and answers a waiting question no. |
+| `POST /v1/desktop-agent/stop` | Stops what runs and answers a waiting question no. The body is optional. With `{"by": "esc"}` the task ends as stopped with Esc, otherwise as stopped with the shortcut. |
 | `POST /v1/desktop-agent/approve`, `POST /v1/desktop-agent/deny` | The Yes and No of the card. With no question waiting they do nothing. |
 | `POST /v1/desktop-agent/resume` | Continues a paused request. |
 | `POST /v1/desktop-agent/areas` | Body `{"areas": [{"x","y","width","height"}]}`: the screen frames of the desktop app's own avatar and card, so a click of the agent never lands on them. |

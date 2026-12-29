@@ -236,7 +236,7 @@ package final class ReplyDraftController: ObservableObject {
     // MARK: Mac
 
     /// The desktop app that presses the shortcut is never the window to read, as the Swift app never reads itself.
-    package nonisolated static let desktopAppPrefix = "ai.ironpet.desktop"
+    package nonisolated static let desktopAppPrefix = DesktopOverlayWindows.desktopAppPrefix
 
     package nonisolated static func frontmostApp() -> CaptureApp? {
         guard let running = NSWorkspace.shared.frontmostApplication, let bundleId = running.bundleIdentifier,

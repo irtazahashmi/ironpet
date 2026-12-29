@@ -169,6 +169,23 @@ final class MacServerDesktopAgentTests: XCTestCase {
         }
     }
 
+    func testTheInputMonitorRunsWhileARequestRunsAndWhileInkShowsWithTheAgentIdle() {
+        XCTAssertFalse(MacServerDesktopAgent.watchesInput(idle: true, inkShowing: false), "idle with nothing drawn: no monitor")
+        XCTAssertTrue(MacServerDesktopAgent.watchesInput(idle: true, inkShowing: true), "a scroll must clear the ink after the request")
+        XCTAssertTrue(MacServerDesktopAgent.watchesInput(idle: false, inkShowing: false))
+        XCTAssertTrue(MacServerDesktopAgent.watchesInput(idle: false, inkShowing: true))
+    }
+
+    func testTheStopRouteTakesAReasonAndNoBodyStaysTheShortcut() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let plain = try await call(app, desktop, "POST", "/v1/desktop-agent/stop")
+        XCTAssertEqual(plain.status, 200)
+        let esc = try await call(app, desktop, "POST", "/v1/desktop-agent/stop", body: Data("{\"by\":\"esc\"}".utf8), type: "application/json")
+        XCTAssertEqual(esc.status, 200)
+        XCTAssertEqual(esc.json["stopped"] as? Bool, true)
+    }
+
     func testTheFlamesRestingSpotIsSavedInTheSettingAndReadBack() async throws {
         let app = try await start()
         let desktop = try await token(app)

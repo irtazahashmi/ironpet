@@ -83,7 +83,10 @@ package final class DesktopAgentAPI {
         currentRun = run
     }
 
-    package func stop() { runner.stop(reason: "stop", by: .shortcut) }
+    /// The x and the shortcut stop the task as `.shortcut`. With `by: "esc"` the desktop app says that Esc did.
+    package func stop(by: String? = nil) {
+        if by == "esc" { runner.stop(reason: "Esc", by: .esc) } else { runner.stop(reason: "stop", by: .shortcut) }
+    }
     package func approve() { runner.approve() }
     package func deny() { runner.deny() }
     package func resume() { runner.resume() }
