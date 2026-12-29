@@ -147,6 +147,9 @@ package final class MeetingRegenerator {
     }
     /// Splits speakers inside a chunk. `AppDelegate` sets the Mac one; without it the transcript stays by track.
     package var diarizer: SpeakerDiarizing = UnsupportedDiarizer()
+    /// Called with the name of a run when it starts, and returns the call that ends it. The Mac sets it to log the graphics footprint
+    /// around each chunk. Core has no Mac frameworks, so it only calls the hook.
+    package var trace: @Sendable (String) -> @Sendable () -> Void = { _ in {} }
     package var voiceStore: VoiceStore = .unwired
     /// Starts the summary agent. `AppDelegate` sets the Mac one.
     package var spawner: ProcessSpawner = UnsupportedProcessSpawner()
@@ -283,7 +286,7 @@ package final class MeetingRegenerator {
             let segments: [TimedSegment]
             let speakers: ChunkDiarization?
             do {
-                (segments, speakers) = try await Self.transcribe(chunk, make: makeTranscriber, diarizer: splitter)
+                (segments, speakers) = try await Self.transcribe(chunk, make: makeTranscriber, diarizer: splitter, trace: trace)
             } catch {
                 throw RegenerationError(message: "Could not transcribe \(chunk.url.lastPathComponent): "
                     + "\(error.localizedDescription) The transcript and summary are unchanged.")
@@ -315,7 +318,10 @@ package final class MeetingRegenerator {
 
     /// A diarization failure is not a transcription failure: the lines keep the track name, as in a live meeting.
     private nonisolated static func transcribe(_ chunk: ChunkInfo, make: () -> Transcriber,
-                                               diarizer: SpeakerDiarizing?) async throws -> ([TimedSegment], ChunkDiarization?) {
+                                               diarizer: SpeakerDiarizing?, trace: @Sendable (String) -> @Sendable () -> Void = { _ in {} })
+        async throws -> ([TimedSegment], ChunkDiarization?) {
+        let end = trace("meeting.regenerate")
+        defer { end() }
         let transcriber = make()
         let segments = try await transcriber.transcribeSegments(wav: try Data(contentsOf: chunk.url))
         let speakers = diarizer == nil ? nil : try? await diarizer?.diarize(wav: chunk.url)

@@ -207,11 +207,11 @@ package final class OnDeviceVoiceModels: ObservableObject {
             guard let self else { return }
             do {
                 downloadCount += 1
-                try await download(kind) { fraction in
+                try await GraphicsFootprint.track("models.download") { try await download(kind) { fraction in
                     Task { @MainActor [weak self] in
                         if case .downloading = self?.state(kind) { self?.states[kind] = .downloading(fraction: min(1, max(0, fraction))) }
                     }
-                }
+                } }
                 try Task.checkCancellation()
                 // A download that returns without error but leaves no files must not count as done.
                 guard filesPresent(kind) else {

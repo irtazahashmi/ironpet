@@ -214,6 +214,32 @@ final class MeetingRegenerationTests: XCTestCase {
 
     // MARK: S2
 
+    /// Regenerate and import take the same chunk path as a live meeting, so each chunk runs between a start and an end of the trace
+    /// hook, which the Mac uses to log the graphics footprint (issue 1350). A chunk that throws still ends its run.
+    func testEachChunkRunsBetweenAStartAndAnEndOfTheTrace() async throws {
+        let events = TraceEvents()
+        regenerator.trace = { name in
+            events.add("start \(name)")
+            return { events.add("end \(name)") }
+        }
+        let ok = await regenerator.regenerate(try record(), mode: .full)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(events.all, Array(repeating: ["start meeting.regenerate", "end meeting.regenerate"], count: 4).flatMap { $0 })
+    }
+
+    func testAChunkThatFailsStillEndsItsTrace() async throws {
+        NumberedStub.reset(failOn: 2)
+        let events = TraceEvents()
+        regenerator.trace = { name in
+            events.add("start \(name)")
+            return { events.add("end \(name)") }
+        }
+        let ok = await regenerator.regenerate(try record(), mode: .full)
+        XCTAssertFalse(ok)
+        XCTAssertEqual(events.all.filter { $0.hasPrefix("start") }.count, events.all.filter { $0.hasPrefix("end") }.count)
+        XCTAssertFalse(events.all.isEmpty)
+    }
+
     func testAFailingChunkLeavesEverythingAsItWas() async throws {
         NumberedStub.reset(failOn: 2)
         let ok = await regenerator.regenerate(try record(), mode: .full)
@@ -528,4 +554,11 @@ private actor AsyncGate {
         waiting.forEach { $0.resume() }
         waiting = []
     }
+}
+
+private final class TraceEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+    var all: [String] { lock.withLock { stored } }
+    func add(_ event: String) { lock.withLock { stored.append(event) } }
 }

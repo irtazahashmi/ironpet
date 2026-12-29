@@ -8,6 +8,10 @@ import Vision
 package enum ScreenOCR {
     /// Lines of text in an image, top to bottom and then left to right.
     package static func recognize(_ image: CGImage) -> [String]? {
+        GraphicsFootprint.trackSync("ocr.recognize") { recognizeUntracked(image) }
+    }
+
+    private static func recognizeUntracked(_ image: CGImage) -> [String]? {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         // Names are not dictionary words, and correction would turn a surname into dictionary words.
@@ -42,6 +46,10 @@ package enum ScreenOCR {
 
     /// A screenshot of the window `id`, which must belong to `pid`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
     package static func screenshot(ofWindow id: CGWindowID, ownedBy pid: pid_t, timeout: TimeInterval = 3) -> CGImage? {
+        GraphicsFootprint.trackSync("capture.window") { screenshotUntracked(ofWindow: id, ownedBy: pid, timeout: timeout) }
+    }
+
+    private static func screenshotUntracked(ofWindow id: CGWindowID, ownedBy pid: pid_t, timeout: TimeInterval) -> CGImage? {
         setProblem(nil)
         guard CGPreflightScreenCaptureAccess() else { setProblem("Screen Recording access is off"); return nil }
         let done = DispatchSemaphore(value: 0)
@@ -113,6 +121,11 @@ package enum ScreenOCR {
     /// With `size`, the picture has that many pixels (the system scales it); `showsCursor` draws the pointer into it.
     package static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4, size: (width: Int, height: Int)? = nil,
                            showsCursor: Bool = false) -> CGImage? {
+        GraphicsFootprint.trackSync("capture.display") { screenshotUntracked(ofDisplay: id, timeout: timeout, size: size, showsCursor: showsCursor) }
+    }
+
+    private static func screenshotUntracked(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval, size: (width: Int, height: Int)?,
+                                            showsCursor: Bool) -> CGImage? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let done = DispatchSemaphore(value: 0)
         let box = ImageBox()

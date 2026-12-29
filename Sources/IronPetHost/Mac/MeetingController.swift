@@ -86,7 +86,7 @@ package final class MeetingController: ObservableObject {
     package var recogniseSpeakers: () -> Bool = { ConfigStore.shared.config.meetings.recogniseSpeakers }
     /// True once the diarization models are on disk. A meeting never downloads them.
     package var speakerModelsReady: () -> Bool = { MainActor.assumeIsolated { SpeakerModels.shared.isReady } }
-    package var diarizer: SpeakerDiarizing = FluidDiarizer()
+    package var diarizer: SpeakerDiarizing = TrackedDiarizer(FluidDiarizer())
     package var voiceStore: VoiceStore = .unwired
     /// Starts the summary agent. `AppDelegate` sets the Mac one.
     package var spawner: ProcessSpawner = UnsupportedProcessSpawner()
@@ -590,7 +590,7 @@ package final class MeetingController: ObservableObject {
             do {
                 let transcriber = make()
                 let wav = try Data(contentsOf: chunk.url)
-                result = .success(try await transcriber.transcribeSegments(wav: wav))
+                result = .success(try await GraphicsFootprint.track("meeting.transcribe") { try await transcriber.transcribeSegments(wav: wav) })
                 // A diarization failure is not a transcription failure: the lines keep the track name.
                 if let diarizer { speakers = try? await diarizer.diarize(wav: chunk.url) }
             } catch {
@@ -908,6 +908,8 @@ package final class MeetingController: ObservableObject {
 
     private func setPhase(_ next: Phase) {
         phase = next
+        // The footprint at each phase, so the processing after a recording stops (final transcription, speakers, summary) shows in the log.
+        GraphicsFootprint.mark("meeting.phase.\(next.rawValue)")
         didChange()
     }
 
