@@ -3,6 +3,7 @@ import Darwin
 import Security
 import XCTest
 @testable import IronPet
+@testable import IronPetKit
 @testable import IronPetCore
 @testable import IronPetMacServer
 @testable import IronPetRemoteNetwork
@@ -146,17 +147,30 @@ final class RemoteServerHarness {
         var poll: RemoteReply
     }
 
-    /// Runs the whole pairing: a code, `POST /v1/pair`, the bubble's Allow and the poll that hands out the token.
+    /// Runs the whole pairing: a code, `POST /v1/pair`, the bubble's Allow for a Mac, and the poll that hands out the token.
     /// `extra` goes into the pairing request too, such as the device's `node_id`.
     func pairDevice(name: String = "Test phone", extra: [String: Any] = [:], headers: [String: String] = [:]) async throws -> Paired {
         let code = service.newPairingCode().code
         let reply = try await request("POST", "/v1/pair", body: ["code": code, "device_name": name].merging(extra) { a, _ in a }, headers: headers)
         XCTAssertEqual(reply.status, 202)
         let id = reply.json["pairing_id"] as! String, secret = reply.json["secret"] as! String
-        try pressBubble(id, "Allow")
+        // A phone or a desktop app is in as soon as the code is valid. Only a Mac waits for Allow.
+        if (extra["device_kind"] as? String) == "mac" { try pressBubble(id, "Allow") }
         let poll = try await request("GET", "/v1/pair/\(id)", headers: ["X-Pairing-Secret": secret])
         XCTAssertEqual(poll.json["status"] as? String, "allowed", String(decoding: poll.data, as: UTF8.self) + " \(poll.status)")
         return Paired(token: poll.json["token"] as! String, deviceID: poll.json["device_id"] as! String, response: reply, code: code, poll: poll)
+    }
+
+    /// What a phone does to pair without a code: commits to a nonce, takes the Mac's nonce and reveals its own. The Allow bubble shows after
+    /// that. Returns the pairing id and secret to poll with.
+    func askToPair(name: String = "Test phone") async throws -> (id: String, secret: String) {
+        let nonce = PairingComparison.nonce()
+        let ask = try await request("POST", "/v1/pair/ask", body: ["device_name": name, "nonce_commit": PairingComparison.commit(nonce)])
+        XCTAssertEqual(ask.status, 202)
+        let id = ask.json["pairing_id"] as! String, secret = ask.json["secret"] as! String
+        let reveal = try await request("POST", "/v1/pair/\(id)/reveal", body: ["nonce": nonce], headers: ["X-Pairing-Secret": secret])
+        XCTAssertEqual(reveal.status, 200)
+        return (id, secret)
     }
 
     func pressBubble(_ pairingID: String, _ title: String) throws {

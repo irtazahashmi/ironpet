@@ -122,7 +122,7 @@ pub trait PagesHost {
     fn device_revoke(&self, _id: &str) -> Result<(), String> {
         Err("Devices cannot be revoked on this host.".into())
     }
-    /// Whether this app is on the server's own computer, which is what lets it give Full control to another device.
+    /// Whether this app may give Full control to another device and revoke one: it is on the server's own computer or holds Full control.
     fn same_machine(&self) -> bool {
         false
     }
@@ -473,7 +473,7 @@ impl PagesHost for Client {
         Client::device_revoke(self, id).map_err(|e| host_message(&e))
     }
     fn same_machine(&self) -> bool {
-        Client::device_me(self).map(|me| me.same_machine).unwrap_or(false)
+        Client::device_me(self).map(|me| me.may_act()).unwrap_or(false)
     }
     fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, String> {
         Client::set_device_full_control(self, id, granted).map_err(|e| host_message(&e))

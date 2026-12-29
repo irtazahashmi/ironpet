@@ -17,14 +17,15 @@ final class SyncPeerTests: XCTestCase {
         return service
     }
 
-    /// Pairs through the service the way the routes do: a code, the request, Allow, and the poll that hands out the token.
+    /// Pairs through the service the way the routes do: a code, the request, Allow for a Mac, and the poll that hands out the token.
     private func pair(_ service: RemoteService, nodeID: String?, kind: String? = nil) throws -> (deviceID: String, poll: RemotePollResult) {
         let code = service.newPairingCode().code
         guard case .accepted(let accepted) = service.pair(code: code, deviceName: "Ana's phone", publicKey: nil, nodeID: nodeID, kind: kind) else {
             XCTFail("pairing was refused")
             throw CancellationError()
         }
-        service.decide(accepted.pairingID, allow: true)
+        // A phone is in at once with a valid code. Only a Mac waits for Allow.
+        if kind == "mac" { service.decide(accepted.pairingID, allow: true) }
         let poll = service.poll(id: accepted.pairingID, secret: accepted.secret)
         guard case .allowed(_, let deviceID, _, _) = poll else { XCTFail("not allowed: \(poll)"); return ("", poll) }
         return (deviceID, poll)

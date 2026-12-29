@@ -80,11 +80,11 @@ Without a display, run `ironpet-front` instead of the app. It is the same front:
 
 ## Allowing a device
 
-The host asks before it pairs a device. A request prints a line with its id, and you type `allow <id>` or `deny <id>` on the host's standard input. `--auto-allow` skips the question, and the host refuses to start with it when `--bind` names a network address. Use it only for a test on one machine.
+A phone or a desktop app that sends a valid pairing code is let in at once. The host prints a line with its id, and you can type `remove <id>` on the host's standard input to take it out again. A Mac that pairs with a link, and a device that asks to pair without a code, still prints a request, and you type `allow <id>` or `deny <id>`. `--auto-allow` skips that question, and the host refuses to start with it when `--bind` names a network address. Use it only for a test on one machine.
 
 ### Full control for a desktop app on another computer
 
-The desktop app on the same computer as the host can change its settings, prompts, writing rules and automations. A desktop app on another computer cannot until you turn on **Full control** for that device. Turn it on from the desktop app on the host's computer, or in **Settings → Devices** of the Mac app when the host is a Mac. Without it, the desktop app's call is refused with `desktop_only`, and the message names the device. Full control does not include Screen text or **Run commands and change files**, and a device that has it cannot pair devices, change who may reach the host or turn Full control on for anyone.
+The desktop app on the same computer as the host can change its settings, prompts, writing rules and automations. A desktop app on another computer has the same access, called **Full control**, from the moment it pairs with a valid code. It also reads screen text, runs commands and changes files, and approves what waits for approval. Turn it off for a device from the desktop app on the host's computer, from another desktop app that has it, or in **Settings → Devices** of the Mac app when the host is a Mac. Without it, the desktop app's call is refused with `desktop_only`, and the message names the device. The pairing link for a phone, Revoke all and rotate, and pairing the host with another Mac stay on the host's own computer.
 
 ## Agents
 

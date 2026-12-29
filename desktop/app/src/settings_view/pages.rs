@@ -1311,7 +1311,7 @@ impl SettingsView {
             let switch = ui::switch(id("device-screen", &row.id), on, true)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_screen(device_id.clone(), !on, cx)));
             let mut controls = div().flex_none().flex().items_center().gap_2();
-            // Only the app on the server's computer gives and takes back Full control, and only for another desktop device.
+            // The app on the server's computer and one with Full control give and take back Full control, for another desktop device.
             if row.full_control_switch {
                 let grant_id = row.id.clone();
                 let granted = row.full_control;
@@ -1320,7 +1320,9 @@ impl SettingsView {
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_full_control(grant_id.clone(), !granted, cx))),
                 );
             }
-            controls = controls.child(div().text_size(crate::ui::tpx(12.0)).child("Screen text")).child(switch);
+            if row.screen_switch {
+                controls = controls.child(div().text_size(crate::ui::tpx(12.0)).child("Screen text")).child(switch);
+            }
             let revoke_id = row.id.clone();
             controls = controls.child(
                 button(id("revoke-device", &row.id), "Revoke", p.text)

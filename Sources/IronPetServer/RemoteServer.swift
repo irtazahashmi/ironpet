@@ -426,7 +426,7 @@ package final class RemoteServer {
         // A new single-use pairing code as a loopback link; the desktop app turns it into the link a phone scans.
         router.post("/v1/devices/pairing") { [self] _, context in
             await self.desktopHost(context) { host in
-                try host.requireSameMachine("a pairing code lets a new device in, so the person at this computer must create it.")
+                try host.requireSameMachine("the link names this computer's loopback address, and the certificate of a TLS front is not part of it, so only this computer's own desktop app can use it.")
                 guard let port = self.port else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "the host is not listening") }
                 self.service.closePairing()
                 let code = self.service.newPairingCode()
@@ -440,7 +440,7 @@ package final class RemoteServer {
         router.delete("/v1/devices/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { host in
-                try host.requireSameMachine("revoking a device is device management, which stays on this computer.")
+                try host.requireDesktop()
                 guard id != context.device?.id else { throw RemoteFailure.invalid("that is this app's own device; use Unpair on the Devices page") }
                 guard self.service.revoke(id) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
                 return ["revoked": id]
@@ -449,7 +449,7 @@ package final class RemoteServer {
         router.post("/v1/devices/revoke-others") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                try host.requireSameMachine("rotating the identity and signing out every device is device management, which stays on this computer.")
+                try host.requireSameMachine("it would sign out this computer's own desktop app too, so the person at this computer does it.")
                 guard (body["confirm"] as? Bool) == true else { throw RemoteFailure.invalid("send \"confirm\": true to do this") }
                 let count = self.service.devices.filter { $0.id != context.device?.id }.count
                 self.service.revokeAllAndRotate(keeping: context.device?.id)
@@ -502,7 +502,7 @@ package final class RemoteServer {
         router.post("/v1/devices/short-code") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                try host.requireSameMachine("a short code lets a phone in, so the person at this computer must enter it.")
+                try host.requireDesktop()
                 guard let code = body["code"] as? String else { throw RemoteFailure.invalid("code must be text") }
                 switch self.service.submitShortCode(code) {
                 case .matched(let name): return ["matched": true, "message": "\(name) asked to pair. Check the six digits on its screen, then press Allow."]
@@ -515,19 +515,20 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                try host.requireSameMachine("a device scope decides what a device may read, so only the person at this computer sets it.")
+                try host.requireDesktop()
                 guard let enabled = body["enabled"] as? Bool else { throw RemoteFailure.invalid("enabled must be true or false") }
                 guard self.service.setScreenAccess(id, granted: enabled) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
                 return ["id": id, "screen": enabled]
             }
         }
-        // Full control for a desktop app on another computer. Only the desktop app on this computer may set it, and a device that holds it
-        // cannot, not even for itself. A phone, a watch or a Mac cannot hold it (400).
+        // Full control for a desktop app on another computer. A desktop app that holds it, or the one on this computer, may set it, but not
+        // for its own device. A phone, a watch or a Mac cannot hold it (400).
         router.put("/v1/devices/:id/full-control") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
-                try host.requireSameMachine("Full control opens this computer to another one, so only the person at this computer gives or takes it back.")
+                try host.requireDesktop()
+                guard id != context.device?.id else { throw RemoteFailure.invalid("that is this app's own device") }
                 guard let granted = body["granted"] as? Bool else { throw RemoteFailure.invalid("granted must be true or false") }
                 guard let device = self.service.store.devices().first(where: { $0.id == id }) else {
                     throw RemoteFailure(status: 404, code: "not_found", message: "no such device")
@@ -732,9 +733,8 @@ package final class RemoteServer {
 
     /// The device's `screen` scope (403) and its hourly limit (429). Nil when the call may go on.
     private func screenGate(_ device: RemoteDevice, _ context: RemoteContext) -> Response? {
-        // The owner at this PC needs no grant: the desktop app on the server's own computer reads the screen text of its own machine. A phone and a
-        // desktop app with Full control still need the scope: Full control does not include Screen text.
-        switch service.authorizeScreen(device, implicit: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)) {
+        // The desktop app on the server's own computer and one with Full control need no grant. A phone needs the Screen text scope.
+        switch service.authorizeScreen(device, implicit: RemoteDesktopHost.isLocalDesktop(device, local: context.local)) {
         case .forbidden: return Self.error(403, "forbidden", "This device may not read the screen. Turn on Screen text for it in Settings → Devices on the Mac.")
         case .limited(let seconds): return Self.limited(seconds)
         case .allowed: return nil
@@ -763,7 +763,7 @@ package final class RemoteServer {
     /// counted against the hourly limit, because one Timeline page asks for an icon for every app on it.
     @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if !RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
+        if !RemoteDesktopHost.isLocalDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
         do {
             let png = try host(for: device, context).journalAppIcon(id)
             return Response(status: .ok, headers: [.cacheControl: "private, max-age=3600", .contentType: "image/png"], body: .init(byteBuffer: ByteBuffer(bytes: png)))
@@ -830,18 +830,18 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
         }
-        // The Mac's Approve and Reject buttons, for the desktop app on the server's own computer only.
+        // The Mac's Approve and Reject buttons, for the desktop app on this computer and one with Full control.
         router.post("/v1/automations/:id/approve") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { host in
-                try host.requireSameMachine("approving what an automation runs is the decision of the person at this computer.")
+                try host.requireDesktop()
                 return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).approve(id))
             }
         }
         router.post("/v1/automations/:id/reject") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { host in
-                try host.requireSameMachine("rejecting what an automation runs is the decision of the person at this computer.")
+                try host.requireDesktop()
                 return RemoteWire.object(try await RemoteAutomations(api: host.api, device: context.device?.id ?? "", sender: nil).reject(id))
             }
         }
@@ -1078,10 +1078,10 @@ package final class RemoteServer {
             }
         }
         addDesktopHostRoutes(to: router)
-        // The server process's own folder permissions, for the desktop app on the server's own computer.
+        // The server process's own folder permissions, for the desktop app on this computer and one with Full control.
         router.get("/v1/settings/permissions") { [self] _, context in
             await self.desktopHost(context) { host in
-                try host.requireSameMachine("these are the permissions of the server process on this computer.")
+                try host.requireDesktop()
                 return ServerPermissions.list(probe: self.permissionProbe)
             }
         }
@@ -1770,10 +1770,10 @@ package final class RemoteServer {
             let name = Self.parameter(context, "name")
             return await self.resources(context) { try $0.trick(name) }
         }
-        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)) } }
+        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) } }
         router.post("/v1/bubbles/:id/actions/:action") { [self] _, context in
             let id = Self.parameter(context, "id"), action = Self.parameter(context, "action")
-            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)) }
+            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) }
         }
         router.get("/v1/agents") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first

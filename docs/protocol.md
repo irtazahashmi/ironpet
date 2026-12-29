@@ -651,22 +651,22 @@ Not yet on the wire. Audio does not fit a request and response, so it has its ow
 
 These routes serve the desktop app. They match what the Mac's own Settings pages and views do. `device_kind` is what a client says of itself when it pairs, so it proves nothing alone. A caller counts as the desktop app when one of two rules holds. `RemoteDesktopHost.isLocalDesktop` applies them for every desktop-only route and for `POST /v1/chat/runtime`.
 
-**Same computer.** All three must hold (`RemoteDesktopHost.isSameMachineDesktop`):
+**Same computer.** All three must hold (`RemoteDesktopHost.isSameMachineDesktop`), which the routes that only work on the server's computer need:
 
 1. The device is of kind `windows`.
 2. It paired through the loopback listener with no forwarding header, which the host records on the device (`local_pairing`). A device the user approved over the network, or through a TLS front such as `tailscale serve`, never has it.
 3. The request itself arrives from a loopback address with no forwarding header: `Forwarded`, `Via`, `X-Real-IP`, `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, `X-Original-Forwarded-For`, any `X-Forwarded-*` or any `Tailscale-*` header.
 
-**Full control.** The device is of kind `windows` and holds the scope `desktop`, shown as "Full control". It is off for every new device. Only the user sets it, on the server's own computer: Settings → Devices on the Mac, or `PUT /v1/devices/:id/full-control` from the same-computer desktop app. Nothing the client sends (kind, name, headers or body) sets or implies it. The host reads the scope from the store on every request, so taking it back refuses the device's next call without a new token or a reconnect. Revoking a device deletes its scopes, and a device that pairs again gets a new id without the grant. Only a device of kind `windows` can hold it: `setFullControlAccess` returns false for a phone, a watch or a Mac, and the access rule ignores the scope on those kinds.
+**Full control.** The device is of kind `windows` and holds the scope `desktop`, shown as "Full control". A desktop app that pairs with a valid code holds it from the start, and the host saves it with the device row. The user or another desktop app that holds Full control takes it back: Settings → Devices on the Mac, or `PUT /v1/devices/:id/full-control` (not for the caller's own device). Nothing else the client sends (name, headers or body) sets or implies it, but the kind is the client's own word, so a phone that claims `windows` with a valid code gets Full control. The host reads the scope from the store on every request, so taking it back refuses the device's next desktop-only call and its next screen read without a new token or a reconnect, and stops a command it started. Removing a device deletes its token and its scopes, so its next call answers `401`, and a device that pairs again gets a new id with Full control from its code. A device paired before this rule keeps exactly the scopes it had. Only a device of kind `windows` can hold it: `setFullControlAccess` returns false for a phone, a watch or a Mac, and the access rule ignores the scope on those kinds.
 
-Full control does not include Screen text (the `screen` scope) or "Run commands and change files" (the `control` scope). Those stay separate switches.
+Full control includes Screen text (the `screen` scope) and "Run commands and change files" (the `control` scope): `setFullControlAccess(_, granted: false)` clears both too. A desktop app has no separate Screen text switch. A phone keeps its own Screen text switch.
 
 The bundled TLS front (`desktop/front`) copies bytes and reads no HTTP, so it cannot add a forwarding header. The Windows host therefore opens a second loopback listener for it on the port after `remote.port`, and every connection on that listener counts as forwarded, whatever its address. The front's upstream is that port. A phone that pairs through the front is never the local desktop app, and neither is the desktop app's own token on that listener. If the second port is taken, the host logs it and phones cannot pair through the front. The Mac app opens no such listener.
 
-The desktop app on the server's own computer reads the screen text and the journal without the `screen` scope (the hourly limit still applies). Any other device needs the scope, a desktop app with Full control included.
+The desktop app on the server's own computer and a desktop app with Full control read the screen text and the journal without the `screen` scope (the hourly limit still applies). A phone needs the scope.
 
 - `GET /v1/devices` answers `{devices: [{id, name, kind, screen, full_control, this_device, last_seen?}]}`, the paired devices with the state of each one's Screen text and Full control switches. `PUT /v1/devices/:id/screen` with `{enabled: bool}` turns Screen text on or off for that device, like Settings → Devices on the Mac, and answers `{id, screen}`. A body without a boolean is `400`, an unknown id `404`.
-- `PUT /v1/devices/:id/full-control` with `{granted: bool}` gives or takes back Full control and answers `{id, full_control}`. Only the desktop app on the server's computer may call it. A body without a boolean is `400`, an unknown id `404`, and a device that cannot hold it (a phone, a watch or a Mac) `400`.
+- `PUT /v1/devices/:id/full-control` with `{granted: bool}` gives or takes back Full control and answers `{id, full_control}`. A desktop app that passes either rule may call it, except for its own device (`400`). A body without a boolean is `400`, an unknown id `404`, and a device that cannot hold it (a phone, a watch or a Mac) `400`.
 - `GET /v1/devices/me` also answers `full_control` (the caller holds the grant) and `same_machine` (the caller passes the same-computer rule now), so a desktop app can say why a route was refused.
 
 A caller that passes neither rule gets `403` with the code `desktop_only` (`mac_only` on `POST /v1/chat/runtime`). The message names the device and the server: "Turn on Full control for <device name> in ironpet Settings → Devices on <server name> to do this from another computer." A caller that holds Full control gets `403` with the code `server_computer_only` on a route that stays on the server's computer, with the reason from the table below. A desktop app paired before the host recorded `local_pairing` pairs again once. The Mac app's own behaviour does not change.
@@ -704,17 +704,17 @@ A caller that passes neither rule gets `403` with the code `desktop_only` (`mac_
 
 ### Route decisions
 
-Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` or `RemoteConnections` (`desktop`), `RemoteChat.runtime(desktop:)`, `authorizeScreen(implicit:)`, `RemoteResources.bubbles(desktop:)` or the dashboard `relay` is listed here with its decision. "Open with Full control" means a device that passes either rule may call it. "Open to every paired device" means the route has no desktop check at all, so a phone may call it too; it is listed because it runs through the same host code. "Server's computer only" means a device that holds Full control gets `403 server_computer_only`. These routes give a device, a person or a bot access to the server, or start a sign-in on the server's browser. `RemoteFullControlTests.testEveryGatedRouteIsInTheRouteTable` fails when a gated route in `RemoteServer.swift` or `RemoteAPIKeyRoutes.swift` is missing from this table.
+Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` or `RemoteConnections` (`desktop`), `RemoteChat.runtime(desktop:)`, `authorizeScreen(implicit:)`, `RemoteResources.bubbles(desktop:)` or the dashboard `relay` is listed here with its decision. "Open with Full control" means a device that passes either rule may call it. "Open to every paired device" means the route has no desktop check at all, so a phone may call it too; it is listed because it runs through the same host code. "Server's computer only" means a device that holds Full control gets `403 server_computer_only`. These routes hand out a link that names the server's loopback address, would sign out the desktop app of the server's computer, join the server to another Mac for sync. `RemoteFullControlTests.testEveryGatedRouteIsInTheRouteTable` fails when a gated route in `RemoteServer.swift` or `RemoteAPIKeyRoutes.swift` is missing from this table.
 
 | Route | Decision | Reason |
 |---|---|---|
 | `GET /v1/devices` | open with Full control | the list shows `full_control` for each device. Reading it changes nothing. |
-| `POST /v1/devices/pairing` | server's computer only | a pairing code lets a new device in, and its link is a loopback address. |
-| `DELETE /v1/devices/:id` | server's computer only | revoking a device is device management. |
-| `POST /v1/devices/revoke-others` | server's computer only | it rotates the identity and signs out every device. |
-| `POST /v1/automations/:id/approve` | server's computer only | approving what an automation runs is the decision of the person at the server. A phone gets `403 desktop_only`, a desktop app with Full control `403 server_computer_only`. |
-| `POST /v1/automations/:id/reject` | server's computer only | the same decision, the other way. Reject turns the automation off. |
-| `GET /v1/settings/permissions` | server's computer only | these are the permissions of the server process on its own computer. |
+| `POST /v1/devices/pairing` | server's computer only | the link names the server's loopback address and carries no certificate, so only the desktop app on the server's computer can use it. |
+| `DELETE /v1/devices/:id` | open with Full control | the same as Revoke in Settings → Devices. The caller's own device answers `400`. A removed device's next call is `401`. |
+| `POST /v1/devices/revoke-others` | server's computer only | it would sign out the desktop app of the server's computer too. |
+| `POST /v1/automations/:id/approve` | open with Full control | the same as the Approve button on the Mac. A phone gets `403 desktop_only`. |
+| `POST /v1/automations/:id/reject` | open with Full control | the same as the Reject button on the Mac. Reject turns the automation off. |
+| `GET /v1/settings/permissions` | open with Full control | the permissions of the server process, as the Mac's Settings → Permissions shows them. |
 | `PUT /v1/settings/project-rules` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/settings/screen` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/settings/skills` | open with Full control | what the Mac's own Settings pages and views do. |
@@ -733,18 +733,18 @@ Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` o
 | `PUT /v1/settings/job-host` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/settings/sessions` | open with Full control | what the Mac's own Settings pages and views do. |
 | `PUT /v1/settings/sessions` | open with Full control | what the Mac's own Settings pages and views do. |
-| `POST /v1/devices/pair-mac` | server's computer only | it joins the server to another Mac's sync, which gives that Mac access. |
-| `POST /v1/devices/short-code` | server's computer only | a short code lets a phone in. |
-| `PUT /v1/devices/:id/screen` | server's computer only | a device scope decides what a device may read. Only the person at the server sets one. |
-| `PUT /v1/devices/:id/full-control` | server's computer only | a device that holds Full control must not give it, not even to itself. |
+| `POST /v1/devices/pair-mac` | server's computer only | pairing for sync is set up on the server's computer, and a Mac that pairs with a link still waits for Allow. |
+| `POST /v1/devices/short-code` | open with Full control | the same as typing a phone's code in Settings → Devices on the Mac. |
+| `PUT /v1/devices/:id/screen` | open with Full control | the same as the Screen text switch in Settings → Devices on the Mac. |
+| `PUT /v1/devices/:id/full-control` | open with Full control | the same as the Full control switch in Settings → Devices on the Mac. The caller's own device answers `400`. |
 | `GET /v1/devices/me` | open with Full control | every device reads its own row. `full_control` and `same_machine` say what it may do. |
-| `GET /v1/screen/status` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/screen/changes` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/screen/captures/:id` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/screen/search` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/screen/recent` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/screen/apps` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `POST /v1/screen/pause` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
+| `GET /v1/screen/status` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `GET /v1/screen/changes` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `GET /v1/screen/captures/:id` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `GET /v1/screen/search` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `GET /v1/screen/recent` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `GET /v1/screen/apps` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `POST /v1/screen/pause` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
 | `GET /v1/settings/file` | open with Full control | answers a path on the server. A client on another computer cannot open it. |
 | `GET /v1/automations/file` | open with Full control | answers a path on the server. A client on another computer cannot open it. |
 | `DELETE /v1/automations/logs` | open with Full control | what the Mac's own Settings pages and views do. |
@@ -767,10 +767,10 @@ Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` o
 | `POST /v1/meetings/:id/speaker` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/meetings/:id/suggestions/dismiss` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/settings` | open with Full control | the desktop sections are added for a device that passes the rule. |
-| `PATCH /v1/settings` | open with Full control | open, except `automations.autoApprove`, `automations.autoApproveBubbles`, `automations.autoFix`, `desktopControl.enabled`, `integrations.shareMCPSignIns`, `voice.baseUrl`, `screenCapture.excludedApps` and `memory.learnFromScreen` (`RemoteDesktopHost.serverComputerKeys`), which weaken a decision the user makes at the server. |
-| `GET /v1/journal/days` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/journal/apps/icon` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
-| `GET /v1/journal/:day` | open with Full control | needs the Screen text scope too, for a device on another computer. Full control does not include it. |
+| `PATCH /v1/settings` | open with Full control | the keys of the phone's settings and of the Mac's own Settings pages, each checked against its rule. |
+| `GET /v1/journal/days` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `GET /v1/journal/apps/icon` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
+| `GET /v1/journal/:day` | open with Full control | a desktop app with Full control reads it without the Screen text scope. A phone needs the scope. |
 | `GET /v1/prompts` | open to every paired device | reading changes nothing and the Mac's own pages need it, so every paired device may read it, a phone too. Only the writes are desktop only. |
 | `GET /v1/prompts/:id` | open to every paired device | reading changes nothing and the Mac's own pages need it, so every paired device may read it, a phone too. Only the writes are desktop only. |
 | `PUT /v1/prompts/:id` | open with Full control | what the Mac's own Settings pages and views do. |
@@ -831,12 +831,12 @@ Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` o
 | `POST /v1/settings/models/delete` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/settings/models/use` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/settings/telegram` | open with Full control | what the Mac's own Settings pages and views do. |
-| `PUT /v1/settings/telegram/token` | server's computer only | the bot token decides which Telegram bot may talk to the agent. |
+| `PUT /v1/settings/telegram/token` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/settings/telegram/test` | open with Full control | what the Mac's own Settings pages and views do. |
-| `POST /v1/settings/telegram/pending/:id/allow` | server's computer only | it lets a Telegram user talk to the agent. |
-| `POST /v1/settings/telegram/pending/:id/deny` | server's computer only | it decides who may talk to the agent. |
-| `POST /v1/settings/telegram/users` | server's computer only | it lets a Telegram user talk to the agent. |
-| `DELETE /v1/settings/telegram/users/:id` | server's computer only | it decides who may talk to the agent. |
+| `POST /v1/settings/telegram/pending/:id/allow` | open with Full control | what the Mac's own Settings pages and views do. |
+| `POST /v1/settings/telegram/pending/:id/deny` | open with Full control | what the Mac's own Settings pages and views do. |
+| `POST /v1/settings/telegram/users` | open with Full control | what the Mac's own Settings pages and views do. |
+| `DELETE /v1/settings/telegram/users/:id` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/settings/voice-test` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/writing-style` | open to every paired device | reading changes nothing and the Mac's own pages need it, so every paired device may read it, a phone too. Only the writes are desktop only. |
 | `GET /v1/writing-style/drafts` | open with Full control | what the Mac's own Settings pages and views do. |
@@ -848,14 +848,14 @@ Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` o
 | `POST /v1/redirects/:id` | open with Full control | the desktop app hands over the callback of a relayed sign-in it started. Another device's id is `404`. |
 | `GET /v1/connections/sign-ins/:id` | open with Full control | account data and connections the desktop app manages, as the Mac's Settings → Connections page does. |
 | `DELETE /v1/connections/sign-ins/:id` | open with Full control | account data and connections the desktop app manages, as the Mac's Settings → Connections page does. |
-| `POST /v1/connections/custom/test` | open with Full control | open, except a custom server that runs a command, which this route starts. |
-| `POST /v1/connections/custom` | open with Full control | open, except a custom server that runs a command (starts a program on the server). An OAuth sign-in is relayed like `POST /v1/composio/sign-in`. Full control does not include running commands. |
-| `PUT /v1/connections/custom/:id` | open with Full control | open, except a custom server that runs a command. |
+| `POST /v1/connections/custom/test` | open with Full control | what the Mac's own Settings pages and views do. |
+| `POST /v1/connections/custom` | open with Full control | open. An OAuth sign-in is relayed like `POST /v1/composio/sign-in`. |
+| `PUT /v1/connections/custom/:id` | open with Full control | what the Mac's own Settings pages and views do. |
 | `PATCH /v1/connections/:id` | open with Full control | account data and connections the desktop app manages, as the Mac's Settings → Connections page does. |
 | `DELETE /v1/connections/:id` | open with Full control | account data and connections the desktop app manages, as the Mac's Settings → Connections page does. |
 | `POST /v1/chat/runtime` | open with Full control | approving the runtime download is the user's choice, made on a device the user allowed. Answers `mac_only` to a device that does not pass. |
-| `GET /v1/bubbles` | open with Full control | open. A bubble with a Mac-only decision keeps its buttons only for the desktop app on the server's computer; every other caller, Full control included, sees an empty `actions` list. |
-| `POST /v1/bubbles/:id/actions/:action` | open with Full control | open, except a bubble with a Mac-only decision (pairing Allow and Deny, an automation's Approve and Reject, a chat tool or desktop control approval, Telegram), which lets a person in or runs a command. Any other caller gets `404`. |
+| `GET /v1/bubbles` | open with Full control | open. A bubble with a Mac-only decision keeps its buttons for a desktop app on the server's computer or with Full control; a phone sees an empty `actions` list. |
+| `POST /v1/bubbles/:id/actions/:action` | open with Full control | open to a desktop app that passes either rule, also for a bubble with a Mac-only decision (a request to pair without a code, the Remove of a paired notice, an automation's Approve and Reject, a chat tool or desktop control approval, Telegram). A phone gets `404`. |
 
 ## Differences between RPC and REST
 
@@ -866,6 +866,12 @@ A method and its REST route do the same thing, but the two bodies are not the sa
 - REST reports a failure with an HTTP status and `{"error": {"code", "message"}}`. RPC reports it as `error` above. The `code` string is the same `APIError` name in both.
 
 Neither side changes in core PR 11. The conformance tests pin the RPC side only.
+
+## Pairing with a code
+
+`POST /v1/pair` takes `{code, device_name, device_kind?, node_id?, public_key?, peer?}` and answers `202` with `{pairing_id, secret, expires_in}`. The code is 128 random bits, works once and for 300 seconds, and five wrong codes close every open code. More than five attempts a minute get `429`. A wrong, used or old code gets `401` and adds no device.
+
+For `device_kind` `phone` (the default) and `windows`, a valid code is the whole check. The first `GET /v1/pair/:id` with `X-Pairing-Secret` answers `{"status": "allowed", token, device_id, ...}`, with no Allow on the server's computer. A `windows` device also holds Full control from that moment, and a phone holds no scope. The kind is the client's own word, so a phone that sends `windows` with a valid code gets Full control. The Mac and the desktop apps with Full control show the notice "<device> paired with <server>" with a Remove button (the bubble `remote-paired:<device id>`), except for the desktop app that paired on the server's own loopback listener. For `device_kind` `mac` the request waits for Allow as before, and `POST /v1/pair/ask` waits for Allow too.
 
 ## Pairing that starts on the phone
 

@@ -62,9 +62,14 @@ final class FullControlRouteTableTests: XCTestCase {
 
     func testTheLocalOnlyRoutesAreMarkedAsSuch() throws {
         let rows = try decisionSection().filter { $0.hasPrefix("| `") }
-        for route in ["PUT /v1/devices/:id/full-control", "POST /v1/devices/pairing", "POST /v1/devices/revoke-others", "POST /v1/devices/pair-mac",
-                      "POST /v1/devices/short-code", "PUT /v1/devices/:id/screen", "DELETE /v1/devices/:id", "POST /v1/settings/telegram/pending/:id/allow"] {
+        for route in ["POST /v1/devices/pairing", "POST /v1/devices/revoke-others", "POST /v1/devices/pair-mac"] {
             XCTAssertTrue(rows.contains { $0.hasPrefix("| `\(route)` | server's computer only |") }, route)
+        }
+        // These answered only the server's computer before a desktop app that pairs with a code held Full control.
+        for route in ["PUT /v1/devices/:id/full-control", "POST /v1/devices/short-code", "PUT /v1/devices/:id/screen", "DELETE /v1/devices/:id",
+                      "POST /v1/settings/telegram/pending/:id/allow", "POST /v1/automations/:id/approve", "POST /v1/automations/:id/reject",
+                      "GET /v1/settings/permissions"] {
+            XCTAssertTrue(rows.contains { $0.hasPrefix("| `\(route)` | open with Full control |") }, route)
         }
     }
 

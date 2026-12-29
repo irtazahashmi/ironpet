@@ -121,7 +121,7 @@ pub fn tray_label(count: usize) -> String {
 pub trait WaitingApi {
     fn bubbles(&self) -> Result<Vec<Bubble>, ClientError>;
     fn automations(&self) -> Result<Vec<Automation>, ClientError>;
-    /// Whether this app runs on the server's own computer.
+    /// Whether this app may answer what waits: it runs on the server's own computer or holds Full control.
     fn same_machine(&self) -> bool;
     fn press(&self, press: &Press) -> Result<(), ClientError>;
 }
@@ -134,7 +134,7 @@ impl WaitingApi for Client {
         Client::automations(self)
     }
     fn same_machine(&self) -> bool {
-        self.device_me().map(|me| me.same_machine).unwrap_or(false)
+        self.device_me().map(|me| me.may_act()).unwrap_or(false)
     }
     fn press(&self, press: &Press) -> Result<(), ClientError> {
         match press {

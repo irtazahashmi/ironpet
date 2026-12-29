@@ -103,6 +103,9 @@ final class RemoteController: ObservableObject {
         service.onPairingRequest = { [weak self] request in
             Task { @MainActor in self?.showPairing(request) }
         }
+        service.onDevicePaired = { [weak self] device, local in
+            Task { @MainActor in self?.showPaired(device, local: local) }
+        }
         service.onPairingResolved = { [weak self] id in
             Task { @MainActor in self?.bubbles.dismiss(Announcer.remotePairingID(id)) }
         }
@@ -301,6 +304,19 @@ final class RemoteController: ObservableObject {
         let service = service
         bubbles.show(Announcer.remotePairingBubble(request, machine: machineName, allow: { service.decide(request.id, allow: true) },
                                                    deny: { service.decide(request.id, allow: false) }))
+        chime()
+    }
+
+    /// A device paired with a code and is in. The code on screen is used up, and the notice offers Remove. This computer's own desktop app
+    /// gets no notice.
+    private func showPaired(_ device: RemoteDevice, local: Bool) {
+        pairing = nil
+        guard !local else { return }
+        let service = service
+        bubbles.show(BubbleBuilders.remotePairedBubble(device, machine: machineName, remove: { [weak self] in
+            service.revoke(device.id)
+            self?.bubbles.dismiss(BubbleBuilders.remotePairedID(device.id))
+        }))
         chime()
     }
 

@@ -4,8 +4,8 @@ import XCTest
 @testable import IronPetCore
 @testable import IronPetServer
 
-/// What only the server's own computer could answer: the desktop app on that computer presses Mac-only bubbles, approves and rejects
-/// automations and reads the server's folder permissions. A phone, and a desktop app on another computer even with Full control, cannot.
+/// What only a Mac window could answer: a desktop app presses Mac-only bubbles, approves and rejects automations and reads the server's
+/// folder permissions. It may be the one on the server's computer or one on another computer with Full control. A phone cannot.
 @MainActor
 final class RemoteDesktopAnswersTests: XCTestCase {
     private struct FakeProbe: ServerPermissionProbe {
@@ -26,7 +26,7 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         local = try await h.pairDevice(name: "Local PC", extra: ["device_kind": "windows"]).token
         let remote = try await h.pairDevice(name: "Far PC", extra: ["device_kind": "windows"], headers: network)
         far = remote.token
-        XCTAssertTrue(h.service.setFullControlAccess(remote.deviceID, granted: true))
+        XCTAssertTrue(try XCTUnwrap(h.service.devices.first { $0.id == remote.deviceID }).has(RemoteScope.desktop), "a code gives a desktop app Full control")
         phone = try await h.pairDevice().token
     }
 
@@ -36,7 +36,8 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         try await h.request(method, path, token: token, body: method == "GET" ? nil : [:], headers: remote ? network : [:])
     }
 
-    private func callers() -> [(String, String, Bool)] { [("phone", phone, false), ("far desktop with Full control", far, true)] }
+    private func phones() -> [(String, String, Bool)] { [("phone", phone, false)] }
+    private func desktops() -> [(String, String, Bool)] { [("local desktop", local, false), ("far desktop with Full control", far, true)] }
 
     private func bubbles(_ token: String, remote: Bool = false) async throws -> [[String: Any]] {
         let reply = try await call("GET", "/v1/bubbles", token, remote: remote)
@@ -58,34 +59,35 @@ final class RemoteDesktopAnswersTests: XCTestCase {
 
     // S1
 
-    func testOnlyTheDesktopAppOnThisComputerSeesAndPressesAPairingRequestsButtons() async throws {
-        let code = h.service.newPairingCode().code
-        let ask = try await h.request("POST", "/v1/pair", body: ["code": code, "device_name": "New phone"])
-        let pairingID = try XCTUnwrap(ask.json["pairing_id"] as? String), secret = try XCTUnwrap(ask.json["secret"] as? String)
-        let bubbleID = Announcer.remotePairingID(pairingID)
-        for (name, token, remote) in callers() {
+    func testADesktopAppSeesAndPressesAnAskersButtonsAndAPhoneDoesNot() async throws {
+        let ask = try await h.askToPair(name: "New phone")
+        let bubbleID = Announcer.remotePairingID(ask.id)
+        for (name, token, remote) in phones() {
             let bubble = try await bubble(bubbleID, token, remote: remote)
             XCTAssertEqual((bubble["actions"] as? [Any])?.count, 0, name)
             let press = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/allow", token, remote: remote)
             XCTAssertEqual(press.status, 404, name)
         }
         XCTAssertEqual(h.service.devices.count, 3, "nothing paired yet")
-        let mine = try await bubble(bubbleID, local)
+        // The desktop app with Full control on another computer answers it.
+        let mine = try await bubble(bubbleID, far, remote: true)
         let allow = try XCTUnwrap(actionID(mine, "Allow"))
         XCTAssertNotNil(actionID(mine, "Deny"))
-        let pressed = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(allow)", local)
+        let pressed = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(allow)", far, remote: true)
         XCTAssertEqual(pressed.status, 200)
         XCTAssertEqual(h.service.devices.count, 4, "the phone paired once")
         let again = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(allow)", local)
         XCTAssertEqual(again.status, 404, "the bubble is gone after the press")
-        let poll = try await h.request("GET", "/v1/pair/\(pairingID)", headers: ["X-Pairing-Secret": secret])
+        let poll = try await h.request("GET", "/v1/pair/\(ask.id)", headers: ["X-Pairing-Secret": ask.secret])
         XCTAssertEqual(poll.json["status"] as? String, "allowed")
+        XCTAssertFalse(try XCTUnwrap(poll.json["device_id"] as? String).isEmpty)
+        let device = try XCTUnwrap(h.service.devices.first { $0.name == "New phone" })
+        XCTAssertTrue(device.scopes.isEmpty, "an allowed phone holds no scope")
     }
 
     func testDenyDeclinesThePairing() async throws {
-        let code = h.service.newPairingCode().code
-        let ask = try await h.request("POST", "/v1/pair", body: ["code": code, "device_name": "New phone"])
-        let pairingID = try XCTUnwrap(ask.json["pairing_id"] as? String), bubbleID = Announcer.remotePairingID(pairingID)
+        let ask = try await h.askToPair(name: "New phone")
+        let bubbleID = Announcer.remotePairingID(ask.id)
         let mine = try await bubble(bubbleID, local)
         let reply = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(try XCTUnwrap(actionID(mine, "Deny")))", local)
         XCTAssertEqual(reply.status, 200)
@@ -94,19 +96,23 @@ final class RemoteDesktopAnswersTests: XCTestCase {
 
     // S3
 
-    func testAToolApprovalBubbleRunsOnceForTheDesktopAppOnThisComputer() async throws {
+    func testAToolApprovalBubbleRunsOnceForADesktopApp() async throws {
         var decisions: [Bool] = []
         h.bubbles.show(Announcer.approvalBubble(id: UUID(), heading: "Ghost wants to: Run npm test", detail: "npm test",
                                                 decide: { decisions.append($0) }, openChat: {}, open: nil))
-        for (name, token, remote) in callers() {
+        for (name, token, remote) in phones() {
             let list = try await bubbles(token, remote: remote)
-            let bubble = try XCTUnwrap(list.first, name)
+            let bubble = try XCTUnwrap(list.first { ($0["id"] as? String)?.hasPrefix("approval:") == true }, name)
             XCTAssertEqual((bubble["actions"] as? [Any])?.count, 0, name)
         }
-        let list = try await bubbles(local)
-        let bubble = try XCTUnwrap(list.first)
+        for (name, token, remote) in desktops() {
+            let list = try await bubbles(token, remote: remote)
+            XCTAssertNotNil(actionID(try XCTUnwrap(list.first { ($0["id"] as? String)?.hasPrefix("approval:") == true }, name), "Allow"), name)
+        }
+        let list = try await bubbles(far, remote: true)
+        let bubble = try XCTUnwrap(list.first { ($0["id"] as? String)?.hasPrefix("approval:") == true })
         let id = try XCTUnwrap(bubble["id"] as? String), allow = try XCTUnwrap(actionID(bubble, "Allow"))
-        let first = try await call("POST", "/v1/bubbles/\(id)/actions/\(allow)", local)
+        let first = try await call("POST", "/v1/bubbles/\(id)/actions/\(allow)", far, remote: true)
         let second = try await call("POST", "/v1/bubbles/\(id)/actions/\(allow)", local)
         XCTAssertEqual([first.status, second.status], [200, 404])
         XCTAssertEqual(decisions, [true], "the call runs once")
@@ -117,7 +123,7 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         h.bubbles.show(Announcer.approvalBubble(id: UUID(), heading: "Ghost wants to: Run npm test", detail: "npm test",
                                                 decide: { decisions.append($0) }, openChat: {}, open: nil))
         let list = try await bubbles(local)
-        let bubble = try XCTUnwrap(list.first)
+        let bubble = try XCTUnwrap(list.first { ($0["id"] as? String)?.hasPrefix("approval:") == true })
         let reply = try await call("POST", "/v1/bubbles/\(try XCTUnwrap(bubble["id"] as? String))/actions/\(try XCTUnwrap(actionID(bubble, "Deny")))", local)
         XCTAssertEqual(reply.status, 200)
         XCTAssertEqual(decisions, [false])
@@ -145,15 +151,22 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         XCTAssertFalse(try h.api.automations.get("backup").enabled)
     }
 
-    func testAPhoneAndAFarDesktopAppCannotApproveOrReject() async throws {
+    func testAPhoneCannotApproveOrRejectAndADesktopAppWithFullControlCan() async throws {
         try waitingAutomation("Disk")
-        for (name, token, remote) in callers() {
+        for (name, token, remote) in phones() {
             for verb in ["approve", "reject"] {
                 let reply = try await call("POST", "/v1/automations/disk/\(verb)", token, remote: remote)
                 XCTAssertEqual(reply.status, 403, "\(name) \(verb)")
             }
         }
         XCTAssertEqual(try h.api.automations.status("disk").approval, .pending)
+        let approved = try await call("POST", "/v1/automations/disk/approve", far, remote: true)
+        XCTAssertEqual(approved.status, 200, String(decoding: approved.data, as: UTF8.self))
+        XCTAssertNil(try h.api.automations.status("disk").approval)
+        try waitingAutomation("Backup")
+        let rejected = try await call("POST", "/v1/automations/backup/reject", far, remote: true)
+        XCTAssertEqual(rejected.status, 200)
+        XCTAssertEqual(try h.api.automations.status("backup").approval, .rejected)
     }
 
     func testApprovingAnUnknownAutomationIs404() async throws {
@@ -171,12 +184,14 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         XCTAssertEqual((ServerPermissions.list(probe: UnsupportedServerPermissionProbe())["permissions"] as? [Any])?.count, 0)
     }
 
-    func testOnlyTheDesktopAppOnThisComputerReadsThePermissions() async throws {
+    func testADesktopAppReadsThePermissionsAndAPhoneDoesNot() async throws {
         h.controller.server!.permissionProbe = FakeProbe()
-        let mine = try await call("GET", "/v1/settings/permissions", local)
-        XCTAssertEqual(mine.status, 200)
-        XCTAssertEqual((mine.json["permissions"] as? [[String: Any]])?.count, 4)
-        for (name, token, remote) in callers() {
+        for (_, token, remote) in desktops() {
+            let mine = try await call("GET", "/v1/settings/permissions", token, remote: remote)
+            XCTAssertEqual(mine.status, 200)
+            XCTAssertEqual((mine.json["permissions"] as? [[String: Any]])?.count, 4)
+        }
+        for (name, token, remote) in phones() {
             let code = try await status("GET", "/v1/settings/permissions", token, remote: remote)
             XCTAssertEqual(code, 403, name)
         }

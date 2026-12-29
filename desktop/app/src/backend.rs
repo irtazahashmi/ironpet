@@ -816,8 +816,8 @@ fn announce(
             let Ok(automation) = client.automation(id) else {
                 return;
             };
-            // Approve and Reject go on the notification only for the app on the server's own computer.
-            let here = client.device_me().map(|me| me.same_machine).unwrap_or(false);
+            // Approve and Reject go on the notification for the app on the server's own computer and for one with Full control.
+            let here = client.device_me().map(|me| me.may_act()).unwrap_or(false);
             announced
                 .first_time("approval", id)
                 .then(|| request_for_approval(&automation, here))

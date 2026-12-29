@@ -185,6 +185,18 @@ final class RemoteResourcesTests: XCTestCase {
         XCTAssertEqual(allowed + approved, 0, "nothing ran")
     }
 
+    func testRemoteResourcesGiveTheButtonsOfAMacOnlyBubbleToADesktopAppAndNotToAPhone() throws {
+        h.bubbles.show(BubbleBuilders.remotePairedBubble(RemoteDevice(id: "d1", name: "Ana's iPhone", created: Date()), machine: "Mac", remove: {}))
+        let resources = RemoteResources(api: h.api, device: "dev", sender: nil)
+        let phone = try XCTUnwrap(resources.bubbleDTOs(desktop: false).first)
+        let desktop = try XCTUnwrap(resources.bubbleDTOs(desktop: true).first)
+        XCTAssertTrue(phone.actions.isEmpty)
+        XCTAssertTrue(phone.macOnly)
+        XCTAssertEqual(desktop.actions.map(\.title), ["Remove"])
+        XCTAssertThrowsError(try resources.press(bubble: "remote-paired:d1", action: "remove", desktop: false))
+        XCTAssertEqual(h.api.bubbles.list().count, 1, "a phone's press removed nothing")
+    }
+
     func testTheAnnouncersApprovalAndPairingBubblesAreMacOnly() {
         XCTAssertTrue(Announcer.approvalBubble(id: UUID(), heading: "Ghost wants to: Run npm test", detail: "npm test", decide: { _ in }, openChat: {}, open: nil).macOnly)
         let user = TelegramBridge.Pending(user: .init(id: 1, isBot: false, firstName: "X", lastName: nil, username: "x"), chat: 1)

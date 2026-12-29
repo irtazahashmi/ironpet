@@ -1857,13 +1857,13 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-14T07:42:30Z"),
         device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-13T15:43:00Z"),
     ];
-    if matches!(case, PagesCase::ServerLocal) {
+    if matches!(case, PagesCase::ServerLocal | PagesCase::ServerFullControl) {
         let mut laptop = device("d-laptop", "LAPTOP-7", "windows", false, false, "2026-12-14T07:30:00Z");
         laptop.full_control = true;
         device_list.push(laptop);
         device_list.push(device("d-desk", "DESK-2", "windows", false, false, "2026-12-14T07:10:00Z"));
     }
-    let devices = DevicesModel::with_devices(device_list).with_same_machine(matches!(case, PagesCase::ServerLocal));
+    let devices = DevicesModel::with_devices(device_list).with_same_machine(matches!(case, PagesCase::ServerLocal | PagesCase::ServerFullControl));
     PagesModel { form, prompts, writing, connections, usage, data, devices, gallery: Default::default(), pets: {
         use ironpet_shell_core::pet_records::{PetRecord, PetRecordsModel};
         let pet = |id: &str, number: i64, name: &str, pet: Option<&str>, agent: &str, enabled: bool| PetRecord {
@@ -2409,6 +2409,9 @@ enum PagesCase {
     ServerRemote,
     /// Devices, as the desktop app on the server's computer sees it: other desktop devices have a Full control switch.
     ServerLocal,
+    /// Devices, as a desktop app on another computer sees it with Full control on: other desktop devices have a Full control switch and
+    /// no Screen text switch, and every device has Revoke.
+    ServerFullControl,
     /// Devices on another computer's server, with the token kept in the Secret Service, the Windows data protection, a file with no
     /// Secret Service running, or a plain token in the file that could not be moved to the secure store yet.
     ServerSecretService,
@@ -3093,6 +3096,19 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::Devices,
         pages: PagesCase::ServerMoveFailed,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-server-full-control",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Devices,
+        pages: PagesCase::ServerFullControl,
         panel: PanelCase::None,
     },
     Shot {
@@ -5280,7 +5296,7 @@ fn open_shot(
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
                     PagesCase::SkillsGroup => view.preview_scroll(4000.0),
                     PagesCase::ReplyDraft | PagesCase::ReplyDraftOldHost => view.preview_scroll(900.0),
-                    PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
+                    PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerFullControl | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
                         use ironpet_shell_core::secret::{FileReason, TokenKeeping};
                         use ironpet_shell_core::server::{DeviceMe, ServerStatus};
                         let remote = !matches!(case_pages, PagesCase::ServerLocal);
@@ -5292,10 +5308,10 @@ fn open_shot(
                             _ => TokenKeeping::Keychain,
                         });
                         let mut status = ServerStatus::from_parts(Some("Studio Mac"), if remote { "https://192.168.1.20:47800" } else { "http://127.0.0.1:47800" });
-                        status.apply(Ok(DeviceMe { name: "OFFICE-PC".into(), full_control: false, same_machine: !remote }));
+                        status.apply(Ok(DeviceMe { name: "OFFICE-PC".into(), full_control: matches!(case_pages, PagesCase::ServerFullControl), same_machine: !remote }));
                         view.preview_server(status);
-                        if !remote {
-                            view.preview_scroll(520.0);
+                        if !remote || matches!(case_pages, PagesCase::ServerFullControl) {
+                            view.preview_scroll(if remote { 1000.0 } else { 520.0 });
                         }
                     }
                     PagesCase::SessionsThisComputer | PagesCase::SessionsOtherComputer => {

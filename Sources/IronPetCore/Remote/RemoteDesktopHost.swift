@@ -3,8 +3,8 @@ import IronPetKit
 
 /// The host routes only the desktop app uses: the journal, the prompts, the writing rules, the path of `automations.json` and the
 /// settings the Mac's own Settings pages edit. A phone cannot call the writes (`403 desktop_only`). The desktop app may call them when it
-/// runs on the same computer as the host, or on another computer that holds Full control (`RemoteScope.desktop`). Routes that give
-/// access to the server stay on the server's computer (`403 server_computer_only`). `docs/protocol.md` lists every route with its decision.
+/// runs on the same computer as the host, or on another computer that holds Full control (`RemoteScope.desktop`), which a desktop app
+/// that pairs with a code holds from the start. The few routes that only work on the server's computer answer `403 server_computer_only`. `docs/protocol.md` lists every route with its decision.
 /// Reads of the journal, prompts and writing rules follow the device token like every other route.
 @MainActor
 package struct RemoteDesktopHost {
@@ -75,7 +75,7 @@ package struct RemoteDesktopHost {
         }
     }
 
-    private func requireDesktop() throws {
+    package func requireDesktop() throws {
         guard desktop else { throw Self.desktopOnly() }
     }
 
@@ -432,19 +432,6 @@ package struct RemoteDesktopHost {
         "replyDraft.agent": .optionalText(max: 64), "replyDraft.model": .optionalText(max: 128), "replyDraft.myNames": .textList(max: 50),
     ]
 
-    /// The settings a desktop app with Full control may not change, because they weaken a decision the user makes at the server's computer:
-    /// what the agent may do without asking, and where the Mac's audio goes. The reason goes into `server_computer_only`.
-    package static let serverComputerKeys: [String: String] = [
-        "automations.autoApprove": "it lets automations run without the approval the user gives on this computer.",
-        "automations.autoApproveBubbles": "it lets automations run without the approval the user gives on this computer.",
-        "automations.autoFix": "it lets the agent change automations without the approval the user gives on this computer.",
-        "desktopControl.enabled": "it lets the agent operate other apps on this computer.",
-        "integrations.shareMCPSignIns": "it shares this computer's app sign-ins with other tools.",
-        "voice.baseUrl": "it decides where this computer's recorded audio is sent.",
-        "screenCapture.excludedApps": "it decides which apps screen capture may read, and Full control does not include Screen text.",
-        "memory.learnFromScreen": "it feeds screen text into memory, and Full control does not include Screen text.",
-    ]
-
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {
         func bad(_ what: String) -> RemoteFailure { RemoteFailure.invalid("\"\(key)\" must be \(what)") }
         switch rule {
@@ -491,7 +478,6 @@ package struct RemoteDesktopHost {
                 continue
             }
             guard let rule = Self.desktopKeys[path] else { throw RemoteFailure.forbidden("\"\(path)\" cannot be changed from the desktop app") }
-            if !sameMachine, let reason = Self.serverComputerKeys[path] { throw Self.serverComputerOnly(reason: reason) }
             try Self.check(value, rule, key: path)
         }
     }
@@ -790,7 +776,7 @@ package struct RemoteDesktopHost {
 
     /// `POST /v1/devices/pair-mac` with `{link}`: pairs to another Mac and starts syncing. Answers once the other Mac has allowed it.
     package func pairWithMac(_ body: [String: Any]) async throws -> [String: Any] {
-        try requireSameMachine("it joins this computer to another Mac's sync, which gives that Mac access.")
+        try requireSameMachine("pairing to another Mac for sync is set up on this computer, and a Mac that pairs here waits for Allow.")
         guard let clients = api.syncClients else { throw Self.unavailable("Syncing with another Mac") }
         guard let text = body["link"] as? String, let link = try? PairingLink(parsing: text) else {
             throw RemoteFailure.invalid("That is not a pairing link. On the other Mac, open Settings, Devices and press Copy pairing link.")
@@ -993,7 +979,7 @@ package struct RemoteDesktopHost {
 
     /// `PUT /v1/settings/telegram/token` with `{token}`: stores the bot token in the host's secret store. An empty token removes it.
     package func telegramSaveToken(_ body: [String: Any]) throws -> [String: Any] {
-        try requireSameMachine("the bot token decides which Telegram bot may talk to this computer's agent.")
+        try requireDesktop()
         let bridge = try telegramBridge()
         guard let token = body["token"] as? String, token.count <= 512 else { throw RemoteFailure.invalid("token must be text of up to 512 characters") }
         guard bridge.saveToken(token) else { throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: "the host could not store the token") }
@@ -1011,7 +997,7 @@ package struct RemoteDesktopHost {
 
     /// `POST /v1/settings/telegram/pending/:id/allow` and `/deny`.
     package func telegramDecide(_ id: String, allow: Bool) throws -> [String: Any] {
-        try requireSameMachine("allowing or refusing a Telegram user decides who may talk to this computer's agent.")
+        try requireDesktop()
         let bridge = try telegramBridge()
         guard let user = Int64(id), bridge.pending.contains(where: { $0.id == user }) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "no pairing request from \"\(id)\"")
@@ -1022,7 +1008,7 @@ package struct RemoteDesktopHost {
 
     /// `POST /v1/settings/telegram/users` with `{id}`: allows a user by their Telegram id.
     package func telegramAddUser(_ body: [String: Any]) throws -> [String: Any] {
-        try requireSameMachine("allowing a Telegram user decides who may talk to this computer's agent.")
+        try requireDesktop()
         let bridge = try telegramBridge()
         guard let number = body["id"] as? NSNumber, !number.isJSONBoolean, number.int64Value > 0, number.doubleValue == Double(number.int64Value) else {
             throw RemoteFailure.invalid("id must be a Telegram user id, a whole number above 0")
@@ -1033,7 +1019,7 @@ package struct RemoteDesktopHost {
 
     /// `DELETE /v1/settings/telegram/users/:id`.
     package func telegramRemoveUser(_ id: String) throws -> [String: Any] {
-        try requireSameMachine("the list of Telegram users decides who may talk to this computer's agent.")
+        try requireDesktop()
         let bridge = try telegramBridge()
         guard let user = Int64(id) else { throw RemoteFailure.invalid("id must be a Telegram user id") }
         bridge.removeUser(id: user)
