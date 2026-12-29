@@ -196,6 +196,13 @@ pub struct FlameHome {
     pub y: f64,
 }
 
+/// A line of the view for the app to read aloud. `id` grows with every line, also across a restart of the server.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Speak {
+    pub id: i64,
+    pub text: String,
+}
+
 /// `GET /v1/desktop-agent`.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 pub struct View {
@@ -229,6 +236,9 @@ pub struct View {
     /// The `draw` tool's marks. Read with `?part=ink`, so a stroke does not re-read the rest.
     #[serde(default)]
     pub ink: Option<Ink>,
+    /// A line the app reads aloud with the saved voice. Its audio is `POST /v1/desktop-agent/speech/:id`.
+    #[serde(default)]
+    pub speak: Option<Speak>,
     /// The running task. Read with `?part=chip`.
     #[serde(default)]
     pub chip: Option<Chip>,
@@ -461,6 +471,7 @@ impl AgentModel {
             busy: self.busy(),
             paused_resumable: self.view.mode == Mode::Paused && self.view.can_resume,
             ink: self.ink().is_some(),
+            speak: self.view.speak.as_ref().map(|line| line.id),
         }
     }
 }
@@ -531,6 +542,32 @@ impl Client {
     /// `POST /v1/desktop-agent/start` with the recording as a WAV. The answer comes at once, and the states follow as events.
     pub fn desktop_agent_start_clip(&self, wav: &[u8]) -> Result<(), ClientError> {
         self.post_bytes::<serde_json::Value>("/v1/desktop-agent/start", "audio/wav", wav).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/heard` with a sentence said while a task runs. The answer is what the server made of it: `stopped`,
+    /// `paused`, `ignored` or `own_voice`. A server without the route answers 404.
+    pub fn desktop_agent_heard(&self, wav: &[u8]) -> Result<String, ClientError> {
+        let reply: serde_json::Value = self.post_bytes("/v1/desktop-agent/heard", "audio/wav", wav)?;
+        Ok(reply.get("outcome").and_then(|v| v.as_str()).unwrap_or("ignored").to_string())
+    }
+
+    /// `POST /v1/desktop-agent/speech/:id`: the audio of a line of the view, as WAV chunks to play in order. Empty when the server cannot
+    /// speak.
+    pub fn desktop_agent_speech(&self, id: i64) -> Result<Vec<Vec<u8>>, ClientError> {
+        use base64::Engine;
+        let reply: serde_json::Value = self.post(&format!("/v1/desktop-agent/speech/{id}"), json!({}))?;
+        Ok(reply
+            .get("chunks")
+            .and_then(|c| c.as_array())
+            .map(|list| {
+                list.iter().filter_map(|c| c.as_str()).filter_map(|c| base64::engine::general_purpose::STANDARD.decode(c).ok()).collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// `POST /v1/desktop-agent/speech/:id/ended`: the line finished playing, so the server counts the echo's tail from now.
+    pub fn desktop_agent_speech_ended(&self, id: i64) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/desktop-agent/speech/{id}/ended"), json!({})).map(|_| ())
     }
 
     /// `GET /v1/desktop-agent?part=`: `ink`, `chip` or `state`, so a stroke of ink does not re-read the card and the avatar.

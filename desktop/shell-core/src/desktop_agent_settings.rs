@@ -22,6 +22,12 @@ pub const ELEMENT_LIST_HELP: &str = "Each step sends the model a list of the fro
 pub const STATUS_LABEL_HELP: &str = "A few words under the flame say what the helper is doing, including the button it is about to click. Turn it off to hide them. Notices and cards show either way.";
 pub const TASK_TIME_HELP: &str =
     "Show how long the running task has taken on the task card by the flame.";
+pub const SPEAK_HELP: &str = "The helper's messages always show as text by the flame. Turn this on to also hear them, and to hear replies to requests it hands to the chat.";
+pub const TALKING_TITLE: &str = "Talking to the helper";
+pub const TALKING_HELP: &str = "While a task runs, a sentence that starts with a stop word stops it, and one that starts with a wait word pauses it. Separate words with commas; a phrase can have up to four words. An empty list turns that interrupt off. Esc, the shortcut and the x on the helper always work.";
+pub const STOP_WORDS_LABEL: &str = "Stop words";
+pub const WAIT_WORDS_LABEL: &str = "Wait words";
+pub const RESET_WORDS: &str = "Reset to defaults";
 pub const FRAMES_HELP: &str = "Saves each picture the helper sends to its model, with its facts, for troubleshooting. The pictures show your screen as the model saw it, with private windows and password fields already hidden. Turn it off when you are done.";
 pub const FLAME_RESET_HELP: &str =
     "You moved the flame to its own resting spot. Reset puts it back beside the pet.";
@@ -281,6 +287,17 @@ pub enum Row {
     TaskTime {
         on: bool,
     },
+    /// "Speak replies". `supported` is false for a server that cannot take the setting: the row shows the too-old line and no switch.
+    SpeakReplies {
+        on: bool,
+        supported: bool,
+    },
+    /// "Talking to the helper": the two word lists, with the Mac's defaults to reset to. Unsupported as above.
+    Words {
+        stop: Vec<String>,
+        wait: Vec<String>,
+        supported: bool,
+    },
     /// "Save the helper's pictures", with the folder field while it is on.
     FrameSaving {
         folder: String,
@@ -318,6 +335,8 @@ impl Row {
             Self::ElementList { .. } => "Element list with the screen",
             Self::StatusLabel { .. } => "Show status under the flame",
             Self::TaskTime { .. } => "Show task time",
+            Self::SpeakReplies { .. } => "Speak replies",
+            Self::Words { .. } => TALKING_TITLE,
             Self::FrameSaving { .. } => "Save the helper's pictures",
             Self::FlameReset => "Reset flame position",
             Self::EffortStart { .. } => "Effort at start",
@@ -334,6 +353,8 @@ impl Row {
             Self::ElementList { .. } => Some(ELEMENT_LIST_HELP),
             Self::StatusLabel { .. } => Some(STATUS_LABEL_HELP),
             Self::TaskTime { .. } => Some(TASK_TIME_HELP),
+            Self::SpeakReplies { supported: true, .. } => Some(SPEAK_HELP),
+            Self::Words { supported: true, .. } => Some(TALKING_HELP),
             Self::FrameSaving { .. } => Some(FRAMES_HELP),
             Self::FlameReset => Some(FLAME_RESET_HELP),
             Self::EffortMax { .. } => Some(EFFORT_HELP),
@@ -390,6 +411,11 @@ pub fn rows(form: &SettingsForm, summary: &str) -> Vec<Row> {
     list.push(Row::StatusLabel {
         on: form.bool_or("desktopControl.showStatusLabel", true),
     });
+    let talk = talk_supported(form);
+    list.push(Row::SpeakReplies {
+        on: form.bool("desktopControl.speakReplies"),
+        supported: talk,
+    });
     list.push(Row::TaskTime {
         on: form.bool("desktopControl.showTaskTime"),
     });
@@ -397,6 +423,11 @@ pub fn rows(form: &SettingsForm, summary: &str) -> Vec<Row> {
     if has_flame_home(form) {
         list.push(Row::FlameReset);
     }
+    list.push(Row::Words {
+        stop: form.list("desktopControl.stopWords"),
+        wait: form.list("desktopControl.waitWords"),
+        supported: talk,
+    });
     list.push(Row::EffortStart {
         chosen: shown_start(form),
     });
@@ -424,6 +455,177 @@ pub fn rows(form: &SettingsForm, summary: &str) -> Vec<Row> {
 /// Whether the server publishes the desktop agent's settings. An older one has no `agentProvider`.
 pub fn server_has_settings(form: &SettingsForm) -> bool {
     form.text("desktopControl.agentProvider").is_some()
+}
+
+/// Whether the server takes the speak and word settings and the sentences heard during a task: it says so in `talkDuringTask`. An older
+/// server publishes the three keys read only, so the two rows show the too-old line and no controls.
+pub fn talk_supported(form: &SettingsForm) -> bool {
+    form.bool("desktopControl.talkDuringTask")
+}
+
+// MARK: Stop and wait words
+
+/// The words that stop and pause a task before the user changes them: the Mac's `DesktopInterruptWords.defaults`.
+pub const DEFAULT_STOP_WORDS: [&str; 7] = ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"];
+pub const DEFAULT_WAIT_WORDS: [&str; 7] = ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"];
+/// The Mac's `DesktopInterruptWords.maxWords`, `maxCharacters` and `maxEntries`.
+pub const MAX_WORDS: usize = 4;
+pub const MAX_CHARACTERS: usize = 30;
+pub const MAX_ENTRIES: usize = 20;
+/// Words after a stop word that only point at what to stop, and words that join phrases. The Mac's `DesktopInterrupt.pointers` and `connectors`.
+const POINTERS: [&str; 6] = ["that", "it", "this", "everything", "please", "now"];
+const CONNECTORS: [&str; 6] = ["and", "then", "okay", "ok", "so", "please"];
+
+pub fn default_stop_words() -> Vec<String> {
+    DEFAULT_STOP_WORDS.iter().map(|w| w.to_string()).collect()
+}
+
+pub fn default_wait_words() -> Vec<String> {
+    DEFAULT_WAIT_WORDS.iter().map(|w| w.to_string()).collect()
+}
+
+/// The Mac's `DesktopFastPath.normalize`: lower case, letters, digits, dots and plus signs only, no politeness words.
+fn normalize_word(text: &str) -> String {
+    let kept: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '.' || c == '+' { c } else { ' ' })
+        .collect();
+    let mut out = kept.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    while out.ends_with('.') {
+        out.pop();
+    }
+    for filler in ["please ", "can you ", "could you ", "hey ironpet ", "ironpet "] {
+        if let Some(rest) = out.strip_prefix(filler) {
+            out = rest.to_string();
+        }
+    }
+    if let Some(rest) = out.strip_suffix(" please") {
+        out = rest.to_string();
+    }
+    out.trim().to_string()
+}
+
+fn only_points(word: &str) -> bool {
+    word.split(' ').all(|w| POINTERS.contains(&w) || CONNECTORS.contains(&w))
+}
+
+/// One field's words and what was refused. The Mac's `DesktopInterruptWords.parse`: entries split on commas and new lines, normalised,
+/// deduplicated (the first stays) and checked.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ParsedWords {
+    pub words: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+pub fn parse_words(text: &str) -> ParsedWords {
+    let mut words: Vec<String> = Vec::new();
+    let mut notes = Vec::new();
+    let mut dropped = 0;
+    for entry in text.split([',', '\n', '\r']) {
+        let shown = entry.trim();
+        if shown.is_empty() {
+            continue;
+        }
+        let word = normalize_word(shown);
+        let count = word.split(' ').count();
+        if word.is_empty() || only_points(&word) {
+            notes.push(format!("\u{2018}{shown}\u{2019} only points at something, so it is left out."));
+        } else if word.chars().count() > MAX_CHARACTERS || shown.chars().count() > MAX_CHARACTERS * 2 {
+            let head: String = shown.chars().take(12).collect();
+            notes.push(format!("\u{2018}{head}\u{2026}\u{2019} is longer than {MAX_CHARACTERS} characters, so it is left out."));
+        } else if count > MAX_WORDS {
+            notes.push(format!("\u{2018}{shown}\u{2019} is longer than {MAX_WORDS} words, so it is left out."));
+        } else if !words.contains(&word) {
+            if words.len() < MAX_ENTRIES {
+                words.push(word);
+            } else {
+                dropped += 1;
+            }
+        }
+    }
+    if dropped > 0 {
+        let was = if dropped == 1 { "was" } else { "were" };
+        notes.push(format!("A list keeps {MAX_ENTRIES} entries; {dropped} {was} left out."));
+    }
+    ParsedWords { words, notes }
+}
+
+/// Both fields at once. The Mac's `DesktopInterruptWords.resolve`: a word in both lists counts as a stop word, and a note says so.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedWords {
+    pub stop: Vec<String>,
+    pub wait: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+pub fn resolve_words(stop_text: &str, wait_text: &str) -> ResolvedWords {
+    let stop = parse_words(stop_text);
+    let wait = parse_words(wait_text);
+    let mut notes = stop.notes.clone();
+    notes.extend(wait.notes);
+    let mut waits = Vec::new();
+    for word in wait.words {
+        if stop.words.contains(&word) {
+            notes.push(format!("\u{2018}{word}\u{2019} is in both lists; it counts as a stop word."));
+        } else {
+            waits.push(word);
+        }
+    }
+    ResolvedWords { stop: stop.words, wait: waits, notes }
+}
+
+/// What the two fields hold and say after a commit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Committed {
+    pub stop_text: String,
+    pub wait_text: String,
+    pub notes: Vec<String>,
+}
+
+fn joined(words: &[String]) -> String {
+    words.join(", ")
+}
+
+/// The text a list shows in its field.
+pub fn words_text(words: &[String]) -> String {
+    joined(words)
+}
+
+/// Commits the two fields on Return or when one loses focus. The text is cleaned the way the Mac cleans it and shown again as cleaned;
+/// the lists go to the server in one patch only when they differ from the saved ones.
+pub fn commit_words(form: &mut SettingsForm, host: &dyn PagesHost, stop_text: &str, wait_text: &str) -> Committed {
+    let resolved = resolve_words(stop_text, wait_text);
+    let saved = (form.list("desktopControl.stopWords"), form.list("desktopControl.waitWords"));
+    if (resolved.stop.clone(), resolved.wait.clone()) != saved {
+        form.set_many(
+            host,
+            vec![
+                ("desktopControl.stopWords", json!(resolved.stop)),
+                ("desktopControl.waitWords", json!(resolved.wait)),
+            ],
+        );
+    }
+    Committed { stop_text: joined(&resolved.stop), wait_text: joined(&resolved.wait), notes: resolved.notes }
+}
+
+/// "Reset to defaults": the Mac's default words go to the server, and the fields show them.
+pub fn reset_words(form: &mut SettingsForm, host: &dyn PagesHost) -> Committed {
+    let (stop, wait) = (default_stop_words(), default_wait_words());
+    form.set_many(
+        host,
+        vec![("desktopControl.stopWords", json!(stop)), ("desktopControl.waitWords", json!(wait))],
+    );
+    Committed { stop_text: joined(&stop), wait_text: joined(&wait), notes: Vec::new() }
+}
+
+/// Whether the lists are the defaults, so the reset button has nothing to do.
+pub fn words_are_default(stop: &[String], wait: &[String]) -> bool {
+    stop == default_stop_words() && wait == default_wait_words()
+}
+
+pub fn toggle_speak_replies(form: &mut SettingsForm, host: &dyn PagesHost) -> bool {
+    form.toggle(host, "desktopControl.speakReplies")
 }
 
 // MARK: Changes
@@ -787,6 +989,11 @@ impl DesktopAgentModel {
         }
     }
 
+    /// The line under the two rows of a server that cannot take the talking settings: task 1's too-old line.
+    pub fn talk_too_old_line(&self) -> String {
+        too_old_line(&self.place_name)
+    }
+
     pub fn log(&self) -> &LogState {
         &self.log
     }
@@ -842,7 +1049,10 @@ mod tests {
             "desktopControl": {
                 "enabled": true, "agentProvider": "anthropic", "agentModel": "", "defaultModel": "claude-sonnet-5-5", "companion": "flame",
                 "elementList": true, "showStatusLabel": true, "showTaskTime": false, "agentEffort": "low", "agentEffortMax": "high",
-                "taskLimit": {"enabled": true, "dollars": 10.0}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "flameHome": null
+                "taskLimit": {"enabled": true, "dollars": 10.0}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "flameHome": null,
+                "talkDuringTask": true, "speakReplies": false,
+                "stopWords": ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"],
+                "waitWords": ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]
             }
         })
     }
@@ -854,7 +1064,8 @@ mod tests {
                 "enabled": true, "agentProvider": "openai", "agentModel": "made-up-model", "defaultModel": "gpt-6.1-terra", "companion": "star",
                 "elementList": false, "showStatusLabel": false, "showTaskTime": true, "agentEffort": "medium", "agentEffortMax": "medium",
                 "taskLimit": {"enabled": false, "dollars": 2.5}, "agentEndPauseSeconds": 2.0, "saveFramesFolder": "~/pics",
-                "flameHome": {"displayId": "D1", "x": 0.5, "y": 0.5}
+                "flameHome": {"displayId": "D1", "x": 0.5, "y": 0.5},
+                "talkDuringTask": true, "speakReplies": true, "stopWords": ["end it"], "waitWords": ["hold on"]
             }
         })
     }
@@ -876,8 +1087,10 @@ mod tests {
                 "Companion",
                 "Element list with the screen",
                 "Show status under the flame",
+                "Speak replies",
                 "Show task time",
                 "Save the helper's pictures",
+                "Talking to the helper",
                 "Effort at start",
                 "Highest effort",
                 "Money limit per task",
@@ -906,33 +1119,38 @@ mod tests {
         );
         assert_eq!(rows[5], Row::ElementList { on: true });
         assert_eq!(rows[6], Row::StatusLabel { on: true });
-        assert_eq!(rows[7], Row::TaskTime { on: false });
+        assert_eq!(rows[7], Row::SpeakReplies { on: false, supported: true });
+        assert_eq!(rows[8], Row::TaskTime { on: false });
         assert_eq!(
-            rows[8],
+            rows[9],
             Row::FrameSaving {
                 folder: String::new()
             }
         );
         assert_eq!(
-            rows[9],
+            rows[11],
             Row::EffortStart {
                 chosen: "low".into()
             }
         );
         assert_eq!(
-            rows[10],
+            rows[12],
             Row::EffortMax {
                 chosen: "high".into()
             }
         );
         assert_eq!(
-            rows[11],
+            rows[13],
             Row::TaskLimit {
                 enabled: true,
                 dollars: "10.00".into()
             }
         );
-        assert_eq!(rows[12], Row::EndPause { seconds: 1.1 });
+        assert_eq!(
+            rows[10],
+            Row::Words { stop: default_stop_words(), wait: default_wait_words(), supported: true }
+        );
+        assert_eq!(rows[14], Row::EndPause { seconds: 1.1 });
     }
 
     #[test]
@@ -951,9 +1169,11 @@ mod tests {
                 "Companion",
                 "Element list with the screen",
                 "Show status under the flame",
+                "Speak replies",
                 "Show task time",
                 "Save the helper's pictures",
                 "Reset flame position",
+                "Talking to the helper",
                 "Effort at start",
                 "Highest effort",
                 "Money limit per task",
@@ -982,35 +1202,40 @@ mod tests {
         );
         assert_eq!(rows[5], Row::ElementList { on: false });
         assert_eq!(rows[6], Row::StatusLabel { on: false });
-        assert_eq!(rows[7], Row::TaskTime { on: true });
+        assert_eq!(rows[7], Row::SpeakReplies { on: true, supported: true });
+        assert_eq!(rows[8], Row::TaskTime { on: true });
         assert_eq!(
-            rows[8],
+            rows[11],
+            Row::Words { stop: vec!["end it".into()], wait: vec!["hold on".into()], supported: true }
+        );
+        assert_eq!(
+            rows[9],
             Row::FrameSaving {
                 folder: "~/pics".into()
             }
         );
         assert_eq!(
-            rows[10],
+            rows[12],
             Row::EffortStart {
                 chosen: "medium".into()
             }
         );
         assert_eq!(
-            rows[11],
+            rows[13],
             Row::EffortMax {
                 chosen: "medium".into()
             }
         );
         assert_eq!(
-            rows[12],
+            rows[14],
             Row::TaskLimit {
                 enabled: false,
                 dollars: "2.50".into()
             }
         );
-        assert_eq!(rows[13], Row::EndPause { seconds: 2.0 });
+        assert_eq!(rows[15], Row::EndPause { seconds: 2.0 });
         assert!(
-            matches!(&rows[14], Row::HelperLog { summary } if summary.starts_with("2 requests"))
+            matches!(&rows[16], Row::HelperLog { summary } if summary.starts_with("2 requests"))
         );
     }
 
@@ -1120,6 +1345,113 @@ mod tests {
             ]
         );
         assert!(lines(&f, &[]).is_empty());
+    }
+
+    // MARK: Talking to the helper (feat 1325)
+
+    #[test]
+    fn the_defaults_are_the_macs_words() {
+        assert_eq!(
+            default_stop_words(),
+            ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"]
+        );
+        assert_eq!(
+            default_wait_words(),
+            ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]
+        );
+    }
+
+    #[test]
+    fn reset_to_defaults_sends_the_macs_words_in_one_patch_and_shows_them() {
+        let (host, mut f) = fake(non_default());
+        let shown = reset_words(&mut f, &host);
+        assert_eq!(shown.stop_text, "stop, cancel, abort, halt, nevermind, never mind, forget it");
+        assert_eq!(shown.wait_text, "wait, pause, hold on, hang on, hold up, one second, one sec");
+        assert!(shown.notes.is_empty());
+        assert_eq!(
+            host.patches.borrow().clone(),
+            [json!({"desktopControl": {
+                "stopWords": ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"],
+                "waitWords": ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]
+            }})]
+        );
+        assert!(words_are_default(&f.list("desktopControl.stopWords"), &f.list("desktopControl.waitWords")));
+    }
+
+    #[test]
+    fn a_word_added_to_the_stop_field_is_cleaned_and_sent_once() {
+        let (host, mut f) = fake(defaults());
+        let shown = commit_words(&mut f, &host, "Stop, Cancel, abort, HALT!, nevermind, never mind, forget it, End it!", &words_text(&default_wait_words()));
+        assert_eq!(shown.stop_text, "stop, cancel, abort, halt, nevermind, never mind, forget it, end it");
+        assert_eq!(host.patches.borrow().len(), 1);
+        assert_eq!(host.patches.borrow()[0]["desktopControl"]["stopWords"][7], "end it");
+        // The same words again change nothing, so nothing is sent.
+        commit_words(&mut f, &host, &shown.stop_text, &shown.wait_text);
+        assert_eq!(host.patches.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_fields_go_through_the_macs_checks_and_say_what_they_left_out() {
+        let parsed = parse_words("Stop, stop., it, please and, a b c d e, hold on please");
+        assert_eq!(parsed.words, ["stop", "hold on"], "a repeat and a bare pointer are left out, politeness is dropped");
+        assert_eq!(
+            parsed.notes,
+            [
+                "\u{2018}it\u{2019} only points at something, so it is left out.",
+                "\u{2018}please and\u{2019} only points at something, so it is left out.",
+                "\u{2018}a b c d e\u{2019} is longer than 4 words, so it is left out.",
+            ]
+        );
+        let long = "x".repeat(31);
+        assert_eq!(parse_words(&long).notes, ["\u{2018}xxxxxxxxxxxx\u{2026}\u{2019} is longer than 30 characters, so it is left out."]);
+        let many = (1..=22).map(|n| format!("word{n}")).collect::<Vec<_>>().join(", ");
+        let kept = parse_words(&many);
+        assert_eq!(kept.words.len(), 20);
+        assert_eq!(kept.notes, ["A list keeps 20 entries; 2 were left out."]);
+        assert_eq!(parse_words(&(1..=21).map(|n| format!("w{n}")).collect::<Vec<_>>().join(",")).notes, ["A list keeps 20 entries; 1 was left out."]);
+        let both = resolve_words("stop, halt", "wait, halt");
+        assert_eq!((both.stop, both.wait), (vec!["stop".to_string(), "halt".to_string()], vec!["wait".to_string()]));
+        assert_eq!(both.notes, ["\u{2018}halt\u{2019} is in both lists; it counts as a stop word."]);
+        assert!(resolve_words("", "").stop.is_empty(), "an empty list turns that interrupt off");
+    }
+
+    #[test]
+    fn an_empty_field_is_sent_as_an_empty_list() {
+        let (host, mut f) = fake(defaults());
+        let shown = commit_words(&mut f, &host, "", &words_text(&default_wait_words()));
+        assert_eq!(shown.stop_text, "");
+        assert_eq!(host.patches.borrow()[0]["desktopControl"]["stopWords"], json!([]));
+    }
+
+    #[test]
+    fn speak_replies_is_off_by_default_and_the_switch_sends_the_key() {
+        let (host, mut f) = fake(defaults());
+        assert!(!f.bool("desktopControl.speakReplies"));
+        assert!(toggle_speak_replies(&mut f, &host));
+        assert_eq!(host.patches.borrow().clone(), [json!({"desktopControl": {"speakReplies": true}})]);
+    }
+
+    #[test]
+    fn a_server_without_the_talking_settings_shows_the_too_old_line_and_no_controls() {
+        let mut values = defaults();
+        for key in ["talkDuringTask", "speakReplies", "stopWords", "waitWords"] {
+            values["desktopControl"].as_object_mut().unwrap().remove(key);
+        }
+        let found = rows(&form(values.clone()), "");
+        let speak = found.iter().find(|r| matches!(r, Row::SpeakReplies { .. })).unwrap();
+        let words = found.iter().find(|r| matches!(r, Row::Words { .. })).unwrap();
+        assert!(matches!(speak, Row::SpeakReplies { supported: false, .. }));
+        assert!(matches!(words, Row::Words { supported: false, .. }));
+        assert_eq!((speak.help(), words.help()), (None, None), "no footer under a row with no controls");
+        assert_eq!((speak.label(), words.label()), ("Speak replies", "Talking to the helper"));
+        let agent = Agent::new(Ok(()), Ok(Vec::new()));
+        let model = load(values, &agent, "this computer", true);
+        assert_eq!(*model.place(), Place::Ready, "the rest of the page still works");
+        assert_eq!(
+            model.talk_too_old_line(),
+            "The server on this computer is too old to change the desktop agent from here. Update it, then open this page again."
+        );
+        assert!(talk_supported(&form(defaults())));
     }
 
     #[test]

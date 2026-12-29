@@ -156,6 +156,19 @@ package final class DesktopAgentAPI {
         currentRun = run
     }
 
+    /// A sentence the desktop app heard while a task runs, asks or waits paused. It answers how the sentence was read.
+    package func heard(clip: Data, mime: String) async throws -> DesktopAgentRunner.Heard {
+        guard enabled else { throw APIError.unavailable(Self.offMessage) }
+        guard !clip.isEmpty else { throw APIError.invalid("the recording is empty") }
+        return await runner.heard(clip: clip, mime: mime)
+    }
+
+    /// The text of a line the view asked the app to read aloud.
+    package func speechText(id: Int) -> String? { runner.speechText(id: id) }
+
+    /// The app finished playing a line, so the echo guard counts its tail from now.
+    package func speechEnded(id: Int) { runner.speechEnded(id: id) }
+
     /// The x and the shortcut stop the task as `.shortcut`. With `by: "esc"` the desktop app says that Esc did.
     package func stop(by: String? = nil) {
         if by == "esc" { runner.stop(reason: "Esc", by: .esc) } else { runner.stop(reason: "stop", by: .shortcut) }

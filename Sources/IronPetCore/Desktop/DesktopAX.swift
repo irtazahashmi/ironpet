@@ -219,10 +219,13 @@ extension DesktopAX {
 
 /// Nothing is reachable. Test mode uses it, so an automated run never touches the real screen.
 package final class IdleDesktopAX: DesktopAX {
-    package init() {}
+    private let granted: Bool
 
-    package var isTrusted: Bool { false }
-    package var screenRecordingGranted: Bool { false }
+    /// `granted` is for a test that needs a request to get past the permission check and reach the model.
+    package init(granted: Bool = false) { self.granted = granted }
+
+    package var isTrusted: Bool { granted }
+    package var screenRecordingGranted: Bool { granted }
     package func runningApp(matching query: String) -> CaptureApp? { nil }
     package func windows(of app: CaptureApp) -> [DesktopWindowInfo] { [] }
     package func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? { nil }

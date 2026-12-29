@@ -2052,17 +2052,29 @@ fn sample_sessions() -> ironpet_shell_core::watch_sessions::SessionsModel {
 }
 
 
+/// How far the Desktop agent page scrolls to show Speak replies and Talking to the helper.
+const TALK_SCROLL: f32 = 640.0;
+
+/// What a server that has the heard route and the talking settings publishes: the flag, Speak replies off, and the Mac's default words.
+const TALK_SUPPORTED: &str = r#", "talkDuringTask": true, "speakReplies": false,
+    "stopWords": ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"],
+    "waitWords": ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]"#;
+
 /// The `desktopControl` object of the sample settings: off on every page but the Desktop agent ones and the Screen page with its link.
 fn desktop_control_json(case: PagesCase) -> String {
     let full = |enabled: bool, provider: &str, model: &str, default_model: &str, extra: &str| {
         format!(
             r#"{{"enabled": {enabled}, "agentProvider": "{provider}", "agentModel": "{model}", "defaultModel": "{default_model}", "companion": "flame",
                 "elementList": true, "showStatusLabel": true, "showTaskTime": false, "agentEffort": "low", "agentEffortMax": "high",
-                "taskLimit": {{"enabled": true, "dollars": 10.0}}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "flameHome": null{extra}}}"#
+                "taskLimit": {{"enabled": true, "dollars": 10.0}}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "flameHome": null{talk}{extra}}}"#,
+            talk = if case == PagesCase::DesktopAgentTalkOld { "" } else { TALK_SUPPORTED }
         )
     };
     match case {
-        PagesCase::DesktopAgent | PagesCase::DesktopAgentLog | PagesCase::DesktopAgentLogEmpty => {
+        PagesCase::DesktopAgent
+        | PagesCase::DesktopAgentLog
+        | PagesCase::DesktopAgentLogEmpty
+        | PagesCase::DesktopAgentTalk => {
             full(
                 true,
                 "openai",
@@ -2070,11 +2082,13 @@ fn desktop_control_json(case: PagesCase) -> String {
                 "gpt-6.1-terra",
                 r#", "companion": "star", "showTaskTime": true, "agentEffort": "medium", "agentEffortMax": "high"
                , "taskLimit": {"enabled": true, "dollars": 2.5}, "agentEndPauseSeconds": 1.6, "saveFramesFolder": "~/.ironpet/helper-frames",
-               "flameHome": {"displayId": "display-1", "x": 0.8, "y": 0.2}"#,
+               "flameHome": {"displayId": "display-1", "x": 0.8, "y": 0.2}, "speakReplies": true,
+               "stopWords": ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it", "end the task"],
+               "waitWords": ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]"#,
             )
         }
         PagesCase::DesktopAgentOff => full(false, "anthropic", "", "claude-sonnet-5-5", ""),
-        PagesCase::DesktopAgentPermissions | PagesCase::DesktopLink => {
+        PagesCase::DesktopAgentPermissions | PagesCase::DesktopLink | PagesCase::DesktopAgentTalkOld => {
             full(true, "anthropic", "", "claude-sonnet-5-5", "")
         }
         // An older server publishes only the switch.
@@ -2161,6 +2175,8 @@ fn sample_desktop_agent(
             )),
         ),
         PagesCase::DesktopAgent
+        | PagesCase::DesktopAgentTalk
+        | PagesCase::DesktopAgentTalkOld
         | PagesCase::DesktopAgentOff
         | PagesCase::DesktopAgentPermissions => DesktopAgentModel::ready(rows),
         _ => DesktopAgentModel::default(),
@@ -2768,6 +2784,10 @@ enum PagesCase {
     DesktopAgentOff,
     DesktopAgentPermissions,
     DesktopAgentOld,
+    /// The Desktop agent page scrolled to Speak replies and Talking to the helper, with the words changed, and the same rows on a server
+    /// that cannot take them.
+    DesktopAgentTalk,
+    DesktopAgentTalkOld,
     DesktopAgentOther,
     DesktopAgentMacApp,
     DesktopAgentLog,
@@ -3850,6 +3870,32 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::DesktopAgent,
         pages: PagesCase::DesktopAgent,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-talk",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentTalk,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-talk-old-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentTalkOld,
         panel: PanelCase::None,
     },
     Shot {
@@ -5824,6 +5870,7 @@ fn open_shot(
                         view.preview_server(ServerStatus::from_parts(Some("Office Mac"), "https://192.168.1.20:47800"));
                     }
                     PagesCase::DesktopLink => view.preview_scroll(5000.0),
+                    PagesCase::DesktopAgentTalk | PagesCase::DesktopAgentTalkOld => view.preview_scroll(TALK_SCROLL),
                     PagesCase::SignedOutKey => view.preview_composio_key(),
                     PagesCase::ConnectGrid => view.preview_scroll(240.0),
                     PagesCase::ConnectSearch => view.preview_apps_search("a", cx),

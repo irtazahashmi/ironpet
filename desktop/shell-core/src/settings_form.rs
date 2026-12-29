@@ -214,7 +214,7 @@ pub const FIELDS: &[Field] = &[
     field("nudges.workHours.start", "From", "", Rule::Text { max: 5 }),
     field("nudges.workHours.end", "Until", "", Rule::Text { max: 5 }),
     field("nudges.workHours.weekdays", "On", "", Rule::TextList { max: 7 }),
-    // Desktop agent. The host's `desktopAgentKeys` has the same ranges. Stop words, wait words and Speak replies are not written here yet.
+    // Desktop agent. The host's `desktopAgentKeys` has the same ranges.
     field("desktopControl.agentProvider", "Model", "", Rule::Choice(&["anthropic", "openai", "chatgpt"])),
     field("desktopControl.agentModel", "Model name", "", Rule::FreeText { max: 128 }),
     field("desktopControl.companion", "Companion", "", Rule::Choice(&["flame", "star", "heart"])),
@@ -227,6 +227,9 @@ pub const FIELDS: &[Field] = &[
     field("desktopControl.taskLimit.enabled", "Money limit per task", "", Rule::Bool),
     field("desktopControl.taskLimit.dollars", "Money limit per task in dollars", "", Rule::Float { min: 0.01, max: 1000.0 }),
     field("desktopControl.agentEndPauseSeconds", "End of message pause", "", Rule::Float { min: 0.3, max: 5.0 }),
+    field("desktopControl.speakReplies", "Speak replies", "", Rule::Bool),
+    field("desktopControl.stopWords", "Stop words", "", Rule::TextList { max: 20 }),
+    field("desktopControl.waitWords", "Wait words", "", Rule::TextList { max: 20 }),
 ];
 
 /// The setting with this key.
@@ -712,7 +715,8 @@ mod tests {
             "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30, "excludedApps": ["com.apple.Notes"]},
             "desktopControl": {"enabled": false, "agentProvider": "anthropic", "agentModel": "", "companion": "flame", "elementList": true,
                                "showStatusLabel": true, "showTaskTime": false, "agentEffort": "low", "agentEffortMax": "high",
-                               "taskLimit": {"enabled": true, "dollars": 10.0}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": ""},
+                               "taskLimit": {"enabled": true, "dollars": 10.0}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "speakReplies": false,
+                               "stopWords": ["stop"], "waitWords": ["wait"]},
             "journal": {"enabled": true, "retentionDays": 365},
             "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
             "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},

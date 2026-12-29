@@ -304,12 +304,13 @@ final class RemoteDesktopHostTests: XCTestCase {
             ["desktopControl": ["taskLimit": ["enabled": "yes"]]], ["desktopControl": ["agentEndPauseSeconds": 0.1]],
             ["desktopControl": ["agentEndPauseSeconds": 6]], ["desktopControl": ["saveFramesFolder": String(repeating: "x", count: 1025)]],
             ["desktopControl": ["elementList": 1, "showTaskTime": true]],
+            ["desktopControl": ["speakReplies": "yes"]], ["desktopControl": ["stopWords": "stop"]],
+            ["desktopControl": ["waitWords": Array(repeating: "wait", count: 21)]],
         ] {
             let reply = try await patch(bad, as: desktop)
             XCTAssertEqual(reply.status, 400, "\(bad)")
         }
-        for readOnly: [String: Any] in [["desktopControl": ["stopWords": ["halt"]]], ["desktopControl": ["waitWords": []]], ["desktopControl": ["speakReplies": true]],
-                                        ["desktopControl": ["flameHome": NSNull()]]] {
+        for readOnly: [String: Any] in [["desktopControl": ["talkDuringTask": false]], ["desktopControl": ["flameHome": NSNull()]]] {
             let reply = try await patch(readOnly, as: desktop)
             XCTAssertEqual(reply.status, 403, "\(readOnly)")
         }
