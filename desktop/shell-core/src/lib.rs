@@ -55,6 +55,7 @@ pub mod server;
 pub mod server_screens;
 pub mod settings_form;
 pub mod setup;
+pub mod skills;
 pub mod shortcut_backend;
 pub mod shortcuts;
 pub mod speech_models;

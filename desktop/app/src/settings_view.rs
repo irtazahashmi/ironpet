@@ -2,6 +2,8 @@
 //! Prompts, Writing style, Connections, Voice, Meetings, Usage and Screen), which read and change the host's settings.
 
 mod pages;
+#[cfg(test)]
+mod skills_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;

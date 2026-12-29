@@ -133,6 +133,19 @@ pub trait PagesHost {
     fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
         Err("The background jobs host is not available on this host.".into())
     }
+    /// The bundled skills and their state on the server's computer. `Ok(None)` is a server that has no such route.
+    fn skills(&self) -> Result<Option<crate::skills::SkillsList>, String> {
+        Ok(None)
+    }
+    fn install_skill(&self, _name: &str) -> Result<crate::skills::SkillAnswer, String> {
+        Err("Skills are not available on this host.".into())
+    }
+    fn remove_skill(&self, _name: &str) -> Result<crate::skills::SkillAnswer, String> {
+        Err("Skills are not available on this host.".into())
+    }
+    fn set_skills_auto_update(&self, _on: bool) -> Result<crate::skills::SkillsList, String> {
+        Err("Skills are not available on this host.".into())
+    }
     fn set_job_host(&self, _node: &str) -> Result<crate::devices::JobHosts, String> {
         Err("The background jobs host is not available on this host.".into())
     }
@@ -423,6 +436,18 @@ impl PagesHost for Client {
     fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
         Client::job_host(self).map_err(|e| host_message(&e))
     }
+    fn skills(&self) -> Result<Option<crate::skills::SkillsList>, String> {
+        Client::skills(self).map_err(|e| host_message(&e))
+    }
+    fn install_skill(&self, name: &str) -> Result<crate::skills::SkillAnswer, String> {
+        Client::install_skill(self, name).map_err(|e| host_message(&e))
+    }
+    fn remove_skill(&self, name: &str) -> Result<crate::skills::SkillAnswer, String> {
+        Client::remove_skill(self, name).map_err(|e| host_message(&e))
+    }
+    fn set_skills_auto_update(&self, on: bool) -> Result<crate::skills::SkillsList, String> {
+        Client::set_skills_auto_update(self, on).map_err(|e| host_message(&e))
+    }
     fn set_job_host(&self, node: &str) -> Result<crate::devices::JobHosts, String> {
         Client::set_job_host(self, node).map_err(|e| host_message(&e))
     }
@@ -552,6 +577,7 @@ pub struct PagesModel {
     pub connections: ConnectionsModel,
     pub usage: UsageModel,
     pub data: DataModel,
+    pub skills: crate::skills::SkillsModel,
     pub devices: DevicesModel,
     pub pets: PetRecordsModel,
     /// The image gallery of the pet whose details are open.
@@ -594,6 +620,7 @@ impl PagesModel {
             SettingsTab::General => {
                 self.form.load(host);
                 self.pets.load(host);
+                self.skills.load(host);
             }
             SettingsTab::Memory => {
                 self.form.load(host);
@@ -713,6 +740,10 @@ pub(crate) mod fake {
         /// What the group "On this computer" shows, and the drafts that went to this computer's own store.
         pub local: RefCell<crate::connections::LocalSnapshot>,
         pub local_drafts: RefCell<Vec<Value>>,
+        /// The skills the host lists. None is a server without the routes.
+        pub skills: RefCell<Option<crate::skills::SkillsList>>,
+        /// What an install or a remove answers.
+        pub skill_answer: RefCell<crate::skills::SkillAnswer>,
     }
 
     impl FakePages {
@@ -744,6 +775,8 @@ pub(crate) mod fake {
                 meeting: RefCell::new(crate::meeting_page::MeetingState::default()),
                 local: RefCell::new(crate::connections::LocalSnapshot::default()),
                 local_drafts: RefCell::new(Vec::new()),
+                skills: RefCell::new(None),
+                skill_answer: RefCell::new(Default::default()),
             }
         }
 
@@ -777,6 +810,22 @@ pub(crate) mod fake {
     }
 
     impl PagesHost for FakePages {
+        fn skills(&self) -> Result<Option<crate::skills::SkillsList>, String> {
+            self.check("skills".into())?;
+            Ok(self.skills.borrow().clone())
+        }
+        fn install_skill(&self, name: &str) -> Result<crate::skills::SkillAnswer, String> {
+            self.check(format!("install_skill {name}"))?;
+            Ok(self.skill_answer.borrow().clone())
+        }
+        fn remove_skill(&self, name: &str) -> Result<crate::skills::SkillAnswer, String> {
+            self.check(format!("remove_skill {name}"))?;
+            Ok(self.skill_answer.borrow().clone())
+        }
+        fn set_skills_auto_update(&self, on: bool) -> Result<crate::skills::SkillsList, String> {
+            self.check(format!("set_skills_auto_update {on}"))?;
+            Ok(self.skills.borrow().clone().unwrap_or_default())
+        }
         fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
             self.check("meeting_state".into())?;
             Ok(self.meeting.borrow().clone())

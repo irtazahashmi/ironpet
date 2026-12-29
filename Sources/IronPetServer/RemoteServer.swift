@@ -121,6 +121,8 @@ package final class RemoteServer {
     package var secrets: (any SecretStore)?
     /// Reads the server's own folder permissions for `GET /v1/settings/permissions`. `IronPetHost` sets the real one on macOS. Until then the list is empty.
     package var permissionProbe: any ServerPermissionProbe = UnsupportedServerPermissionProbe()
+    /// The skills the desktop app's Settings → General → Skills group installs for the agents on this computer. `IronPetHost` sets its own home.
+    package var skills = SkillManager(home: RemoteSkills.home())
     /// The one-time move of the Swift Mac app's saved keys. Set by the Mac host only. Nil answers `404`.
     package var keyImporter: (any KeyImporting)?
     /// Wispr Flow's local history, set by the Mac host only. Nil, or a feed that is not available, answers an empty list.
@@ -1077,6 +1079,35 @@ package final class RemoteServer {
             await self.desktopHost(context) { host in
                 try host.requireSameMachine("these are the permissions of the server process on this computer.")
                 return ServerPermissions.list(probe: self.permissionProbe)
+            }
+        }
+        // The Skills group of Settings → General: the skills that ship with ironpet and their state on this computer.
+        router.get("/v1/settings/skills") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                return RemoteSkills(api: self.api, manager: self.skills).list()
+            }
+        }
+        router.post("/v1/settings/skills/:name/install") { [self] _, context in
+            let name = Self.parameter(context, "name")
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                return try RemoteSkills(api: self.api, manager: self.skills).install(name)
+            }
+        }
+        router.delete("/v1/settings/skills/:name") { [self] _, context in
+            let name = Self.parameter(context, "name")
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                return try RemoteSkills(api: self.api, manager: self.skills).remove(name)
+            }
+        }
+        router.put("/v1/settings/skills/auto-update") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let on = body["on"] as? Bool else { throw RemoteFailure.invalid("on must be true or false") }
+                return RemoteSkills(api: self.api, manager: self.skills).setAutoUpdate(on)
             }
         }
         router.get("/v1/settings/pets") { [self] request, context in

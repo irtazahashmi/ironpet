@@ -24,6 +24,7 @@ pub(super) use connect_apps::ConnectInputs;
 mod pet_gallery;
 pub(super) use pet_gallery::GalleryUi;
 mod server;
+mod skills;
 pub(super) use server::ServerPanel;
 mod updates;
 
@@ -2133,6 +2134,7 @@ impl SettingsView {
             Some(self.welcome_back_note()),
         ));
         sections.push(self.updates_group(cx));
+        sections.push(self.skills_group(cx));
         sections.push(
             div().flex().justify_end().child(
                 button("open-config", "Open config.json", p.text)

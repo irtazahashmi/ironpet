@@ -29,6 +29,8 @@ package struct HostSettings: Sendable {
     package var autoAllowPairing = false
     /// Where the agents' hook files go. Nil uses the user's own folders, except that a host with its own `IRONPET_ROOT` installs none.
     package var hookLocations: HookInstaller.Locations?
+    /// The folder the skills are installed under, as a user's home. Nil uses `RemoteSkills.home()`.
+    package var skillsHome: URL?
     /// How long `HostApp.start` keeps trying to bind a port that another process still holds, such as the app that is closing.
     /// Seconds between ticks of the automation clock. `IRONPET_AUTOMATION_TICK` sets it, for tests.
     package var automationTick: TimeInterval = ProcessInfo.processInfo.environment["IRONPET_AUTOMATION_TICK"].flatMap(TimeInterval.init).flatMap { $0 >= 0.2 ? $0 : nil } ?? 30
@@ -83,6 +85,10 @@ package final class HostApp {
     /// The automations and their clock. `start` ticks the clock, so a due automation runs with no client connected.
     package let automationService: AutomationService
     private var automationClock: Task<Void, Never>?
+    /// The bubbles the desktop app lists.
+    package let bubbles: BubbleStore
+    /// The pass at launch that installs and updates skills. Tests wait for it.
+    package var skillsPass: Task<Void, Never>?
     /// Called after `POST /v1/server/quit` has answered. `IronPetHost` stops the host and exits there.
     package var onQuit: (() -> Void)?
     /// What a platform adds to the host. `main.swift` registers these before `start`: on macOS `IronPetMacServer` adds its services
@@ -180,6 +186,7 @@ package final class HostApp {
         chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
         let bubbleStore = BubbleStore()
+        bubbles = bubbleStore
         let approvals = Self.makeDesktopApprovals(on: bubbleStore)
         desktopApprovals = approvals
         let signals = SignalStore()
@@ -252,6 +259,7 @@ package final class HostApp {
         secretStore = secrets
         server.secrets = secrets
         server.permissionProbe = HostServerPermissionProbe.make()
+        server.skills = SkillManager(home: settings.skillsHome ?? RemoteSkills.home())
         #if os(macOS)
         server.keyImporter = HostMacSecrets.shared.importer
         #endif
@@ -372,6 +380,7 @@ package final class HostApp {
             throw error
         }
         startSync()
+        startSkillsPass()
         do { for item in extensions { try await item.startup(self) } } catch {
             await stop()
             throw error
@@ -512,6 +521,7 @@ package final class HostApp {
 
     package func stop() async {
         hostJobs.stop()
+        skillsPass?.cancel()
         for id in api.chats.runningAgents { api.chats.session(for: id)?.persistForRelaunch() }
         hooks.stop()
         stopSync()

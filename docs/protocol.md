@@ -680,6 +680,7 @@ A caller that passes neither rule gets `403` with the code `desktop_only` (`mac_
 - `POST /v1/journal/:day/regenerate` writes a day's journal entry again now, as the Mac's "Write again" does, and answers `{outcome, message?}` where `outcome` is `written`, `unchanged`, `empty`, `skipped` or `failed`. Desktop only, because it spends the host's agent quota. A day that is not a date is `400`.
 - `POST /v1/automations/:id/approve` and `POST /v1/automations/:id/reject` do what the Mac's Approve and Reject buttons do and answer the automation as `GET /v1/automations/:id` does. Only the desktop app on the server's computer may call them. `createdBy` does not change, so an automation a phone made stays marked as that phone's and is never auto-approved later. An unknown id is `404`.
 - `GET /v1/settings/permissions` answers `{permissions: [{id, name, state, detail}]}`, the folder permissions of the server process: `full_disk_access`, `desktop`, `documents` and `downloads`, in that order. `state` is `granted`, `denied`, `not_asked` or `unknown`. The host reads them without causing a prompt. A host with no such permissions (Linux, Windows) answers an empty list. Only the desktop app on the server's computer may call it.
+- `GET /v1/settings/skills` answers `{skills: [{name, summary, state, installed_for}], auto_update}`, the skills that ship with ironpet and their state on the server's computer, as the Mac's Settings → General → Skills section lists them. `state` is `not_installed`, `outdated` or `installed`, and `installed_for` holds the agent names, with `Codex and others` when the real copy in `~/.agents/skills` is current. `POST /v1/settings/skills/:name/install` installs or updates one skill for every agent found on that computer and answers `{skill, problems}`, where `problems` holds `"<agent>: <reason>"` for each agent that failed or was skipped (a failed install is still a 200). `DELETE /v1/settings/skills/:name` removes the links, copies and real copy that ironpet wrote and leaves a folder that is somebody else's, and answers `{skill}`. `PUT /v1/settings/skills/auto-update` with `{on}` writes `skills.autoUpdate`, installs the missing skills when it is on, and answers the list with `problems` by skill name. An unknown skill is `404 not_found`. A host with `skills.autoUpdate` on also updates and installs skills once at launch and shows a "Skills installed" bubble. A Windows host writes copies instead of links. Desktop only, with Full control from another computer, so the skills of the computer the server runs on are managed from anywhere. A server without these routes answers `404`, and the desktop app then says the server is too old.
 - A desktop app on the server's computer presses every action of a bubble with a Mac-only decision through `POST /v1/bubbles/:id/actions/:action`, and `GET /v1/bubbles` lists those actions for it. A press runs the button once and closes the bubble.
 - `DELETE /v1/automations/logs` deletes the automation log lines: all of them, or one automation's with `?id=`. It answers `{cleared: true}`. Desktop only, like the Mac's Clear on its log page.
 - `GET /v1/automations/file` answers `{path, exists}`: the absolute path of `automations.json`, for the desktop app to open with the system's default app. Desktop only, because the path is only useful on the host's own machine.
@@ -714,6 +715,10 @@ Every route that reaches `requireDesktop()`, `desktopOnly()`, `RemoteComposio` o
 | `GET /v1/settings/permissions` | server's computer only | these are the permissions of the server process on its own computer. |
 | `PUT /v1/settings/project-rules` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/settings/screen` | open with Full control | what the Mac's own Settings pages and views do. |
+| `GET /v1/settings/skills` | open with Full control | what the Mac's own Settings pages and views do. |
+| `POST /v1/settings/skills/:name/install` | open with Full control | what the Mac's own Settings pages and views do. |
+| `DELETE /v1/settings/skills/:name` | open with Full control | what the Mac's own Settings pages and views do. |
+| `PUT /v1/settings/skills/auto-update` | open with Full control | what the Mac's own Settings pages and views do. |
 | `GET /v1/settings/meetings` | open with Full control | what the Mac's own Settings pages and views do. |
 | `PUT /v1/settings/meetings/keep-recordings` | open with Full control | what the Mac's own Settings pages and views do. |
 | `POST /v1/settings/meetings/speakers/:id` | open with Full control | what the Mac's own Settings pages and views do. |
@@ -931,6 +936,10 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/automations/:id/approve` | `automations.approve` |
 | `POST /v1/automations/:id/reject` | `automations.reject` |
 | `GET /v1/settings/permissions` | none |
+| `GET /v1/settings/skills` | none |
+| `POST /v1/settings/skills/:name/install` | none |
+| `DELETE /v1/settings/skills/:name` | none |
+| `PUT /v1/settings/skills/auto-update` | none |
 | `POST /v1/automations/:id/run-now` | `automations.runNow` |
 | `GET /v1/memory` | none |
 | `GET /v1/memory/pages/:ref` | none |
