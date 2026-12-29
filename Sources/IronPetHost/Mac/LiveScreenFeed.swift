@@ -76,6 +76,7 @@ package final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput,
             do {
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue)
                 try await stream.startCapture()
+                GraphicsFootprint.mark("capture.screen-feed.start")
                 // The task may have ended while the stream was starting: `stop` found no stream then, so this one must not outlive it.
                 let wanted = self.locked { () -> Bool in
                     guard self.policy.streaming else { return false }
@@ -117,7 +118,10 @@ package final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput,
             return stream
         }
         guard let old else { return }
-        Task.detached { try? await old.stopCapture() }
+        Task.detached {
+            try? await old.stopCapture()
+            GraphicsFootprint.mark("capture.screen-feed.stop")
+        }
     }
 
     private static func filter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {

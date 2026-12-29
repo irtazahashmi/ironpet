@@ -82,6 +82,7 @@ package final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutp
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
             try await stream.startCapture()
+            GraphicsFootprint.mark("capture.recorder.start")
         } catch { return false }
         guard keep(stream, generation: mine) else {
             stream.stopCapture { _ in }
@@ -164,6 +165,7 @@ package final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutp
         let done = DispatchSemaphore(value: 0)
         stream.stopCapture { _ in done.signal() }
         _ = done.wait(timeout: .now() + 3)
+        GraphicsFootprint.mark("capture.recorder.stop")
     }
 
     private func clear() {
@@ -207,7 +209,7 @@ package final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutp
     private static func firstFrame(of buffer: CMSampleBuffer, size: (width: Int, height: Int)) -> DesktopCapturedImage? {
         guard let pixels = CMSampleBufferGetImageBuffer(buffer) else { return nil }
         let image = CIImage(cvPixelBuffer: pixels)
-        guard let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
+        guard let cg = GraphicsFootprint.trackSync("capture.first-frame", { CIContext().createCGImage(image, from: image.extent) }) else { return nil }
         let whole = DesktopRect(x: 0, y: 0, width: Double(cg.width), height: Double(cg.height))
         return DesktopImageCrop.make(cg, plan: DesktopCapturePlan(frame: whole, crop: whole))
     }

@@ -77,7 +77,7 @@ final class MacServerMeetingsTests: XCTestCase {
         XCTAssertNotNil(app.api.meetings.audio.encoder)
 
         let regenerator = app.api.meetings.regenerator
-        XCTAssertTrue(regenerator.diarizer is FluidDiarizer)
+        XCTAssertTrue((regenerator.diarizer as? TrackedDiarizer)?.inner is FluidDiarizer, "the Mac diarizer is FluidAudio behind the footprint log")
         regenerator.diarizer = TwoVoices()
         regenerator.recogniseSpeakers = { true }
         regenerator.speakerModelsReady = { true }

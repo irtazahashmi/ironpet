@@ -91,7 +91,8 @@ package enum MacServerMeetings {
     @MainActor
     package static func attach(to api: IronPetAPI, database: Database, models: SpeakerModels = .shared) {
         let regenerator = api.meetings.regenerator
-        regenerator.diarizer = FluidDiarizer()
+        regenerator.diarizer = TrackedDiarizer(FluidDiarizer())
+        regenerator.trace = { GraphicsFootprint.start($0) }
         regenerator.speakerModelsReady = { MainActor.assumeIsolated { models.isReady } }
         api.meetings.importer.transcoder = MacAudioTranscoder()
         // `startSync` attached the sync clients with no encoder, so the audio of a meeting could not be compressed.

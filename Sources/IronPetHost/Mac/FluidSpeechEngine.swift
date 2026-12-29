@@ -35,23 +35,29 @@ package actor FluidSpeechEngine: OnDeviceSpeechEngine {
     package func unloadTranscribers() async { await transcribers.unload() }
 
     package func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
-        try await transcribers.transcribe(samples: samples, using: try Self.usable(model))
+        try await GraphicsFootprint.track("speech.transcribe") { try await transcribers.transcribe(samples: samples, using: try Self.usable(model)) }
     }
 
     package func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
-        try await parakeet.transcribe(samples: samples)
+        try await GraphicsFootprint.track("speech.wake-word") { try await parakeet.transcribe(samples: samples) }
     }
 
-    package func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: try Self.usable(model)) }
+    package func warmUp(model: SpeechModelID) async throws {
+        try await GraphicsFootprint.track("speech.warm-up") { try await transcribers.warmUp(using: try Self.usable(model)) }
+    }
 
     /// The words in `samples`, from the Parakeet the wake word uses, for the desktop agent's live transcription. It never touches
     /// the switcher, so Whisper stays loaded.
-    package func transcribeLive(samples: [Float]) async throws -> String { try await parakeet.transcribeText(samples: samples) }
+    package func transcribeLive(samples: [Float]) async throws -> String {
+        try await GraphicsFootprint.track("speech.live") { try await parakeet.transcribeText(samples: samples) }
+    }
 
     /// Loads Parakeet and runs one decode, so the first live request does not wait. The first load on a Mac compiles the model.
     package func warmUpLive() async throws {
-        try await parakeet.warmUp()
-        _ = try await parakeet.transcribeText(samples: [Float](repeating: 0, count: 16_000))
+        try await GraphicsFootprint.track("speech.warm-up-live") {
+            try await parakeet.warmUp()
+            _ = try await parakeet.transcribeText(samples: [Float](repeating: 0, count: 16_000))
+        }
     }
 
     /// The model the user chose. A Whisper model that is not downloaded fails with "not set up". It never falls back to Parakeet.
@@ -69,7 +75,7 @@ package actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// Speaks with the model the user chose. A model that is not downloaded fails with "not set up". It never speaks with the other one.
     package func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data {
         do {
-            return try await speakers.synthesize(text, voice: voice, speed: speed, using: model)
+            return try await GraphicsFootprint.track("speech.synthesize") { try await speakers.synthesize(text, voice: voice, speed: speed, using: model) }
         } catch let error as OnDeviceSpeechError {
             if case .modelFailed = error { await modelFailed(model, error) }
             throw error

@@ -110,12 +110,16 @@ package final class SystemAudioSource: NSObject, TrackSource, SCStreamOutput, SC
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
         try await stream.startCapture()
         self.stream = stream
+        GraphicsFootprint.mark("capture.system-audio.start")
     }
 
     package func stop() {
         let stream = self.stream
         self.stream = nil
-        Task { try? await stream?.stopCapture() }
+        Task {
+            try? await stream?.stopCapture()
+            GraphicsFootprint.mark("capture.system-audio.stop")
+        }
     }
 
     package func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
