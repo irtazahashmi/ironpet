@@ -78,8 +78,11 @@ private final class FakeAgentSetup: AgentSetupControl {
     func cancelClaudeInstall() { calls.append("cancel install") }
     func signInClaude() async { calls.append("sign in") }
     func cancelClaudeSignIn() { calls.append("cancel sign in") }
+    func signInClaudeRelayed() async -> ClaudeRelayStart { calls.append("relayed sign in"); return .unavailable("no address") }
+    func failClaudeSignIn(_ reason: String) { calls.append("fail sign in") }
     func signOutClaude() async { calls.append("sign out") }
     func chatGPTSignIn() async -> URL? { calls.append("chatgpt sign in"); return nil }
+    func chatGPTSignIn(using browser: ChatGPTAccount.Browser) async -> URL? { calls.append("chatgpt relayed sign in"); return nil }
     func cancelChatGPTSignIn() { calls.append("chatgpt cancel") }
     func chatGPTSignOut() { calls.append("chatgpt sign out") }
     func installedAgents() async -> [ACPAgent] { installed }

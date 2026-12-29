@@ -35,6 +35,11 @@ package final class RelayedRedirect: ComposioRedirectListener, @unchecked Sendab
         return redirect.absoluteString
     }
 
+    /// `result()` that ends the relay when the task that waits for it is cancelled, so a cancelled sign-in does not leave it open.
+    package func resultUntilCancelled() async throws -> URL {
+        try await withTaskCancellationHandler { try await result() } onCancel: { cancel() }
+    }
+
     package func result() async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             lock.lock()
@@ -108,6 +113,16 @@ package final class RemoteRedirects {
         return url
     }
 
+    /// The `redirect` of the ChatGPT sign-in: nil when the body has none, `400` unless it is exactly OpenAI's registered address,
+    /// `http://localhost:1455/auth/callback`. The desktop app listens on that port of its own computer.
+    package nonisolated static func chatGPTRedirect(in body: [String: Any]) throws -> URL? {
+        guard let raw = body["redirect"], !(raw is NSNull) else { return nil }
+        guard let text = raw as? String, text == ChatGPTOAuth.redirectURI, let url = URL(string: text) else {
+            throw RemoteFailure.invalid("redirect must be \(ChatGPTOAuth.redirectURI)")
+        }
+        return url
+    }
+
     /// Registers a relay for `device` and answers its id and the listener to sign in with.
     package func relay(device: String, redirect: URL) -> (id: String, listener: RelayedRedirect) {
         let id = UUID().uuidString
@@ -137,6 +152,23 @@ package final class RemoteRedirects {
         guard entry.listener.deliver(parsed) else {
             throw RemoteFailure(status: 409, code: APIError.Code.conflict.rawValue, message: "this sign-in has already ended")
         }
+    }
+
+    private var agentListeners: [String: RelayedRedirect] = [:]
+
+    /// Remembers the relay of the sign-in of Settings, General (`claude` or `chatgpt`) and ends the one before it.
+    package func setAgentSignIn(_ kind: String, _ listener: RelayedRedirect) {
+        agentListeners[kind]?.cancel()
+        agentListeners[kind] = listener
+    }
+
+    /// Whether `listener` is the relay of the sign-in that is current.
+    package func isCurrentAgentSignIn(_ kind: String, _ listener: RelayedRedirect) -> Bool { agentListeners[kind] === listener }
+
+    /// Ends the relay of that sign-in. Nothing happens when none waits.
+    package func cancelAgentSignIn(_ kind: String) {
+        agentListeners[kind]?.cancel()
+        agentListeners[kind] = nil
     }
 
     /// Remembers the listener of the Composio sign-in that starts now.

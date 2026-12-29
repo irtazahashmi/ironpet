@@ -13,7 +13,10 @@ package final class ClaudeAgentSetup {
         userExecutableLookup: @escaping @Sendable () -> URL? = { ClaudeAgent.userExecutable() },
         authStatusCheck: @escaping @Sendable (URL, ProcessSpawner) async -> ClaudeAuthStatus = { await ClaudeAuth.status(executable: $0, spawner: $1) },
         authSignIn: @escaping @Sendable (URL, ProcessSpawner) async throws -> ClaudeAuthStatus = { try await ClaudeAuth.signIn(executable: $0, spawner: $1) },
-        authSignOut: @escaping @Sendable (URL, ProcessSpawner) async throws -> Void = { try await ClaudeAuth.signOut(executable: $0, spawner: $1) }
+        authSignOut: @escaping @Sendable (URL, ProcessSpawner) async throws -> Void = { try await ClaudeAuth.signOut(executable: $0, spawner: $1) },
+        authSignInReporting: @escaping @Sendable (URL, ProcessSpawner, @escaping @Sendable (String) -> Void) async throws -> ClaudeAuthStatus = {
+            try await ClaudeAuth.signIn(executable: $0, spawner: $1, onOutput: $2)
+        }
     ) {
         self.fetcher = fetcher
         self.releaseBaseURL = releaseBaseURL
@@ -25,6 +28,7 @@ package final class ClaudeAgentSetup {
         self.authStatusCheck = authStatusCheck
         self.authSignIn = authSignIn
         self.authSignOut = authSignOut
+        self.authSignInReporting = authSignInReporting
         // Never touch LoginShell.path or Config.load() synchronously in init(): launch runs LoginShell.prepare() off the
         // main thread, and callers refresh user-installed state asynchronously via `refresh()`.
         let installed = ClaudeAgent.isInstalled
@@ -116,6 +120,7 @@ package final class ClaudeAgentSetup {
     private let authStatusCheck: @Sendable (URL, ProcessSpawner) async -> ClaudeAuthStatus
     private let authSignIn: @Sendable (URL, ProcessSpawner) async throws -> ClaudeAuthStatus
     private let authSignOut: @Sendable (URL, ProcessSpawner) async throws -> Void
+    private let authSignInReporting: @Sendable (URL, ProcessSpawner, @escaping @Sendable (String) -> Void) async throws -> ClaudeAuthStatus
     private var installTask: Task<Void, Never>?
     private var installGeneration: UInt64 = 0
     private var signInTask: Task<Bool, Never>?
@@ -288,8 +293,11 @@ package final class ClaudeAgentSetup {
 
     /// Runs `claude auth login --claudeai` so Claude Code opens the user's browser for subscription sign-in.
     /// Returns true once sign-in succeeded.
+    ///
+    /// `onOutput` gets what the command has printed so far each time it prints more. The sign-in of a desktop app on another computer
+    /// reads the address from it.
     @discardableResult
-    package func signIn() async -> Bool {
+    package func signIn(onOutput: (@Sendable (String) -> Void)? = nil) async -> Bool {
         if let signInTask { return await signInTask.value }
         let execLookup = executableLookup
         guard let executable = await Task.detached(priority: .userInitiated, operation: { execLookup() }).value else {
@@ -297,7 +305,13 @@ package final class ClaudeAgentSetup {
             return false
         }
         let spawner = spawner
-        let runner = authSignIn
+        let runner: @Sendable (URL, ProcessSpawner) async throws -> ClaudeAuthStatus
+        if let onOutput {
+            let reporting = authSignInReporting
+            runner = { try await reporting($0, $1, onOutput) }
+        } else {
+            runner = authSignIn
+        }
         signInGeneration &+= 1
         let generation = signInGeneration
         authState = .signingIn
@@ -331,6 +345,14 @@ package final class ClaudeAgentSetup {
         signInTask?.cancel()
         signInTask = nil
         if case .signingIn = authState { authState = .signedOut }
+    }
+
+    /// Ends a sign-in that cannot finish (the browser's return never came) and shows `message` as the reason.
+    package func failSignIn(_ message: String) {
+        signInGeneration &+= 1
+        signInTask?.cancel()
+        signInTask = nil
+        authState = .failed(message)
     }
 
     /// Signs out via `claude auth logout` and refreshes the status.

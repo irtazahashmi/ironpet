@@ -1196,17 +1196,113 @@ impl Client {
         match action {
             A::ClaudeDownload => self.post(&format!("{BASE}/claude/download"), json!({})),
             A::ClaudeCancelDownload => self.delete(&format!("{BASE}/claude/download")),
-            A::ClaudeSignIn => self.post(&format!("{BASE}/claude/sign-in"), json!({})),
-            A::ClaudeCancelSignIn => self.delete(&format!("{BASE}/claude/sign-in")),
+            A::ClaudeSignIn => self.claude_sign_in_with(self.relays()),
+            A::ClaudeCancelSignIn => {
+                crate::sign_in_relay::stop_active(crate::sign_in_relay::Kind::Claude);
+                self.delete(&format!("{BASE}/claude/sign-in"))
+            }
             A::ClaudeSignOut => self.post(&format!("{BASE}/claude/sign-out"), json!({})),
-            A::ChatGptSignIn => self.post(&format!("{BASE}/chatgpt/sign-in"), json!({})),
-            A::ChatGptCancelSignIn => self.delete(&format!("{BASE}/chatgpt/sign-in")),
+            A::ChatGptSignIn => self.chatgpt_sign_in_with(self.relays()),
+            A::ChatGptCancelSignIn => {
+                crate::sign_in_relay::stop_active(crate::sign_in_relay::Kind::ChatGpt);
+                self.delete(&format!("{BASE}/chatgpt/sign-in"))
+            }
             A::ChatGptSignOut => self.post(&format!("{BASE}/chatgpt/sign-out"), json!({})),
             A::BuiltinDownload => other(self.post("/v1/onboarding/builtin-agent/install", json!({}))),
             A::Provider(provider) => other(self.put("/v1/onboarding/builtin-agent/key", json!({ "provider": provider }))),
             A::OpenAiAuth(method) => other(self.patch("/v1/settings", json!({ "chat": { "builtinOpenAIAuth": method } }))),
             A::Program { id, program } => other(self.put("/v1/settings/agent-programs", json!({ "id": id, "program": program }))),
         }
+    }
+
+    /// The ChatGPT sign-in. With the server on another computer the app listens on `localhost:1455`, the one address OpenAI accepts,
+    /// sends it as `redirect`, opens the address the host answers and posts the browser's return to `POST /v1/redirects/:id`. The host
+    /// exchanges the code, so the credential stays on the server.
+    pub(crate) fn chatgpt_sign_in_with(&self, relay: bool) -> Result<crate::agent_setup::AgentSetup, ClientError> {
+        use crate::sign_in_relay::{Kind, Relay, CHATGPT_PATH, CHATGPT_PORT};
+        let relay = if relay {
+            Some(Self::bind_fixed(Kind::ChatGpt, CHATGPT_PORT, CHATGPT_PATH, "OpenAI's sign-in")?)
+        } else {
+            None
+        };
+        let body = match &relay {
+            Some(relay) => json!({ "redirect": relay.redirect() }),
+            None => json!({}),
+        };
+        let answer: crate::agent_setup::AgentSetup = self.post("/v1/settings/agent-setup/chatgpt/sign-in", body)?;
+        // A host that did not take the address (an older one) sent no id, and the listener closes.
+        let relay: Option<Relay> = relay;
+        self.hand_over_as(Kind::ChatGpt, relay, answer.redirect_id.clone(), answer.url.as_deref());
+        Ok(answer)
+    }
+
+    /// The Claude sign-in. The server runs Claude Code and reads the address it prints. With the server on another computer the app
+    /// asks for a relay (`relay: true`), and when the host names the `port` and `path` Claude Code listens on, the app listens on that
+    /// port too and opens the address. When no address can be relayed the host has ended the sign-in and says why
+    /// (`relay_unavailable`). A port that is busy here ends it the same way.
+    pub(crate) fn claude_sign_in_with(&self, relay: bool) -> Result<crate::agent_setup::AgentSetup, ClientError> {
+        use crate::sign_in_relay::{Kind, Relay};
+        const PATH: &str = "/v1/settings/agent-setup/claude/sign-in";
+        if !relay {
+            return self.post(PATH, json!({}));
+        }
+        crate::sign_in_relay::stop_active(Kind::Claude);
+        let request = self.request("POST", PATH).timeout(Duration::from_secs(60));
+        let mut answer: crate::agent_setup::AgentSetup = Self::decode(self.finish(request.send_json(json!({ "relay": true })))?)?;
+        let (Some(id), Some(port), Some(path)) = (answer.redirect_id.clone(), answer.port, answer.path.clone()) else {
+            return Ok(answer);
+        };
+        match Self::bind_fixed(Kind::Claude, port, &path, "Claude's sign-in") {
+            Ok(relay) => {
+                let relay: Relay = relay;
+                self.hand_over_as(Kind::Claude, Some(relay), Some(id), answer.url.as_deref());
+                Ok(answer)
+            }
+            Err(_) => {
+                // The sign-in cannot finish here, so it is ended on the server and the row says why.
+                let mut ended: crate::agent_setup::AgentSetup = self.delete("/v1/settings/agent-setup/claude/sign-in")?;
+                ended.relay_unavailable = Some(format!("this computer could not listen on port {port}"));
+                answer = ended;
+                Ok(answer)
+            }
+        }
+    }
+
+    /// Listens on `port` of this computer for a sign-in whose return address is fixed. The earlier relay of the same sign-in is stopped
+    /// first, and a port it still holds is waited for a moment. A busy port is a sentence that names this computer.
+    fn bind_fixed(kind: crate::sign_in_relay::Kind, port: u16, path: &str, who: &str) -> Result<crate::sign_in_relay::Relay, ClientError> {
+        crate::sign_in_relay::stop_active(kind);
+        let mut last = None;
+        for _ in 0..10 {
+            match crate::sign_in_relay::Relay::bind_on(port, path, "localhost") {
+                Ok(relay) => return Ok(relay),
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    last = Some(e);
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => {
+                    last = Some(e);
+                    break;
+                }
+            }
+        }
+        let why = last.map(|e| e.to_string()).unwrap_or_default();
+        Err(ClientError::Transport(format!(
+            "This computer could not listen on port {port}, where {who} returns to. Close the program that uses it and try again. ({why})"
+        )))
+    }
+
+    /// `hand_over` for a sign-in of Settings, General: the relay is the current one of its kind, so Cancel or the next try stops it.
+    fn hand_over_as(&self, kind: crate::sign_in_relay::Kind, relay: Option<crate::sign_in_relay::Relay>, redirect_id: Option<String>, authorize_url: Option<&str>) {
+        let (Some(relay), Some(id), Some(url)) = (relay, redirect_id, authorize_url) else {
+            return;
+        };
+        let client = Client::with_trust(&self.base, self.token.clone(), self.trust.clone());
+        let path = format!("/v1/redirects/{}", path_segment(&id));
+        crate::sign_in_relay::replace_active(kind, &relay.stopper());
+        relay.spawn(url, crate::sign_in_relay::WAIT, move |callback| {
+            let _ = client.post::<serde_json::Value>(&path, json!({ "url": callback }));
+        });
     }
 
     /// `GET /v1/devices`: the paired devices and the state of each one's Screen text switch. Desktop only.
@@ -2598,6 +2694,139 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         panic!("the host got {} requests, not {count}", fake.seen.lock().unwrap().len());
+    }
+
+    fn setup_answer(extra: &str) -> &'static str {
+        Box::leak(
+            format!(r#"{{"claude":{{"state":"ready","source":"user","auth":"signing_in"}},"builtin":{{"chatgpt":{{"state":"signing_in"}}}},"programs":[]{extra}}}"#)
+                .into_boxed_str(),
+        )
+    }
+
+    fn transport_message(error: ClientError) -> String {
+        match error {
+            ClientError::Transport(message) => message,
+            other => panic!("not a transport error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_chatgpt_sign_in_for_a_server_on_another_computer_listens_on_1455_and_posts_the_callback() {
+        let _turn = crate::sign_in_relay::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // A busy port is a sentence, and the host is not asked.
+        let holder = std::net::TcpListener::bind(("127.0.0.1", 1455)).expect("port 1455 must be free for this test");
+        let fake = serve(vec![]);
+        let busy = transport_message(Client::new(&fake.url, Some("t".into())).chatgpt_sign_in_with(true).unwrap_err());
+        assert!(busy.starts_with("This computer could not listen on port 1455"), "{busy}");
+        assert!(fake.seen.lock().unwrap().is_empty());
+        drop(holder);
+
+        let fake = serve(vec![
+            (200, setup_answer(r#","url":"https://auth.openai.com/oauth/authorize?client_id=c&state=right","redirect_id":"r1""#)),
+            (200, "{}"),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let answer = client.chatgpt_sign_in_with(true).unwrap();
+        assert_eq!(answer.url.as_deref(), Some("https://auth.openai.com/oauth/authorize?client_id=c&state=right"));
+        let sent: serde_json::Value = serde_json::from_str(&fake.seen.lock().unwrap()[0].body).unwrap();
+        assert_eq!(sent, json!({ "redirect": "http://localhost:1455/auth/callback" }));
+        let wrong = browser_returns(1455, "/auth/callback?code=the-code&state=wrong");
+        assert!(wrong.starts_with("HTTP/1.1 400"), "{wrong}");
+        assert_eq!(fake.seen.lock().unwrap().len(), 1, "a callback with another state is not posted");
+        let right = browser_returns(1455, "/auth/callback?code=the-code&state=right");
+        assert!(right.starts_with("HTTP/1.1 200"), "{right}");
+        wait_for_requests(&fake, 2);
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[1].line, "POST /v1/redirects/r1 HTTP/1.1");
+        let posted: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(posted, json!({ "url": "http://localhost:1455/auth/callback?code=the-code&state=right" }));
+    }
+
+    #[test]
+    fn a_claude_sign_in_listens_on_the_port_the_host_names_and_posts_the_return() {
+        let _turn = crate::sign_in_relay::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let fake = serve(vec![
+            (200, setup_answer(&format!(r#","url":"https://claude.example.test/oauth/authorize?redirect_uri=x&state=right","redirect_id":"c1","port":{port},"path":"/callback""#))),
+            (200, "{}"),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let answer = client.claude_sign_in_with(true).unwrap();
+        assert_eq!(answer.url.as_deref(), Some("https://claude.example.test/oauth/authorize?redirect_uri=x&state=right"));
+        assert_eq!(answer.relay_unavailable, None);
+        let sent: serde_json::Value = serde_json::from_str(&fake.seen.lock().unwrap()[0].body).unwrap();
+        assert_eq!(sent, json!({ "relay": true }), "the request names no address, the host does");
+        browser_returns(port, "/callback?code=the-code&state=right");
+        wait_for_requests(&fake, 2);
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[1].line, "POST /v1/redirects/c1 HTTP/1.1");
+        let posted: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(posted, json!({ "url": format!("http://localhost:{port}/callback?code=the-code&state=right") }));
+    }
+
+    #[test]
+    fn a_claude_port_that_is_busy_here_ends_the_sign_in_on_the_host_and_says_so() {
+        let _turn = crate::sign_in_relay::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let holder = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = holder.local_addr().unwrap().port();
+        let fake = serve(vec![
+            (200, setup_answer(&format!(r#","url":"https://claude.example.test/oauth/authorize?state=right","redirect_id":"c1","port":{port},"path":"/callback""#))),
+            (200, r#"{"claude":{"state":"ready","source":"user","auth":"signed_out"},"builtin":{},"programs":[]}"#),
+        ]);
+        let answer = Client::new(&fake.url, Some("t".into())).claude_sign_in_with(true).unwrap();
+        assert_eq!(answer.relay_unavailable, Some(format!("this computer could not listen on port {port}")));
+        assert_eq!(answer.url, None, "an address that cannot finish here is not opened");
+        assert_eq!(answer.claude.auth, "signed_out");
+        assert_eq!(fake.seen.lock().unwrap()[1].line, "DELETE /v1/settings/agent-setup/claude/sign-in HTTP/1.1");
+    }
+
+    #[test]
+    fn a_host_that_cannot_relay_the_claude_sign_in_gives_its_reason_and_nothing_listens() {
+        let _turn = crate::sign_in_relay::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let fake = serve(vec![(
+            200,
+            r#"{"claude":{"state":"ready","source":"user","auth":"signed_out"},"builtin":{},"programs":[],"relay_unavailable":"Claude Code gave no sign-in address that can be passed on"}"#,
+        )]);
+        let answer = Client::new(&fake.url, Some("t".into())).claude_sign_in_with(true).unwrap();
+        assert_eq!(answer.relay_unavailable.as_deref(), Some("Claude Code gave no sign-in address that can be passed on"));
+        assert_eq!(fake.seen.lock().unwrap().len(), 1, "no listener, no second request");
+    }
+
+    #[test]
+    fn cancel_stops_the_relay_of_a_claude_sign_in_and_frees_its_port() {
+        let _turn = crate::sign_in_relay::TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::agent_setup::SetupAction;
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let fake = serve(vec![
+            (200, setup_answer(&format!(r#","url":"https://claude.example.test/oauth/authorize?state=right","redirect_id":"c1","port":{port},"path":"/callback""#))),
+            (200, r#"{"claude":{"state":"ready","source":"user","auth":"signed_out"},"builtin":{},"programs":[]}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.claude_sign_in_with(true).unwrap();
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_err(), "the app listens while the sign-in waits");
+        client.agent_setup_action(&SetupAction::ClaudeCancelSignIn).unwrap();
+        let mut free = false;
+        for _ in 0..100 {
+            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                free = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(free, "Cancel closes the listener");
+    }
+
+    #[test]
+    fn a_server_on_this_computer_sends_no_redirect_and_no_relay_for_the_two_agent_sign_ins() {
+        let fake = serve(vec![(200, setup_answer("")), (200, setup_answer(""))]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.chatgpt_sign_in_with(false).unwrap();
+        client.claude_sign_in_with(false).unwrap();
+        for request in fake.seen.lock().unwrap().iter() {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&request.body).unwrap(), json!({}), "{}", request.line);
+        }
+        // `A::ChatGptSignIn` and `A::ClaudeSignIn` ask `relays()`, which a loopback address answers false.
+        assert!(!client.relays());
     }
 
     #[test]

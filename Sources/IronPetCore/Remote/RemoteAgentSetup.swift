@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Settings, General for the desktop app: Claude Code's download and account, the built-in agent and the program each agent runs. Every
 /// route is for the desktop app on this computer or one with Full control, and acts on the host's computer. No answer holds a code, a
@@ -124,15 +127,110 @@ extension RemoteDesktopHost {
 
     /// `POST /v1/settings/agent-setup/claude/sign-in`: starts `claude auth login --claudeai`. Claude Code opens the browser of this
     /// computer itself, so the answer holds no address.
-    package func claudeSignIn() async throws -> [String: Any] {
+    ///
+    /// A desktop app on another computer sends `{relay: true}` to have the browser open on its computer. The host reads the address
+    /// Claude Code prints and, when that address returns to a loopback address, answers `url` (to open), `redirect_id`, and the `port`
+    /// and `path` Claude Code listens on. The app listens on that port, catches the return and posts it to `POST /v1/redirects/:id`, and
+    /// the host sends it to Claude Code's own listener here. When no address can be relayed the sign-in is ended and the answer holds
+    /// `relay_unavailable`, the reason in words that hold no address.
+    package func claudeSignIn(_ body: [String: Any] = [:], redirects: RemoteRedirects? = nil, device: String = "") async throws -> [String: Any] {
         let control = try agentSetupControl()
-        await control.signInClaude()
-        return try await agentSetupBody(control)
+        guard !sameMachine, let redirects, body["relay"] as? Bool == true else {
+            await control.signInClaude()
+            return try await agentSetupBody(control)
+        }
+        redirects.cancelAgentSignIn(Self.claudeRelay)
+        switch await control.signInClaudeRelayed() {
+        case .unavailable(let reason):
+            return try await relayUnavailable(control, reason)
+        case .address(let url, let port, let path):
+            // The registered address is the one the browser returns to on the app's computer, which the app named by the port and path.
+            var target = URLComponents()
+            target.scheme = "http"
+            target.host = "localhost"
+            target.port = Int(port)
+            target.path = path
+            guard let registered = target.url else {
+                control.cancelClaudeSignIn()
+                return try await relayUnavailable(control, "Claude Code's sign-in returns to a loopback address that cannot be passed on")
+            }
+            let relayed = redirects.relay(device: device, redirect: registered)
+            let listener = relayed.listener
+            redirects.setAgentSignIn(Self.claudeRelay, listener)
+            do { _ = try await listener.start() } catch {
+                redirects.cancelAgentSignIn(Self.claudeRelay)
+                control.cancelClaudeSignIn()
+                return try await relayUnavailable(control, "The host could not wait for the return of this sign-in")
+            }
+            Task { [weak control] in
+                do {
+                    let callback = try await listener.resultUntilCancelled()
+                    if await !Self.sendToClaude(callback, port: port), let control, control.claudeAuth.isSigningIn {
+                        control.failClaudeSignIn("Claude Code did not take the return of the sign-in")
+                    }
+                } catch {
+                    // A cancel has ended the sign-in already. A relay that ran out (or was replaced) must not leave the account line waiting.
+                    guard let control, redirects.isCurrentAgentSignIn(Self.claudeRelay, listener), control.claudeAuth.isSigningIn else { return }
+                    control.failClaudeSignIn(error.localizedDescription)
+                }
+            }
+            var answer = try await agentSetupBody(control)
+            answer["url"] = url.absoluteString
+            answer["redirect_id"] = relayed.id
+            answer["port"] = Int(port)
+            answer["path"] = path
+            return answer
+        }
     }
 
-    /// `DELETE /v1/settings/agent-setup/claude/sign-in`: Cancel.
-    package func claudeCancelSignIn() async throws -> [String: Any] {
+    private func relayUnavailable(_ control: any AgentSetupControl, _ reason: String) async throws -> [String: Any] {
+        var answer = try await agentSetupBody(control)
+        answer["relay_unavailable"] = reason
+        return answer
+    }
+
+    private static let claudeRelay = "claude"
+    private static let chatGPTRelay = "chatgpt"
+
+    /// Hands the browser's return to Claude Code's own listener on this computer: the same path and query on the port its address
+    /// named. The answer is not read and a redirect is not followed. The address holds the one-time code, so nothing here logs it.
+    /// Answers false when Claude Code's listener could not be reached or refused the request.
+    private static func sendToClaude(_ callback: URL, port: UInt16) async -> Bool {
+        guard var parts = URLComponents(url: callback, resolvingAgainstBaseURL: false) else { return false }
+        parts.scheme = "http"
+        parts.host = "127.0.0.1"
+        parts.port = Int(port)
+        guard let target = parts.url else { return false }
+        var request = URLRequest(url: target)
+        request.timeoutInterval = 15
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        // Claude Code may print its address a moment before its listener accepts, so a refused connection is tried again for a few seconds.
+        for attempt in 0..<30 {
+            do {
+                let (_, response) = try await session.data(for: request)
+                return (response as? HTTPURLResponse).map { $0.statusCode < 400 } ?? true
+            } catch let error as URLError where error.code == .cannotConnectToHost && attempt < 29 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            } catch {
+                // Claude Code took the request and the connection ended or timed out: its own exit says how the sign-in went.
+                return (error as? URLError)?.code != .cannotConnectToHost
+            }
+        }
+        return false
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    /// `DELETE /v1/settings/agent-setup/claude/sign-in`: Cancel. Ends the relay and Claude Code's own sign-in.
+    package func claudeCancelSignIn(redirects: RemoteRedirects? = nil) async throws -> [String: Any] {
         let control = try agentSetupControl()
+        redirects?.cancelAgentSignIn(Self.claudeRelay)
         control.cancelClaudeSignIn()
         return try await agentSetupBody(control)
     }
@@ -148,16 +246,35 @@ extension RemoteDesktopHost {
 
     /// `POST /v1/settings/agent-setup/chatgpt/sign-in`: starts the sign-in and answers the state plus `url`, the address the client opens
     /// in its browser. `url` is null when the sign-in could not start, and `builtin.chatgpt.error` says why.
-    package func chatGPTSignIn() async throws -> [String: Any] {
+    ///
+    /// A desktop app on another computer sends `redirect`, exactly `http://localhost:1455/auth/callback`, which OpenAI accepts and the
+    /// app listens on. The answer then holds `redirect_id` too, and the app posts the browser's return to `POST /v1/redirects/:id`.
+    /// The host exchanges the code, so the credential stays here.
+    package func chatGPTSignIn(_ body: [String: Any] = [:], redirects: RemoteRedirects? = nil, device: String = "") async throws -> [String: Any] {
         let control = try agentSetupControl()
-        let url = await control.chatGPTSignIn()
-        var body = try await agentSetupBody(control)
-        body["url"] = url?.absoluteString ?? NSNull()
-        return body
+        guard !sameMachine, let redirects, let address = try RemoteRedirects.chatGPTRedirect(in: body) else {
+            let url = await control.chatGPTSignIn()
+            var answer = try await agentSetupBody(control)
+            answer["url"] = url?.absoluteString ?? NSNull()
+            return answer
+        }
+        // A sign-in that waits already ends first, so the app's listener of the earlier one is not the one that answers.
+        if case .signingIn = control.chatGPTState { control.cancelChatGPTSignIn() }
+        let relayed = redirects.relay(device: device, redirect: address)
+        let listener = relayed.listener
+        redirects.setAgentSignIn(Self.chatGPTRelay, listener)
+        let browser = ChatGPTAccount.Browser(redirect: { try await listener.start() }, authorize: { _ in try await listener.resultUntilCancelled() })
+        let url = await control.chatGPTSignIn(using: browser)
+        if url == nil { listener.cancel() }
+        var answer = try await agentSetupBody(control)
+        answer["url"] = url?.absoluteString ?? NSNull()
+        if url != nil { answer["redirect_id"] = relayed.id }
+        return answer
     }
 
-    package func chatGPTCancelSignIn() async throws -> [String: Any] {
+    package func chatGPTCancelSignIn(redirects: RemoteRedirects? = nil) async throws -> [String: Any] {
         let control = try agentSetupControl()
+        redirects?.cancelAgentSignIn(Self.chatGPTRelay)
         control.cancelChatGPTSignIn()
         return try await agentSetupBody(control)
     }

@@ -6,6 +6,8 @@
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -22,10 +24,65 @@ pub fn should_relay(base_url: &str) -> bool {
     Url::parse(base_url).map(|url| !crate::tls::is_loopback_host(&url)).unwrap_or(false)
 }
 
+/// Which sign-in a relay belongs to, so that starting a second one (or pressing Cancel) frees the port of the first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    ChatGpt,
+    Claude,
+}
+
+static ACTIVE: Mutex<[Option<Arc<AtomicBool>>; 2]> = Mutex::new([None, None]);
+
+fn slot(kind: Kind) -> usize {
+    match kind {
+        Kind::ChatGpt => 0,
+        Kind::Claude => 1,
+    }
+}
+
+/// Closes the listener of a relay that has been started with `spawn`.
+#[derive(Clone)]
+pub struct Stopper(Arc<AtomicBool>);
+
+impl Stopper {
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Makes `stopper` the relay of `kind` that is current and stops the one before it.
+pub fn replace_active(kind: Kind, stopper: &Stopper) {
+    let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(previous) = active[slot(kind)].replace(stopper.0.clone()) {
+        previous.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Stops the relay of `kind` that waits, if any. Cancel calls this, so the port is free for the next try.
+pub fn stop_active(kind: Kind) {
+    let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(previous) = active[slot(kind)].take() {
+        previous.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The relays of a kind are one for the whole app, so the tests that start one take turns.
+#[cfg(test)]
+pub(crate) static TEST_TURN: Mutex<()> = Mutex::new(());
+
+/// OpenAI's sign-in accepts one return address only, and this is it. The port and path are not ours to choose.
+pub const CHATGPT_PORT: u16 = 1455;
+pub const CHATGPT_PATH: &str = "/auth/callback";
+
 /// A bound listener that has not started waiting yet. The server gets `redirect()` before the browser page exists.
 pub struct Relay {
-    listener: TcpListener,
+    /// `127.0.0.1` always, and `::1` when this computer can listen there too (a browser may resolve `localhost` to either).
+    listeners: Vec<TcpListener>,
     port: u16,
+    path: String,
+    /// The host of the address the callback is posted with. It is the one the server registered.
+    host: String,
+    stop: Arc<AtomicBool>,
 }
 
 impl Relay {
@@ -33,12 +90,37 @@ impl Relay {
     pub fn bind() -> io::Result<Relay> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
-        Ok(Relay { listener, port })
+        Ok(Relay { listeners: vec![listener], port, path: "/callback".into(), host: "127.0.0.1".into(), stop: Arc::new(AtomicBool::new(false)) })
     }
 
-    /// The address to register: `http://127.0.0.1:<port>/callback`.
+    /// Binds `port` of `127.0.0.1` and, when it can, of `::1`, for a server that names the port and path of the return (OpenAI's
+    /// `localhost:1455/auth/callback`, or the port Claude Code listens on). A busy `127.0.0.1` port is an error. `host` is the name
+    /// the registered address uses, and the callback is posted with it.
+    pub fn bind_on(port: u16, path: &str, host: &str) -> io::Result<Relay> {
+        let mut listeners = vec![TcpListener::bind(("127.0.0.1", port))?];
+        if let Ok(v6) = TcpListener::bind(("::1", port)) {
+            listeners.push(v6);
+        }
+        Ok(Relay { listeners, port, path: path.to_string(), host: host.to_string(), stop: Arc::new(AtomicBool::new(false)) })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// How many addresses are bound: 2 when `::1` could be bound too.
+    pub fn bound(&self) -> usize {
+        self.listeners.len()
+    }
+
+    /// Ends the wait of the relay once it is spawned: the thread returns and the listeners close.
+    pub fn stopper(&self) -> Stopper {
+        Stopper(self.stop.clone())
+    }
+
+    /// The address to register: `http://127.0.0.1:<port>/callback`, or with `bind_on` the host, port and path given there.
     pub fn redirect(&self) -> String {
-        format!("http://127.0.0.1:{}/callback", self.port)
+        format!("http://{}:{}{}", self.host, self.port, self.path)
     }
 
     /// Waits on a thread for `GET /callback` whose `state` is the one in `authorize_url`, answers the browser a page that says to close
@@ -52,20 +134,27 @@ impl Relay {
             url.query_pairs().find(|(name, _)| name == "state").map(|(_, value)| value.into_owned())
         });
         thread::spawn(move || {
-            if self.listener.set_nonblocking(true).is_err() {
+            if self.listeners.iter().any(|listener| listener.set_nonblocking(true).is_err()) {
                 return;
             }
             let deadline = Instant::now() + wait;
-            while Instant::now() < deadline {
-                match self.listener.accept() {
-                    Ok((stream, _)) => {
-                        if let Some(callback) = self.answer(stream, expected.as_deref()) {
-                            deliver(callback);
-                            return;
+            while Instant::now() < deadline && !self.stop.load(Ordering::SeqCst) {
+                let mut idle = true;
+                for listener in &self.listeners {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            idle = false;
+                            if let Some(callback) = self.answer(stream, expected.as_deref()) {
+                                deliver(callback);
+                                return;
+                            }
                         }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                        Err(_) => thread::sleep(Duration::from_millis(100)),
                     }
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(25)),
-                    Err(_) => thread::sleep(Duration::from_millis(100)),
+                }
+                if idle {
+                    thread::sleep(Duration::from_millis(25));
                 }
             }
         })
@@ -89,7 +178,7 @@ impl Relay {
         let mut parts = line.split(' ');
         let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
         let path = target.split('?').next().unwrap_or("");
-        if method != "GET" || path != "/callback" {
+        if method != "GET" || path != self.path {
             reply(&mut stream, "404 Not Found", "");
             return None;
         }
@@ -101,7 +190,7 @@ impl Relay {
             return None;
         }
         reply(&mut stream, "200 OK", DONE_PAGE);
-        Some(format!("http://127.0.0.1:{}{}", self.port, target))
+        Some(format!("http://{}:{}{}", self.host, self.port, target))
     }
 }
 
@@ -195,5 +284,83 @@ mod tests {
         });
         handle.join().unwrap();
         assert!(received.try_recv().is_err());
+    }
+
+    fn free_port() -> u16 {
+        TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn a_relay_on_a_named_port_and_path_refuses_a_wrong_state_and_delivers_the_right_one() {
+        let port = free_port();
+        let relay = Relay::bind_on(port, CHATGPT_PATH, "localhost").unwrap();
+        assert_eq!(relay.redirect(), format!("http://localhost:{port}/auth/callback"));
+        let (sent, received) = mpsc::channel();
+        let handle = relay.spawn(&format!("https://auth.example.com/authorize?client_id=c&state=right&redirect_uri=x"), Duration::from_secs(10), move |callback| {
+            sent.send(callback).unwrap();
+        });
+        let other = get(port, "GET /callback?code=the-code&state=right HTTP/1.1");
+        assert!(other.starts_with("HTTP/1.1 404"), "the default path is not this relay's: {other}");
+        let wrong = get(port, "GET /auth/callback?code=the-code&state=wrong HTTP/1.1");
+        assert!(wrong.starts_with("HTTP/1.1 400"), "{wrong}");
+        assert!(received.try_recv().is_err(), "a refused callback is not posted");
+        let right = get(port, "GET /auth/callback?code=the-code&state=right HTTP/1.1");
+        assert!(right.starts_with("HTTP/1.1 200"), "{right}");
+        // The callback is posted with the host the server registered, so the server's check of scheme, host, port and path holds.
+        assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), format!("http://localhost:{port}/auth/callback?code=the-code&state=right"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_relay_also_listens_on_the_ipv6_loopback_when_this_computer_can() {
+        let port = free_port();
+        let relay = Relay::bind_on(port, "/callback", "localhost").unwrap();
+        if relay.bound() < 2 {
+            return;
+        }
+        let (sent, received) = mpsc::channel();
+        let handle = relay.spawn("https://auth.example.com/authorize?state=s", Duration::from_secs(10), move |callback| {
+            sent.send(callback).unwrap();
+        });
+        let mut stream = TcpStream::connect(("::1", port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.write_all(b"GET /callback?code=c&state=s HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut page = String::new();
+        let _ = stream.read_to_string(&mut page);
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), format!("http://localhost:{port}/callback?code=c&state=s"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_busy_port_is_an_error_and_a_stopped_relay_frees_it() {
+        let port = free_port();
+        let holder = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        assert!(Relay::bind_on(port, "/callback", "localhost").is_err(), "a port in use is no relay");
+        drop(holder);
+        let relay = Relay::bind_on(port, "/callback", "localhost").unwrap();
+        let stopper = relay.stopper();
+        let handle = relay.spawn("https://auth.example.com/authorize?state=s", Duration::from_secs(60), |_| panic!("nothing was delivered"));
+        stopper.stop();
+        handle.join().unwrap();
+        assert!(Relay::bind_on(port, "/callback", "localhost").is_ok(), "the thread ended, so the port is free again");
+    }
+
+    #[test]
+    fn the_next_relay_of_a_kind_and_cancel_stop_the_one_before() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let (first, second) = (Relay::bind().unwrap(), Relay::bind().unwrap());
+        let (a, b) = (first.stopper(), second.stopper());
+        replace_active(Kind::Claude, &a);
+        replace_active(Kind::Claude, &b);
+        assert!(a.0.load(Ordering::SeqCst), "the earlier relay of that kind stops");
+        assert!(!b.0.load(Ordering::SeqCst));
+        stop_active(Kind::Claude);
+        assert!(b.0.load(Ordering::SeqCst), "Cancel stops the current one");
+        let c = Relay::bind().unwrap().stopper();
+        replace_active(Kind::ChatGpt, &c);
+        stop_active(Kind::Claude);
+        assert!(!c.0.load(Ordering::SeqCst), "another kind is not touched");
+        stop_active(Kind::ChatGpt);
     }
 }
