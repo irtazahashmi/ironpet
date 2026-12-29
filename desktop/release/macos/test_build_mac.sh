@@ -13,6 +13,8 @@ tree="$work/tree"
 mkdir -p "$tree/desktop/release/macos" "$tree/desktop/front"
 cp "$here"/*.sh "$here"/*.entitlements "$tree/desktop/release/macos/"
 cp "$here/../check_schema.sh" "$tree/desktop/release/"
+mkdir -p "$tree/scripts"
+printf '#!/bin/bash\necho "adapters $*" >> "$STUB_LOG"\n' > "$tree/scripts/build_adapters.sh"; chmod +x "$tree/scripts/build_adapters.sh"
 printf '#!/bin/bash\necho "package $*" >> "$STUB_LOG"\n' > "$tree/desktop/release/macos/package_mac.sh"
 
 stubs="$work/stubs"; bin="$work/bin"
@@ -52,7 +54,14 @@ grep -q "^swift build -c release --product IronPetHost" "$log" || fail "good: th
 grep -q "^cargo build --release --target aarch64-apple-darwin -p ironpet-desktop -p ironpet-front --locked IRONPET_SCHEMA=41 IRONPET_VERSION=1.2.3 IRONPET_BUILD=7$" "$log" || { cat "$log"; fail "good: cargo did not get IRONPET_SCHEMA=41, IRONPET_VERSION=1.2.3 and IRONPET_BUILD=7"; }
 [ "$(grep -n '^swift build -c release --product' "$log" | cut -d: -f1)" -lt "$(grep -n '^cargo' "$log" | cut -d: -f1)" ] || fail "good: the server was not built before the app"
 grep -q "^package .*/IronPetHost .*/ironpet-front 1.2.3 7 $work/out" "$log" || { cat "$log"; fail "good: package_mac.sh did not get the server and the front"; }
+grep -q "^adapters $work/out/acp-build$" "$log" || { cat "$log"; fail "good: the adapters were not built into the out dir"; }
+[ "$(grep -n '^adapters' "$log" | cut -d: -f1)" -lt "$(grep -n '^swift build -c release --product' "$log" | cut -d: -f1)" ] || fail "good: the adapters were not built before the server"
 ok "the server is built first, its schema is the app's IRONPET_SCHEMA, and cargo gets the package version and build"
+
+run given FAKE_SCHEMA=41 ACP_DIR="$work/given-acp"
+[ "$status" = 0 ] || { cat "$out"; fail "given: exit $status"; }
+if grep -q '^adapters' "$log"; then fail "given: the adapters were built although ACP_DIR is set"; fi
+ok "a set ACP_DIR is used and the adapters are not built again"
 
 run stale FAKE_SCHEMA=41 IRONPET_VERSION=9.9.9 IRONPET_BUILD=99
 grep -q "IRONPET_VERSION=1.2.3 IRONPET_BUILD=7$" "$log" || { cat "$log"; fail "stale: the argument did not win over the environment"; }

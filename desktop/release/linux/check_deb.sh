@@ -8,8 +8,11 @@
 #   3. starts the app under Xvfb with the lavapipe Vulkan driver and checks that it still runs 15 seconds later with no "panicked"
 #      and that a window with WM_CLASS ai.ironpet.desktop exists (an app with no display backend runs on with no window)
 #      the same start must also run the server: IronPetHost is a running process and the app wrote its pairing file
-#   4. does the same under weston --backend=headless (the window is the app_id in the Wayland trace), when weston can start there. If it cannot, the script says why and goes on.
+#   4. sends a chat message to /usr/lib/ironpet/IronPetHost (check_chat.sh, stub mode): the reply must not say that the adapter is missing
+#   5. does the same under weston --backend=headless (the window is the app_id in the Wayland trace), when weston can start there. If it cannot, the script says why and goes on.
 # The app has no pairing in the container, so it starts the server it bundles, pairs with it and opens its window.
+# This container has no Node 22 (apt's nodejs is 18), so the chat check proves that the server finds the adapter, and the turn then ends
+# in an error of the stub agent. Loading the adapters with Node is check_acp.sh's job, which the workflow runs on the runner.
 # The package check also covers /usr/lib/ironpet/IronPetHost and ironpet-front: both run (--help), `ldd` lists only libraries of a
 # clean ubuntu:24.04 or of the Depends line, the package is at most 80 MB, Installed-Size at most 250 MB and IronPetHost at most 130 MB (all sizes are printed).
 set -euo pipefail
@@ -29,9 +32,13 @@ if [ "${1:-}" = "--inside" ]; then
   dpkg-deb --contents "$deb"
 
   note "files"
-  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front \
+    /usr/lib/ironpet/acp/claude.mjs /usr/lib/ironpet/acp/codex.mjs /usr/lib/ironpet/acp/pi.mjs /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
     /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
     if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
+  done
+  for f in /usr/lib/ironpet/acp/{claude,codex,pi}.mjs; do
+    [ -s "$f" ] || bad "$f is empty"
   done
 
   # The app and the server report one release version: the one in the package, which IronPetHost.version holds.
@@ -88,7 +95,7 @@ if [ "${1:-}" = "--inside" ]; then
   done
 
   # The tools come after the package install and the ldd check. They are installed without recommended packages.
-  apt-get install -y -qq --no-install-recommends desktop-file-utils binutils xvfb xauth x11-utils weston psmisc procps >/dev/null
+  apt-get install -y -qq --no-install-recommends desktop-file-utils binutils xvfb xauth x11-utils weston psmisc procps curl ca-certificates >/dev/null
 
   note "desktop-file-validate"
   if desktop-file-validate /usr/share/applications/ai.ironpet.desktop.desktop; then echo ok; else bad "desktop-file-validate failed"; fi
@@ -113,6 +120,10 @@ if [ "${1:-}" = "--inside" ]; then
   else
     echo "skipped: $(uname -m) has no zmm registers"
   fi
+
+  # Chat needs an agent's adapter. The chat check starts the installed server in a data folder of its own and asks the stub agent.
+  note "chat with the installed server"
+  bash /pkg/check_chat.sh /usr/lib/ironpet/IronPetHost || bad "check_chat.sh failed: chat with the installed server does not find its adapter"
 
   # Starts the app and checks that it is still running after 15 seconds, printed no "panicked" and opened its window. A process
   # that idles with no window passes the first two checks, so the third is the one that counts.
@@ -189,5 +200,5 @@ deb="${1:?usage: check_deb.sh <deb>}"
 test -f "$deb" || { echo "error: $deb is not a file" >&2; exit 1; }
 here="$(cd "$(dirname "$0")" && pwd)"
 deb="$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb")"
-docker run --rm -v "$deb":/pkg/"$(basename "$deb")":ro -v "$here/check_deb.sh":/pkg/check_deb.sh:ro ubuntu:24.04 \
+docker run --rm -v "$deb":/pkg/"$(basename "$deb")":ro -v "$here/check_deb.sh":/pkg/check_deb.sh:ro -v "$here/../check_chat.sh":/pkg/check_chat.sh:ro ubuntu:24.04 \
   bash /pkg/check_deb.sh --inside /pkg/"$(basename "$deb")"

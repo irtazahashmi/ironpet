@@ -30,6 +30,12 @@ on:
     paths:
       - "desktop/release/macos/**"
       - "desktop/release/check_schema.sh"
+      - "desktop/release/check_acp_dir.sh"
+      - "desktop/release/check_acp.sh"
+      - "desktop/release/check_chat.sh"
+      - "desktop/release/test_check_acp.sh"
+      - "scripts/build_adapters.sh"
+      - "sidecar/**"
       - "scripts/make_appcast.sh"
       - "scripts/test_make_appcast.sh"
       - "Package.swift"
@@ -72,6 +78,16 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+
+      # The chat adapters (sidecar/*.mjs bundled with Bun for Node) go to Contents/Resources/acp. build_mac.sh builds them first and
+      # package_mac.sh stops when one is missing or empty.
       # IronPetHost first (SwiftPM, release mode), then IRONPET_SCHEMA from `IronPetHost --schema-version`, then the front and the app.
       # The script stops before cargo when the schema is not a positive integer or differs from the server's.
       - name: Build the server, the front and the desktop app, and make the bundle
@@ -92,6 +108,16 @@ jobs:
           # The dSYM is kept for crash reports and is not published, so it is not part of this artifact.
           ditto -c -k --sequesterRsrc --keepParent "build/$APP_NAME.app" dist/desktop-mac-app.zip
 
+      # Starts the adapters and the bundled server, so it runs here, which holds no secret, and never in the signing job (release.yml
+      # desktop-mac-sign), where check_mac.sh only looks at the files. The stub `claude` gets the host past its check for the CLI, so the
+      # chat reaches the adapter lookup. The working folder is not the checkout, so sidecar/out cannot hide a missing adapter.
+      - name: Load the chat adapters and chat with the bundled server
+        run: |
+          set -euo pipefail
+          . desktop/release/macos/names.sh
+          ./desktop/release/check_acp.sh "build/$APP_NAME.app/Contents/Resources/acp"
+          ./desktop/release/check_chat.sh "$PWD/build/$APP_NAME.app/Contents/MacOS/$SERVER_EXECUTABLE"
+
       - name: Test the signing script, the release guard and the build script with stubbed tools
         run: |
           set -euo pipefail
@@ -100,6 +126,7 @@ jobs:
           ./desktop/release/macos/test_build_mac.sh
           ./desktop/release/macos/test_update_keys.sh
           ./desktop/release/macos/test_test_build_workflow.sh
+          ./desktop/release/test_check_acp.sh
           # Both feeds, with a key that openssl makes in a temporary folder. The release key is not involved.
           ./scripts/test_make_appcast.sh
 

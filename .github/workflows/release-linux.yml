@@ -25,6 +25,12 @@ on:
     paths:
       - 'desktop/release/linux/**'
       - 'desktop/release/check_schema.sh'
+      - 'desktop/release/check_acp_dir.sh'
+      - 'desktop/release/check_acp.sh'
+      - 'desktop/release/check_chat.sh'
+      - 'desktop/release/test_check_acp.sh'
+      - 'scripts/build_adapters.sh'
+      - 'sidecar/**'
       - 'desktop/release/test_schema_rule.sh'
       - 'desktop/release/package.sh'
       - 'desktop/release/test_package.sh'
@@ -55,6 +61,14 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
 
       # The packages of linux-desktop.yml, plus dpkg-dev for dpkg-shlibdeps and desktop-file-utils for the desktop entry.
       - name: Install system packages
@@ -100,6 +114,7 @@ jobs:
           bash desktop/release/test_schema_rule.sh
           bash desktop/release/test_package.sh
           bash desktop/release/linux/test_version.sh
+          bash desktop/release/test_check_acp.sh
 
       # The server is built first in swift:6.1-noble, the image ci.yml builds IronPetCore in, and links the Swift runtime statically. Its
       # schema number goes to the app's build (IRONPET_SCHEMA), which build_app.sh checks before it runs cargo.
@@ -128,9 +143,15 @@ jobs:
           IRONPET_VERSION: ${{ steps.version.outputs.version }}
         run: ./desktop/release/linux/build_app.sh ./IronPetHost.linux
 
+      # claude.mjs, codex.mjs and pi.mjs, bundled with Bun for Node. package_deb.sh installs them in /usr/lib/ironpet/acp and stops
+      # when one is missing or empty.
+      - name: Build the chat adapters
+        run: ./scripts/build_adapters.sh adapters
+
       - name: Package
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          ACP_DIR: adapters
           HOST_BINARY: IronPetHost.linux
           FRONT_BINARY: desktop/target/release/ironpet-front
         run: ./desktop/release/linux/package_deb.sh desktop/target/release/ironpet "$VERSION" dist
@@ -140,6 +161,15 @@ jobs:
           set -euo pipefail
           ./desktop/release/linux/check_deb.sh dist/IronPet-*-linux-amd64.deb
           (cd dist && sha256sum -c ./*.sha256)
+
+      # The container above has apt's Node 18, so this runs on the runner (Node 22): the adapters of the installed package are
+      # extracted and loaded, with their CLIs stubbed.
+      - name: Load the chat adapters of the package
+        run: |
+          set -euo pipefail
+          rm -rf extracted
+          dpkg-deb -x dist/IronPet-*-linux-amd64.deb extracted
+          ./desktop/release/check_acp.sh extracted/usr/lib/ironpet/acp
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

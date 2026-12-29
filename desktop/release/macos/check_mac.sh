@@ -44,6 +44,11 @@ all_keys=$(plutil -p "$PLIST")
 for banned in CFBundleURLTypes CFBundleDocumentTypes SUEnableAutomaticChecks SUAllowsAutomaticUpdates; do
   if [[ "$all_keys" == *"\"$banned\""* ]]; then fail "Info.plist has $banned"; fi
 done
+# The chat adapters. This script runs in the signing job, which holds secrets, so it only looks at the files and never starts one;
+# check_acp.sh does that where no secret is present.
+for adapter in claude codex pi; do
+  [ -s "$APP/Contents/Resources/acp/$adapter.mjs" ] || fail "Contents/Resources/acp/$adapter.mjs is missing or empty"
+done
 # The update keys and Sparkle.framework (check_updates.sh has its own test).
 "$here/check_updates.sh" "$APP" || exit 1
 framework="$APP/Contents/Frameworks/Sparkle.framework"

@@ -26,7 +26,7 @@ sudo apt install ./IronPet-<version>-linux-amd64.deb
 
 The package is not signed. Check it against the `.sha256` file from the same release page.
 
-**Your own server.** `IronPetHost` and `ironpet-front` are in `/usr/lib/ironpet`. The app starts the server detached, with its log in `~/.ironpet/host.log`, and the server keeps running when you close the app. Choose **Quit and stop the server** in the tray menu to stop it. Your data is in `~/.ironpet`.
+**Your own server.** `IronPetHost` and `ironpet-front` are in `/usr/lib/ironpet`, and the chat adapters for Claude Code, Codex and Pi are in `/usr/lib/ironpet/acp`. The package does not install the agents (`claude`, `codex`, `pi`); chat starts the one you picked from your `PATH`. The app starts the server detached, with its log in `~/.ironpet/host.log`, and the server keeps running when you close the app. Choose **Quit and stop the server** in the tray menu to stop it. Your data is in `~/.ironpet`.
 
 **Connect to a server on another computer.** The app can instead talk to an ironpet server on another computer. [Use a server on another computer](/docs/windows/#use-a-server-on-another-computer) explains how to make the pairing link and how to allow the app on the server. Paste the link in the Connect window. The app keeps the pairing, so later starts open without a link. The token is kept in the Secret Service of your desktop (GNOME Keyring), and `desktop-pairing.json` in `~/.config/IronPet` holds only a reference to it. If your session has no Secret Service, the app tells you so in Settings, Devices, Server.
 
