@@ -2,6 +2,7 @@ import CryptoKit
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetKit
 
 @MainActor
 final class RemoteAPITests: XCTestCase {
@@ -80,6 +81,22 @@ final class RemoteAPITests: XCTestCase {
         let id = paired.response.json["pairing_id"] as! String, secret = paired.response.json["secret"] as! String
         let again = try await h.request("GET", "/v1/pair/\(id)", headers: ["X-Pairing-Secret": secret])
         XCTAssertEqual(again.status, 410, "the token comes out once")
+    }
+
+    func testTheAskEchoesTheKindAndRefusesAnotherOne() async throws {
+        let commit = PairingComparison.commit(PairingComparison.nonce())
+        let phone = try await h.request("POST", "/v1/pair/ask", body: ["device_name": "P", "nonce_commit": commit])
+        XCTAssertEqual(phone.status, 202)
+        XCTAssertEqual(phone.json["device_kind"] as? String, "phone")
+        h.clock.advance(61)
+        let desktop = try await h.request("POST", "/v1/pair/ask", body: ["device_name": "PC", "nonce_commit": commit, "device_kind": "windows"])
+        XCTAssertEqual(desktop.status, 202)
+        XCTAssertEqual(desktop.json["device_kind"] as? String, "windows")
+        for bad: Any in ["mac", "watch", "tablet", 5] {
+            let reply = try await h.request("POST", "/v1/pair/ask", body: ["device_name": "X", "nonce_commit": commit, "device_kind": bad])
+            XCTAssertEqual(reply.status, 400, "\(bad)")
+        }
+        XCTAssertTrue(h.service.devices.isEmpty)
     }
 
     func testDenyGivesNoDevice() async throws {

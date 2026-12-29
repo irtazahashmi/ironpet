@@ -28,9 +28,9 @@ final class PhoneStartedPairingTests: XCTestCase {
     }
 
     /// What the phone does: commit, take the Mac's nonce, then reveal. Returns the digits the phone shows.
-    private func ask(_ service: RemoteService, name: String = "Ana's iPhone", code: String? = nil, nonce: String? = nil) throws -> (accepted: RemoteAskAccepted, nonce: String, phoneDigits: String) {
+    private func ask(_ service: RemoteService, name: String = "Ana's iPhone", code: String? = nil, nonce: String? = nil, kind: SyncPeerKind = .phone) throws -> (accepted: RemoteAskAccepted, nonce: String, phoneDigits: String) {
         let nonce = nonce ?? PairingComparison.nonce()
-        let accepted = try accepted(service.askPairing(deviceName: name, nodeID: nil, nonceCommit: PairingComparison.commit(nonce), shortCode: code))
+        let accepted = try accepted(service.askPairing(deviceName: name, nodeID: nil, nonceCommit: PairingComparison.commit(nonce), shortCode: code, kind: kind))
         let digits = PairingComparison.code(fingerprint: service.identity.fingerprint, phoneNonce: nonce, macNonce: accepted.macNonce)
         return (accepted, nonce, digits)
     }
@@ -197,6 +197,86 @@ final class PhoneStartedPairingTests: XCTestCase {
         _ = try ask(service, code: code)
         clock = clock.addingTimeInterval(RemoteService.askLifetime + 1)
         XCTAssertEqual(service.submitShortCode(code), .wrong)
+    }
+
+    // MARK: A desktop app asks (issue 1313)
+
+    func testADesktopAskShowsAnAllowBubbleThatNamesFullControl() throws {
+        let seen = Box<[RemotePairingRequest]>([])
+        let service = try service(requests: seen)
+        let started = try ask(service, name: "Ana's PC", kind: .windows)
+        XCTAssertEqual(started.accepted.kind, .windows)
+        XCTAssertEqual(service.revealPairing(id: started.accepted.pairingID, secret: started.accepted.secret, nonce: started.nonce), .revealed)
+        let request = try XCTUnwrap(seen.value.first)
+        XCTAssertEqual(request.kind, .windows)
+        let bubble = BubbleBuilders.remotePairingBubble(request, machine: "Studio", allow: {}, deny: {}).bubble
+        XCTAssertEqual(bubble.title, "Allow Ana's PC to connect to Studio?")
+        XCTAssertEqual(bubble.body, "Code \(started.phoneDigits). Allow only if Ana's PC shows the same six digits and you just asked to connect it yourself. Allow gives that computer Full control of this server.")
+        XCTAssertEqual(bubble.symbol, SharedSymbols.sourceComputer)
+    }
+
+    func testAllowGivesADesktopAskFullControl() throws {
+        let service = try service()
+        let started = try ask(service, kind: .windows)
+        _ = service.revealPairing(id: started.accepted.pairingID, secret: started.accepted.secret, nonce: started.nonce)
+        service.decide(started.accepted.pairingID, allow: true)
+        guard case .allowed = service.poll(id: started.accepted.pairingID, secret: started.accepted.secret) else { return XCTFail("not allowed") }
+        let device = try XCTUnwrap(service.devices.first)
+        XCTAssertEqual(device.kind, .windows)
+        XCTAssertEqual(device.scopes, [RemoteScope.desktop])
+    }
+
+    func testDenyAndTimeoutOfADesktopAskAddNoDevice() throws {
+        let service = try service()
+        let denied = try ask(service, kind: .windows)
+        _ = service.revealPairing(id: denied.accepted.pairingID, secret: denied.accepted.secret, nonce: denied.nonce)
+        service.decide(denied.accepted.pairingID, allow: false)
+        XCTAssertEqual(service.poll(id: denied.accepted.pairingID, secret: denied.accepted.secret), .denied)
+        let slow = try ask(service, kind: .windows)
+        _ = service.revealPairing(id: slow.accepted.pairingID, secret: slow.accepted.secret, nonce: slow.nonce)
+        clock = clock.addingTimeInterval(RemoteService.askLifetime + 1)
+        XCTAssertEqual(service.poll(id: slow.accepted.pairingID, secret: slow.accepted.secret), .expired)
+        XCTAssertTrue(service.devices.isEmpty)
+    }
+
+    func testAPhoneAskStaysAPhoneWithNoScope() throws {
+        let seen = Box<[RemotePairingRequest]>([])
+        let service = try service(requests: seen)
+        let started = try ask(service)
+        XCTAssertEqual(started.accepted.kind, .phone)
+        _ = service.revealPairing(id: started.accepted.pairingID, secret: started.accepted.secret, nonce: started.nonce)
+        let bubble = BubbleBuilders.remotePairingBubble(try XCTUnwrap(seen.value.first), machine: "Studio", allow: {}, deny: {}).bubble
+        XCTAssertEqual(bubble.body, "Code \(started.phoneDigits). Allow only if this phone shows the same six digits and you just asked to pair it yourself. Allow gives it a token that reads and changes tasks on this Mac.")
+        XCTAssertEqual(bubble.symbol, SharedSymbols.sourceIPhone)
+        service.decide(started.accepted.pairingID, allow: true)
+        let device = try XCTUnwrap(service.devices.first)
+        XCTAssertEqual(device.kind, .phone)
+        XCTAssertTrue(device.scopes.isEmpty)
+    }
+
+    func testOnlyAPhoneOrADesktopAppMayAsk() throws {
+        let service = try service()
+        for kind in [SyncPeerKind.mac, .watch] {
+            guard case .invalid = service.askPairing(deviceName: "X", nodeID: nil, nonceCommit: PairingComparison.commit(nonce), shortCode: nil, kind: kind) else {
+                return XCTFail("\(kind) must not ask")
+            }
+        }
+        XCTAssertTrue(service.devices.isEmpty)
+    }
+
+    func testADesktopAskWaitsBehindAPhoneBubbleAndTheLimitsHold() throws {
+        let service = try service()
+        let phone = try ask(service, name: "Phone")
+        _ = service.revealPairing(id: phone.accepted.pairingID, secret: phone.accepted.secret, nonce: phone.nonce)
+        XCTAssertEqual(service.askPairing(deviceName: "PC", nodeID: nil, nonceCommit: PairingComparison.commit(nonce), shortCode: nil, kind: .windows), .limited(retryAfter: 30))
+        XCTAssertEqual(RemoteService.asksPerMinute, 5)
+        XCTAssertEqual(RemoteService.openAsks, 3)
+        XCTAssertEqual(RemoteService.askLifetime, 120)
+    }
+
+    func testTheSharedDigitsVectorHolds() {
+        XCTAssertEqual(PairingComparison.code(fingerprint: String(repeating: "ab", count: 32), phoneNonce: "00112233445566778899aabbccddeeff", macNonce: "ffeeddccbbaa99887766554433221100"), "506943")
+        XCTAssertEqual(PairingComparison.commit("00112233445566778899aabbccddeeff"), "5947d7c33d783f94b3b4c1a96ebc8991ed28f1b069b71e03376cba8caa98a720")
     }
 }
 

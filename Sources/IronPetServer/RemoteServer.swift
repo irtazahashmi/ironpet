@@ -360,10 +360,15 @@ package final class RemoteServer {
         router.post("/v1/pair/ask") { request, context -> Response in
             let body = try await Self.object(request, context)
             let text = { (key: String) -> String? in body[key].flatMap { $0 is NSNull ? nil : $0 as? String ?? "" } }
+            // No device_kind, or null, is a phone. A value that is not a string, or names no kind, is 400.
+            guard let kind = text("device_kind").map({ SyncPeerKind(rawValue: $0) }) ?? .phone else {
+                return Self.error(400, "invalid", "device_kind must be phone or windows")
+            }
             switch service.askPairing(deviceName: body["device_name"] as? String ?? "", nodeID: text("node_id"), nonceCommit: body["nonce_commit"] as? String ?? "",
-                                      shortCode: text("short_code")) {
+                                      shortCode: text("short_code"), kind: kind) {
             case .accepted(let accepted):
-                return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn, "mac_nonce": accepted.macNonce])
+                return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn, "mac_nonce": accepted.macNonce,
+                                       "device_kind": accepted.kind.rawValue])
             case .invalid(let message): return Self.error(400, "invalid", message)
             case .limited(let seconds): return Self.limited(seconds)
             }

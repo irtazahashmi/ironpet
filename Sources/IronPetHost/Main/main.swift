@@ -109,7 +109,7 @@ enum Prompt {
         let bubble = host.service.onPairingRequest
         host.service.onPairingRequest = { request in
             bubble?(request)
-            print("pairing request \(request.id) from \(request.deviceName). Type: allow \(request.id)  or  deny \(request.id)")
+            print("pairing request \(request.id) from \(request.deviceName) (\(request.kind.rawValue)). Type: allow \(request.id)  or  deny \(request.id)")
             fflush(stdout)
         }
         let paired = host.service.onDevicePaired

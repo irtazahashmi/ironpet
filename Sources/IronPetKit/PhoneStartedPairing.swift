@@ -76,16 +76,19 @@ public struct PairAskRequest: Codable, Equatable, Sendable {
     public var nonceCommit: String
     /// Set by the fallback. The Mac shows Allow only once the user typed the same code on the Mac.
     public var shortCode: String?
+    /// `windows` for a desktop app. Left out for a phone, so an older phone encodes the same JSON.
+    public var deviceKind: String?
 
     enum CodingKeys: String, CodingKey {
         case deviceName = "device_name"
         case nodeID = "node_id"
         case nonceCommit = "nonce_commit"
         case shortCode = "short_code"
+        case deviceKind = "device_kind"
     }
 
-    public init(deviceName: String, nodeID: String? = nil, nonceCommit: String, shortCode: String? = nil) {
-        self.deviceName = deviceName; self.nodeID = nodeID; self.nonceCommit = nonceCommit; self.shortCode = shortCode
+    public init(deviceName: String, nodeID: String? = nil, nonceCommit: String, shortCode: String? = nil, deviceKind: String? = nil) {
+        self.deviceName = deviceName; self.nodeID = nodeID; self.nonceCommit = nonceCommit; self.shortCode = shortCode; self.deviceKind = deviceKind
     }
 }
 
