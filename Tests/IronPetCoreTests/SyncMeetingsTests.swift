@@ -8,6 +8,7 @@ import IronPetKit
 @MainActor
 final class SyncMeetingsTests: XCTestCase {
     private var dir: URL!
+    private var previousStore: Database?
 
     /// A Mac in the test: its database, the log the stores write to, and its meetings folder.
     private struct Mac {
@@ -19,11 +20,13 @@ final class SyncMeetingsTests: XCTestCase {
     }
 
     override func setUp() async throws {
+        previousStore = MeetingStore.database
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("sync-meetings-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
     override func tearDown() async throws {
+        MeetingStore.database = previousStore
         SyncFiles.shared = nil
         ChatDevices.shared = nil
         try? FileManager.default.removeItem(at: dir)
@@ -31,8 +34,10 @@ final class SyncMeetingsTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func mac(_ name: String) throws -> Mac {
-        let database = try Database(path: nil, migrations: AppMigrations.all)
+    /// `file` backs the Mac with a database file, as the app does. `MeetingStore` reads while a read of the same database runs, and an
+    /// in-memory database has one queue for both.
+    private func mac(_ name: String, file: Bool = false) throws -> Mac {
+        let database = try Database(path: file ? dir.appendingPathComponent("\(name).db") : nil, migrations: AppMigrations.all)
         let root = dir.appendingPathComponent("\(name)/meetings", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return Mac(name: name, database: database, log: SyncFiles(database: database), root: root)
@@ -261,7 +266,7 @@ final class SyncMeetingsTests: XCTestCase {
         try Self.transcript.write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
         a.log.catchUpMeetings(a.root)
         // Put back the stamp an older version kept: no version prefix.
-        let old = SyncFiles.meetingStamp(folder).replacingOccurrences(of: "v2|", with: "")
+        let old = SyncFiles.meetingStamp(folder).replacingOccurrences(of: "v3|", with: "")
         try a.database.write { try $0.execute("UPDATE sync_files SET stamp = ? WHERE record_type = ?", [old, SyncLog.meeting]) }
         try a.database.write { try $0.execute("DELETE FROM sync_changes WHERE record_type = ? AND field IN ('recorder', 'started_at', 'duration')", [SyncLog.meeting]) }
         try a.database.write { try $0.execute("DELETE FROM sync_versions WHERE record_type = ? AND field IN ('recorder', 'started_at', 'duration')", [SyncLog.meeting]) }
@@ -275,5 +280,33 @@ final class SyncMeetingsTests: XCTestCase {
     func testTheLengthOfAMeetingWithNoAudioComesFromItsTranscript() async {
         XCTAssertEqual(MeetingDuration.fromTranscript(Self.transcript), 100)
         XCTAssertNil(MeetingDuration.fromTranscript("no header\n"))
+    }
+
+    // MARK: #1360, a null never removes saved text
+
+    func testANullTranscriptAndSummaryKeepTheSavedTextButANullTitleClearsTheTitle() async throws {
+        let a = try mac("a", file: true)
+        let other = try mac("b")
+        let phone = phone()
+        MeetingStore.database = a.database
+        let store = LocalMeetingStore(database: phone)
+        store.save(phoneMeeting(title: "Planning"))
+        let ref = try XCTUnwrap(store.meetings().first?.ref)
+        try sync(phone, to: a)
+        let folder = try XCTUnwrap(folders(a).first)
+        try MeetingStore.writeTranscript("# Meeting\nSaved transcript.\n", in: folder)
+        try MeetingStore.writeSummary("Saved summary.", in: folder)
+        XCTAssertEqual(MeetingSuggestions.title(in: folder), "Planning")
+
+        try other.database.write {
+            try SyncLog.log($0, SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [
+                ("transcript", nil), ("summary", nil), ("title", nil)]), agent: nil)
+        }
+        try sync(other, to: a)
+
+        let row = try XCTUnwrap(MeetingStore.row(id: folder.lastPathComponent))
+        XCTAssertEqual(row.transcript, "# Meeting\nSaved transcript.\n")
+        XCTAssertEqual(row.summary, "Saved summary.")
+        XCTAssertNil(MeetingSuggestions.title(in: folder), "a null title still clears the title")
     }
 }

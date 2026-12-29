@@ -91,7 +91,12 @@ package enum SyncedMeetings {
         let folder = MeetingLibrary.newFolder(for: date, in: root)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try (id + "\n").write(to: folder.appendingPathComponent(MeetingIdentity.markerName), atomically: true, encoding: .utf8)
+            // The id is kept where `MeetingIdentity` reads it: the `meetings` table, or the marker file without a database.
+            if MeetingStore.database != nil {
+                MeetingStore.writeRef(id, in: folder)
+            } else {
+                try (id + "\n").write(to: folder.appendingPathComponent(MeetingIdentity.markerName), atomically: true, encoding: .utf8)
+            }
         } catch {
             NSLog("ironpet: could not create the folder of a synced meeting: \(error.localizedDescription)")
             return nil
@@ -114,8 +119,9 @@ package enum SyncedMeetings {
         if (try? MeetingNotes.save(text, in: folder)) == true { log.keepNotes(folder) }
     }
 
-    /// The title always; the transcript and summary only for a meeting another device recorded. A field no device logged is left as it
-    /// is, and one logged as `null` removes its file. Returns the summary when this call wrote a new one.
+    /// The title always; the transcript and summary only for a meeting another device recorded or processed. A field no device logged
+    /// is left as it is. A `null` title clears the title. A `null` transcript or summary never removes one that is saved: only a
+    /// meeting with no text yet is logged with `null`. Returns the summary when this call wrote a new one.
     private static func write(_ merged: SyncFiles.Merged, in folder: URL, includingTexts: Bool) -> String? {
         if merged.fields["title"] != nil {
             let title = (merged.value("title") as? String) ?? ""
@@ -125,17 +131,14 @@ package enum SyncedMeetings {
         }
         guard includingTexts else { return nil }
         var summary: String?
-        for (field, file) in SyncFiles.meetingFiles where field != "title" {
-            guard merged.fields[field] != nil else { continue }
-            let url = folder.appendingPathComponent(file)
-            if let text = merged.value(field) as? String {
-                if (try? String(contentsOf: url, encoding: .utf8)) != text {
-                    try? text.write(to: url, atomically: true, encoding: .utf8)
-                    if field == "summary", !text.isEmpty { summary = text }
-                }
-            } else {
-                try? FileManager.default.removeItem(at: url)
-            }
+        // An empty text is the one an earlier version logged for a meeting it processed; it does not replace a saved one either.
+        let saved = (transcript: MeetingStore.readTranscript(folder), summary: MeetingStore.readSummary(folder))
+        if let text = merged.value("transcript") as? String, saved.transcript != text, !(text.isEmpty && saved.transcript != nil) {
+            try? MeetingStore.writeTranscript(text, in: folder)
+        }
+        if let text = merged.value("summary") as? String, saved.summary != text, !(text.isEmpty && saved.summary != nil) {
+            try? MeetingStore.writeSummary(text, in: folder)
+            if !text.isEmpty { summary = text }
         }
         return summary
     }
