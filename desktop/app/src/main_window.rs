@@ -517,6 +517,12 @@ impl MainView {
         }
     }
 
+    /// A recording or a transcription of the chat is under way, which a restart would cut off.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn voice_busy(&self, cx: &gpui::App) -> bool {
+        self.screens.chat.read(cx).voice_busy()
+    }
+
     /// Test hook: the Settings view.
     #[cfg(feature = "e2e-hooks")]
     pub fn e2e_settings(&self) -> Entity<SettingsView> {

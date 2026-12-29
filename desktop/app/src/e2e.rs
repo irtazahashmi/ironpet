@@ -18,6 +18,9 @@
 //! - `add-local-server <json>` adds a local-command server under Connections, On this computer, through the function the form's Save
 //!   calls (the person's own action, for the check on two computers). The JSON is the form's draft: `name`, `command`, `arguments`,
 //!   `environment`.
+//! - `check-updates` runs "Check for Updates..." (Linux, with the updater running). `wait-update-ready <seconds>` waits until Settings,
+//!   General, Updates shows "Restart to update" or the time is up. `restart-to-update` presses that button and waits for the app to
+//!   restart. `dump-updates` writes `updates.json`: the version, the state line, the button and the release link.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`, `quit-and-stop`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -59,6 +62,10 @@ pub enum Command {
     ToolsSwitch(Group, bool),
     AddLocalServer(Value),
     DumpToolLog,
+    CheckUpdates,
+    WaitUpdateReady(f64),
+    RestartToUpdate,
+    DumpUpdates,
     Wait(f64),
     WaitFile(PathBuf),
     Snapshot(String),
@@ -157,6 +164,12 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
             }
             "add-local-server" => Command::AddLocalServer(json_of(rest)?),
             "dump-tool-log" if rest.is_empty() => Command::DumpToolLog,
+            "check-updates" if rest.is_empty() => Command::CheckUpdates,
+            "wait-update-ready" => {
+                Command::WaitUpdateReady(rest.parse::<f64>().ok().filter(|s| *s > 0.0).ok_or_else(|| at("wait-update-ready takes a number of seconds"))?)
+            }
+            "restart-to-update" if rest.is_empty() => Command::RestartToUpdate,
+            "dump-updates" if rest.is_empty() => Command::DumpUpdates,
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
             "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
@@ -169,6 +182,11 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
         commands.push(command);
     }
     Ok(commands)
+}
+
+/// Whether Settings shows an enabled "Restart to update".
+fn update_ready() -> bool {
+    matches!(crate::updates::view(), crate::updates::View::SelfUpdate { button: Some((_, true)), .. })
 }
 
 /// What a call through the client answered, for the dump.
@@ -333,6 +351,34 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
                     }
                 }
+                Command::CheckUpdates => crate::updates::check_now(),
+                Command::WaitUpdateReady(seconds) => {
+                    let mut left = seconds;
+                    while left > 0.0 && !update_ready() {
+                        cx.background_executor().timer(Duration::from_millis(500)).await;
+                        left -= 0.5;
+                    }
+                    eprintln!("ironpet e2e: update ready: {}", update_ready());
+                }
+                Command::RestartToUpdate => {
+                    crate::updates::install_now();
+                    // The updater installs, stops the server, starts the new version and quits this app.
+                    cx.background_executor().timer(Duration::from_secs(600)).await;
+                    return;
+                }
+                Command::DumpUpdates => {
+                    let json = match crate::updates::view() {
+                        crate::updates::View::SelfUpdate { version, line, button, page } => {
+                            json!({"version": version, "line": line, "button": button.map(|(text, enabled)| json!({"text": text, "enabled": enabled})), "page": page})
+                        }
+                        _ => json!({"error": "the updater does not run"}),
+                    };
+                    let path = out.join("updates.json");
+                    match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {
+                        Ok(()) => eprintln!("ironpet e2e: wrote {}", path.display()),
+                        Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
+                    }
+                }
                 Command::Wait(seconds) => cx.background_executor().timer(Duration::from_secs_f64(seconds)).await,
                 Command::WaitFile(path) => {
                     while !path.exists() {
@@ -460,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -483,6 +529,10 @@ mod tests {
                 Command::DumpToolLog,
                 Command::ChooseLocal,
                 Command::RunHere,
+                Command::CheckUpdates,
+                Command::WaitUpdateReady(90.0),
+                Command::RestartToUpdate,
+                Command::DumpUpdates,
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
                 Command::Snapshot("s8-down".into()),
@@ -513,6 +563,10 @@ mod tests {
             ("add-local-server {oops", 1),
             ("tools-switch notifications maybe", 1),
             ("dump-tool-log now", 1),
+            ("check-updates now", 1),
+            ("wait-update-ready", 1),
+            ("wait-update-ready 0", 1),
+            ("restart-to-update now", 1),
             ("dump now now", 1),
             ("dump ../x", 1),
         ] {

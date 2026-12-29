@@ -109,8 +109,13 @@ pub fn poll_events(cx: &mut App, state: &Entity<AppState>) {
 
 /// "Quit and stop the server": the server and the front stop, then the app quits.
 pub fn quit_and_stop(cx: &mut App) {
-    local().quit_and_stop();
+    stop_local_server();
     cx.quit();
+}
+
+/// The server half of "Quit and stop the server": the local server and the phone front stop, and the supervisor does not start them again.
+pub fn stop_local_server() {
+    local().quit_and_stop();
 }
 
 /// "A backup of your data is in <path>." Shown once, on the start that made the backup.

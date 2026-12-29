@@ -4,7 +4,7 @@
 #
 # The Windows app has its own workflow, windows.yml, and the desktop shell on Linux has linux-desktop.yml. Each has its own path
 # filter. Their paths are excluded from the Mac, iOS and scripts classes below and are not "unclassified", so a change to them
-# starts no Mac or iOS job. Keep the list in sync with the `paths` of windows.yml and linux-desktop.yml.
+# starts no Mac or iOS job. Keep the list in sync with the `paths` of windows.yml and linux-desktop.yml. desktop-update.yml tests the desktop app's own update.
 set -euo pipefail
 
 files=()
@@ -18,7 +18,7 @@ done
 is_windows_only() {
   case "$1" in
     Sources/IronPetHost/Mac/*|Tests/IronPetHostMacTests/*) return 1 ;;
-    Sources/IronPetHost/*|Tests/IronPetHostTests/*|desktop/*|.github/workflows/windows.yml|.github/workflows/linux-desktop.yml) return 0 ;;
+    Sources/IronPetHost/*|Tests/IronPetHostTests/*|desktop/*|.github/workflows/windows.yml|.github/workflows/linux-desktop.yml|.github/workflows/desktop-update.yml) return 0 ;;
     *) return 1 ;;
   esac
 }

@@ -24,7 +24,7 @@ sudo apt install ./IronPet-<version>-linux-amd64.deb
 
 `sha256sum` prints `OK` when the file is complete. `apt` installs the libraries the app needs, including the Vulkan driver, and puts IronPet in the application menu. Open Activities, type IronPet and press Enter. The first start asks where IronPet runs. Choose **Run IronPet on this computer** and the app starts its own server and pairs with it, or choose **Connect to my server** to use one that the app finds on your network ([Choose where IronPet runs](/docs/windows/#choose-where-ironpet-runs) has the steps). No server starts before you choose.
 
-The package is not signed. Check it against the `.sha256` file from the same release page.
+The package is not signed with an apt key. Check it against the `.sha256` file from the same release page. Each release also has `IronPet-<version>-linux-amd64.deb.sig`, the signature the app checks before it updates itself (see Updates below).
 
 **Your own server.** `IronPetHost` and `ironpet-front` are in `/usr/lib/ironpet`, and the chat adapters for Claude Code, Codex and Pi are in `/usr/lib/ironpet/acp`. The package does not install the agents (`claude`, `codex`, `pi`); chat starts the one you picked from your `PATH`. The app starts the server detached, with its log in `~/.ironpet/host.log`, and the server keeps running when you close the app. Choose **Quit and stop the server** in the tray menu to stop it. Your data is in `~/.ironpet`.
 
@@ -38,10 +38,23 @@ The package is not signed. Check it against the `.sha256` file from the same rel
 
 - **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has no on-device speech, no screen history, no meeting recording and no voice agent. Each feature page has a Systems line.
 - **No system notifications from the app itself.** The app has no Linux notifier yet, so the notifications it would raise on its own go to the log, which is the terminal output of `ironpet`. The notifications that agents of a server ask for with the switch **Notifications** (below) are shown through the desktop's notification service.
-- **No automatic updates.** The app installs nothing by itself. Once a day it asks GitHub for the latest published release, and when that is newer it shows "A new version is available" under Settings, General, Updates with a button that opens the release page. The desktop notification for it is not shown yet, because the app has no Linux notifier of its own (see above). Install the newer `.deb` over the old one. Turn the check off with Tell me when a new version is available in the same place.
 - **Only x86_64.** There is no arm64 package.
 - **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
 - **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the six shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
+
+## Updates
+
+The app updates itself when it is the installed package (`/usr/bin/ironpet`) and `pkexec` is on the computer. At start, once a day after that, and when you choose **Check for Updates…** in the tray menu, it asks GitHub for the newest published releases and takes the highest one that is newer than the running version and has `IronPet-<version>-linux-amd64.deb` with its `.deb.sig` signature. It downloads the package in the background to `~/.config/IronPet/updates`, checks the signature against the key built into the app, and checks that the version inside the package is the version of the release. Settings, General, Updates then shows "IronPet <version> is ready" and the button **Restart to update**.
+
+The button runs `pkexec /usr/lib/ironpet/install-update`, a root-owned script of the package. It copies the downloaded file to a folder only root can write, checks that the copy is the file the app verified, and installs the copy with `apt-get install -y`. If the file changed after its check, nothing is installed and Settings says so. The system asks for your password the way it does for any administrative action. When the install is done the app stops the server on this computer, starts the new version and quits. The new version keeps your pairing, your settings and your data.
+
+- **While you record or an agent works.** A restart waits for a meeting recording, a voice recording or voice message, and an agent turn (a turn of this app's chat, or any session on the server on this computer). The button then reads "Restarts when the meeting recording ends" (or "the voice recording", "the agent turn") and the restart runs as soon as nothing is busy. Nothing restarts without your click.
+- **If you close the password prompt.** Nothing changes. The message says "The update was cancelled. Nothing changed." and the button works again. If apt fails, Settings shows its last line, and the next check downloads the package again.
+- **If the file changed after its check.** The helper installs nothing, the download is deleted, and Settings says "The update file changed after its check. Nothing was installed."
+- **If the signature or the version is wrong.** The app installs nothing, deletes the download, says why and shows the link to the release page. A release that has the package but no `.sig` file is refused the same way. A failed check or download is tried again within the hour.
+- **When the app cannot update itself.** A build without an update key, a copy that was not installed from the package, and a computer without `pkexec` keep the earlier behavior: once a day the app shows "A new version is available" with a button that opens the release page. Settings says why. Install the newer `.deb` over the old one yourself.
+
+Turn the check off with **Check for updates automatically** in the same place. **Check for Updates…** works with it off.
 
 ## Window and pet settings
 

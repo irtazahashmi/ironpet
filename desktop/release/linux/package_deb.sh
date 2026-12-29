@@ -46,7 +46,8 @@ test -f "$front" || { echo "error: $front is not a file" >&2; exit 1; }
 
 # The test-only e2e-hooks build can switch "Commands and files" on and read its log, so it never ships. Its script driver reads
 # IRONPET_E2E_SCRIPT, a name that is in the binary only when the feature is on.
-if grep -aq IRONPET_E2E_SCRIPT "$binary"; then
+# desktop-update.yml packages such a build on purpose (ALLOW_E2E_HOOKS=1) to install it in a throwaway container. Its file never leaves the job.
+if [ "${ALLOW_E2E_HOOKS:-}" != 1 ] && grep -aq IRONPET_E2E_SCRIPT "$binary"; then
   echo "error: $binary was built with the e2e-hooks feature, which a release must not have" >&2
   exit 1
 fi
@@ -67,6 +68,8 @@ strip --strip-unneeded "$stage/usr/lib/ironpet/IronPetHost"
 printf '%s\n' "$version" > "$stage/usr/lib/ironpet/IronPetHost.version"
 chmod 0644 "$stage/usr/lib/ironpet/IronPetHost.version"
 install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
+# The root helper the app runs through pkexec to install an update (see install-update). Root-owned, mode 0755.
+install -m 0755 "$here/install-update" "$stage/usr/lib/ironpet/install-update"
 mkdir -p "$stage/usr/lib/ironpet/acp"
 for adapter in claude codex pi; do
   install -m 0644 "$acp_dir/$adapter.mjs" "$stage/usr/lib/ironpet/acp/$adapter.mjs"

@@ -21,6 +21,7 @@ expect "mac=false ios=false scripts=false" desktop/src/main.rs Sources/IronPetHo
 expect "mac=false ios=false scripts=false" Tests/IronPetHostTests/HostTests.swift
 expect "mac=false ios=false scripts=false" .github/workflows/windows.yml
 expect "mac=false ios=false scripts=false" .github/workflows/linux-desktop.yml desktop/app/src/main.rs
+expect "mac=false ios=false scripts=false" .github/workflows/desktop-update.yml
 expect "mac=false ios=false scripts=false" .github/workflows/windows.yml desktop/src/lib.rs README.md
 
 # The Mac server code is not Windows-only: it starts the Mac job.

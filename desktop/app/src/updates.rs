@@ -3,6 +3,9 @@
 //! and then once a day it reads the latest release and, when it is newer than this build, shows "A new version is available" with the
 //! link to the release page, as a notification and as a row under Settings, General, Updates.
 //!
+//! On Linux, when the app is the installed `.deb`, has a release version and an update key, and `pkexec` is there, it updates itself: it
+//! downloads a signed release in the background and offers "Restart to update" (`self_update.rs`). Without one of those it keeps the notice.
+//!
 //! This file only reaches the system. What is accepted, what counts as newer and when to ask are in shell-core, with their tests.
 
 use ironpet_shell_core::desktop_settings::DesktopSettings;
@@ -15,7 +18,10 @@ pub enum View {
     /// downloaded and waits for a restart.
     Sparkle { version: String, off: Option<String>, ready: Option<String> },
     /// Windows and Linux. `version` is None for a developer build, and `available` the newer release when one was found.
-    Notice { version: Option<String>, available: Option<Release> },
+    Notice { version: Option<String>, available: Option<Release>, reason: Option<String> },
+    /// Linux, with the updater running. `line` says what happens, `button` is the text of the button and whether it can be pressed, and
+    /// `page` the release page to link.
+    SelfUpdate { version: String, line: String, button: Option<(String, bool)>, page: Option<String> },
 }
 
 #[cfg(target_os = "macos")]
@@ -23,16 +29,97 @@ mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::{apply, check_now, install_now, start, view};
 
-// The notice code also compiles in a test build on a Mac, so a change to it fails here and not only on a Windows or Linux build.
+// The notice code also compiles in a test build on a Mac, so a change to it fails here and not only on a Windows or Linux build. So does
+// the updater of Linux, which uses only Unix calls.
 #[cfg(any(not(target_os = "macos"), test))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod notice;
-#[cfg(not(target_os = "macos"))]
-pub use notice::{apply, check_now, start, view};
+#[cfg(any(target_os = "linux", all(target_os = "macos", test)))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod self_update;
 
-/// Only Sparkle has a downloaded update to install; the notice build never calls this.
+#[cfg(target_os = "linux")]
+fn updater_runs() -> bool {
+    self_update::runs()
+}
+#[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
+fn updater_runs() -> bool {
+    false
+}
+
+/// Linux: starts the updater, or the daily notice when this copy cannot update itself. Windows: the notice.
 #[cfg(not(target_os = "macos"))]
-pub fn install_now() {}
+pub fn start(notifier: crate::notifier::Notifier) {
+    #[cfg(target_os = "linux")]
+    {
+        if updater_runs() {
+            return self_update::start();
+        }
+    }
+    notice::start(notifier)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn view() -> View {
+    #[cfg(target_os = "linux")]
+    {
+        if updater_runs() {
+            return self_update::view();
+        }
+    }
+    #[allow(unused_mut)]
+    let mut view = notice::view();
+    #[cfg(target_os = "linux")]
+    {
+        if let View::Notice { version: Some(_), reason, .. } = &mut view {
+            *reason = self_update::off_reason();
+        }
+    }
+    view
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn apply(settings: &DesktopSettings) {
+    #[cfg(target_os = "linux")]
+    {
+        if updater_runs() {
+            return self_update::apply(settings);
+        }
+    }
+    notice::apply(settings)
+}
+
+/// "Check for Updates...": checks at once, whatever the timer says. The notice build has no such menu item.
+#[cfg(not(target_os = "macos"))]
+pub fn check_now() {
+    #[cfg(target_os = "linux")]
+    {
+        if updater_runs() {
+            self_update::check_now();
+        }
+    }
+}
+
+/// "Restart to update". The notice build has nothing to install.
+#[cfg(not(target_os = "macos"))]
+pub fn install_now() {
+    #[cfg(target_os = "linux")]
+    {
+        if updater_runs() {
+            self_update::install_now();
+        }
+    }
+}
+
+/// Called on every turn of the main loop. On Linux it tells the updater what is running and restarts the app after an install.
+#[cfg(target_os = "linux")]
+pub fn tick(cx: &mut gpui::App, state: &gpui::Entity<crate::state::AppState>, windows: &std::rc::Rc<std::cell::RefCell<crate::windows::Windows>>) {
+    if updater_runs() {
+        self_update::tick(cx, state, windows);
+    }
+}
+#[cfg(not(target_os = "linux"))]
+pub fn tick(_: &mut gpui::App, _: &gpui::Entity<crate::state::AppState>, _: &std::rc::Rc<std::cell::RefCell<crate::windows::Windows>>) {}
 
 /// Whether Settings shows "Restart and update": an update is downloaded, and the build and the person have updates on.
 pub fn restart_shown(ready: Option<&str>, off: Option<&str>, updates_off: bool) -> bool {
@@ -44,9 +131,9 @@ pub fn ready_note(version: &str) -> String {
     format!("ironpet {version} is downloaded and installs when you quit, or when you press Restart and update.")
 }
 
-/// Whether the menu offers "Check for Updates...": only when Sparkle runs.
+/// Whether the menu offers "Check for Updates...": when Sparkle runs, or the updater of Linux.
 pub fn can_check_now() -> bool {
-    matches!(view(), View::Sparkle { off: None, .. })
+    matches!(view(), View::Sparkle { off: None, .. } | View::SelfUpdate { .. })
 }
 
 #[allow(dead_code)]

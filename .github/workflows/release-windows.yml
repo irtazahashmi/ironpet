@@ -17,6 +17,11 @@ on:
         description: Version for the zip's name and the app, without the v.
         required: true
         type: string
+      update_key:
+        description: The public key (base64) of the update signature, recorded in the app for the update that task adds. Empty is fine.
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       version:
@@ -143,6 +148,8 @@ jobs:
         env:
           # The release version the app records. The update notice compares it with the latest release, and the app replaces a running server of another version.
           IRONPET_VERSION: ${{ steps.version.outputs.version }}
+          # The public key of the update signature, a public value. The Windows app still shows only the notice.
+          IRONPET_UPDATE_PUBLIC_KEY: ${{ inputs.update_key }}
         run: |
           set -euo pipefail
           cd desktop && cargo build --release -p ironpet-desktop -p ironpet-front --locked

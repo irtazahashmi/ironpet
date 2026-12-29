@@ -7,7 +7,8 @@ name: Release Linux
 # The six pet sheets the package carries in /usr/lib/ironpet/pets are drawn by tools/make_pet.swift, which needs AppKit, so the `pets`
 # job draws them on a macOS runner and the `linux` job downloads them.
 #
-# This workflow holds no secret, uses no environment and has contents: read.
+# This workflow holds no secret, uses no environment and has contents: read. The one input, update_key, is the public half of the
+# update signing key. release.yml's sign-desktop-updates job writes the .sig of the package.
 #
 # To try it without a release, run it from the Actions tab (it takes a version, which only names the package). A pull request that
 # changes desktop/release/linux or this file runs it too, with the version from the VERSION file.
@@ -19,6 +20,11 @@ on:
         description: Version for the package's name and the app, without the v.
         required: true
         type: string
+      update_key:
+        description: The public key (base64) that the app checks the .sig of an update against. Empty builds an app that only shows the notice.
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       version:
@@ -35,6 +41,8 @@ on:
       - 'desktop/release/check_pets_dir.sh'
       - 'desktop/release/check_pets.sh'
       - 'desktop/release/test_check_pets.sh'
+      - 'desktop/release/sign_updates.sh'
+      - 'desktop/release/test_sign_updates.sh'
       - 'scripts/draw_pets.sh'
       - 'tools/make_pet.swift'
       - 'Sources/IronPetHost/Kit/HostPetAssets.swift'
@@ -148,6 +156,8 @@ jobs:
           bash desktop/release/linux/test_version.sh
           bash desktop/release/test_check_acp.sh
           bash desktop/release/test_check_pets.sh
+          bash desktop/release/test_sign_updates.sh
+          bash desktop/release/linux/test_install_update.sh
 
       # The server is built first in swift:6.1-noble, the image ci.yml builds IronPetCore in, and links the Swift runtime statically. Its
       # schema number goes to the app's build (IRONPET_SCHEMA), which build_app.sh checks before it runs cargo.
@@ -174,6 +184,8 @@ jobs:
           GGML_NATIVE: 'OFF'
           # The release version the app records. The update notice compares it with the latest release, and the app replaces a running server of another version.
           IRONPET_VERSION: ${{ steps.version.outputs.version }}
+          # The public key of the update signature, a public value. Without it the app only shows the notice.
+          IRONPET_UPDATE_PUBLIC_KEY: ${{ inputs.update_key }}
         run: ./desktop/release/linux/build_app.sh ./IronPetHost.linux
 
       # claude.mjs, codex.mjs and pi.mjs, bundled with Bun for Node. package_deb.sh installs them in /usr/lib/ironpet/acp and stops
