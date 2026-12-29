@@ -13,7 +13,7 @@ use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
 use ironpet_shell_core::pairing::Pairing;
-use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
+use ironpet_shell_core::tasks::{NewTask, TaskCommand, TaskEdit, TasksModel};
 use ironpet_shell_core::theme::{TextSize, ThemeChoice};
 use ironpet_shell_core::waiting::Waiting;
 
@@ -409,7 +409,7 @@ impl AppState {
 
     /// The count the Tasks badge shows.
     pub fn open_tasks(&self) -> usize {
-        self.tasks.tasks().len()
+        self.tasks.open_count()
     }
 
     /// The numbers beside Agents, Alerts and Inbox.
@@ -479,19 +479,51 @@ impl AppState {
         let _ = self.commands.send(Command::RefreshPets);
     }
 
-    /// Adds a task from the typed draft. False when the draft is blank, so the window keeps it.
-    pub fn add_task(&self, draft: &str) -> bool {
-        let Some(title) = TasksModel::title_to_add(draft) else {
-            return false;
-        };
-        let _ = self.commands.send(Command::Tasks(TaskCommand::Add(title)));
-        true
+    /// Sends a new item from the Add a task form.
+    pub fn add_task(&self, new: NewTask) {
+        let _ = self.commands.send(Command::Tasks(TaskCommand::Add(new)));
     }
 
-    pub fn complete_task(&self, id: &str) {
-        let _ = self
-            .commands
-            .send(Command::Tasks(TaskCommand::Complete(id.to_string())));
+    /// Ticks an open item at once: the host is told now, and the row stays in its place, crossed out. Nothing waits for the person to
+    /// leave the Inbox, so a quit never loses a tick.
+    pub fn tick_task(&mut self, id: &str) {
+        if self.tasks.tick(id) {
+            let _ = self.commands.send(Command::Tasks(TaskCommand::Complete(id.to_string())));
+        }
+    }
+
+    /// Makes an item ticked in this visit open again.
+    pub fn reopen_task(&self, id: &str) {
+        if self.tasks.is_ticked(id) {
+            let _ = self.commands.send(Command::Tasks(TaskCommand::Reopen(id.to_string())));
+        }
+    }
+
+    /// Changes only the due date: `None` clears it, otherwise `yyyy-MM-dd`.
+    pub fn set_task_due(&self, id: &str, due: Option<String>) {
+        let _ = self.commands.send(Command::Tasks(TaskCommand::SetDue(id.to_string(), due)));
+    }
+
+    /// Brings a Needs you terminal forward on the host's computer.
+    pub fn focus_needs_you(&self, id: &str) {
+        let _ = self.commands.send(Command::Tasks(TaskCommand::FocusNeedsYou(id.to_string())));
+    }
+
+    /// The person left the Inbox: what they ticked joins Resolved today.
+    pub fn end_inbox_visit(&mut self) {
+        if self.tasks.end_visit() {
+            let _ = self.commands.send(Command::Tasks(TaskCommand::Refresh));
+        }
+    }
+
+    /// The Inbox's grouping: what the person picked, kept in this computer's settings, otherwise By date.
+    pub fn inbox_grouping(&self) -> ironpet_shell_core::inbox::GroupBy {
+        let saved = self.setup.as_ref().and_then(|s| s.settings.load().inbox_grouping);
+        ironpet_shell_core::inbox::GroupBy::from_saved(saved.as_deref())
+    }
+
+    pub fn set_inbox_grouping(&self, group: ironpet_shell_core::inbox::GroupBy) {
+        self.save_setting(|s| s.inbox_grouping = Some(group.key().to_string()));
     }
 
     pub fn delete_task(&self, id: &str) {
@@ -590,6 +622,28 @@ mod tests {
     }
 
     #[test]
+    fn the_inbox_is_grouped_by_date_until_the_person_picks_and_the_pick_is_kept() {
+        use ironpet_shell_core::inbox::GroupBy;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let make = || {
+            let (tx, _rx) = channel();
+            let mut state = AppState::new(tx);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new("https://192.168.1.20:47800", Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(&path)),
+                host_name: "PC".into(),
+            });
+            state
+        };
+        assert_eq!(make().inbox_grouping(), GroupBy::Date);
+        make().set_inbox_grouping(GroupBy::None);
+        assert_eq!(make().inbox_grouping(), GroupBy::None, "a restart keeps the pick");
+        make().set_inbox_grouping(GroupBy::Source);
+        assert_eq!(make().inbox_grouping(), GroupBy::Source);
+    }
+
+    #[test]
     fn a_429_is_worded_as_a_limit_not_as_unreachable() {
         let (tx, _rx) = channel();
         let mut state = AppState::new(tx);
@@ -626,7 +680,7 @@ mod tests {
         state.update(cx, |state, cx| {
             state.apply(Update::Pets { pets: Vec::new(), faces: Vec::new() }, cx);
             let task: ironpet_shell_core::models::Task = serde_json::from_str(r#"{"id":"t1","title":"Call the bank"}"#).unwrap();
-            state.apply(Update::Tasks(ironpet_shell_core::tasks::TasksOutcome { tasks: Ok(vec![task]), change_error: None }), cx);
+            state.apply(Update::Tasks(ironpet_shell_core::tasks::TasksOutcome::loaded(vec![task])), cx);
             assert_eq!(state.open_tasks(), 1);
             assert_eq!(state.connection_notice(), None);
             state.apply(Update::Connection { online: false, detail: Some("connection refused".into()) }, cx);
@@ -656,7 +710,7 @@ mod tests {
             pairing_id: None,
         };
         state.update(cx, |state, cx| {
-            state.apply(Update::Tasks(ironpet_shell_core::tasks::TasksOutcome { tasks: Ok(vec![task]), change_error: None }), cx);
+            state.apply(Update::Tasks(ironpet_shell_core::tasks::TasksOutcome::loaded(vec![task])), cx);
             state.apply(Update::Connection { online: false, detail: Some("down".into()) }, cx);
             state.use_server(&pairing, cx);
             assert_eq!(state.open_tasks(), 0);

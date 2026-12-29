@@ -184,49 +184,47 @@ fn sample_lists() -> Lists {
         actions: Vec::new(),
     };
     Lists {
-        tasks: ironpet_shell_core::tasks::TasksOutcome {
-            tasks: Ok(vec![
-                task_from("user", "2026-12-14T09:41:00Z", false, task(
-                    "t1",
-                    "Register the car",
-                    Some("2026-12-13"),
-                    &["car", "errands"],
-                )),
-                task_from("automation", "2026-12-14T09:38:00Z", true, task(
-                    "t2",
-                    "Reply to Sam about the Q4 budget",
-                    Some("2026-12-14"),
-                    &[],
-                )),
-                task_from("chat", "2026-12-14T09:37:00Z", false, task(
-                    "t3",
-                    "Decide whether to install the new build",
-                    Some("2026-12-15"),
-                    &[],
-                )),
-                task_from("chat", "2026-12-14T08:43:00Z", true, task(
-                    "t4",
-                    "Test the V-Bucks flow, then say ship",
-                    Some("2027-01-13"),
-                    &[],
-                )),
+        tasks: {
+            // The Mac's sample (mac-1 to mac-6): eight open items, two rows under Needs you and two resolved today.
+            let mut outcome = ironpet_shell_core::tasks::TasksOutcome::loaded(vec![
+                task_from("user", "2026-12-14T09:41:00Z", false, task("t1", "Register the car", Some("2026-12-13"), &["car"])),
+                {
+                    let mut item = task_from("email", "2026-12-14T09:38:00Z", true, task("t2", "Reply to Sam about the Q4 budget", Some("2026-12-14"), &[]));
+                    item.sources[0].label = Some("Email from Sam".into());
+                    item.notes = "Sam asks for the final number before the planning call.".into();
+                    item
+                },
+                task_from("chat", "2026-12-14T09:37:00Z", false, task("t3", "Decide whether to install the new build", Some("2026-12-14"), &[])),
                 task_from("chat", "2026-12-13T09:43:00Z", false, task("t5", "Ask Priya about the staging access", None, &[])),
-                task_from("chat", "2026-11-30T09:43:00Z", false, task("t6", "Read the vendor contract before Monday", None, &[])),
-                task_from("capture", "2026-12-14T09:34:00Z", true, task(
-                    "t7",
-                    "Write the RFC for moving prompts out of Langfuse",
-                    Some("2026-12-17"),
-                    &[],
-                )),
-                task_from("meeting", "2026-12-14T09:28:00Z", false, task("t8", "Share the load test results", None, &["work"])),
-                task_from("meeting", "2026-12-14T09:28:00Z", false, task(
-                    "t9",
-                    "Send the design review notes to the team",
-                    Some("Friday"),
-                    &[],
-                )),
-            ]),
-            change_error: None,
+                task_from("chat", "2026-12-07T09:43:00Z", false, task("t6", "Read the vendor contract before Monday", None, &[])),
+                task_from("capture", "2026-12-14T09:34:00Z", true, task("t7", "Write the RFC for moving prompts out of Langfuse", Some("2026-12-17"), &[])),
+                task_from("meeting", "2026-12-14T09:28:00Z", false, task("t8", "Share the load test results", Some("2026-12-18"), &["work"])),
+                task_from("meeting", "2026-12-14T09:28:00Z", false, task("t9", "Send the design review notes to the team", Some("2026-12-15"), &[])),
+            ]);
+            let entry = |id: &str, kind: &str, title: &str, detail: &str, url: Option<&str>| ironpet_shell_core::models::NeedsYouEntry {
+                id: id.into(),
+                kind: kind.into(),
+                title: title.into(),
+                detail: detail.into(),
+                url: url.map(str::to_string),
+            };
+            outcome.needs_you = ironpet_shell_core::tasks::Feed::Loaded(vec![
+                entry("n1", "terminal", "web-app", "Waiting for a permission", None),
+                entry("n2", "pull_request_to_review", "Add rate limiting to public endpoints", "Review requested, api-server #17", Some("https://github.com/irtazahashmi/ironpet/pull/17")),
+            ]);
+            let resolved = |id: &str, title: &str, reason: &str, by: &str, at: &str| ironpet_shell_core::models::ResolvedItem {
+                id: id.into(),
+                title: title.into(),
+                reason: reason.into(),
+                resolved: Some(at.into()),
+                resolved_by: by.into(),
+                ..Default::default()
+            };
+            outcome.resolved = ironpet_shell_core::tasks::Feed::Loaded(vec![
+                resolved("r1", "Merge the onboarding copy", "PR #40 was merged, found by Inbox review", "review", "2026-12-14T14:38:00Z"),
+                resolved("r2", "Renew the domain", "", "user", "2026-12-14T09:12:00Z"),
+            ]);
+            outcome
         },
         automations: ironpet_shell_core::automations::AutomationsOutcome {
             automations: Ok(vec![
@@ -2560,7 +2558,7 @@ struct Shot {
     /// The chat this window's own state holds, when it is not the usual finished one.
     chat: Option<ChatCase>,
     /// The Inbox's grouping and the item shown in its edit form.
-    inbox: Option<(GroupBy, Option<&'static str>)>,
+    inbox: Option<crate::tasks_view::PreviewCase>,
     /// The automations whose detail view is open.
     automations_open: &'static [&'static str],
     /// The tool rows of the chat that are open.
@@ -2602,8 +2600,6 @@ enum PanelCase {
     ChatFileShown,
     /// A chat with two pictures drawn and a file chip.
     ChatPictures,
-    /// An inbox item open on its own page.
-    InboxPage,
     /// The chat's options popover.
     ChatPopover,
     /// The background work list open with its first row open.
@@ -2854,6 +2850,9 @@ const AGENTS_SCROLL: f32 = 820.0;
 /// How far the General page scrolls to show "Open sessions in" at the top.
 const SESSIONS_SCROLL: f32 = 1400.0;
 
+/// The Inbox preview with nothing special open: By date, as the Mac shows it first.
+const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None };
+
 const SHOTS: &[Shot] = &[
     Shot {
         name: "main-settings-sessions-this-computer",
@@ -2984,19 +2983,6 @@ const SHOTS: &[Shot] = &[
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::ChatPictures,
-    },
-    Shot {
-        name: "main-inbox-page",
-        item: NavItem::Tasks,
-        collapsed: false,
-        onboarding_step: None,
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::InboxPage,
     },
     Shot {
         name: "wide-chat",
@@ -3207,12 +3193,12 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
-        name: "main-tasks-by-date",
+        name: "main-tasks-by-source",
         item: NavItem::Tasks,
         collapsed: false,
         onboarding_step: None,
         chat: None,
-        inbox: Some((GroupBy::Date, None)),
+        inbox: Some(crate::tasks_view::PreviewCase { group_by: Some(GroupBy::Source), ..PC }),
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
@@ -3220,12 +3206,64 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
-        name: "main-tasks-edit",
+        name: "main-tasks-adding",
         item: NavItem::Tasks,
         collapsed: false,
         onboarding_step: None,
         chat: None,
-        inbox: Some((GroupBy::Source, Some("t1"))),
+        inbox: Some(crate::tasks_view::PreviewCase { adding: Some("Book a room for the team day"), ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-details",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { details: Some("t2"), ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-done",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { ticked: Some("t2"), hover: Some("t3"), resolved_open: true, ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-due-menu",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { hover: Some("t3"), due_menu: Some("t3"), ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-details-done",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { ticked: Some("t2"), details: Some("t2"), ..PC }),
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
@@ -5601,6 +5639,9 @@ fn open_shot(
     } else if shot.name.contains("-app-group") {
         // The App group is far down the General page. The window is as tall as the page.
         options(780.0, 2300.0, false)
+    } else if shot.name.starts_with("main-tasks") && !shot.name.ends_with("-extra-large") {
+        // As tall as the Mac's Inbox designs, so Resolved today at the bottom shows.
+        options(780.0, 1000.0, false)
     } else if shot.name.starts_with("wide-") {
         // 1,600 points wide, to check that titles and content line up on a wide window.
         options(1600.0, 900.0, false)
@@ -5642,12 +5683,7 @@ fn open_shot(
             }),
             tasks: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);
-                let (group_by, edit) = inbox.unwrap_or((GroupBy::Source, None));
-                let mut view = TasksView::for_preview(state.clone(), window, now, group_by, edit, cx);
-                if matches!(panel, PanelCase::InboxPage) {
-                    view.preview_open("t1");
-                }
-                view
+                TasksView::for_preview(state.clone(), window, now, inbox.unwrap_or(PC), cx)
             }),
             automations: cx.new(|cx| {
                 let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);

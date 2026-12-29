@@ -297,6 +297,48 @@ pub struct TaskSourceRef {
     pub label: Option<String>,
 }
 
+/// One item of Resolved today, as `GET /v1/suggestions/resolved` lists it, newest first.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct ResolvedItem {
+    pub id: String,
+    pub title: String,
+    /// Why the item is done, such as "PR #40 was merged, found by Inbox review". Empty when the host kept none.
+    #[serde(default)]
+    pub reason: String,
+    /// When it was resolved, as an ISO 8601 time.
+    pub resolved: Option<String>,
+    /// `user` when the person ticked it, otherwise the name of what settled it.
+    #[serde(default)]
+    pub resolved_by: String,
+    pub created: Option<String>,
+    pub due: Option<String>,
+    #[serde(default)]
+    pub sources: Vec<TaskSourceRef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct ResolvedList {
+    pub resolved: Vec<ResolvedItem>,
+}
+
+/// One row of Needs you, as `GET /v1/needs-you` lists it. `kind` is `terminal`, `agent_prompt`, `pull_request_to_merge` or
+/// `pull_request_to_review`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct NeedsYouEntry {
+    pub id: String,
+    #[serde(default)]
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct NeedsYouList {
+    pub entries: Vec<NeedsYouEntry>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct TaskList {
     pub suggestions: Vec<Task>,

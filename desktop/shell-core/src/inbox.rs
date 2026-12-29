@@ -6,8 +6,9 @@ use crate::models::Task;
 /// How the list is grouped, as the Mac's "Group by" menu offers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GroupBy {
-    #[default]
     Source,
+    /// The default until the person picks another grouping.
+    #[default]
     Date,
     None,
 }
@@ -21,6 +22,20 @@ impl GroupBy {
             Self::Date => "By date",
             Self::None => "No grouping",
         }
+    }
+
+    /// The word kept in the desktop's own settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Date => "date",
+            Self::None => "none",
+        }
+    }
+
+    /// The grouping a saved word names. Nothing saved, or a word this version does not know, is By date.
+    pub fn from_saved(saved: Option<&str>) -> Self {
+        Self::ALL.into_iter().find(|g| Some(g.key()) == saved).unwrap_or_default()
     }
 }
 
@@ -52,7 +67,7 @@ pub fn source_title(task: &Task) -> &'static str {
 }
 
 /// Source groups in the Mac's order. A title that is not listed sorts after them.
-const SOURCE_ORDER: [&str; 5] = ["You", "Watcher", "Chat", "Screen capture", "Meeting"];
+const SOURCE_ORDER: [&str; 7] = ["You", "Watcher", "Chat", "Email", "Pull request", "Meeting", "Screen capture"];
 
 /// The page an Open button goes to: the item's own address, else the first source that has one. Only web addresses open.
 pub fn open_url(task: &Task) -> Option<&str> {
@@ -146,6 +161,169 @@ fn date_groups(items: Vec<Task>, now: i64, offset_secs: i32) -> Vec<Group> {
             Group { title: DATE_ORDER[i].to_string(), tasks: b.into_iter().map(|(_, t)| t).collect() }
         })
         .collect()
+}
+
+/// What a row of the list offers. The view makes each one a control that the keyboard reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    /// The checkbox on an open item.
+    Tick,
+    /// The checkbox on an item ticked in this visit.
+    Reopen,
+    /// Opens the details panel beside the list.
+    Details,
+    /// The date button, which changes the due day without opening the details.
+    ChangeDue,
+    Remove,
+    /// The Open button of an item that has a web address.
+    Open,
+}
+
+/// The actions of a row, in the order the Tab key visits them. An item ticked in this visit can only be reopened or opened.
+pub fn row_actions(task: &Task, ticked: bool) -> Vec<RowAction> {
+    let mut actions = vec![if ticked { RowAction::Reopen } else { RowAction::Tick }, RowAction::Details];
+    if open_url(task).is_some() {
+        actions.push(RowAction::Open);
+    }
+    if !ticked {
+        actions.extend([RowAction::ChangeDue, RowAction::Remove]);
+    }
+    actions
+}
+
+impl RowAction {
+    /// The name a screen reader says for the control, and the hint under a pointer.
+    pub fn name(self, title: &str) -> String {
+        match self {
+            Self::Tick => format!("Mark \"{title}\" done"),
+            Self::Reopen => format!("Reopen \"{title}\""),
+            Self::Details => format!("Details of \"{title}\""),
+            Self::ChangeDue => format!("Change the due date of \"{title}\""),
+            Self::Remove => format!("Remove \"{title}\" from the Inbox"),
+            Self::Open => format!("Open the source of \"{title}\""),
+        }
+    }
+}
+
+/// The due text of a row and whether it shows in red. The same cases as the Swift `InboxDue` tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueText {
+    pub text: String,
+    pub overdue: bool,
+}
+
+const SHORT_MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// "12 Dec", with the year when `day` is in another year than `today`.
+fn day_and_month(day: &str, today: &str) -> String {
+    let mut parts = day.split('-');
+    let (Some(y), Some(m), Some(d)) = (parts.next(), parts.next(), parts.next()) else { return day.to_string() };
+    let month = m.parse::<usize>().ok().and_then(|m| SHORT_MONTHS.get(m.wrapping_sub(1))).copied().unwrap_or("");
+    let date = format!("{} {month}", d.trim_start_matches('0'));
+    if today.split('-').next() == Some(y) { date } else { format!("{date} {y}") }
+}
+
+/// What a row says about its due date. No due date, or a blank one, says nothing. Text that is not `yyyy-MM-dd` ("Friday") shows as
+/// written and not in red. Before today is "Yesterday" for one day, otherwise day and month, in red. Then Today, Tomorrow, the short
+/// weekday up to the end of the calendar week (weeks start on Monday), and later day and month.
+pub fn due_text(due: Option<&str>, now: i64, offset_secs: i32) -> Option<DueText> {
+    let due = due.map(str::trim).filter(|d| !d.is_empty())?;
+    if !crate::tasks::is_day(due) {
+        return Some(DueText { text: due.to_string(), overdue: false });
+    }
+    let today = crate::timeline::day_key(now, offset_secs);
+    let tomorrow = crate::timeline::shift_day(&today, 1).unwrap_or_else(|| today.clone());
+    let yesterday = crate::timeline::shift_day(&today, -1).unwrap_or_else(|| today.clone());
+    let into_week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        .iter()
+        .position(|d| *d == crate::timeline::weekday(&today))
+        .unwrap_or(0) as i64;
+    let week_end = crate::timeline::shift_day(&today, 7 - into_week).unwrap_or_else(|| tomorrow.clone());
+    let (text, overdue) = if due < today.as_str() {
+        (if due == yesterday { "Yesterday".to_string() } else { day_and_month(due, &today) }, true)
+    } else if due == today {
+        ("Today".to_string(), false)
+    } else if due == tomorrow {
+        ("Tomorrow".to_string(), false)
+    } else if due < week_end.as_str() {
+        (crate::timeline::weekday(due).chars().take(3).collect(), false)
+    } else {
+        (day_and_month(due, &today), false)
+    };
+    Some(DueText { text, overdue })
+}
+
+/// The name of where an item came from, as the row's second text says it. The person's own items are "Added by you". Another source
+/// of a merged item follows: "Email and Chat".
+pub fn source_text(task: &Task) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for source in &task.sources {
+        let name = if source.kind == "user" || source.kind.is_empty() { "You" } else { source_name(&source.kind) };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        names.push("You");
+    }
+    let names: Vec<&str> = names.into_iter().map(|n| if n == "You" { "Added by you" } else { n }).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.join(""),
+    }
+}
+
+fn source_name(kind: &str) -> &'static str {
+    match kind {
+        "automation" => "Watcher",
+        "chat" => "Chat",
+        "telegram" => "Telegram",
+        "cli" => "CLI",
+        "agent" => "Agent",
+        "capture" => "Screen capture",
+        "meeting" => "Meeting",
+        "email" => "Email",
+        "pr" => "Pull request",
+        _ => "You",
+    }
+}
+
+/// The text after a row's title. By date and No grouping it names the source. By source it says when the item arrived: "3 min ago",
+/// "Yesterday", "Last week". The due text stands apart at the right.
+pub fn second_text(task: &Task, group_by: GroupBy, now: i64) -> String {
+    match group_by {
+        GroupBy::Source => task.created.as_deref().and_then(|c| arrived(c, now)).unwrap_or_default(),
+        GroupBy::Date | GroupBy::None => source_text(task),
+    }
+}
+
+/// When an item arrived, for By source: "just now", "3 min ago", "2 hr. ago", "Yesterday", "3 days ago", "Last week", then the
+/// existing "N wk. ago" and "N mo. ago".
+pub fn arrived(created: &str, now: i64) -> Option<String> {
+    let seconds = (now - epoch(created)?).max(0);
+    Some(match seconds {
+        86_400..=172_799 => "Yesterday".to_string(),
+        604_800..=1_209_599 => "Last week".to_string(),
+        _ => ago(created, now)?.replace("min.", "min").replace("hr.", "hr"),
+    })
+}
+
+/// "14:38": the time of day of an ISO time in the zone `offset_secs` east of UTC, as Resolved today lists it.
+pub fn clock(iso: &str, offset_secs: i32) -> Option<String> {
+    let secs = (epoch(iso)? + i64::from(offset_secs)).rem_euclid(86_400);
+    Some(format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60))
+}
+
+/// The second text of a Resolved today row: why it is done, otherwise who ticked it.
+pub fn resolved_text(item: &crate::models::ResolvedItem) -> String {
+    let reason = item.reason.trim();
+    if !reason.is_empty() {
+        reason.to_string()
+    } else if item.resolved_by == "user" || item.resolved_by.is_empty() {
+        "Marked done by you".to_string()
+    } else {
+        format!("Done by {}", item.resolved_by)
+    }
 }
 
 /// "2 min. ago", "1 hr. ago", "1 day ago", "1 wk. ago", as the Mac writes them. Under a minute is "just now".
@@ -320,7 +498,8 @@ mod tests {
     #[test]
     fn source_groups_follow_the_macs_order_and_names() {
         let now = epoch(NOW).unwrap();
-        let groups = groups(&sample(), &InboxFilter::default(), now, 0);
+        let filter = InboxFilter { group_by: GroupBy::Source, ..Default::default() };
+        let groups = groups(&sample(), &filter, now, 0);
         let titles: Vec<_> = groups.iter().map(|g| (g.title.as_str(), g.tasks.len())).collect();
         assert_eq!(titles, [("You", 1), ("Watcher", 1), ("Chat", 2), ("Meeting", 1)]);
     }
@@ -414,5 +593,111 @@ mod tests {
         assert_eq!(open_url(&t), Some("https://example.com/pr/1"));
         t.url = Some("https://example.com/own".into());
         assert_eq!(open_url(&t), Some("https://example.com/own"));
+    }
+
+    fn due(day: Option<&str>, now: &str) -> Option<(String, bool)> {
+        due_text(day, epoch(now).unwrap(), 0).map(|d| (d.text, d.overdue))
+    }
+
+    #[test]
+    fn a_missing_or_blank_due_says_nothing_and_other_text_shows_as_written() {
+        assert_eq!(due(None, NOW), None);
+        assert_eq!(due(Some("  "), NOW), None);
+        assert_eq!(due(Some("Friday"), NOW), Some(("Friday".into(), false)));
+    }
+
+    #[test]
+    fn due_text_before_today_is_red_and_yesterday_has_its_own_word() {
+        // Sunday 2026-12-13.
+        assert_eq!(due(Some("2026-12-12"), NOW), Some(("Yesterday".into(), true)));
+        assert_eq!(due(Some("2026-12-02"), NOW), Some(("2 Dec".into(), true)));
+        assert_eq!(due(Some("2025-12-30"), NOW), Some(("30 Dec 2025".into(), true)));
+    }
+
+    #[test]
+    fn due_text_names_today_tomorrow_the_weekday_and_then_the_date() {
+        // Wednesday 2026-12-09: the week ends on Sunday the 13th.
+        let wed = "2026-12-09T12:00:00Z";
+        assert_eq!(due(Some("2026-12-09"), wed), Some(("Today".into(), false)));
+        assert_eq!(due(Some("2026-12-10"), wed), Some(("Tomorrow".into(), false)));
+        assert_eq!(due(Some("2026-12-11"), wed), Some(("Fri".into(), false)));
+        assert_eq!(due(Some("2026-12-13"), wed), Some(("Sun".into(), false)));
+        assert_eq!(due(Some("2026-12-14"), wed), Some(("14 Dec".into(), false)));
+        assert_eq!(due(Some("2027-01-05"), wed), Some(("5 Jan 2027".into(), false)));
+    }
+
+    #[test]
+    fn due_text_follows_the_local_zone() {
+        let now = epoch("2026-12-12T23:30:00Z").unwrap();
+        assert_eq!(due_text(Some("2026-12-13"), now, 0).unwrap().text, "Tomorrow");
+        assert_eq!(due_text(Some("2026-12-13"), now, 7200).unwrap().text, "Today");
+    }
+
+    #[test]
+    fn the_second_text_names_the_source_by_date_and_the_arrival_by_source() {
+        let now = epoch(NOW).unwrap();
+        let mut t = item("a", "x", "user", "2026-12-13T11:57:00Z", &[]);
+        assert_eq!(second_text(&t, GroupBy::Date, now), "Added by you");
+        assert_eq!(second_text(&t, GroupBy::None, now), "Added by you");
+        assert_eq!(second_text(&t, GroupBy::Source, now), "3 min ago");
+        t.sources[0].kind = "email".into();
+        assert_eq!(second_text(&t, GroupBy::Date, now), "Email");
+        t.sources.push(TaskSourceRef { kind: "chat".into(), ref_: String::new(), url: None, label: None });
+        assert_eq!(second_text(&t, GroupBy::Date, now), "Email and Chat");
+        t.sources.push(TaskSourceRef { kind: "meeting".into(), ref_: String::new(), url: None, label: None });
+        assert_eq!(second_text(&t, GroupBy::Date, now), "Email, Chat and Meeting");
+        t.sources.clear();
+        assert_eq!(second_text(&t, GroupBy::Date, now), "Added by you");
+    }
+
+    #[test]
+    fn arrival_words_match_the_mac() {
+        let now = epoch(NOW).unwrap();
+        assert_eq!(arrived("2026-12-13T11:59:30Z", now).as_deref(), Some("just now"));
+        assert_eq!(arrived("2026-12-13T11:44:00Z", now).as_deref(), Some("16 min ago"));
+        assert_eq!(arrived("2026-12-13T09:00:00Z", now).as_deref(), Some("3 hr ago"));
+        assert_eq!(arrived("2026-12-12T11:00:00Z", now).as_deref(), Some("Yesterday"));
+        assert_eq!(arrived("2026-12-10T12:00:00Z", now).as_deref(), Some("3 days ago"));
+        assert_eq!(arrived("2026-12-04T12:00:00Z", now).as_deref(), Some("Last week"));
+        assert_eq!(arrived("garbage", now), None);
+    }
+
+    #[test]
+    fn a_resolved_row_has_a_clock_time_and_says_why_it_is_done() {
+        assert_eq!(clock("2026-12-14T14:38:00Z", 0).as_deref(), Some("14:38"));
+        assert_eq!(clock("2026-12-14T08:12:00Z", 3600).as_deref(), Some("09:12"));
+        let mut item = crate::models::ResolvedItem { id: "r".into(), title: "x".into(), ..Default::default() };
+        assert_eq!(resolved_text(&item), "Marked done by you");
+        item.resolved_by = "review".into();
+        assert_eq!(resolved_text(&item), "Done by review");
+        item.reason = "PR #40 was merged, found by Inbox review".into();
+        assert_eq!(resolved_text(&item), "PR #40 was merged, found by Inbox review");
+    }
+
+    #[test]
+    fn no_saved_grouping_is_by_date_and_a_saved_one_is_read_back() {
+        assert_eq!(InboxFilter::default().group_by, GroupBy::Date);
+        assert_eq!(GroupBy::from_saved(None), GroupBy::Date);
+        assert_eq!(GroupBy::from_saved(Some("unknown")), GroupBy::Date);
+        for g in GroupBy::ALL {
+            assert_eq!(GroupBy::from_saved(Some(g.key())), g);
+        }
+    }
+
+    #[test]
+    fn a_row_offers_every_action_to_the_keyboard_and_a_ticked_row_only_reopen_and_open() {
+        let mut t = item("a", "Reply to Sam", "email", "2026-12-13T11:00:00Z", &[]);
+        assert_eq!(
+            row_actions(&t, false),
+            [RowAction::Tick, RowAction::Details, RowAction::ChangeDue, RowAction::Remove]
+        );
+        t.url = Some("https://example.com/m/1".into());
+        assert_eq!(
+            row_actions(&t, false),
+            [RowAction::Tick, RowAction::Details, RowAction::Open, RowAction::ChangeDue, RowAction::Remove]
+        );
+        assert_eq!(row_actions(&t, true), [RowAction::Reopen, RowAction::Details, RowAction::Open]);
+        assert_eq!(RowAction::Tick.name("Reply to Sam"), "Mark \"Reply to Sam\" done");
+        assert_eq!(RowAction::ChangeDue.name("x"), "Change the due date of \"x\"");
     }
 }

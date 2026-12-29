@@ -203,7 +203,11 @@ impl Client {
                 Err(ClientError::Api {
                     status,
                     code: field("code").unwrap_or_default(),
-                    message: self.hide(field("message").unwrap_or(text), secrets),
+                    // A route may answer `{"error":"text"}` as well as `{"error":{"code","message"}}`.
+                    message: self.hide(
+                        field("message").or_else(|| detail.and_then(|d| d.as_str()).map(str::to_string)).unwrap_or(text),
+                        secrets,
+                    ),
                     retry_after,
                 })
             }
@@ -400,10 +404,36 @@ impl Client {
         Ok(self.get::<TaskList>("/v1/suggestions")?.suggestions)
     }
 
-    /// `POST /v1/suggestions/manual`: an item the user typed. It is the user's own, so it needs no approval.
-    pub fn add_task(&self, title: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/suggestions/manual", json!({ "title": title }))
-            .map(|_| ())
+    /// `POST /v1/suggestions/manual`: an item the user typed. It is the user's own, so it needs no approval. The due date is
+    /// `yyyy-MM-dd` and is left out when there is none.
+    pub fn add_task(&self, new: &crate::tasks::NewTask) -> Result<(), ClientError> {
+        let mut body = json!({ "title": new.title.trim(), "notes": new.notes, "labels": new.labels });
+        if let Some(due) = new.due.as_deref().filter(|d| !d.is_empty()) {
+            body["due"] = json!(due);
+        }
+        self.post::<serde_json::Value>("/v1/suggestions/manual", body).map(|_| ())
+    }
+
+    /// `POST /v1/suggestions/:id/reopen`: makes a done item open again. The answer is the new item, which has a new id. A host
+    /// without the route answers 404.
+    pub fn reopen_task(&self, id: &str) -> Result<Task, ClientError> {
+        self.post::<Task>(&format!("/v1/suggestions/{}/reopen", path_segment(id)), json!({}))
+    }
+
+    /// `GET /v1/suggestions/resolved`: what was done today, newest first. A host without the route answers 404.
+    pub fn resolved_today(&self) -> Result<Vec<crate::models::ResolvedItem>, ClientError> {
+        Ok(self.get::<crate::models::ResolvedList>("/v1/suggestions/resolved")?.resolved)
+    }
+
+    /// `GET /v1/needs-you`: the terminals, agent questions and pull requests that wait for the person. A host without the route
+    /// answers 404.
+    pub fn needs_you(&self) -> Result<Vec<crate::models::NeedsYouEntry>, ClientError> {
+        Ok(self.get::<crate::models::NeedsYouList>("/v1/needs-you")?.entries)
+    }
+
+    /// `POST /v1/needs-you/:id/focus`: brings the terminal forward on the host's computer.
+    pub fn focus_needs_you(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/needs-you/{}/focus", path_segment(id)), json!({})).map(|_| ())
     }
 
     /// Marks the item done. The host calls the route `accept`.
@@ -2258,15 +2288,79 @@ mod tests {
             (200, r#"{"rejected":"s3"}"#),
         ]);
         let client = Client::new(&fake.url, Some("t".into()));
-        client.add_task("Buy milk").unwrap();
+        client.add_task(&crate::tasks::NewTask { title: "Buy milk".into(), ..Default::default() }).unwrap();
         client.complete_task("s2").unwrap();
         client.delete_task("s3").unwrap();
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/suggestions/manual HTTP/1.1");
         let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
-        assert_eq!(body, json!({"title":"Buy milk"}));
+        assert_eq!(body, json!({"title":"Buy milk","notes":"","labels":[]}));
         assert_eq!(seen[1].line, "POST /v1/suggestions/s2/accept HTTP/1.1");
         assert_eq!(seen[2].line, "POST /v1/suggestions/s3/reject HTTP/1.1");
+    }
+
+    #[test]
+    fn an_added_task_sends_its_notes_due_day_and_labels() {
+        let fake = serve(vec![(200, r#"{"id":"s9","title":"Book a room"}"#)]);
+        let new = crate::tasks::NewTask {
+            title: " Book a room ".into(),
+            notes: "for the team day".into(),
+            due: Some("2026-12-15".into()),
+            labels: vec!["team".into()],
+        };
+        Client::new(&fake.url, Some("t".into())).add_task(&new).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/suggestions/manual HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+        assert_eq!(body, json!({"title":"Book a room","notes":"for the team day","due":"2026-12-15","labels":["team"]}));
+    }
+
+    #[test]
+    fn a_task_is_reopened_through_its_route_and_the_answer_is_the_new_item() {
+        let fake = serve(vec![
+            (200, r#"{"id":"inbox_0123456789ab","title":"Reply to Sam","due":"2026-12-14","labels":["work"],"sources":[]}"#),
+            (404, r#"{"error":{"code":"not_found","message":"no such route"}}"#),
+            (409, r#"{"error":"This task can't be reopened any more."}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let item = client.reopen_task("s 1").unwrap();
+        assert_eq!((item.id.as_str(), item.title.as_str()), ("inbox_0123456789ab", "Reply to Sam"));
+        assert!(matches!(client.reopen_task("s2"), Err(ClientError::Api { status: 404, .. })));
+        match client.reopen_task("s3") {
+            Err(ClientError::Api { status: 409, message, .. }) => assert_eq!(message, "This task can't be reopened any more."),
+            other => panic!("expected a 409, got {other:?}"),
+        }
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/suggestions/s%201/reopen HTTP/1.1");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&seen[0].body).unwrap(), json!({}));
+    }
+
+    #[test]
+    fn resolved_today_and_needs_you_are_read_and_focus_is_posted() {
+        let fake = serve(vec![
+            (
+                200,
+                r#"{"resolved":[{"id":"r1","title":"Merge the copy","reason":"PR #40 was merged","resolved":"2026-12-14T14:38:00Z","resolved_by":"review","created":"2026-12-13T09:00:00Z","due":null,"sources":[{"kind":"pr","ref":"40"}]}]}"#,
+            ),
+            (
+                200,
+                r#"{"entries":[{"id":"n1","kind":"terminal","title":"web-app","detail":"Waiting for a permission","url":null},{"id":"n2","kind":"pull_request_to_review","title":"Add rate limiting","detail":"Review requested","url":"https://example.com/pr/17"}]}"#,
+            ),
+            (200, "{}"),
+            (404, r#"{"error":{"code":"not_found","message":"no such route"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let resolved = client.resolved_today().unwrap();
+        assert_eq!((resolved[0].title.as_str(), resolved[0].reason.as_str()), ("Merge the copy", "PR #40 was merged"));
+        let rows = client.needs_you().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].url.as_deref(), Some("https://example.com/pr/17"));
+        client.focus_needs_you("n1").unwrap();
+        assert!(matches!(client.needs_you(), Err(ClientError::Api { status: 404, .. })));
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/suggestions/resolved HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/needs-you HTTP/1.1");
+        assert_eq!(seen[2].line, "POST /v1/needs-you/n1/focus HTTP/1.1");
     }
 
     #[test]
