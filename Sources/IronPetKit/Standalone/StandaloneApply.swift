@@ -17,7 +17,8 @@ extension StandaloneDatabase {
     package func applyTracked(_ batch: [Change], now: Date = Date()) throws -> SyncApplied {
         if let reason = database.unavailableReason { throw AgentError("The phone's database is unavailable: \(reason)") }
         return try database.write { db in
-            guard let outcome = try SyncLog.merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return SyncApplied() }
+            guard var outcome = try SyncLog.merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return SyncApplied() }
+            try SyncLog.traceLostEdits(db, &outcome, now: now)
             var tables = StandaloneTables(db: db, node: node, outcome: outcome, at: now.timeIntervalSince1970)
             try tables.write()
             // A session that ended on the Mac keeps only its delete, so a day of sessions does not stay in the log.
