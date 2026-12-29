@@ -103,23 +103,58 @@ package enum AutomationCLI {
         return (port, token)
     }
 
-    /// Sends one request to the app. Returns nil when the app is not running.
-    package static func post(path: String, body: Data, caller: String? = nil, agent: String? = nil) -> (status: Int, body: Data)? {
-        guard let (port, token) = endpoint(), let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 120)
+    /// How a request to the app ended.
+    package enum PostOutcome {
+        case answered(status: Int, body: Data)
+        /// No port file, or the connection was refused.
+        case notRunning
+        /// The app took the whole request timeout (`URLError.timedOut`) and did not answer.
+        case timedOut
+    }
+
+    /// The seconds the bridge and the CLI wait for the app. The app's own deadline for a call (`MCPDeadlines.long`) stays under it.
+    package nonisolated static let requestTimeout: TimeInterval = 120
+
+    /// Sends one request to the app and says how it ended.
+    package static func postOutcome(path: String, body: Data, caller: String? = nil, agent: String? = nil,
+                                    timeout: TimeInterval = requestTimeout) -> PostOutcome {
+        guard let (port, token) = endpoint(), let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { return .notRunning }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue(token, forHTTPHeaderField: "x-ironpet-token")
         if let caller { request.setValue(caller, forHTTPHeaderField: MCPEndpoint.callerHeader) }
         if let agent { request.setValue(agent, forHTTPHeaderField: MCPEndpoint.agentHeader) }
         let semaphore = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var result: (Int, Data)?
-        URLSession.shared.dataTask(with: request) { data, response, _ in
-            if let http = response as? HTTPURLResponse { result = (http.statusCode, data ?? Data()) }
+        nonisolated(unsafe) var result: PostOutcome = .notRunning
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            if let http = response as? HTTPURLResponse {
+                result = .answered(status: http.statusCode, body: data ?? Data())
+            } else if (error as? URLError)?.code == .timedOut {
+                result = .timedOut
+            }
             semaphore.signal()
         }.resume()
         semaphore.wait()
         return result
+    }
+
+    /// Sends one request to the app. Returns nil when the app is not running or did not answer.
+    package static func post(path: String, body: Data, caller: String? = nil, agent: String? = nil) -> (status: Int, body: Data)? {
+        guard case .answered(let status, let body) = postOutcome(path: path, body: body, caller: caller, agent: agent) else { return nil }
+        return (status, body)
+    }
+
+    /// The JSON-RPC error the bridge prints when the app gave no answer to the message with this id.
+    package static func bridgeFailureReply(_ outcome: PostOutcome, id: Any, timeout: TimeInterval = requestTimeout) -> [String: Any]? {
+        let message: String
+        switch outcome {
+        case .answered: return nil
+        case .notRunning: message = "ironpet is not running"
+        case .timedOut:
+            message = "ironpet did not answer within \(Int(timeout)) seconds (timed out). The Mac app may be busy; try again in a moment."
+        }
+        return ["jsonrpc": "2.0", "id": id, "error": ["code": -32000, "message": message]]
     }
 
     /// Runs the command and returns the exit code, printing the result.
@@ -220,14 +255,16 @@ package enum AutomationCLI {
         let agent = ProcessInfo.processInfo.environment[MCPEndpoint.agentVariable].flatMap { $0.isEmpty ? nil : $0 }
         while let line = readLine(strippingNewline: true) {
             guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            guard let response = post(path: path, body: Data(line.utf8), caller: caller, agent: agent) else {
-                if let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let id = message["id"] {
-                    let error: [String: Any] = ["jsonrpc": "2.0", "id": id, "error": ["code": -32000, "message": "ironpet is not running"]]
-                    if let data = try? JSONSerialization.data(withJSONObject: error) { print(String(decoding: data, as: UTF8.self)) }
+            let outcome = postOutcome(path: path, body: Data(line.utf8), caller: caller, agent: agent)
+            guard case .answered(_, let responseBody) = outcome else {
+                if let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let id = message["id"],
+                   let error = bridgeFailureReply(outcome, id: id), let data = try? JSONSerialization.data(withJSONObject: error) {
+                    print(String(decoding: data, as: UTF8.self))
+                    fflush(stdout)
                 }
                 continue
             }
-            if !response.body.isEmpty { print(String(decoding: response.body, as: UTF8.self)) }
+            if !responseBody.isEmpty { print(String(decoding: responseBody, as: UTF8.self)) }
             fflush(stdout)
         }
         return 0

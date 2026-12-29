@@ -220,22 +220,10 @@ package enum MemoryMCP {
             case .failure(let failure): return .failure(Failure(message: failure.message))
             }
         case "memory_search":
-            guard let query = text("query") else { return .failure(Failure(message: "query is required")) }
-            let since: Date?, until: Date?
-            switch (time(text("since"), "since", now, calendar), time(text("until"), "until", now, calendar)) {
-            case (.failure(let error), _), (_, .failure(let error)): return .failure(error)
-            case (.success(let a), .success(let b)): (since, until) = (a, b)
+            switch searchRequest(args, services: services, now: now, calendar: calendar) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let request): return .success(run(request))
             }
-            let wanted = Set((args["kinds"] as? [String] ?? []).map { $0.lowercased() })
-            let unknown = wanted.subtracting(["chat", "meeting", "note", "screen"])
-            guard unknown.isEmpty else { return .failure(Failure(message: "unknown kinds: \(unknown.sorted().joined(separator: ", "))")) }
-            if let rawBudget = args["tokenBudget"] as? Int {
-                guard rawBudget > 0 else { return .failure(Failure(message: "tokenBudget must be positive")) }
-                return .success(fusedSearch(query, kinds: wanted, since: since, until: until, tokenBudget: min(16_000, rawBudget),
-                                            services: services, calendar: calendar))
-            }
-            let limit = min(30, max(1, (args["limit"] as? Int) ?? 10))
-            return .success(search(query, kinds: wanted, since: since, until: until, limit: limit, services: services, calendar: calendar))
         case "memory_get":
             guard let id = text("id") else { return .failure(Failure(message: "id is required")) }
             let around = min(20, max(0, (args["around"] as? Int) ?? 4))
@@ -253,20 +241,73 @@ package enum MemoryMCP {
         return .success(date)
     }
 
-    private static func search(_ query: String, kinds wanted: Set<String>, since: Date?, until: Date?, limit: Int, services: Services,
-                               calendar: Calendar) -> [String: Any] {
+    /// A `memory_search` call whose arguments are checked: everything `run` needs, with no main-actor state, so the reads can run on any thread.
+    package struct SearchRequest: @unchecked Sendable { // `MemoryIndex` and `CaptureStore` are `@unchecked Sendable`; `Database` serializes its writes and gives each read its own connection.
+        enum Mode { case plain(limit: Int), fused(tokenBudget: Int) }
+        let query: String
+        let kinds: Set<String>
+        let since: Date?
+        let until: Date?
+        let mode: Mode
+        let index: MemoryIndex?
+        let screen: CaptureStore?
+        let database: Database?
+        let calendar: Calendar
+    }
+
+    /// Checks the arguments of `memory_search` on the main actor, with the messages `call` has always given.
+    package static func searchRequest(_ args: [String: Any], services: Services, now: Date = Date(),
+                                      calendar: Calendar = .current) -> Result<SearchRequest, Failure> {
+        guard let query = (args["query"] as? String).flatMap({ $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }) else {
+            return .failure(Failure(message: "query is required"))
+        }
+        func text(_ key: String) -> String? { (args[key] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+        let since: Date?, until: Date?
+        switch (time(text("since"), "since", now, calendar), time(text("until"), "until", now, calendar)) {
+        case (.failure(let error), _), (_, .failure(let error)): return .failure(error)
+        case (.success(let a), .success(let b)): (since, until) = (a, b)
+        }
+        let wanted = Set((args["kinds"] as? [String] ?? []).map { $0.lowercased() })
+        let unknown = wanted.subtracting(["chat", "meeting", "note", "screen"])
+        guard unknown.isEmpty else { return .failure(Failure(message: "unknown kinds: \(unknown.sorted().joined(separator: ", "))")) }
+        let mode: SearchRequest.Mode
+        if let rawBudget = args["tokenBudget"] as? Int {
+            guard rawBudget > 0 else { return .failure(Failure(message: "tokenBudget must be positive")) }
+            mode = .fused(tokenBudget: min(16_000, rawBudget))
+        } else {
+            mode = .plain(limit: min(30, max(1, (args["limit"] as? Int) ?? 10)))
+        }
+        let database = services.index.map { (services.store as? EntityMemoryStore)?.database ?? $0.database }
+        return .success(SearchRequest(query: query, kinds: wanted, since: since, until: until, mode: mode, index: services.index,
+                                      screen: services.screen, database: database, calendar: calendar))
+    }
+
+    /// Runs the reads of a search. Safe on any thread, and the one place the SQLite reads of `memory_search` happen.
+    package nonisolated static func run(_ request: SearchRequest) -> [String: Any] {
+        switch request.mode {
+        case .plain(let limit):
+            return search(request.query, kinds: request.kinds, since: request.since, until: request.until, limit: limit,
+                          index: request.index, screen: request.screen, calendar: request.calendar)
+        case .fused(let tokenBudget):
+            return fusedSearch(request.query, kinds: request.kinds, since: request.since, until: request.until, tokenBudget: tokenBudget,
+                               index: request.index, screen: request.screen, database: request.database, calendar: request.calendar)
+        }
+    }
+
+    private nonisolated static func search(_ query: String, kinds wanted: Set<String>, since: Date?, until: Date?, limit: Int, index: MemoryIndex?,
+                                           screen: CaptureStore?, calendar: Calendar) -> [String: Any] {
         var kinds: Set<MemoryIndex.Kind> = []
         if wanted.isEmpty || wanted.contains("chat") { kinds.insert(.chat) }
         if wanted.isEmpty || wanted.contains("meeting") { kinds.insert(.meeting) }
         if wanted.isEmpty || wanted.contains("note") { kinds.insert(.note) }
         var hits: [[String: Any]] = []
-        if !kinds.isEmpty, let index = services.index {
+        if !kinds.isEmpty, let index {
             hits = index.search(query, kinds: kinds, since: since, until: until, limit: limit).map { hit in
                 ["id": "\(hit.kind.rawValue):\(hit.ref)", "kind": hit.kind.rawValue,
                  "time": format(hit.at, calendar), "title": hit.title, "snippet": hit.snippet]
             }
         }
-        if wanted.isEmpty || wanted.contains("screen"), let screen = services.screen, screen.captureCount > 0 {
+        if wanted.isEmpty || wanted.contains("screen"), let screen, screen.captureCount > 0 {
             let room = wanted == ["screen"] ? limit : max(3, limit - hits.count)
             hits += screen.search(query, since: since, until: until, limit: room).map { hit in
                 ["id": "screen:\(hit.id)", "kind": "screen", "time": format(hit.at, calendar), "title": "\(hit.appName) · \(hit.window)",
@@ -276,8 +317,9 @@ package enum MemoryMCP {
         return ["count": hits.count, "hits": hits]
     }
 
-    private static func fusedSearch(_ query: String, kinds wanted: Set<String>, since: Date?, until: Date?, tokenBudget: Int,
-                                    services: Services, calendar: Calendar) -> [String: Any] {
+    private nonisolated static func fusedSearch(_ query: String, kinds wanted: Set<String>, since: Date?, until: Date?, tokenBudget: Int,
+                                                index: MemoryIndex?, screen: CaptureStore?, database: Database?,
+                                                calendar: Calendar) -> [String: Any] {
         var recallKinds: Set<MemoryRecall.ItemKind> = []
         if wanted.isEmpty || wanted.contains("chat") { recallKinds.insert(.chat) }
         if wanted.isEmpty || wanted.contains("meeting") { recallKinds.insert(.meeting) }
@@ -287,8 +329,8 @@ package enum MemoryMCP {
         }
         var hits: [[String: Any]] = []
         var usedTokens = 0
-        if !recallKinds.isEmpty, let index = services.index {
-            let db = (services.store as? EntityMemoryStore)?.database ?? index.database
+        if !recallKinds.isEmpty, let index {
+            let db = database ?? index.database
             let result = MemoryRecall.recallSync(
                 query: query,
                 tokenBudget: tokenBudget,
@@ -312,7 +354,7 @@ package enum MemoryMCP {
                 ] as [String: Any]
             }
         }
-        if (wanted.isEmpty || wanted.contains("screen")), let screen = services.screen, screen.captureCount > 0, usedTokens < tokenBudget {
+        if (wanted.isEmpty || wanted.contains("screen")), let screen, screen.captureCount > 0, usedTokens < tokenBudget {
             for hit in screen.search(query, since: since, until: until, limit: 10) {
                 let title = "\(hit.appName) · \(hit.window)"
                 let cost = MemoryRecall.estimateTokens("\(title): \(hit.snippet)")
@@ -395,7 +437,7 @@ package enum MemoryMCP {
         return json
     }
 
-    private static func format(_ date: Date, _ calendar: Calendar) -> String {
+    private nonisolated static func format(_ date: Date, _ calendar: Calendar) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = calendar.timeZone
         return formatter.string(from: date)

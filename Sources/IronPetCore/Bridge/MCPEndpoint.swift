@@ -32,6 +32,9 @@ package enum MCPEndpoint {
         "settings_list", "settings_get", "settings_speakers_list",
     ]
 
+    /// The tools that only read and never wait for a person: the inbox review's tools, and `get`, which reads one record.
+    package nonisolated static let quickTools: Set<String> = reviewTools.union([RecordMCP.name])
+
     /// The MCP servers every unrestricted session gets: ironpet's own stdio bridge, and nothing else. Composio's tools come through the
     /// bridge, so no credential is in a server entry, in the arguments of a process or in an agent's environment.
     package nonisolated static func defaultServers(executable: String, isolatedRoot: String?) -> [JSON] {
@@ -87,7 +90,7 @@ package enum MCPEndpoint {
                        wordList: WordListStore? = nil, composio: ComposioAPI? = nil, apps: AppsService? = nil,
                        deviceApps: DeviceCalendarTools? = nil, settings: SettingsMCP.Services? = nil, author: String = "agent:mcp") async -> (status: String, body: Data) {
         guard let message = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let method = message["method"] as? String else {
-            return ("400 Bad Request", encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "parse error"]]))
+            return ("400 Bad Request", parseErrorBody)
         }
         let id = message["id"]
         guard let id else { return ("202 Accepted", Data()) } // a notification
@@ -254,7 +257,10 @@ package enum MCPEndpoint {
             }
             if MemoryMCP.names.contains(name) {
                 guard let memory else { return toolResult(PetName.memoryUnavailable, isError: true) }
-                switch memory.callTool(name, arguments, caller: caller, agent: callingAgent.map { AgentID($0) } ?? .default) {
+                let outcome = name == "memory_search"
+                    ? await memory.searchTool(arguments)
+                    : memory.callTool(name, arguments, caller: caller, agent: callingAgent.map { AgentID($0) } ?? .default)
+                switch outcome {
                 case .success(let value): return toolResult(text(value), isError: false)
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }
@@ -312,18 +318,43 @@ package enum MCPEndpoint {
                                   apps: @escaping @MainActor () -> AppsService? = { nil },
                                   deviceApps: @escaping @MainActor () -> DeviceCalendarTools? = { nil },
                                   settings: @escaping @MainActor () -> SettingsMCP.Services? = { nil },
+                                  deadlines: MCPDeadlines = .standard,
                                   respond: @escaping (String, Data) -> Void) {
         let path = request.path, body = request.body, caller = request.header(callerHeader), agent = request.header(agentHeader)
+        if path == "/mcp" || path == jobPath || path == reviewPath {
+            // Read the message off the main actor, so a notification or a bad message gets its answer without waiting for it.
+            let id: Any, what: String, seconds: TimeInterval, isCall: Bool
+            switch deadlines.plan(for: body) {
+            case .parseError: return respond("400 Bad Request", parseErrorBody)
+            case .notification: return respond("202 Accepted", Data())
+            case .call(let callID, let name, let toolCall, let limit): (id, what, isCall, seconds) = (callID, name, toolCall, limit)
+            }
+            let timeout = timeoutReply(id: id, isToolCall: isCall, what: what, seconds: seconds)
+            let once = AnswerOnce(respond)
+            let work = Task { @MainActor in
+                guard !Task.isCancelled else { return }
+                let result = await handle(body, automations: automations(), tasks: tasks(), screen: screen(), desktop: desktop(),
+                                          memory: memory(), assistant: assistant(), caller: caller, jobScope: path == jobPath,
+                                          reviewScope: path == reviewPath,
+                                          notifications: notifications(), records: records(), agentRecords: agentRecords(),
+                                          agent: agent, chat: chat(), dashboards: dashboards(), journal: journal(), devices: devices(),
+                                          composio: composio(), apps: apps(), deviceApps: deviceApps(), settings: settings())
+                once.finish(result.status, result.body)
+            }
+            // The timer runs off the main actor, so a busy main thread cannot hold the timeout back.
+            let timer = Task.detached {
+                do { try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000)) } catch { return }
+                once.expire("200 OK", timeout) {
+                    // The tool name and the seconds only: the arguments can hold the user's text.
+                    Log(subsystem: "com.ironpet", category: "mcp").notice("\(what) timed out after \(seconds) s on \(path)")
+                }
+            }
+            once.attach(work: work, timer: timer)
+            return
+        }
         Task { @MainActor in
             let result: (status: String, body: Data)
             switch path {
-            case "/mcp", jobPath, reviewPath:
-                result = await handle(body, automations: automations(), tasks: tasks(), screen: screen(), desktop: desktop(),
-                                      memory: memory(), assistant: assistant(), caller: caller, jobScope: path == jobPath,
-                                      reviewScope: path == reviewPath,
-                                      notifications: notifications(), records: records(), agentRecords: agentRecords(),
-                                      agent: agent, chat: chat(), dashboards: dashboards(), journal: journal(), devices: devices(),
-                                      composio: composio(), apps: apps(), deviceApps: deviceApps(), settings: settings())
             case "/notifications":
                 guard let api = notifications() else { return respond("503 Service Unavailable", Data()) }
                 result = await NotificationMCP.handleCLI(body, api: api)
@@ -341,7 +372,23 @@ package enum MCPEndpoint {
         }
     }
 
-    package static func encode(_ object: Any) -> Data {
+    private nonisolated static var parseErrorBody: Data {
+        encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "parse error"]])
+    }
+
+    /// What the caller gets when the deadline passes: a tool result with `isError` for a tool call, so the agent reads it, and a JSON-RPC error
+    /// for any other method.
+    package nonisolated static func timeoutReply(id: Any, isToolCall: Bool, what: String, seconds: TimeInterval) -> Data {
+        let amount = seconds == seconds.rounded() ? "\(Int(seconds))" : String(format: "%g", seconds)
+        let text = "\(what) timed out: ironpet did not answer within \(amount) second\(amount == "1" ? "" : "s"), so the call was stopped. "
+            + "The Mac app may be busy; try again in a moment."
+        if isToolCall {
+            return encode(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": text]], "isError": true]])
+        }
+        return encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32001, "message": text]])
+    }
+
+    package nonisolated static func encode(_ object: Any) -> Data {
         (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
 
