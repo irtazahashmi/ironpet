@@ -9,6 +9,18 @@ package final class DesktopAgentAPI {
     private let events: APIEventBus
     private let settings: SettingsAPI
 
+    /// What would turn desktop mode off now: a call, a meeting recording or a locked screen. The Mac server sets it. The default sees nothing.
+    package var quiet: () -> DesktopQuiet? = { nil }
+    /// Called when the mode watch stops, so the source of `quiet` can stop polling.
+    package var quietStopped: () -> Void = {}
+    /// How long the mode watch waits between two looks, and the clock it reads. Tests replace them.
+    package var sleeper: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
+    package var now: () -> Date = { Date() }
+    /// Seconds between two looks of the mode watch.
+    package static let watchInterval: TimeInterval = 0.5
+    private var quietWatch = DesktopQuietWatch()
+    private var watch: Task<Void, Never>?
+
     package init(runner: DesktopAgentRunner, events: APIEventBus, settings: SettingsAPI) {
         self.runner = runner
         self.events = events
@@ -56,6 +68,67 @@ package final class DesktopAgentAPI {
     package func wake(text: String) -> Bool {
         var on = runner.isActive
         return DesktopWake.handle(firstRequest: text, isOn: { on }, turnOn: { on = enabled }, start: { try? start(transcript: $0) })
+    }
+
+    /// The client's reasons for turning the mode off, as the tags of `DesktopModeOffReason`. Any other tag is refused.
+    private static func offReason(_ tag: String?) -> DesktopModeOffReason? {
+        switch tag {
+        case "shortcut": return .shortcut
+        case "esc-twice": return .escTwice
+        case "close-button": return .closeButton
+        case "voice-shortcut": return .voiceModeStarted
+        case "voice-mode": return .voiceModeTookMicrophone
+        case "mic-failed": return .micFailed("reported by the desktop app")
+        case "mic-stalled": return .micStalled
+        default: return nil
+        }
+    }
+
+    /// Turns desktop mode on, or off for a reason of the desktop app. Turning on is refused while Desktop control is off. A mode that is
+    /// already in the state asked for stays as it is.
+    package func setMode(on: Bool, reason: String?) throws {
+        if on {
+            guard enabled else { throw APIError.unavailable(Self.offMessage) }
+            runner.turnModeOn()
+            startWatch()
+            return
+        }
+        guard let off = Self.offReason(reason) else {
+            throw APIError.invalid("reason is shortcut, esc-twice, close-button, voice-shortcut, voice-mode, mic-failed or mic-stalled")
+        }
+        runner.turnModeOff(off)
+        stopWatch()
+    }
+
+    /// One look of the mode watch: Desktop control turned off in Settings, or a call, a meeting or a locked screen turns the mode off.
+    package func tickMode() {
+        guard runner.modeOn else { return stopWatch() }
+        if !enabled {
+            runner.turnModeOff(.settings)
+        } else if let reason = quietWatch.feed(quiet(), at: now()) {
+            runner.turnModeOff(reason)
+        }
+        if !runner.modeOn { stopWatch() }
+    }
+
+    private func startWatch() {
+        guard watch == nil else { return }
+        quietWatch.reset()
+        watch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await sleeper(Self.watchInterval)
+                if Task.isCancelled { return }
+                tickMode()
+            }
+        }
+    }
+
+    private func stopWatch() {
+        watch?.cancel()
+        watch = nil
+        quietWatch.reset()
+        quietStopped()
     }
 
     /// The recording began.

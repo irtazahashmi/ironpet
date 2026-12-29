@@ -561,11 +561,12 @@ On a Mac server the voice agent that controls the Mac runs in the server, with t
 
 | Route | Does |
 |---|---|
-| `GET /v1/desktop-agent` | The view to draw now. |
+| `GET /v1/desktop-agent` | The view to draw now. `mode_on` is true while desktop mode is on: the microphone stays open between requests until the mode turns off. |
 | `POST /v1/desktop-agent/listening` | The recording began: the avatar shows Listening. |
 | `POST /v1/desktop-agent/start` | The recording ended. The body is the clip (`audio/wav`, 16 kHz mono) or JSON `{"transcript": "..."}`. Answers 202 `{"started": true}` at once and 409 `conflict` while another request runs. The request's states follow as events. |
 | `POST /v1/desktop-agent/stop` | Stops what runs and answers a waiting question no. The body is optional. With `{"by": "esc"}` the task ends as stopped with Esc, otherwise as stopped with the shortcut. |
 | `POST /v1/desktop-agent/approve`, `POST /v1/desktop-agent/deny` | The Yes and No of the card. With no question waiting they do nothing. |
+| `POST /v1/desktop-agent/mode` | Desktop mode. `{"on": true}` turns it on (503 `unavailable` while Desktop control is off). `{"on": false, "reason": "..."}` turns it off and stops a running task. The reason is `shortcut`, `esc-twice`, `close-button`, `voice-shortcut`, `voice-mode`, `mic-failed` or `mic-stalled`, and any other value answers 400. Answers 200 `{"on": <bool>}`. The server turns the mode off itself for a call that holds the microphone for 4 s, a meeting recording, a locked screen and a change of Desktop control in Settings, and publishes `mode_on: false` with the reason's card. |
 | `POST /v1/desktop-agent/resume` | Continues a paused request. |
 | `POST /v1/desktop-agent/areas` | Body `{"areas": [{"x","y","width","height"}]}`: the screen frames of the desktop app's own avatar and card, so a click of the agent never lands on them. |
 

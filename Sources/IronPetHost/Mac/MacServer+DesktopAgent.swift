@@ -50,6 +50,7 @@ package final class MacServerDesktopAgent {
     private let codex = DesktopCodexServer(launcher: ProcessDesktopCodexLauncher())
     private var holder: RunnerHolder?
     private var monitor: MacInputMonitor?
+    private var quiet: DesktopModeQuiet?
     private var cachedSaver: (key: String, saver: DesktopFrameSaver?)?
 
     package init(capture: MacServerCapture, dependencies: Dependencies? = nil) {
@@ -152,6 +153,12 @@ package final class MacServerDesktopAgent {
         service = tools
         api.attach(desktop: tools)
         api.attach(desktopAgent: runner)
+        let quiet = DesktopModeQuiet(locked: dependencies.locked,
+                                     meetingRecording: { MacServerMeetings.recorder?.isRecording == true },
+                                     ignoredMicApps: { config.config.meetings.ignoredMicApps })
+        self.quiet = quiet
+        api.desktopAgent?.quiet = { quiet.quiet() }
+        api.desktopAgent?.quietStopped = { quiet.stop() }
         api.desktop?.runTask = { [weak runner] task in await runner?.runForChat(task) }
         api.desktop?.closeHelper = { [weak runner] _ in runner?.closeHelper() ?? false }
         api.desktop?.modeOn = { false }
@@ -163,6 +170,7 @@ package final class MacServerDesktopAgent {
 
     package func stop() {
         runner?.closeHelper()
+        quiet?.stop()
         monitor?.stop()
         monitor = nil
         let codex = codex

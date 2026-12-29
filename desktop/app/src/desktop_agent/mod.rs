@@ -22,6 +22,7 @@ use gpui::{
 };
 use ironpet_shell_core::client::ClientError;
 use ironpet_shell_core::desktop_agent::{wav_bytes, Action, AgentModel, CardModel, EscAction, FlameHome, Mode, OnPress, Point as ScreenPoint, Rect};
+use ironpet_shell_core::desktop_mode::{Action as ModeAction, DesktopMode, DEFAULT_END_PAUSE};
 use ironpet_shell_core::desktop_agent_ui::{self as ui, Display};
 use ironpet_shell_core::shortcuts::Press;
 use ironpet_shell_core::spoken::KeyEdge;
@@ -43,6 +44,22 @@ const MIN_SAMPLES: usize = 4_800;
 /// The longest request: two minutes.
 const MAX_SAMPLES: usize = 16_000 * 120;
 const NOTE_FOR: Duration = Duration::from_secs(6);
+
+/// A request to the server in desktop mode. One thread sends them in order, so an on and a later off never swap places.
+enum Post {
+    Mode(bool, Option<&'static str>),
+    Clip(Vec<i16>),
+    StopByEsc,
+    ClearInk,
+    Resume,
+}
+
+/// What a `Post` brings back.
+enum Posted {
+    /// The answer to the mode's `on`.
+    ModeOn(Result<(), String>),
+    Failed(String),
+}
 
 enum Slot<V> {
     Closed,
@@ -66,6 +83,12 @@ pub struct Agent {
     avatar_hover: bool,
     open_settings: Rc<dyn Fn(&mut App)>,
     mic: Option<Mic>,
+    /// Desktop mode: the microphone stays open and every finished sentence becomes a request.
+    mode: DesktopMode,
+    /// The clock the mode's events carry.
+    began: Instant,
+    posts: Option<std::sync::mpsc::Sender<Post>>,
+    posted: Option<std::sync::mpsc::Receiver<Posted>>,
     samples: Vec<i16>,
     /// The server showed the avatar listening since this recording began.
     heard_listening: bool,
@@ -104,6 +127,23 @@ struct InkWin {
 pub fn make(state: &Entity<AppState>, windows: Rc<RefCell<Windows>>, open_settings: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Entity<Agent> {
     cx.new(|cx| {
         cx.observe(state, |this: &mut Agent, _, cx| this.sync(cx)).detach();
+        // Quitting closes the microphone and tells the server, so the mode does not stay on with nobody to listen.
+        cx.on_app_quit(|this: &mut Agent, cx| {
+            let actions = this.mode.quit();
+            // The process may end before the posting thread sends, so the off goes out here and waits for its answer.
+            let setup = this.state.read(cx).setup.clone();
+            let (offs, rest): (Vec<_>, Vec<_>) = actions.into_iter().partition(|a| matches!(a, ModeAction::TurnOff(_)));
+            this.run_actions(rest, cx);
+            if let Some(setup) = setup {
+                for off in offs {
+                    if let ModeAction::TurnOff(reason) = off {
+                        let _ = setup.client.desktop_agent_mode(false, Some(reason.tag()));
+                    }
+                }
+            }
+            async {}
+        })
+        .detach();
         Agent {
             state: state.clone(),
             windows,
@@ -117,6 +157,10 @@ pub fn make(state: &Entity<AppState>, windows: Rc<RefCell<Windows>>, open_settin
             avatar_hover: false,
             open_settings,
             mic: None,
+            mode: DesktopMode::default(),
+            began: Instant::now(),
+            posts: None,
+            posted: None,
             samples: Vec::new(),
             heard_listening: false,
             pumping: false,
@@ -160,19 +204,43 @@ impl Agent {
         if !press.down || !cfg!(target_os = "macos") {
             return;
         }
+        let model = self.model(cx);
+        // In the mode the microphone is always open, so a press is never "finish the recording".
+        if self.mode.is_on() {
+            let actions = self.mode.press(self.clock(), &model.mode_view());
+            self.run_actions(actions, cx);
+            return;
+        }
         if self.mic.is_some() {
             self.finish_recording(cx);
             return;
         }
-        match self.model(cx).on_press() {
-            OnPress::Record | OnPress::Finish => self.start_recording(cx),
+        match model.on_press() {
+            OnPress::Record => {
+                let actions = self.mode.press(self.clock(), &model.mode_view());
+                self.run_actions(actions, cx);
+            }
+            OnPress::Finish => self.start_recording(cx),
             OnPress::Act(action) => self.state.update(cx, |s, _| s.desktop_agent_act(action)),
         }
     }
 
-    /// The x on the avatar: drops a recording, else stops the run.
+    /// Seconds on the clock the mode's events carry.
+    fn clock(&self) -> f64 {
+        self.began.elapsed().as_secs_f64()
+    }
+
+    /// Whether the microphone is open, for the ring.
+    pub fn mic_open(&self) -> bool {
+        self.mic.is_some()
+    }
+
+    /// The x on the avatar: turns the mode off, else drops a recording, else stops the run.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        if self.mic.is_some() {
+        if self.mode.is_on() {
+            let actions = self.mode.close_button();
+            self.run_actions(actions, cx);
+        } else if self.mic.is_some() {
             self.drop_recording(cx);
         } else {
             self.state.update(cx, |s, _| s.desktop_agent_act(Action::Stop));
@@ -185,6 +253,120 @@ impl Agent {
             (self.open_settings)(cx);
         } else {
             self.state.update(cx, |s, _| s.desktop_agent_act(action));
+        }
+    }
+
+    /// Does what the mode machine decided: opens and closes the microphone, and sends requests to the server in order.
+    fn run_actions(&mut self, actions: Vec<ModeAction>, cx: &mut Context<Self>) {
+        for action in actions {
+            match action {
+                ModeAction::OpenMic => {
+                    let Some(setup) = self.state.read(cx).setup.clone() else {
+                        let _ = self.mode.post_on_done(false);
+                        return;
+                    };
+                    // The end pause is the Desktop agent setting, read once per mode.
+                    if let Ok(settings) = setup.client.settings() {
+                        let pause = settings.get("desktopControl").and_then(|c| c.get("agentEndPauseSeconds")).and_then(|v| v.as_f64()).unwrap_or(DEFAULT_END_PAUSE);
+                        self.mode.set_end_pause(pause);
+                    }
+                    match Mic::start() {
+                        Ok(mic) => {
+                            self.note = None;
+                            self.mic = Some(mic);
+                            self.samples.clear();
+                            self.mode.mic_opened(self.clock());
+                            self.start_posts(setup);
+                            crate::wake::set_desktop_mode(true);
+                            // The mode and a spoken conversation never hold the microphone together.
+                            crate::wake::request_end_conversation();
+                            self.ensure_pump(cx);
+                            self.ensure_esc(cx);
+                        }
+                        Err(e) => {
+                            let more = self.mode.post_on_done(false);
+                            self.run_actions(more, cx);
+                            self.say(e, cx);
+                            return;
+                        }
+                    }
+                    self.refresh_ring(cx);
+                }
+                ModeAction::CloseMic => {
+                    self.mic = None;
+                    self.samples.clear();
+                    crate::wake::set_desktop_mode(false);
+                    self.refresh_ring(cx);
+                }
+                ModeAction::RestartMic => {
+                    self.mic = None;
+                    match Mic::start() {
+                        Ok(mic) => {
+                            self.mic = Some(mic);
+                            self.mode.mic_opened(self.clock());
+                        }
+                        Err(_) => {
+                            let more = self.mode.mic_failed();
+                            self.run_actions(more, cx);
+                        }
+                    }
+                }
+                ModeAction::PostOn => self.post(Post::Mode(true, None)),
+                ModeAction::TurnOff(reason) => self.post(Post::Mode(false, Some(reason.tag()))),
+                ModeAction::Send(samples) => self.post(Post::Clip(samples)),
+                ModeAction::StopByEsc => self.post(Post::StopByEsc),
+                ModeAction::ClearInk => self.post(Post::ClearInk),
+                ModeAction::Resume => self.post(Post::Resume),
+            }
+        }
+    }
+
+    /// The ring follows the microphone, which the state does not know.
+    fn refresh_ring(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Starts the thread that sends the mode's requests in order.
+    fn start_posts(&mut self, setup: crate::state::Setup) {
+        let (post_tx, post_rx) = std::sync::mpsc::channel::<Post>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<Posted>();
+        std::thread::spawn(move || {
+            let client = setup.client;
+            while let Ok(post) = post_rx.recv() {
+                match post {
+                    Post::Mode(on, reason) => {
+                        let result = client.desktop_agent_mode(on, reason).map_err(|e| Self::failure_text(&e));
+                        if on {
+                            let _ = done_tx.send(Posted::ModeOn(result));
+                        }
+                    }
+                    Post::Clip(samples) => {
+                        // A request that arrives while another runs is refused with 409. That sentence was not meant for a new request.
+                        if let Err(e) = client.desktop_agent_start_clip(&wav_bytes(&samples)) {
+                            if !matches!(e, ClientError::Api { status: 409, .. }) {
+                                let _ = done_tx.send(Posted::Failed(Self::failure_text(&e)));
+                            }
+                        }
+                    }
+                    Post::StopByEsc => {
+                        let _ = client.desktop_agent_stop_by_esc();
+                    }
+                    Post::ClearInk => {
+                        let _ = client.desktop_agent_clear_ink(false);
+                    }
+                    Post::Resume => {
+                        let _ = client.desktop_agent_act(Action::Resume);
+                    }
+                }
+            }
+        });
+        self.posts = Some(post_tx);
+        self.posted = Some(done_rx);
+    }
+
+    fn post(&self, post: Post) {
+        if let Some(posts) = &self.posts {
+            let _ = posts.send(post);
         }
     }
 
@@ -280,6 +462,9 @@ impl Agent {
     }
 
     fn pump(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.mode.is_on() {
+            return self.pump_mode(cx);
+        }
         let mut failed = None;
         if let Some(mic) = &self.mic {
             while let Ok(event) = mic.events.try_recv() {
@@ -301,14 +486,68 @@ impl Agent {
         self.mic.is_some()
     }
 
+    /// One look at the microphone in desktop mode: the sentences it heard, the answers of the server, a conversation that started, and
+    /// the watchdog.
+    fn pump_mode(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = self.clock();
+        let mut actions = Vec::new();
+        let mut failed = false;
+        if let Some(mic) = &self.mic {
+            while let Ok(event) = mic.events.try_recv() {
+                match event {
+                    MicEvent::Samples(samples) => actions.extend(self.mode.audio(&samples, now)),
+                    MicEvent::Failed(_) => failed = true,
+                }
+            }
+        }
+        if failed {
+            actions.extend(self.mode.mic_failed());
+        }
+        let mut notes = Vec::new();
+        let mut refused = false;
+        if let Some(posted) = &self.posted {
+            while let Ok(done) = posted.try_recv() {
+                match done {
+                    Posted::ModeOn(Ok(())) => actions.extend(self.mode.post_on_done(true)),
+                    Posted::ModeOn(Err(text)) => {
+                        refused = true;
+                        notes.push(text);
+                    }
+                    Posted::Failed(text) => notes.push(text),
+                }
+            }
+        }
+        if refused {
+            actions.extend(self.mode.post_on_done(false));
+        }
+        if let Some(by_user) = crate::wake::take_conversation_start() {
+            actions.extend(self.mode.conversation_started(by_user));
+        }
+        actions.extend(self.mode.tick(now));
+        self.run_actions(actions, cx);
+        if let Some(text) = notes.into_iter().next() {
+            self.say(text, cx);
+        }
+        self.mode.is_on()
+    }
+
     /// Opens, closes and reports the windows to match what the server says. It runs after each change of the state.
     pub fn sync(&mut self, cx: &mut Context<Self>) {
         if !cfg!(target_os = "macos") {
             return;
         }
         let model = self.model(cx);
-        // A recording ends here when the server went back to idle: the x of another client, or a stop.
-        if self.mic.is_some() {
+        // The server turned the mode off (a call, a meeting, a locked screen, Settings) or the connection is gone: the microphone closes.
+        let mut actions = self.mode.view_changed(&model.mode_view());
+        if !self.state.read(cx).online {
+            actions.extend(self.mode.connection_lost());
+        }
+        if !actions.is_empty() {
+            self.run_actions(actions, cx);
+        }
+        // A recording ends here when the server went back to idle: the x of another client, or a stop. In the mode the server goes
+        // Working and back, and the microphone is the mode's.
+        if self.mic.is_some() && !self.mode.is_on() {
             if model.view().mode == Mode::Listening {
                 self.heard_listening = true;
             } else if self.heard_listening {
@@ -545,8 +784,17 @@ impl Agent {
 
     /// Watches Esc while there is a recording to drop, a task to stop or a drawing to clear, and not otherwise. It reads the keyboard
     /// state, so the app in front gets the key in every case.
+    /// Whether Esc has something to do. In the mode the open microphone is not a recording to drop.
+    fn esc_wanted(&self, cx: &App) -> bool {
+        let model = self.model(cx);
+        if self.mode.is_on() {
+            return self.mode.esc_wanted(self.clock(), &model.mode_view());
+        }
+        model.esc_wanted(self.mic.is_some())
+    }
+
     fn ensure_esc(&mut self, cx: &mut Context<Self>) {
-        if self.esc_running || !self.model(cx).esc_wanted(self.mic.is_some()) {
+        if self.esc_running || !self.esc_wanted(cx) {
             return;
         }
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
@@ -562,7 +810,7 @@ impl Agent {
             loop {
                 cx.background_executor().timer(Duration::from_millis(50)).await;
                 let keep = this.update(cx, |this, cx| {
-                    if !this.model(cx).esc_wanted(this.mic.is_some()) {
+                    if !this.esc_wanted(cx) {
                         this.esc_running = false;
                         return false;
                     }
@@ -581,6 +829,11 @@ impl Agent {
 
     /// One press of Esc: drops the recording, else clears the drawing when no task runs, else stops the task.
     fn esc_pressed(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_on() {
+            let actions = self.mode.esc(self.clock(), &self.model(cx).mode_view());
+            self.run_actions(actions, cx);
+            return;
+        }
         let action = self.model(cx).on_esc(self.mic.is_some());
         match action {
             EscAction::DropRecording => self.drop_recording(cx),

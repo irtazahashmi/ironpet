@@ -514,7 +514,18 @@ IronPet Desktop on a Mac draws the voice agent the server runs. The server holds
 - **Task chip.** While a task runs, a chip shows the task and the time. Its x stops the task and leaves desktop mode on.
 - **Flame.** You drag the flame only while no task runs. A move under 4 points is a click. The app saves the spot where you drop it as fractions of its display. During a task the flame and its label fly to the element and back in 0.2 seconds, or jump there when Reduce Motion is on. Clicks pass through the flame except on its circle and its x.
 - **Wake phrase.** The pet's own phrase opens the chat and the companion's phrase starts the agent, and both work only while the wake word listener is on. When the agent declines the request, the chat gets it.
-- **Esc.** One Esc drops a recording and sends nothing. With no recording, one Esc stops a running task, or clears the ink when no task runs. The app reads the key from the keyboard state, and only while there is something to drop, stop or clear. It does not take Esc from the app in front, so that app gets the key as well, and gets it alone when nothing here is waiting. The key is the `listening.stopDesktopAgent` shortcut ("Stop listening for the desktop agent" in Settings), Esc by default.
+- **Desktop mode.** The Desktop agent shortcut turns desktop mode on. The microphone then stays open, and each finished sentence becomes a request with no second press. A sentence ends after the end pause, 1.1 seconds by default (`desktopControl.agentEndPauseSeconds`). A ring around the avatar shows that the microphone is open. Sound heard while a task runs, asks or waits paused is not sent. The mode stays on until one of these turns it off:
+  - The shortcut again, which also stops a running task. A paused request that can continue continues first.
+  - The x on the avatar.
+  - Esc twice within 1.5 seconds.
+  - A call: an app other than IronPet holds the microphone for 4 seconds.
+  - A meeting recording or a locked screen, at once.
+  - A spoken conversation, whether you start it with the Spoken shortcut or the wake phrase. Turning desktop mode on ends a running conversation, and the wake word listener closes its own microphone while the mode is on.
+  - A microphone that delivers no sound for 2.1 seconds. The app restarts it once, and turns the mode off when it stays silent.
+  - Turning Desktop control off in Settings, a lost connection to the server, or quitting the app.
+
+  The mode stays off after a call, a meeting or a locked screen ends. Every turn off that you did not cause shows a card by the avatar that says why, for example "Google Chrome is using the microphone, so desktop mode turned off."
+- **Esc.** With desktop mode off, one Esc drops a recording and sends nothing. With no recording, one Esc stops a running task, or clears the ink when no task runs. In desktop mode one Esc stops the running task and listening stays on, and a second Esc within 1.5 seconds also turns desktop mode off. The app reads the key from the keyboard state, and only while there is something to drop, stop or clear, or a second Esc to count. While desktop mode only listens, Esc is not watched. It does not take Esc from the app in front, so that app gets the key as well. The key is the `listening.stopDesktopAgent` shortcut ("Stop listening for the desktop agent" in Settings), Esc by default.
 - **Screenshots.** The flame, label, outline, card, chip and ink are left out of the agent's screenshots.
 
 The flame rests beside the pet and follows it, on the side that faces the middle of the pet's display. Until the pet window exists it sits at the bottom right. Once you move the flame it stays at its saved spot. Open settings on the card opens Settings, Integrations. macOS asks for Accessibility, Screen Recording, Microphone and Input Monitoring for IronPet Desktop, once. The [privacy page](/docs/privacy/) lists every prompt.

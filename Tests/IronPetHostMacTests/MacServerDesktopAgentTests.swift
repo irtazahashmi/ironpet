@@ -81,6 +81,47 @@ final class MacServerDesktopAgentTests: XCTestCase {
         XCTAssertEqual(state.json["look"] as? String, "off")
     }
 
+    // MARK: Desktop mode
+
+    private func json(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+
+    func testDesktopModeTurnsOnShowsInTheViewAndTurnsOffForTheClientsReasons() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let on = try await call(app, desktop, "POST", "/v1/desktop-agent/mode", body: try json(["on": true]), type: "application/json")
+        XCTAssertEqual(on.status, 200, "\(on.json)")
+        XCTAssertEqual(on.json["on"] as? Bool, true)
+        let view = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(view.json["mode_on"] as? Bool, true)
+        XCTAssertEqual(view.json["mode"] as? String, "listening")
+
+        let unknown = try await call(app, desktop, "POST", "/v1/desktop-agent/mode", body: try json(["on": false, "reason": "bogus"]), type: "application/json")
+        XCTAssertEqual(unknown.status, 400)
+        let missing = try await call(app, desktop, "POST", "/v1/desktop-agent/mode", body: try json(["reason": "shortcut"]), type: "application/json")
+        XCTAssertEqual(missing.status, 400)
+        XCTAssertEqual(app.api.desktopAgent?.runner.modeOn, true, "a refused reason leaves the mode on")
+
+        let off = try await call(app, desktop, "POST", "/v1/desktop-agent/mode", body: try json(["on": false, "reason": "esc-twice"]), type: "application/json")
+        XCTAssertEqual(off.status, 200, "\(off.json)")
+        XCTAssertEqual(off.json["on"] as? Bool, false)
+        let after = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(after.json["mode_on"] as? Bool, false)
+        XCTAssertNil(after.json["card"], "the user's own off shows no card")
+    }
+
+    func testDesktopModeIsRefusedWhileDesktopControlIsOffAndForAPhone() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let phone = try await token(app, kind: .phone)
+        let body = try json(["on": true])
+        let refused = try await call(app, phone, "POST", "/v1/desktop-agent/mode", body: body, type: "application/json")
+        XCTAssertEqual(refused.status, 403)
+        ConfigStore.shared.update { $0.desktopControl.enabled = false }
+        let off = try await call(app, desktop, "POST", "/v1/desktop-agent/mode", body: body, type: "application/json")
+        XCTAssertEqual(off.status, 503, "\(off.json)")
+        XCTAssertEqual(app.api.desktopAgent?.runner.modeOn, false)
+    }
+
     func testARequestPublishesEventsAndReadsBackAsAView() async throws {
         let app = try await start()
         let desktop = try await token(app)

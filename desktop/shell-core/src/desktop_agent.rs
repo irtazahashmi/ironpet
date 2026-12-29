@@ -221,6 +221,9 @@ pub struct View {
     pub thinking: bool,
     #[serde(default)]
     pub can_resume: bool,
+    /// Desktop mode is on: the microphone stays open between requests.
+    #[serde(default)]
+    pub mode_on: bool,
     #[serde(default)]
     pub companion: Companion,
     /// The `draw` tool's marks. Read with `?part=ink`, so a stroke does not re-read the rest.
@@ -445,6 +448,34 @@ impl AgentModel {
     }
 }
 
+impl AgentModel {
+    /// Desktop mode is on, as the server says.
+    pub fn mode_on(&self) -> bool {
+        self.view.mode_on
+    }
+
+    /// What the desktop mode machine reads from the view.
+    pub fn mode_view(&self) -> crate::desktop_mode::ModeView {
+        crate::desktop_mode::ModeView {
+            mode_on: self.view.mode_on,
+            busy: self.busy(),
+            paused_resumable: self.view.mode == Mode::Paused && self.view.can_resume,
+            ink: self.ink().is_some(),
+        }
+    }
+}
+
+impl Look {
+    /// Whether the ring shows: while the microphone is open, in any look that is on screen. With the mode on the ring stays through the
+    /// Done, Failed and Stopped looks, because it shows that the helper listens. The Mac's `DesktopAvatarLook.showsRing(micOpen:modeOn:)`.
+    pub fn shows_ring(self, mic_open: bool, mode_on: bool) -> bool {
+        if !mic_open || self == Look::Off {
+            return false;
+        }
+        mode_on || !matches!(self, Look::Done | Look::Failed | Look::Stopped)
+    }
+}
+
 /// What one press of Esc does to the voice agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EscAction {
@@ -515,6 +546,16 @@ impl Client {
     /// `POST /v1/desktop-agent/stop` with `{"by":"esc"}`, so the server records that Esc ended the task.
     pub fn desktop_agent_stop_by_esc(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/desktop-agent/stop", json!({ "by": "esc" })).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/mode`: turns desktop mode on, or off for `reason` (see `desktop_mode::OffReason::tag`). The server stops a
+    /// running task when the mode turns off.
+    pub fn desktop_agent_mode(&self, on: bool, reason: Option<&str>) -> Result<(), ClientError> {
+        let body = match reason {
+            Some(reason) if !on => json!({ "on": false, "reason": reason }),
+            _ => json!({ "on": on }),
+        };
+        self.post::<serde_json::Value>("/v1/desktop-agent/mode", body).map(|_| ())
     }
 
     /// `POST /v1/desktop-agent/task/stop`: the x on the task chip.
@@ -873,5 +914,59 @@ mod tests {
         assert_eq!(seen[1].line, "POST /v1/desktop-agent/stop HTTP/1.1");
         assert!(!seen[1].body.contains("esc"), "the x and the shortcut stay without a reason");
         assert!(seen.iter().all(|r| !r.line.contains("/start")));
+    }
+
+    #[test]
+    fn the_mode_goes_to_its_route_and_an_off_carries_its_reason() {
+        use crate::desktop_mode::OffReason;
+        let fake = serve(vec![(200, r#"{"on":true}"#), (200, r#"{"on":false}"#), (200, r#"{"on":false}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.desktop_agent_mode(true, None).unwrap();
+        client.desktop_agent_mode(false, Some(OffReason::EscTwice.tag())).unwrap();
+        client.desktop_agent_mode(false, Some(OffReason::MicStalled.tag())).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert!(seen.iter().all(|r| r.line == "POST /v1/desktop-agent/mode HTTP/1.1"));
+        assert_eq!(seen[0].body, r#"{"on":true}"#);
+        assert_eq!(seen[1].body, r#"{"on":false,"reason":"esc-twice"}"#);
+        assert_eq!(seen[2].body, r#"{"on":false,"reason":"mic-stalled"}"#);
+    }
+
+    #[test]
+    fn the_view_says_whether_the_mode_is_on_and_an_older_server_says_nothing() {
+        assert!(view(r#"{"mode":"listening","look":"listening","mode_on":true}"#).mode_on);
+        assert!(!view(r#"{"mode":"listening","look":"listening"}"#).mode_on);
+        let mut model = AgentModel::new();
+        model.apply(view(r#"{"mode":"working","look":"thinking","mode_on":true,"can_resume":true}"#));
+        let seen = model.mode_view();
+        assert!(seen.mode_on && seen.busy && !seen.paused_resumable);
+        model.apply(view(r#"{"mode":"paused","look":"listening","mode_on":true,"can_resume":true}"#));
+        assert!(model.mode_view().paused_resumable);
+    }
+
+    #[test]
+    fn the_ring_shows_while_the_microphone_is_open_in_every_look_but_off() {
+        let looks = [
+            Look::Listening,
+            Look::Hearing,
+            Look::GotIt,
+            Look::Thinking,
+            Look::ActingClick,
+            Look::ActingTyping,
+            Look::Asking,
+            Look::Done,
+            Look::Failed,
+            Look::Stopped,
+        ];
+        for look in looks {
+            assert!(look.shows_ring(true, true), "{look:?} in the mode");
+            assert!(!look.shows_ring(false, true), "{look:?} with the microphone closed");
+            assert!(!look.shows_ring(false, false), "{look:?}");
+        }
+        assert!(!Look::Off.shows_ring(true, true));
+        // Outside the mode a result look has no ring.
+        for look in [Look::Done, Look::Failed, Look::Stopped] {
+            assert!(!look.shows_ring(true, false), "{look:?}");
+        }
+        assert!(Look::Listening.shows_ring(true, false));
     }
 }
