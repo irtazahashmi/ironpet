@@ -128,21 +128,24 @@ final class OfflineUITests: XCTestCase {
 
         // S2: add a task and finish another one with the server away.
         openTab("Inbox")
-        any("inbox-add").tap()
-        let title = app.textFields["inbox-form-title"]
+        any("inbox-add-bar").tap()
+        let title = app.textFields["inbox-add-title"]
         XCTAssertTrue(title.appears(timeout: 5))
         title.tap()
         title.typeText("Call the plumber")
-        any("inbox-form-save").tap()
+        any("inbox-add-save").tap()
         XCTAssertTrue(task("Call the plumber").appears(timeout: 10), "the new task shows at once")
         any("done-s-water").tap()
-        XCTAssertTrue(task("Water the plants").vanishes(timeout: 10), "the finished task leaves the list")
+        // A finished task stays in its place, crossed out, until the visit ends. Its checkbox then reads Reopen.
+        XCTAssertTrue(pollUntil(timeout: 10) { self.any("done-s-water").label == "Reopen" }, "the finished task shows ticked, with a Reopen checkbox")
+        XCTAssertTrue(task("Water the plants").exists, "the finished task stays in the list, crossed out")
 
         relaunch()
         openTab("Inbox")
         XCTAssertTrue(task("Call the plumber").appears(timeout: 20), "the new task is still there after another relaunch")
         XCTAssertTrue(task("Send the notes to Bo").exists)
-        XCTAssertFalse(task("Water the plants").exists, "the finished task is still done")
+        // The visit ended at the relaunch, so the task is no longer an open row with a checkbox. It can show in Resolved today.
+        XCTAssertFalse(any("done-s-water").exists, "the finished task is still done")
         XCTAssertTrue(phoneChanges("inbox_item").isEmpty, "nothing reached the server while it was away")
 
         // S3: the server comes back on the same port. Each change arrives once, within the sync loop's interval of 60 s.

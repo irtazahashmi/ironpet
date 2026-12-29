@@ -112,6 +112,9 @@ public struct InboxVisit<Item: Identifiable> where Item.ID == String {
         cameFrom[newItem.id] = cameFrom[oldID] ?? oldID
     }
 
+    /// A tick the server refused: the item is open again under its own id.
+    public mutating func untick(_ id: String) { ticked[id] = nil }
+
     /// The person left the Inbox. The ticked rows go.
     public mutating func end() { ticked = [:]; cameFrom = [:] }
 

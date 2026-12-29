@@ -184,6 +184,19 @@ public final class IronPetClient: @unchecked Sendable {
         _ = try await perform(request("POST", APIPath.acceptSuggestion(id), body: Data("{}".utf8)))
     }
 
+    /// Puts an item this Mac marked done in this run back in the list. It comes back under a new id. A Mac from before reopen answers
+    /// 404, and one that no longer remembers the item answers 409.
+    public func reopenSuggestion(id: String) async throws -> RemoteSuggestion {
+        try await post(RemoteSuggestion.self, APIPath.reopenSuggestion(id), json: [:])
+    }
+
+    /// The items marked done today, newest first.
+    public func resolvedSuggestions() async throws -> [InboxResolvedEntry] {
+        struct Row: Decodable { var id: String; var title: String; var resolved: Date }
+        struct Answer: Decodable { var resolved: [Row] }
+        return try await get(Answer.self, APIPath.resolvedSuggestions).resolved.map { InboxResolvedEntry(id: $0.id, title: $0.title, resolved: $0.resolved) }
+    }
+
     /// Removes the item.
     public func rejectSuggestion(id: String) async throws {
         _ = try await perform(request("POST", APIPath.rejectSuggestion(id), body: Data("{}".utf8)))

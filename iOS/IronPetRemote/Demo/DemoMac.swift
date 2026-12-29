@@ -41,6 +41,8 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
     private var counter = 0
 
     private var suggestions: [RemoteSuggestion]
+    /// The items marked done in this demo, newest first, so Resolved today lists them and a reopen can bring one back.
+    private var resolved: [(item: RemoteSuggestion, at: Date)] = []
     private var bubbles: [RemoteBubble]
     private var agents: [RemoteAgent]
     private var alerts: [RemoteAlert]
@@ -225,10 +227,36 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
                 later { self.publish(RemoteEvent.suggestionsChanged) }
             }
             return ok(#"{"added":\#(isNew),"id":"\#(id)"}"#)
+        case ("GET", 2) where r.parts[1] == "resolved":
+            let rows = resolved.map { ["id": $0.item.id, "title": $0.item.title, "resolved": ISO8601DateFormatter().string(from: $0.at)] }
+            return ok(["resolved": rows])
+        case ("POST", 2) where r.parts[1] == "manual":
+            let item = RemoteSuggestion(id: nextID("demo-in"), title: r.json["title"] as? String ?? "New item", created: now(), origin: "automation",
+                                        due: (r.json["due"] as? String).flatMap { $0.isEmpty ? nil : $0 }, notes: r.json["notes"] as? String ?? "",
+                                        sources: [RemoteSource(kind: "user", ref: "inbox")], labels: r.json["labels"] as? [String] ?? [])
+            suggestions.insert(item, at: 0)
+            later { self.publish(RemoteEvent.suggestionsChanged) }
+            return ok(item)
+        case ("POST", 3) where r.parts[2] == "edit":
+            guard let index = suggestions.firstIndex(where: { $0.id == r.parts[1] }) else { return fail(404, "not_found", "That item is no longer in the Inbox.") }
+            suggestions[index].title = r.json["title"] as? String ?? suggestions[index].title
+            suggestions[index].notes = r.json["notes"] as? String ?? suggestions[index].notes
+            suggestions[index].due = (r.json["due"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            suggestions[index].labels = r.json["labels"] as? [String] ?? suggestions[index].labels
+            later { self.publish(RemoteEvent.suggestionsChanged) }
+            return ok(suggestions[index])
+        case ("POST", 3) where r.parts[2] == "reopen":
+            guard let index = resolved.firstIndex(where: { $0.item.id == r.parts[1] }) else { return fail(409, "conflict", InboxReopen.unavailable) }
+            var item = resolved.remove(at: index).item
+            item.id = InboxReopen.id(after: item.id)
+            suggestions.insert(item, at: 0)
+            later { self.publish(RemoteEvent.suggestionsChanged) }
+            return ok(item)
         case ("POST", 3) where r.parts[2] == "accept" || r.parts[2] == "reject":
             let id = r.parts[1]
-            guard suggestions.contains(where: { $0.id == id }) else { return fail(404, "not_found", "That item is no longer in the Inbox.") }
+            guard let item = suggestions.first(where: { $0.id == id }) else { return fail(404, "not_found", "That item is no longer in the Inbox.") }
             suggestions.removeAll { $0.id == id }
+            if r.parts[2] == "accept" { resolved.insert((item, now()), at: 0) }
             later { self.publish(RemoteEvent.suggestionsChanged) }
             return r.parts[2] == "accept" ? ok(RemoteDone(done: id)) : ok(RemoteRejected(rejected: id))
         default: return notFound()

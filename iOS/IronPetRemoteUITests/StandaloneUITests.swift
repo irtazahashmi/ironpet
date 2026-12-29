@@ -152,6 +152,21 @@ final class StandaloneUITests: XCTestCase {
         XCTAssertTrue(element(app, "pair-computer-button").appears(timeout: 10), "Agents asks for a computer")
         app.tabBars.buttons["Inbox"].tap()
         XCTAssertTrue(app.navigationBars["Inbox"].appears(timeout: 10), "the Inbox opens on the phone's own data")
+        // Add a task from the bar: the short form opens over the keyboard, a blank title cannot be added, Tomorrow is picked.
+        app.buttons["inbox-add-bar"].tap()
+        let taskTitle = app.textFields["inbox-add-title"]
+        XCTAssertTrue(taskTitle.appears(timeout: 10), "the short form opens with the title ready")
+        XCTAssertFalse(app.buttons["inbox-add-save"].isEnabled, "Add task is off while the title is blank")
+        taskTitle.typeText("Book a room")
+        app.buttons["inbox-add-tomorrow"].tap()
+        app.buttons["inbox-add-save"].tap()
+        XCTAssertTrue(app.staticTexts["Book a room"].appears(timeout: 10), "the new task is in the list")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'tomorrow'")).firstMatch.exists, "it is under Tomorrow")
+        let tick = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'done-'")).firstMatch
+        tick.tap()
+        XCTAssertTrue(tick.labelContains("Reopen", timeout: 10), "the checkbox crosses the task out")
+        tick.tap()
+        XCTAssertTrue(tick.labelContains("Mark done", timeout: 10), "a second tap reopens it")
         app.tabBars.buttons["More"].tap()
         app.buttons["more-memory"].tap()
         XCTAssertTrue(app.navigationBars["Memory"].appears(timeout: 10), "Memory opens on the phone's own data")

@@ -153,7 +153,7 @@ struct DemoTabs: View {
         }
         // The tab bar loses Agents when the Mac turns tracking off; leave the tab first so the selection never points at nothing.
         .onChange(of: tracksAgents) { _, tracks in if !tracks, tab == .agents { tab = .pet } }
-        .onChange(of: tab) { _, next in model.lastTab = next; if next == .chat { Task { await pet.reloadPet(applyMood: false); await chats.refresh() } } }
+        .onChange(of: tab) { previous, next in model.lastTab = next; if previous == .tasks { Task { await inbox.endVisit() } }; if next == .chat { Task { await pet.reloadPet(applyMood: false); await chats.refresh() } } }
         .onDisappear { [inbox, pet, chat, chats, today, agents, alerts, automations, meetings, meetingUploads, memory, screen, phoneSettings, dashboards, voice] in
             meetingUploads.stop()
             voice.stop()

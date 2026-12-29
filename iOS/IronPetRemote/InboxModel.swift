@@ -2,7 +2,8 @@ import Foundation
 import IronPetKit
 import Observation
 
-/// The Inbox tab: what the Mac collected for the person (meeting follow-ups, automation finds), each one done or removed from here.
+/// The Inbox tab as a task list: what the Mac collected for the person (meeting follow-ups, automation finds) and what they added,
+/// each one ticked, reopened, dated or removed from here. A ticked item stays in its place, crossed out, until the person leaves the tab.
 @MainActor @Observable
 final class InboxModel: SocketModel {
     private(set) var items: [RemoteSuggestion] = []
@@ -15,8 +16,15 @@ final class InboxModel: SocketModel {
     var grouping: InboxGroupingMode = InboxGroupingStore(key: InboxGroupingStore.phoneKey).mode {
         didSet { InboxGroupingStore(key: InboxGroupingStore.phoneKey).mode = grouping }
     }
-    /// An item a memory page's Inbox list asked to open. The Inbox tab pushes its page, then clears this.
+    /// An item a memory page's Inbox list asked to open. The Inbox tab opens its details sheet, then clears this.
     var focusItem: String?
+    /// The items ticked during this visit, drawn crossed out in their place. The tick itself is written at once.
+    private(set) var visit = InboxVisit<RemoteSuggestion>()
+    /// What the phone or the server marked done today, newest first. Empty when the server is too old to list it.
+    private(set) var resolved: [InboxResolvedEntry] = []
+    /// The clock and calendar the groups and the date choices use. Tests set them.
+    @ObservationIgnored var now: () -> Date = { Date() }
+    @ObservationIgnored var calendar: Calendar = .current
     /// Ids the person has finished or removed. A read that was already in flight when they did it must not bring them back.
     @ObservationIgnored private var hidden: Set<String> = []
     /// The phone's own inbox, which the phone's tabs read (`localOnly`). The "Mac did not answer" fallback to it stays until the demo moves onto the local database; the demo is never offline.
@@ -25,6 +33,11 @@ final class InboxModel: SocketModel {
     @ObservationIgnored private var showsLocal = false
 
     override func reload() async {
+        await readItems()
+        await refreshResolved()
+    }
+
+    private func readItems() async {
         if localOnly, let local {
             showsLocal = true
             items = await local.items().filter { !hidden.contains($0.id) }
@@ -54,11 +67,61 @@ final class InboxModel: SocketModel {
         dropStaleFilter()
     }
 
+    /// Reads Resolved today from where the items are kept now.
+    private func refreshResolved() async {
+        if usesLocal, let local {
+            resolved = await local.resolvedToday()
+        } else {
+            // A Mac from before the route has no list. Any other failure keeps what the section showed.
+            do { resolved = try await client.resolvedSuggestions() } catch {
+                if case ClientError.api(404, _, _) = error { resolved = [] }
+            }
+        }
+    }
+
+    private var usesLocal: Bool { (localOnly || showsLocal) && local != nil }
+
     /// The items that show under the current label filter.
     var shownItems: [RemoteSuggestion] { RemoteSuggestion.filter(items, label: labelFilter) }
 
-    /// The groups under the current label filter and grouping mode.
-    var groups: [InboxGroup<RemoteSuggestion>] { RemoteSuggestion.groups(shownItems, mode: grouping) }
+    /// The groups under the current label filter and grouping mode, with the items ticked in this visit in their places.
+    var list: InboxVisit<RemoteSuggestion>.List {
+        var list = visit.list(open: shownItems, mode: grouping, now: now(), calendar: calendar, kind: \.groupKind, due: \.due, created: \.created)
+        if let labelFilter, !labelFilter.isEmpty {
+            // A ticked item that does not carry the filtered label stays out of the list, as an open one would.
+            list.groups = list.groups.compactMap { group in
+                var group = group
+                group.items = group.items.filter { !list.tickedIDs.contains($0.id) || InboxLabels.contains($0.labels, labelFilter) }
+                return group.items.isEmpty ? nil : group
+            }
+        }
+        return list
+    }
+
+    /// The groups of `list`.
+    var groups: [InboxGroup<RemoteSuggestion>] { list.groups }
+
+    /// The number the header says: every open item, whatever the filter.
+    var openCount: Int { items.count }
+
+    /// Resolved today without the items ticked in this visit. They join it when the person leaves the tab.
+    var resolvedToday: [InboxResolvedEntry] { visit.resolvedToday(resolved) }
+
+    /// The item with this id, open or ticked in this visit.
+    func item(_ id: String) -> RemoteSuggestion? { items.first { $0.id == id } ?? visit.ticked[id] }
+
+    func isTicked(_ id: String) -> Bool { visit.isTicked(id) }
+
+    /// The row's text for one item in its group.
+    func row(_ item: RemoteSuggestion, in group: InboxGroup<RemoteSuggestion>) -> InboxPhoneRow {
+        InboxPhoneRow(item: item, mode: grouping, groupKind: group.kind, ticked: isTicked(item.id), now: now(), calendar: calendar)
+    }
+
+    /// The person left the Inbox tab. Ticked rows go, and join Resolved today.
+    func endVisit() async {
+        guard !visit.ticked.isEmpty else { return }
+        visit.end()
+    }
 
     /// The labels on the open items, for the filter chips and the suggestions in the form.
     var labelsInUse: [String] { RemoteSuggestion.labelsInUse(items) }
@@ -97,16 +160,71 @@ final class InboxModel: SocketModel {
         if event.kind == RemoteEvent.suggestionsChanged { debouncer.run("inbox") { [weak self] in await self?.reload() } }
     }
 
-    /// Marks the item done on the Mac.
-    func done(_ item: RemoteSuggestion) async {
-        if showsLocal, let local { return await take(item) { try await local.done(item.id) } }
-        await take(item) { try await self.client.acceptSuggestion(id: item.id) }
+    /// The checkbox: marks an open item done, and reopens one ticked in this visit.
+    func toggle(_ item: RemoteSuggestion) async {
+        if isTicked(item.id) { await reopen(item.id) } else { await done(item) }
     }
 
-    /// Removes the item on the Mac.
+    /// Marks the item done at once. It stays in its place, crossed out, until the person leaves the tab.
+    func done(_ item: RemoteSuggestion) async {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items.remove(at: index)
+        hidden.insert(item.id)
+        visit.tick(item)
+        do {
+            if usesLocal, let local { try await local.done(item.id) } else { try await client.acceptSuggestion(id: item.id) }
+            network.reportAnswered()
+            errorMessage = nil
+        } catch ClientError.api(404, _, _) {
+            // The item was already gone on the Mac, which is what the person asked for.
+            network.reportAnswered()
+        } catch {
+            hidden.remove(item.id)
+            visit.untick(item.id)
+            items.insert(item, at: min(index, items.count))
+            fail(error)
+            return
+        }
+        await refreshResolved()
+    }
+
+    /// Puts an item ticked in this visit back, in the same place. It comes back under a new id.
+    func reopen(_ id: String) async {
+        guard visit.isTicked(id) else { return }
+        do {
+            let back: RemoteSuggestion
+            if usesLocal, let local { back = try await local.reopen(id) } else { back = try await client.reopenSuggestion(id: id) }
+            visit.reopened(oldID: id, newItem: back)
+            hidden.remove(back.id)
+            if !items.contains(where: { $0.id == back.id }) { items.append(back) }
+            network.reportAnswered()
+            errorMessage = nil
+        } catch ClientError.api(404, _, _) {
+            errorMessage = "The server needs the latest ironpet to reopen a task."
+            return
+        } catch ClientError.api(409, _, let message) {
+            errorMessage = message.isEmpty ? InboxReopen.unavailable : message
+            return
+        } catch {
+            fail(error)
+            return
+        }
+        await refreshResolved()
+    }
+
+    /// Changes the due date without opening the item. Returns nil when it worked, else the sentence to show.
+    func setDue(_ item: RemoteSuggestion, _ choice: InboxDueChoice) async -> String? {
+        var form = item.form
+        form.due = choice.text(now: now(), calendar: calendar)
+        let failure = await save(form, editing: item)
+        if let failure { errorMessage = failure }
+        return failure
+    }
+
+    /// Removes the item. It leaves the list at once.
     func remove(_ item: RemoteSuggestion) async {
-        if showsLocal, let local { return await take(item) { try await local.remove(item.id) } }
-        await take(item) { try await self.client.rejectSuggestion(id: item.id) }
+        await take(item) { if self.usesLocal, let local = self.local { try await local.remove(item.id) } else { try await self.client.rejectSuggestion(id: item.id) } }
+        await refreshResolved()
     }
 
     /// Opens the chat thread an item came from, on the Mac, and shows the Chat tab. A thread the Mac no longer has says so in `errorMessage`.
@@ -124,7 +242,7 @@ final class InboxModel: SocketModel {
         }
     }
 
-    /// Takes the item off the list at once and puts it back, with the reason in `errorMessage`, when the Mac does not take the change.
+    /// Takes the item off the list at once and puts it back, with the reason in `errorMessage`, when the server does not take the change.
     private func take(_ item: RemoteSuggestion, _ call: () async throws -> Void) async {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         items.remove(at: index)
@@ -139,10 +257,14 @@ final class InboxModel: SocketModel {
         } catch {
             hidden.remove(item.id)
             items.insert(item, at: min(index, items.count))
-            if error is CancellationError { return }
-            if error as? ClientError == .unauthorized { return onUnauthorized() }
-            network.report(error)
-            errorMessage = error.localizedDescription
+            fail(error)
         }
+    }
+
+    private func fail(_ error: Error) {
+        if error is CancellationError { return }
+        if error as? ClientError == .unauthorized { return onUnauthorized() }
+        network.report(error)
+        errorMessage = error.localizedDescription
     }
 }

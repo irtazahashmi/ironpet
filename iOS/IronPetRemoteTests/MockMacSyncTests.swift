@@ -123,4 +123,16 @@ final class MockMacSyncTests: XCTestCase {
         XCTAssertEqual(meetings.map(\.title), ["Planning sync"])
         XCTAssertEqual(meetings.first?.summary, "Ship on Friday.")
     }
+
+    /// #1356 S3: a task added from the Inbox form, with a due date and a label, reaches the Mac at the next sync.
+    func testATaskAddedFromTheInboxFormReachesTheMock() async throws {
+        let (database, client) = phone()
+        let inbox = LocalInboxRemote(database: database)
+        let added = try await inbox.addItem(InboxForm(title: "Book a room", notes: "for the team day", due: "2026-12-30", labels: ["work"]))
+        _ = try await PeerSync.run(local: database, peer: client)
+        let changes = server.syncLog.all.filter { $0.recordType == "inbox_item" && $0.recordID == added.id }
+        XCTAssertFalse(changes.isEmpty, "the added item is on the server")
+        let text = changes.map { String(describing: $0) }.joined()
+        for expected in ["Book a room", "2026-12-30", "work"] { XCTAssertTrue(text.contains(expected), "the server has \(expected)") }
+    }
 }

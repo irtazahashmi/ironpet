@@ -22,6 +22,10 @@ public enum APIPath {
     public static let manualSuggestion = "/v1/suggestions/manual"
     /// `POST`: replaces an open item's title, description, due date and labels.
     public static func editSuggestion(_ id: String) -> String { "/v1/suggestions/\(id)/edit" }
+    /// `POST`: puts an item marked done during this run of the Mac back in the list, under a new id.
+    public static func reopenSuggestion(_ id: String) -> String { "/v1/suggestions/\(id)/reopen" }
+    /// `GET`: the items marked done today, newest first. An older Mac answers 404.
+    public static let resolvedSuggestions = "/v1/suggestions/resolved"
     /// Removes the item. The Mac calls it "reject".
     public static func rejectSuggestion(_ id: String) -> String { "/v1/suggestions/\(id)/reject" }
     public static let events = "/v1/events"
