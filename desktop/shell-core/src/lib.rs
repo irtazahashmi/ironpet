@@ -1,6 +1,7 @@
 //! Everything the ironpet desktop shell does that is not drawing: the protocol client, the pairing store, the sprite
 //! atlas, the chat, tasks and automations models, the notification mapping, the hotkey setting and the tray menu model. It speaks only the HTTP and WebSocket API in `docs/protocol.md`.
 
+pub mod agent_setup;
 pub mod api_keys;
 pub mod atlas;
 pub mod automation_editor;

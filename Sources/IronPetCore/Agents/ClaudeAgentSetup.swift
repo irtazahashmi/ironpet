@@ -117,6 +117,7 @@ package final class ClaudeAgentSetup {
     private let authSignIn: @Sendable (URL, ProcessSpawner) async throws -> ClaudeAuthStatus
     private let authSignOut: @Sendable (URL, ProcessSpawner) async throws -> Void
     private var installTask: Task<Void, Never>?
+    private var installGeneration: UInt64 = 0
     private var signInTask: Task<Bool, Never>?
     private var signInGeneration: UInt64 = 0
 
@@ -179,11 +180,28 @@ package final class ClaudeAgentSetup {
         let task = Task { await self.runInstall(spawner: spawner) }
         installTask = task
         await task.value
-        installTask = nil
+        if installTask == task { installTask = nil }
         return isReady
     }
 
+    /// Stops a running download from Settings. The partial file goes with the task (the fetcher's caller deletes it), nothing is
+    /// placed, and the state goes back to what it was before: not downloaded, or ready when Claude Code is already there.
+    package func cancelInstall() {
+        guard isInstalling, let task = installTask else { return }
+        installGeneration &+= 1
+        task.cancel()
+        installTask = nil
+        if cachedNeedsCLIInstall {
+            state = .notInstalled
+        } else {
+            let version = ClaudeAgent.isInstalled ? (ClaudeAgent.installedVersion ?? "") : ""
+            state = .ready(version)
+        }
+    }
+
     private func runInstall(spawner: ProcessSpawner) async {
+        installGeneration &+= 1
+        let generation = installGeneration
         state = .installing(Progress(phase: "Looking up Claude Code", fraction: nil, detail: ""))
         do {
             let execLookup = executableLookup
@@ -238,6 +256,8 @@ package final class ClaudeAgentSetup {
             state = .ready(installedVersion)
             await refreshAuth()
         } catch {
+            // A cancel has already put the state back; a late error of the stopped download must not show as a failure.
+            guard generation == installGeneration else { return }
             state = .failed(ClaudeAgentError.wrap(error).localizedDescription)
         }
     }

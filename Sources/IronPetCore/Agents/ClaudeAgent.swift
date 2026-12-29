@@ -238,6 +238,8 @@ package enum ClaudeAgent {
             let expected = release.checksum.lowercased()
             let downloaded = try await fetcher.file(from: release.binaryURL, progress: progress)
             defer { try? FileManager.default.removeItem(at: downloaded) }
+            // A cancelled download places nothing, even when the fetcher finished the file first.
+            try Task.checkCancellation()
             guard try BuiltinAgent.sha256(ofFile: downloaded) == expected else { throw ClaudeAgentError.checksumMismatch }
             try place(downloaded, version: release.version, into: directory, spawner: spawner)
         } catch {

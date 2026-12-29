@@ -630,6 +630,7 @@ package final class RemoteServer {
         addSyncRoutes(to: router)
         addKeyImportRoutes(to: router)
         addAPIKeyRoutes(to: router)
+        addAgentSetupRoutes(to: router)
         addWisprRoutes(to: router)
         addReplyDraftRoutes(to: router)
         addAgentFocusRoutes(to: router)

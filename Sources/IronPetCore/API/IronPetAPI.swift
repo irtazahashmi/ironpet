@@ -154,6 +154,8 @@ package final class IronPetAPI {
     package private(set) var speechModels: (any SpeechModelsControl)?
     /// The agent models, built-in agent and pet drawing the first-run screens use, on a host that can do them.
     package private(set) var onboardingHost: (any OnboardingHostControl)?
+    /// Claude Code's download and account, the ChatGPT account and the installed agents, behind `/v1/settings/agent-setup`, on a host that runs agents.
+    package private(set) var agentSetup: (any AgentSetupControl)?
     /// The icon of an installed app as PNG bytes, by bundle id. Only a host that can look an app up sets it: the Mac does, from the app
     /// bundle. Without it the Timeline's app icons are not served and a client draws initials.
     package var appIcons: (@MainActor (String) -> Data?)?
@@ -364,6 +366,7 @@ package final class IronPetAPI {
 
     package func attach(speechModels control: any SpeechModelsControl) { speechModels = control }
     package func attach(onboardingHost control: any OnboardingHostControl) { onboardingHost = control }
+    package func attach(agentSetup control: any AgentSetupControl) { agentSetup = control }
 
     package func attach(desktopAgent runner: DesktopAgentRunner) { desktopAgent = DesktopAgentAPI(runner: runner, events: events, settings: settings) }
 

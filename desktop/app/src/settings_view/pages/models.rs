@@ -76,7 +76,7 @@ impl SettingsView {
     }
 
     /// The computer the models are on: the server's, which is this one when the server runs here.
-    fn models_place(&self, cx: &mut Context<Self>) -> (Platform, Place) {
+    pub(in crate::settings_view) fn models_place(&self, cx: &mut Context<Self>) -> (Platform, Place) {
         let place = match &self.state.read(cx).setup {
             Some(setup) => Place::of(setup.same_computer(), &setup.host_name),
             None => Place::ThisComputer,

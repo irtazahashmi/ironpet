@@ -269,6 +269,15 @@ pub trait PagesHost {
     fn models_action(&self, _verb: &str, _id: &str) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
         Err(crate::models_page::ModelsError::Unavailable)
     }
+    /// Settings, General: Claude Code, the built-in agent and the agent programs of the server's computer. An older server, or one
+    /// that sets agents up in its own app, is `Unsupported`.
+    fn agent_setup(&self) -> Result<crate::agent_setup::AgentSetup, crate::agent_setup::AgentSetupError> {
+        Err(crate::agent_setup::AgentSetupError::Unsupported(404))
+    }
+    /// A button of those groups. The answer is the state after it.
+    fn agent_setup_action(&self, _action: &crate::agent_setup::SetupAction) -> Result<crate::agent_setup::AgentSetup, crate::agent_setup::AgentSetupError> {
+        Err(crate::agent_setup::AgentSetupError::Failed(NO_AGENT_SETUP.into()))
+    }
     /// The Telegram bot's state.
     fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
         Err(NO_TELEGRAM.into())
@@ -598,6 +607,12 @@ impl PagesHost for Client {
     fn speech_models_warm_up(&self, engine: &str) -> Result<crate::speech_models::ModelsState, String> {
         Client::speech_models_post(self, "warm-up", serde_json::json!({ "engine": engine }), true).map_err(|e| host_message(&e))
     }
+    fn agent_setup(&self) -> Result<crate::agent_setup::AgentSetup, crate::agent_setup::AgentSetupError> {
+        Client::agent_setup(self).map_err(agent_setup_error)
+    }
+    fn agent_setup_action(&self, action: &crate::agent_setup::SetupAction) -> Result<crate::agent_setup::AgentSetup, crate::agent_setup::AgentSetupError> {
+        Client::agent_setup_action(self, action).map_err(agent_setup_error)
+    }
     fn models_page(&self) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
         Client::models_page(self).map_err(models_error)
     }
@@ -641,6 +656,7 @@ impl PagesHost for Client {
 }
 
 const NO_API_KEYS: &str = "API keys are not available on this host.";
+const NO_AGENT_SETUP: &str = "Setting up agents is not available on this host.";
 const NO_MODELS: &str = "On-device speech models are not available on this host.";
 const NO_VOICE: &str = "Voice is not available on this host.";
 const NO_TELEGRAM: &str = "Telegram is not available on this host.";
@@ -682,6 +698,8 @@ pub struct PagesModel {
     pub models: crate::speech_models::ModelsModel,
     /// The Models tab.
     pub models_page: crate::models_page::ModelsPageModel,
+    /// Settings, General: Claude Code, the built-in agent and the agent programs.
+    pub agent_setup: crate::agent_setup::AgentSetupModel,
     /// The capture status of the Screen tab, or the host's refusal.
     pub screen: Option<Result<crate::screen::Status, String>>,
     /// The apps capture has stored text of, for the Add app menu. Empty when the host lists none.
@@ -745,6 +763,7 @@ impl PagesModel {
                 self.pets.load(host);
                 self.skills.load(host);
                 self.sessions.load(host);
+                self.agent_setup.load(host);
             }
             SettingsTab::Memory => {
                 self.form.load(host);
@@ -1433,6 +1452,24 @@ fn models_error(error: crate::client::ClientError) -> crate::models_page::Models
         crate::client::ClientError::Api { status: 404, .. } => ModelsError::OldServer,
         crate::client::ClientError::Api { status: 503, .. } => ModelsError::Unavailable,
         _ => ModelsError::Failed(host_message(&error)),
+    }
+}
+
+/// 404 is a server older than the page and 503 a host that sets agents up in its own app. Every other failure keeps the host's message.
+fn agent_setup_error(error: crate::client::ClientError) -> crate::agent_setup::AgentSetupError {
+    use crate::agent_setup::AgentSetupError;
+    match &error {
+        crate::client::ClientError::Api { status: status @ (404 | 503), .. } => AgentSetupError::Unsupported(*status),
+        _ => AgentSetupError::Failed(host_message(&error)),
+    }
+}
+
+impl<T: PagesHost + ?Sized> crate::agent_setup::AgentSetupApi for T {
+    fn setup(&self) -> Result<crate::agent_setup::AgentSetup, crate::agent_setup::AgentSetupError> {
+        self.agent_setup()
+    }
+    fn act(&self, action: &crate::agent_setup::SetupAction) -> Result<crate::agent_setup::AgentSetup, crate::agent_setup::AgentSetupError> {
+        self.agent_setup_action(action)
     }
 }
 

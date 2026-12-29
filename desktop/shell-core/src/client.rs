@@ -1182,6 +1182,33 @@ impl Client {
         self.put(&format!("/v1/api-keys/selected/{}", path_segment(feature)), json!({ "id": id }))
     }
 
+    /// `GET /v1/settings/agent-setup`: Claude Code, the built-in agent and the agent programs of the server's computer. Desktop only.
+    pub fn agent_setup(&self) -> Result<crate::agent_setup::AgentSetup, ClientError> {
+        self.get("/v1/settings/agent-setup")
+    }
+
+    /// A button of those groups. The routes of the agent setup answer the state themselves. The built-in agent's download and
+    /// provider, the OpenAI method and the programs answer something smaller, so the state is read again.
+    pub fn agent_setup_action(&self, action: &crate::agent_setup::SetupAction) -> Result<crate::agent_setup::AgentSetup, ClientError> {
+        use crate::agent_setup::SetupAction as A;
+        const BASE: &str = "/v1/settings/agent-setup";
+        let other = |answer: Result<serde_json::Value, ClientError>| answer.and_then(|_| self.agent_setup());
+        match action {
+            A::ClaudeDownload => self.post(&format!("{BASE}/claude/download"), json!({})),
+            A::ClaudeCancelDownload => self.delete(&format!("{BASE}/claude/download")),
+            A::ClaudeSignIn => self.post(&format!("{BASE}/claude/sign-in"), json!({})),
+            A::ClaudeCancelSignIn => self.delete(&format!("{BASE}/claude/sign-in")),
+            A::ClaudeSignOut => self.post(&format!("{BASE}/claude/sign-out"), json!({})),
+            A::ChatGptSignIn => self.post(&format!("{BASE}/chatgpt/sign-in"), json!({})),
+            A::ChatGptCancelSignIn => self.delete(&format!("{BASE}/chatgpt/sign-in")),
+            A::ChatGptSignOut => self.post(&format!("{BASE}/chatgpt/sign-out"), json!({})),
+            A::BuiltinDownload => other(self.post("/v1/onboarding/builtin-agent/install", json!({}))),
+            A::Provider(provider) => other(self.put("/v1/onboarding/builtin-agent/key", json!({ "provider": provider }))),
+            A::OpenAiAuth(method) => other(self.patch("/v1/settings", json!({ "chat": { "builtinOpenAIAuth": method } }))),
+            A::Program { id, program } => other(self.put("/v1/settings/agent-programs", json!({ "id": id, "program": program }))),
+        }
+    }
+
     /// `GET /v1/devices`: the paired devices and the state of each one's Screen text switch. Desktop only.
     pub fn devices(&self) -> Result<Vec<crate::devices::Device>, ClientError> {
         Ok(self.get::<crate::devices::DeviceList>("/v1/devices")?.devices)
@@ -2387,6 +2414,95 @@ mod tests {
         assert_eq!(seen[4].line, "DELETE /v1/api-keys/k1 HTTP/1.1");
         assert_eq!(seen[5].line, "PUT /v1/api-keys/selected/voice HTTP/1.1");
         assert_eq!(serde_json::from_str::<serde_json::Value>(&seen[5].body).unwrap(), json!({"id":null}));
+    }
+
+    #[test]
+    fn the_agent_setup_routes_send_each_button_to_its_route_and_parse_the_state() {
+        use crate::agent_setup::SetupAction as A;
+        let state = r#"{"claude":{"state":"installing","phase":"Downloading Claude Code","fraction":0.5,"detail":"1 MB of 2 MB","source":"none","auth":"signed_out"},"builtin":{"state":"not_installed","provider":"anthropic","providers":[{"id":"anthropic","name":"Anthropic","key_set":false}],"openai_auth":"apiKey","chatgpt":{"state":"signed_out"}},"programs":[]}"#;
+        let with_url = r#"{"claude":{"state":"ready","source":"user","auth":"signed_out"},"builtin":{"chatgpt":{"state":"signing_in"}},"programs":[],"url":"https://auth.openai.com/oauth/authorize?x=1"}"#;
+        let fake = serve(vec![
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, with_url),
+            (200, state),
+            (200, state),
+            // The built-in download, the provider, the OpenAI method and a program answer something small, then the state is read.
+            (200, r#"{"state":"installing"}"#),
+            (200, state),
+            (200, r#"{"provider":"openai"}"#),
+            (200, state),
+            (200, "{}"),
+            (200, state),
+            (200, r#"{"programs":[]}"#),
+            (200, state),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let got = client.agent_setup().unwrap();
+        assert_eq!(got.claude.fraction, Some(0.5));
+        for action in [A::ClaudeDownload, A::ClaudeCancelDownload, A::ClaudeSignIn, A::ClaudeCancelSignIn, A::ClaudeSignOut] {
+            client.agent_setup_action(&action).unwrap();
+        }
+        let answer = client.agent_setup_action(&A::ChatGptSignIn).unwrap();
+        assert_eq!(answer.url.as_deref(), Some("https://auth.openai.com/oauth/authorize?x=1"));
+        client.agent_setup_action(&A::ChatGptCancelSignIn).unwrap();
+        client.agent_setup_action(&A::ChatGptSignOut).unwrap();
+        client.agent_setup_action(&A::BuiltinDownload).unwrap();
+        client.agent_setup_action(&A::Provider("openai".into())).unwrap();
+        client.agent_setup_action(&A::OpenAiAuth("chatgpt".into())).unwrap();
+        client.agent_setup_action(&A::Program { id: "codex".into(), program: "/opt/codex".into() }).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<&str> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /v1/settings/agent-setup HTTP/1.1",
+                "POST /v1/settings/agent-setup/claude/download HTTP/1.1",
+                "DELETE /v1/settings/agent-setup/claude/download HTTP/1.1",
+                "POST /v1/settings/agent-setup/claude/sign-in HTTP/1.1",
+                "DELETE /v1/settings/agent-setup/claude/sign-in HTTP/1.1",
+                "POST /v1/settings/agent-setup/claude/sign-out HTTP/1.1",
+                "POST /v1/settings/agent-setup/chatgpt/sign-in HTTP/1.1",
+                "DELETE /v1/settings/agent-setup/chatgpt/sign-in HTTP/1.1",
+                "POST /v1/settings/agent-setup/chatgpt/sign-out HTTP/1.1",
+                "POST /v1/onboarding/builtin-agent/install HTTP/1.1",
+                "GET /v1/settings/agent-setup HTTP/1.1",
+                "PUT /v1/onboarding/builtin-agent/key HTTP/1.1",
+                "GET /v1/settings/agent-setup HTTP/1.1",
+                "PATCH /v1/settings HTTP/1.1",
+                "GET /v1/settings/agent-setup HTTP/1.1",
+                "PUT /v1/settings/agent-programs HTTP/1.1",
+                "GET /v1/settings/agent-setup HTTP/1.1",
+            ]
+        );
+        let body = |i: usize| serde_json::from_str::<serde_json::Value>(&seen[i].body).unwrap();
+        assert_eq!(body(11), json!({"provider":"openai"}), "only the provider, so a saved key stays");
+        assert_eq!(body(13), json!({"chat":{"builtinOpenAIAuth":"chatgpt"}}));
+        assert_eq!(body(15), json!({"id":"codex","program":"/opt/codex"}));
+    }
+
+    #[test]
+    fn an_older_server_and_the_mac_app_answer_the_agent_setup_with_404_and_503() {
+        use crate::agent_setup::{AgentSetupError, AgentSetupModel, Phase};
+        use crate::pages::PagesHost;
+        for status in [404u16, 503] {
+            let fake = serve(vec![(status, r#"{"error":{"code":"x","message":"no"}}"#)]);
+            let client = Client::new(&fake.url, Some("t".into()));
+            assert_eq!(PagesHost::agent_setup(&client), Err(AgentSetupError::Unsupported(status)));
+            let fake = serve(vec![(status, r#"{"error":{"code":"x","message":"no"}}"#)]);
+            let client = Client::new(&fake.url, Some("t".into()));
+            let mut model = AgentSetupModel::default();
+            model.load(&client);
+            assert_eq!(model.phase, Phase::Unsupported(status));
+        }
+        // Any other failure keeps the host's words and is no reason to hide the groups.
+        let fake = serve(vec![(403, r#"{"error":{"code":"desktop_only","message":"Turn on Full control for PC."}}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(PagesHost::agent_setup(&client), Err(AgentSetupError::Failed("Turn on Full control for PC.".into())));
     }
 
     #[test]
