@@ -309,4 +309,230 @@ final class SyncMeetingsTests: XCTestCase {
         XCTAssertEqual(row.summary, "Saved summary.")
         XCTAssertNil(MeetingSuggestions.title(in: folder), "a null title still clears the title")
     }
+
+    // MARK: #1363 and #1362, meeting texts in the database
+
+    /// A meeting of `mac` whose texts live in its `meetings` table, logged once. `MeetingStore.database` is set to the Mac's database.
+    @discardableResult
+    private func recordInDatabase(on mac: Mac, name: String = "2026-12-01-1030") throws -> URL {
+        MeetingStore.database = mac.database
+        let folder = mac.root.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try MeetingStore.writeTranscript(Self.transcript, in: folder)
+        try MeetingStore.writeSummary("- Ship on Friday.\n", in: folder)
+        mac.log.meeting(folder)
+        return folder
+    }
+
+    private func notesChanges(_ mac: Mac) throws -> [Change] {
+        try changes(mac.database).filter { $0.recordType == SyncLog.meeting && $0.field == MeetingNotes.field }
+    }
+
+    func testNotesTypedInADatabaseMeetingAreLoggedAndReachTheOtherDevice() async throws {
+        let a = try mac("a", file: true)
+        let b = try mac("b")
+        let folder = try recordInDatabase(on: a)
+        XCTAssertEqual(try notesChanges(a), [])
+
+        try MeetingNotes.save("[10:31:00] Ask about Friday\n", in: folder)
+        a.log.logUnloggedNotes(folder)
+
+        let logged = try notesChanges(a)
+        XCTAssertEqual(logged.map(\.value), [SyncLog.json("[10:31:00] Ask about Friday\n")])
+        XCTAssertEqual(logged.map(\.nodeID), [a.node])
+        let batch = try changes(a.database)
+        try b.database.write { try SyncLog.apply($0, batch) }
+        let merged = try XCTUnwrap(b.log.merged(SyncLog.meeting, try ref(folder)))
+        XCTAssertEqual(merged.value(MeetingNotes.field) as? String, "[10:31:00] Ask about Friday\n")
+    }
+
+    func testNotesThatArrivedFromAnotherDeviceAreNotLoggedAsThisMacsButALaterEditIs() async throws {
+        let a = try mac("a", file: true)
+        let b = try mac("b")
+        let folder = try recordInDatabase(on: a)
+        let meetingRef = try ref(folder)
+        try b.database.write {
+            try SyncLog.log($0, SyncLog.Snapshot(type: SyncLog.meeting, id: meetingRef, fields: [(MeetingNotes.field, "From the phone\n")]), agent: nil)
+        }
+        try sync(b, to: a)
+        XCTAssertEqual(MeetingStore.readNotes(folder), "From the phone\n")
+
+        a.log.logUnloggedNotes(folder)
+        a.log.catchUpMeetings(a.root)
+        XCTAssertEqual(try notesChanges(a).filter { $0.nodeID == a.node }, [], "the notes of another device are not this Mac's change")
+
+        try MeetingNotes.save("From the phone\nAnd a line here\n", in: folder)
+        a.log.logUnloggedNotes(folder)
+        XCTAssertEqual(try notesChanges(a).filter { $0.nodeID == a.node }.map(\.value), [SyncLog.json("From the phone\nAnd a line here\n")])
+    }
+
+    func testNotesInAFileAreLoggedWhenThereIsNoDatabase() async throws {
+        let a = try mac("a")
+        MeetingStore.database = nil
+        let folder = try record(on: a)
+        try MeetingNotes.save("A file note\n", in: folder)
+        a.log.logUnloggedNotes(folder)
+        XCTAssertEqual(try notesChanges(a).map(\.value), [SyncLog.json("A file note\n")])
+    }
+
+    func testMovingTheTextsOfASyncedMeetingIntoTheDatabaseLogsNoDeleteAndKeepsTheFolder() async throws {
+        let a = try mac("a", file: true)
+        let b = try mac("b")
+        let phone = phone()
+        MeetingStore.database = nil
+        LocalMeetingStore(database: phone).save(phoneMeeting(title: "Planning"))
+        try sync(phone, to: a)
+        let folder = try XCTUnwrap(folders(a).first)
+        let meetingRef = try ref(folder)
+        a.log.catchUpMeetings(a.root)
+        try sync(a, to: b)
+        XCTAssertEqual(folders(b).count, 1)
+
+        let report = StorageMigration.run(root: a.root.deletingLastPathComponent(), appSupport: nil, defaults: nil, database: a.database,
+                                          chatState: ChatStateStore(database: a.database), writingStyle: WritingStyleStore(database: a.database))
+        XCTAssertEqual(report.errors, [])
+        XCTAssertEqual(report.migratedMeetings, 1)
+        MeetingStore.database = a.database
+        a.log.catchUpMeetings(a.root)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), "the emptied folder stays")
+        XCTAssertEqual(try changes(a.database).filter { $0.recordType == SyncLog.meeting && $0.recordID == meetingRef && $0.op == .delete }, [])
+        try sync(a, to: b)
+        XCTAssertEqual(b.log.merged(SyncLog.meeting, meetingRef)?.deleted, false)
+        XCTAssertEqual(folders(b).count, 1)
+    }
+
+    /// What `MeetingDisk.delete` does, without the real Trash: the row, then the folder, under the removal lock, then the delete in the log.
+    private func deleteHere(_ mac: Mac, _ folder: URL) throws {
+        mac.log.removing {
+            MeetingStore.delete(id: folder.lastPathComponent)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        mac.log.removed(folder)
+    }
+
+    private func deletes(_ mac: Mac, _ ref: String) throws -> [Change] {
+        try changes(mac.database).filter { $0.recordType == SyncLog.meeting && $0.recordID == ref && $0.op == .delete }
+    }
+
+    func testAMeetingDeletedOnThisMacIsLoggedAndTheOtherMacDropsIt() async throws {
+        let a = try mac("a", file: true)
+        let b = try mac("b")
+        let folder = try recordInDatabase(on: a)
+        let meetingRef = try ref(folder)
+        MeetingStore.database = nil
+        try sync(a, to: b)
+        XCTAssertEqual(folders(b).count, 1)
+        MeetingStore.database = a.database
+
+        try deleteHere(a, folder)
+        a.log.catchUpMeetings(a.root)
+
+        XCTAssertEqual(try deletes(a, meetingRef).map(\.nodeID), [a.node])
+        XCTAssertNil(MeetingStore.row(id: folder.lastPathComponent))
+        MeetingStore.database = nil
+        try sync(a, to: b)
+        XCTAssertEqual(folders(b), [], "the other Mac drops the meeting")
+    }
+
+    func testADeleteFromAnotherMacRemovesTheFolderAndTheRowOnADatabaseMac() async throws {
+        let a = try mac("a", file: true)
+        let b = try mac("b")
+        let folder = try recordInDatabase(on: a)
+        let meetingRef = try ref(folder)
+        try b.database.write {
+            try SyncLog.log($0, SyncLog.Snapshot(type: SyncLog.meeting, id: meetingRef, fields: [("title", "Planning")]), agent: nil)
+            try SyncLog.logDelete($0, SyncLog.meeting, meetingRef, agent: nil, now: Date().addingTimeInterval(60))
+        }
+        try sync(b, to: a)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertNil(MeetingStore.row(id: folder.lastPathComponent), "the meeting is no longer listed")
+
+        // The folder was already gone, as after the migration of an earlier version: the row still goes.
+        let second = try recordInDatabase(on: a, name: "2026-12-02-0900")
+        let secondRef = try ref(second)
+        try FileManager.default.removeItem(at: second)
+        try b.database.write {
+            try SyncLog.log($0, SyncLog.Snapshot(type: SyncLog.meeting, id: secondRef, fields: [("title", "Later")]), agent: nil)
+            try SyncLog.logDelete($0, SyncLog.meeting, secondRef, agent: nil, now: Date().addingTimeInterval(60))
+        }
+        try sync(b, to: a)
+        XCTAssertNil(MeetingStore.row(id: second.lastPathComponent))
+    }
+
+    /// The state the bug left: a meeting with a row, no folder, and this Mac's tombstone.
+    private func droppedMeeting(on a: Mac, recorder: String? = nil) throws -> (folder: URL, oldRef: String) {
+        let folder = try recordInDatabase(on: a)
+        try MeetingStore.setTitle("Friday release", in: folder)
+        try MeetingNotes.save("A note\n", in: folder)
+        a.log.meeting(folder)
+        let oldRef = try ref(folder)
+        try FileManager.default.removeItem(at: folder)
+        try a.database.write { try SyncLog.logDelete($0, SyncLog.meeting, oldRef, agent: .default) }
+        XCTAssertNotNil(MeetingStore.row(id: folder.lastPathComponent))
+        return (folder, oldRef)
+    }
+
+    func testAMeetingDroppedByAnEarlierVersionGetsANewRefAndComesBackOnTheOtherMac() async throws {
+        let a = try mac("a", file: true)
+        let b = try mac("b")
+        let (folder, oldRef) = try droppedMeeting(on: a)
+        let old = try XCTUnwrap(a.log.merged(SyncLog.meeting, oldRef))
+
+        a.log.catchUpMeetings(a.root)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        let newRef = try ref(folder)
+        XCTAssertNotEqual(newRef, oldRef)
+        let merged = try XCTUnwrap(a.log.merged(SyncLog.meeting, newRef))
+        XCTAssertFalse(merged.deleted)
+        XCTAssertEqual(merged.value("recorder") as? String, old.value("recorder") as? String)
+        XCTAssertEqual(merged.value("started_at") as? NSNumber, old.value("started_at") as? NSNumber)
+        XCTAssertEqual(merged.value("processed_by") as? String, old.value("processed_by") as? String)
+        XCTAssertEqual(merged.value("title") as? String, "Friday release")
+        XCTAssertEqual(merged.value("transcript") as? String, Self.transcript)
+        XCTAssertEqual(merged.value("summary") as? String, "- Ship on Friday.\n")
+        XCTAssertEqual(merged.value(MeetingNotes.field) as? String, "A note\n")
+
+        let before = try changes(a.database).count
+        a.log.catchUpMeetings(a.root)
+        XCTAssertEqual(try changes(a.database).count, before, "a second catch-up logs nothing")
+
+        let batch = try changes(a.database)
+        try b.database.write { try SyncLog.apply($0, batch) }
+        XCTAssertEqual(b.log.merged(SyncLog.meeting, newRef)?.value("title") as? String, "Friday release")
+        XCTAssertEqual(b.log.merged(SyncLog.meeting, newRef)?.deleted, false)
+    }
+
+    func testAMeetingAnotherMacDeletedKeepsItsRowAndGetsNoFolderAndNothingIsLogged() async throws {
+        let a = try mac("a", file: true)
+        let b = try mac("b")
+        let folder = try recordInDatabase(on: a)
+        let meetingRef = try ref(folder)
+        try FileManager.default.removeItem(at: folder)
+        try b.database.write {
+            try SyncLog.log($0, SyncLog.Snapshot(type: SyncLog.meeting, id: meetingRef, fields: [("title", "Planning")]), agent: nil)
+            try SyncLog.logDelete($0, SyncLog.meeting, meetingRef, agent: nil, now: Date().addingTimeInterval(60))
+        }
+        let batch = try changes(b.database)
+        try a.database.write { try SyncLog.apply($0, batch) }
+        let before = try changes(a.database).map(\.id)
+
+        a.log.catchUpMeetings(a.root)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertEqual(try changes(a.database).filter { !before.contains($0.id) }, [])
+        XCTAssertNotNil(MeetingStore.row(id: folder.lastPathComponent), "the row stays")
+    }
+
+    func testAMeetingDeletedOnThisMacDoesNotComeBack() async throws {
+        let a = try mac("a", file: true)
+        let folder = try recordInDatabase(on: a)
+        try deleteHere(a, folder)
+        let before = try changes(a.database).count
+        a.log.catchUpMeetings(a.root)
+        a.log.catchUpMeetings(a.root)
+        XCTAssertEqual(folders(a), [])
+        XCTAssertEqual(try changes(a.database).count, before)
+    }
 }

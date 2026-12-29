@@ -441,9 +441,8 @@ package enum StorageMigration {
                     for file in existingFiles {
                         try fm.removeItem(at: file)
                     }
-                    // If no audio or other files remain in the folder, remove the empty folder.
-                    let remaining = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
-                    if remaining.isEmpty { try? fm.removeItem(at: folder) }
+                    // The folder stays even when it is empty: the change log stamps meetings by their folder, and a missing one reads as
+                    // a delete (#1362).
                     report.migratedMeetings += 1
                 } catch {
                     report.errors.append("meetings/\(id): \(error.localizedDescription)")

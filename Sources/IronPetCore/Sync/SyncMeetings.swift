@@ -41,7 +41,16 @@ package enum SyncedMeetings {
             let existing = records.lookup(id).flatMap { $0.kind == .meeting ? root.appendingPathComponent($0.key, isDirectory: true) : nil }
                 .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
             if merged.deleted {
-                guard let existing else { continue }
+                // A database Mac keeps the texts in a `meetings` row, which goes too, whether or not the folder is still there.
+                var hadRow = false
+                if MeetingStore.database != nil, let record = records.lookup(id), record.kind == .meeting {
+                    hadRow = MeetingStore.row(id: record.key) != nil
+                    log.removing { MeetingStore.delete(id: record.key) }
+                }
+                guard let existing else {
+                    if hadRow { result.changed.append(id) }
+                    continue
+                }
                 discard(existing)
                 // The log has the delete already; this drops the folder's stamp.
                 log.removed(existing)

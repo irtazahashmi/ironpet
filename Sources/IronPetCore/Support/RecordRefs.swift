@@ -2,7 +2,8 @@ import Foundation
 
 /// The public id of each record, kept in `ironpet.db` (`record_refs`). A ref names one record of one kind by that record's key: a
 /// task's id, a job's id, an automation's id or a filter's id. A ref never changes and is never reused. The key stays the same, so
-/// an old id (the key itself) keeps resolving to the same record, and stored references to it need no rewrite.
+/// an old id (the key itself) keeps resolving to the same record, and stored references to it need no rewrite. The one exception is
+/// `replace`, which gives a meeting a new ref when the old one is deleted in the change log and the meeting is still there.
 package struct RecordRefs {
     /// Version 551 is above every version in the app (the newest on main before this is 550). A database already at 550 must still get this table. Existing tasks and jobs get refs now;
     /// automations and filters get theirs the first time they are listed, since they are not in the database.
@@ -96,6 +97,13 @@ package struct RecordRefs {
         if let known = try db.rows("SELECT ref FROM record_refs WHERE kind = ? AND key = ?", [kind.rawValue, key]).first?.first as? String {
             return known
         }
+        return try assign(db, kind, key)
+    }
+
+    /// Drops the ref of a record and assigns it a new one, inside a write that is already open. For a meeting that the change log
+    /// deleted under its old ref while it still exists (#1362): a deleted ref is never logged again. The old ref names nothing after this.
+    package static func replace(_ db: Database.Connection, _ kind: RecordKind, _ key: String) throws -> String {
+        try db.execute("DELETE FROM record_refs WHERE kind = ? AND key = ?", [kind.rawValue, key])
         return try assign(db, kind, key)
     }
 
