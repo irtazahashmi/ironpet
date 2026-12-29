@@ -20,6 +20,7 @@ use ironpet_shell_core::theme::{TextSize, ThemeChoice};
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
 
+mod agents;
 mod api_keys;
 pub(super) use api_keys::ApiKeyInputs;
 mod connect_apps;
@@ -354,6 +355,7 @@ impl SettingsView {
             composio_key,
             connect: ConnectInputs::new(cx),
             api_keys: ApiKeyInputs::new(cx),
+            programs: Default::default(),
             apps_search,
             pet_name,
             pet_model,
@@ -394,6 +396,7 @@ impl SettingsView {
     /// Puts the host's values into the text fields that show them.
     pub(super) fn sync_inputs(&mut self, cx: &mut Context<Self>) {
         self.sync_shortcut_inputs(cx);
+        self.sync_program_inputs(cx);
         // After a refusal every field goes back to what the host holds.
         let force = self.pages.form.error().is_some();
         let form = &self.pages.form;
@@ -2124,6 +2127,7 @@ impl SettingsView {
             ],
             Some(PASTE_NOTE.to_string()),
         ));
+        sections.extend(self.agent_setup_groups(cx));
         let mut agents = Vec::new();
         if model.agents().is_empty() {
             agents.push(muted("No supported agent CLI was found on this computer.").py_2());

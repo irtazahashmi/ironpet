@@ -82,6 +82,32 @@ final class AgentProgramTests: XCTestCase {
         XCTAssertEqual(Config.load(from: config).config.chat.agentPrograms["claude"], "second")
     }
 
+    /// A change in Settings reaches the next process an agent starts and no process that already runs: the backend reads the programs
+    /// once, when it starts the agent, and the started process keeps the program it was given.
+    @MainActor
+    func testARunningChatKeepsItsProgramWhenSettingsChange() async throws {
+        let gemini = AgentCatalog.agent(id: "gemini")!
+        let first = try script("first-gemini")
+        let second = try script("second-gemini")
+        let spawner = RecordingSpawner(staysUp: true)
+        let backend = ACPBackend(agent: gemini, spawner: spawner)
+        let reads = ReadCounter(first.path)
+        backend.programs = { ["gemini": reads.next()] }
+        let turn = Task { @MainActor in
+            await backend.runTurn(ACPTurn(prompt: "hi", preamble: "", workspace: dir, resume: nil, model: nil, images: [], files: [])) { _ in }
+        }
+        for _ in 0..<400 where spawner.executables.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(spawner.executables, [first.path], "the chat started the program that was set")
+        // The user changes the field while the chat runs.
+        reads.value = second.path
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(spawner.executables, [first.path], "the running chat is not restarted")
+        XCTAssertEqual(reads.count, 1, "the programs were read once, at the start")
+        backend.shutdown()
+        turn.cancel()
+        _ = await turn.value
+    }
+
     /// Chats, background jobs, automations, meeting summaries and memory reflection all build an `ACPBackend(agent:spawner:)` and
     /// start the agent through `connect`, so one backend started with a recording spawner covers them.
     @MainActor
@@ -115,13 +141,29 @@ final class AgentProgramTests: XCTestCase {
     }
 }
 
+private final class ReadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: String
+    private(set) var count = 0
+    init(_ value: String) { current = value }
+    var value: String {
+        get { lock.lock(); defer { lock.unlock() }; return current }
+        set { lock.lock(); current = newValue; lock.unlock() }
+    }
+    func next() -> String { lock.lock(); defer { lock.unlock() }; count += 1; return current }
+}
+
 private final class RecordingSpawner: ProcessSpawner, @unchecked Sendable {
+    init(staysUp: Bool = false) { self.staysUp = staysUp }
+    private let staysUp: Bool
     private let lock = NSLock()
     private var recorded: [String] = []
     var executables: [String] { lock.lock(); defer { lock.unlock() }; return recorded }
     var isSupported: Bool { true }
     func spawn(_ spec: ProcessSpec) throws -> RunningProcess {
         lock.lock(); recorded.append(spec.executable); lock.unlock()
+        // A real process that reads its input and never answers: the agent is up, and its handshake waits.
+        if staysUp { return try POSIXProcessSpawner().spawn(ProcessSpec(executable: "/bin/sh", arguments: ["-c", "cat >/dev/null"], input: .pipe)) }
         throw CocoaError(.fileNoSuchFile)
     }
     func shell(command: String, environment: [String: String]?) throws -> RunningProcess { throw CocoaError(.fileNoSuchFile) }

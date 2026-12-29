@@ -1895,7 +1895,97 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), models_page: sample_models_page(case), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default(), api_keys: sample_api_keys(case) }
+    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), models_page: sample_models_page(case), agent_setup: sample_agent_setup(case), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default(), api_keys: sample_api_keys(case) }
+}
+
+/// The three agent groups of General in the states the previews show. Names, accounts and paths are made up.
+fn sample_agent_setup(case: PagesCase) -> ironpet_shell_core::agent_setup::AgentSetupModel {
+    use ironpet_shell_core::agent_setup::{AgentSetup, AgentSetupModel, BuiltinInfo, ChatGptInfo, ClaudeInfo, Phase, ProgramRow, ProviderInfo};
+    if !matches!(
+        case,
+        PagesCase::AgentsIdle
+            | PagesCase::AgentsDownloading
+            | PagesCase::AgentsFailed
+            | PagesCase::AgentsSignedIn
+            | PagesCase::AgentsOpenRouter
+            | PagesCase::AgentsOtherComputer
+            | PagesCase::AgentsOld
+    ) {
+        return AgentSetupModel::default();
+    }
+    if case == PagesCase::AgentsOld {
+        return AgentSetupModel::with_phase(Phase::Unsupported(404));
+    }
+    let provider = |id: &str, name: &str, key_set: bool| ProviderInfo { id: id.into(), name: name.into(), key_set };
+    let program = |id: &str, name: &str, default: &str, value: &str, problem: Option<&str>| ProgramRow {
+        id: id.into(),
+        name: name.into(),
+        default: default.into(),
+        value: value.into(),
+        problem: problem.map(String::from),
+    };
+    let mut claude = ClaudeInfo { state: "not_installed".into(), source: "none".into(), auth: "unknown".into(), size: Some("210 MB".into()), ..Default::default() };
+    let mut builtin = BuiltinInfo {
+        state: "not_installed".into(),
+        provider: "anthropic".into(),
+        providers: vec![provider("anthropic", "Anthropic", false), provider("openai", "OpenAI", true), provider("openrouter", "OpenRouter", true)],
+        openai_auth: "apiKey".into(),
+        chatgpt: ChatGptInfo { state: "signed_out".into(), ..Default::default() },
+        ..Default::default()
+    };
+    let mut programs = vec![
+        program("claude", "Claude Code", "claude", "", None),
+        program("codex", "Codex", "codex", "", None),
+        program("gemini", "Gemini CLI", "gemini", "", None),
+    ];
+    match case {
+        PagesCase::AgentsDownloading => {
+            claude.state = "installing".into();
+            claude.phase = Some("Downloading Claude Code".into());
+            claude.fraction = Some(0.42);
+            claude.detail = Some("88 MB of 210 MB".into());
+            builtin.state = "installing".into();
+            builtin.phase = Some("Downloading the built-in agent".into());
+            builtin.fraction = Some(0.15);
+            builtin.detail = Some("6 MB of 40 MB".into());
+        }
+        PagesCase::AgentsFailed => {
+            claude.state = "failed".into();
+            claude.message = Some("The download did not match its published checksum, so it was not installed.".into());
+            builtin.state = "failed".into();
+            builtin.message = Some("The download server did not answer. Check the connection and try again.".into());
+        }
+        PagesCase::AgentsSignedIn => {
+            claude = ClaudeInfo {
+                state: "ready".into(),
+                version: Some("2.1.400".into()),
+                source: "managed".into(),
+                auth: "signed_in".into(),
+                account: Some("Claude Pro (sam@example.test)".into()),
+                ..Default::default()
+            };
+            builtin.state = "ready".into();
+            builtin.version = Some("0.5.1".into());
+            builtin.provider = "openai".into();
+            builtin.openai_auth = "chatgpt".into();
+            builtin.chatgpt = ChatGptInfo { state: "signed_in".into(), account: Some("sam@example.test".into()), error: None };
+        }
+        PagesCase::AgentsOpenRouter => {
+            claude = ClaudeInfo { state: "ready".into(), source: "user".into(), path: Some("/opt/tools/bin/claude".into()), auth: "signed_out".into(), ..Default::default() };
+            builtin.state = "ready".into();
+            builtin.provider = "openrouter".into();
+            programs[1] = program("codex", "Codex", "codex", "/opt/missing/codex", Some("\"/opt/missing/codex\" is not an executable. Chats with Codex will fail until you fix or clear it."));
+            programs[2] = program("gemini", "Gemini CLI", "gemini", "/opt/tools/bin/gemini", None);
+        }
+        PagesCase::AgentsOtherComputer => {
+            claude = ClaudeInfo { state: "ready".into(), version: Some("2.1.400".into()), source: "managed".into(), auth: "signed_out".into(), ..Default::default() };
+            builtin.state = "ready".into();
+            builtin.provider = "openai".into();
+            builtin.openai_auth = "chatgpt".into();
+        }
+        _ => {}
+    }
+    AgentSetupModel::with_phase(Phase::Loaded(Box::new(AgentSetup { claude, builtin, programs, url: None })))
 }
 
 /// The Skills group of General: one skill installed for two agents, one with an update, one not installed, and one whose last install
@@ -2002,6 +2092,23 @@ fn sample_api_keys(case: PagesCase) -> ironpet_shell_core::api_keys::ApiKeysMode
                 PagesCase::VoicePickerAdd => model.with_form(Form::Add { feature: Some("voice".into()) }),
                 _ => model,
             }
+        }
+        // The built-in agent's three pickers on General: one saved key, chosen for OpenRouter.
+        PagesCase::AgentsIdle | PagesCase::AgentsDownloading | PagesCase::AgentsFailed | PagesCase::AgentsOpenRouter => {
+            let builtin = [
+                ("builtinAnthropic", "Built-in agent, Anthropic"),
+                ("builtinOpenAI", "Built-in agent, OpenAI"),
+                ("builtinOpenRouter", "Built-in agent, OpenRouter"),
+            ];
+            let list = KeyList {
+                keys: vec![KeyRow { id: "k1".into(), title: "OpenRouter work".into(), used_by: vec![use_of("builtinOpenRouter", builtin[2].1)] }],
+                features: builtin
+                    .iter()
+                    .map(|(u, n)| if *u == "builtinOpenRouter" { feature(u, n, Some("k1"), &["k1"]) } else { feature(u, n, None, &["k1"]) })
+                    .collect(),
+                affected: Vec::new(),
+            };
+            ApiKeysModel::with_list(list, computer)
         }
         _ => ApiKeysModel::default(),
     }
@@ -2517,6 +2624,15 @@ enum PagesCase {
     ScreenOff,
     /// Screen with capture on, scrolled to the Status, Never capture and Data sections.
     ScreenBottom,
+    /// General scrolled to the agent groups: nothing downloaded, both downloads running, both failed, signed in to Claude and ChatGPT,
+    /// the built-in agent on OpenRouter with a program that is no executable, a server on another computer, and an older server.
+    AgentsIdle,
+    AgentsDownloading,
+    AgentsFailed,
+    AgentsSignedIn,
+    AgentsOpenRouter,
+    AgentsOtherComputer,
+    AgentsOld,
     /// General scrolled to the Skills group: one installed, one with an update, one not installed, one with a problem line.
     SkillsGroup,
     /// Usage for 30 days, charted as requests.
@@ -2571,6 +2687,9 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
         panel: PanelCase::None,
     }
 }
+
+/// How far the General page scrolls to show the Claude Code group at the top.
+const AGENTS_SCROLL: f32 = 820.0;
 
 /// How far the General page scrolls to show "Open sessions in" at the top.
 const SESSIONS_SCROLL: f32 = 1400.0;
@@ -3981,6 +4100,97 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-general-agents-idle",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::AgentsIdle,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-agents-downloading",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::AgentsDownloading,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-agents-failed",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::AgentsFailed,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-agents-signed-in",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::AgentsSignedIn,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-agents-openrouter",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::AgentsOpenRouter,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-agents-other-computer",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::AgentsOtherComputer,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-agents-old-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::AgentsOld,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-general-skills",
         item: NavItem::Settings,
         collapsed: false,
@@ -4989,6 +5199,16 @@ fn open_shot(
                 host_name: if shot.onboarding_step == Some(26) { "studio".into() } else { "https://192.168.1.20:47382".into() },
             });
         }
+        // The agent groups of a server on another computer name it and leave the two sign-ins to that computer.
+        if matches!(shot.pages, PagesCase::AgentsOtherComputer) {
+            s.setup = Some(crate::state::Setup {
+                client: std::sync::Arc::new(ironpet_shell_core::client::Client::new("https://192.168.1.20:47382", Some("t".into()))),
+                settings: std::sync::Arc::new(ironpet_shell_core::desktop_settings::SettingsStore::new(
+                    std::env::temp_dir().join("ironpet-preview-agents-settings.json"),
+                )),
+                host_name: "studio".into(),
+            });
+        }
         if matches!(shot.pages, PagesCase::VoiceHeard) {
             let store = ironpet_shell_core::desktop_settings::SettingsStore::new(std::env::temp_dir().join("ironpet-preview-voice-settings.json"));
             let mut saved = store.load();
@@ -5306,6 +5526,10 @@ fn open_shot(
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
                     PagesCase::SkillsGroup => view.preview_scroll(4000.0),
+                    PagesCase::AgentsOpenRouter => view.preview_scroll(AGENTS_SCROLL + 380.0),
+                    PagesCase::AgentsIdle | PagesCase::AgentsDownloading | PagesCase::AgentsFailed | PagesCase::AgentsSignedIn | PagesCase::AgentsOtherComputer | PagesCase::AgentsOld => {
+                        view.preview_scroll(AGENTS_SCROLL)
+                    }
                     PagesCase::ReplyDraft | PagesCase::ReplyDraftOldHost => view.preview_scroll(900.0),
                     PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerFullControl | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
                         use ironpet_shell_core::secret::{FileReason, TokenKeeping};
@@ -5689,9 +5913,11 @@ pub fn run(dir: PathBuf) {
             });
             // `IRONPET_PREVIEW_ONLY_SMALL_WINDOWS=1` skips the screen shots, which take minutes in a debug build.
             let skip_shots = std::env::var_os("IRONPET_PREVIEW_ONLY_SMALL_WINDOWS").is_some();
+            // `IRONPET_PREVIEW_ONLY=<text>` draws only the screen shots whose name has that text.
+            let only = std::env::var("IRONPET_PREVIEW_ONLY").ok();
             let shots: Vec<_> = SHOTS
                 .iter()
-                .filter(|_| !skip_shots)
+                .filter(|shot| !skip_shots && only.as_deref().map_or(true, |text| shot.name.contains(text)))
                 .map(|shot| {
                     let host = host_args.as_ref().map(|(u, t)| (u.as_str(), t.as_str()));
                     // Every shot has its own state: the windows draw after all of them are opened, so a shared one would show the last shot's settings.

@@ -169,6 +169,8 @@ pub struct SettingsView {
     tg_open: bool,
     /// A refresh of the model downloads is running.
     models_poll: bool,
+    /// A once-a-second read of the agent setup runs while a download or a sign-in of General is going.
+    agent_poll: bool,
     /// A once-a-second read of the wake listener runs, while the Voice page shows what it heard.
     heard_poll: bool,
     /// The "Use my own API key" disclosure of Connections is open, and the sign-in is being waited for.
@@ -246,6 +248,8 @@ struct PageInputs {
     connect: pages::ConnectInputs,
     /// The forms of Settings, API keys and the drop-downs of keys.
     api_keys: pages::ApiKeyInputs,
+    /// One field for each agent program of the General page.
+    programs: HashMap<String, Synced>,
     /// The Connect apps search field. Its text goes to the host's catalogue search.
     apps_search: Entity<TextInput>,
     pet_name: Entity<TextInput>,
@@ -390,6 +394,7 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            agent_poll: false,
             heard_poll: false,
             composio_key_open: false,
             composio_poll: false,
@@ -462,6 +467,7 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            agent_poll: false,
             heard_poll: false,
             composio_key_open: false,
             composio_poll: false,
@@ -835,6 +841,37 @@ impl SettingsView {
         .detach();
     }
 
+    /// While Claude Code or the built-in agent downloads, or a sign-in waits for its browser, reads the state once a second. It stops
+    /// when nothing runs or the tab changes.
+    fn poll_agent_setup(&mut self, cx: &mut Context<Self>) {
+        let watching = |this: &Self| this.tab == SettingsTab::General && this.pages.agent_setup.busy();
+        if self.agent_poll || !watching(self) {
+            return;
+        }
+        self.agent_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    let keep = watching(this);
+                    if keep {
+                        this.run_pages(cx, |pages, client| {
+                            pages.agent_setup.load(client);
+                            Effect::None
+                        });
+                    } else {
+                        this.agent_poll = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// While Voice shows "Last heard", reads the wake listener once a second and redraws when its text changed. It stops when the tab
     /// changes or the switch goes off.
     fn poll_heard(&mut self, cx: &mut Context<Self>) {
@@ -1028,6 +1065,7 @@ impl SettingsView {
                 }
                 cx.notify();
                 this.poll_models(cx);
+                this.poll_agent_setup(cx);
                 this.poll_heard(cx);
                 this.poll_composio(cx);
                 this.poll_local(cx);

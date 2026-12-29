@@ -277,6 +277,11 @@ package final class HostApp {
         BuiltinAgent.keys = BuiltinAgentKeys(store: secrets, registry: apiKeys)
         BuiltinAgentSetup.shared.spawner = spawner
         Task { await BuiltinAgentSetup.shared.updateIfDue() }
+        // Claude Code's download and sign-in run on this host's spawner, and a ChatGPT sign-in keeps its tokens in the host's secret store.
+        ClaudeAgentSetup.shared.spawner = spawner
+        Task { await ClaudeAgentSetup.shared.updateIfDue() }
+        ChatGPTAccount.shared.configure(store: ChatGPTCredentialStore(store: secrets), browser: { HostChatGPTBrowser.browser() })
+        Task { await ChatGPTAccount.shared.loadCredential() }
         let petAPI = api.pet
         let creation = PetCreation(creator: petCreator ?? JobPetCreator(jobs: { [jobService] in jobService })) { sheet in
             guard let atlas = Atlas.load(sheet) else { throw PetLibrary.ImportError.notAnAtlas(sheet.lastPathComponent) }
@@ -293,6 +298,7 @@ package final class HostApp {
         }
         self.firstRun = firstRun
         api.attach(onboardingHost: firstRun)
+        api.attach(agentSetup: LiveAgentSetup(spawner: spawner, browser: { HostChatGPTBrowser.browser() }))
         hostJobs = HostJobs(.init(api: api, database: database, spawner: spawner, chat: chat, memory: memoryStore, tasks: tasks, signals: signals,
                                   sessions: sessions, bubbles: bubbleStore, automations: automations, clients: clients, meetings: meetingLibrary,
                                   config: config, now: now))

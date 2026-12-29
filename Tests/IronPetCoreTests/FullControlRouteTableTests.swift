@@ -46,8 +46,9 @@ final class FullControlRouteTableTests: XCTestCase {
     }
 
     func testEveryGatedRouteIsInTheRouteTable() throws {
-        // The API keys routes live in their own file, which `RemoteServer.swift` registers.
+        // The API keys and agent setup routes live in their own files, which `RemoteServer.swift` registers.
         let routes = try gatedRoutes(try read("Sources/IronPetServer/RemoteServer.swift")) + gatedRoutes(try read("Sources/IronPetServer/RemoteAPIKeyRoutes.swift"))
+            + gatedRoutes(try read("Sources/IronPetServer/RemoteAgentSetupRoutes.swift"))
         XCTAssertGreaterThan(routes.count, 100, "the scan found the routes")
         let rows = try decisionSection().filter { $0.hasPrefix("| `") }
         let missing = routes.filter { route in !rows.contains { $0.hasPrefix("| `\(route)` |") } }

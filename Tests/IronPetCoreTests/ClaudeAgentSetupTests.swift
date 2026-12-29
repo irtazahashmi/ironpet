@@ -240,6 +240,79 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(setup.authState, .signedIn(.subscription(label: "Claude Max", email: "alex@example.com")))
     }
 
+    // MARK: Cancel
+
+    /// A release server whose download waits until it is cancelled or released, with a partial file in `scratch` meanwhile.
+    private final class HeldFetcher: ReleaseFetcher, @unchecked Sendable {
+        let inner: StubSetupFetcher
+        let scratch: URL
+        private let lock = NSLock()
+        private var released = false
+        init(inner: StubSetupFetcher, scratch: URL) { self.inner = inner; self.scratch = scratch }
+        func release() { lock.lock(); released = true; lock.unlock() }
+        private var isReleased: Bool { lock.lock(); defer { lock.unlock() }; return released }
+        func data(from url: URL) async throws -> Data { try await inner.data(from: url) }
+        func file(from url: URL, progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> URL {
+            let partial = scratch.appendingPathComponent("partial-\(UUID().uuidString)")
+            try Data("partial".utf8).write(to: partial)
+            progress(10, 100)
+            while !isReleased {
+                do { try await Task.sleep(nanoseconds: 5_000_000) } catch {
+                    try? FileManager.default.removeItem(at: partial)
+                    throw error
+                }
+            }
+            try? FileManager.default.removeItem(at: partial)
+            return try await inner.file(from: url, progress: progress)
+        }
+    }
+
+    @MainActor
+    private func heldSetup(binary: Data, scratch: URL) -> (ClaudeAgentSetup, HeldFetcher) {
+        let fetcher = HeldFetcher(inner: makeFetcher(binary: binary), scratch: scratch)
+        let setup = ClaudeAgentSetup(
+            fetcher: fetcher, releaseBaseURL: URL(string: "https://example.test/releases")!, platform: "darwin-arm64",
+            runtimeNeeded: { _ in false }, executableLookup: { ClaudeAgent.isInstalled ? ClaudeAgent.executable : nil },
+            userExecutableLookup: { nil }, authStatusCheck: { _, _ in .signedOut })
+        setup.spawner = spawner
+        return (setup, fetcher)
+    }
+
+    @MainActor
+    func testCancelInstallStopsTheDownloadLeavesNothingAndAllowsANewOne() async throws {
+        let scratch = dir.appendingPathComponent("scratch")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let (setup, fetcher) = heldSetup(binary: Data("#!/bin/sh\necho ok\n".utf8), scratch: scratch)
+        let first = Task { await setup.install() }
+        for _ in 0..<400 where !setup.isInstalling || (try? FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty) != false {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(setup.isInstalling)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path).count, 1, "the partial file exists while it downloads")
+        setup.cancelInstall()
+        XCTAssertEqual(setup.state, .notInstalled)
+        let installed = await first.value
+        XCTAssertFalse(installed)
+        XCTAssertEqual(setup.state, .notInstalled, "the stopped download does not report a failure afterwards")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path), [], "no partial file is left")
+        XCTAssertFalse(ClaudeAgent.isInstalled)
+        // A new download works.
+        fetcher.release()
+        let again = await setup.install()
+        XCTAssertTrue(again)
+        XCTAssertEqual(setup.state, .ready("2.1.332"))
+    }
+
+    @MainActor
+    func testCancelInstallDoesNothingWhenNothingDownloads() async {
+        let (setup, _) = heldSetup(binary: Data("x".utf8), scratch: dir)
+        setup.cancelInstall()
+        XCTAssertEqual(setup.state, .notInstalled)
+        setup.loadPreview(.ready("2.0.0"))
+        setup.cancelInstall()
+        XCTAssertEqual(setup.state, .ready("2.0.0"))
+    }
+
     @MainActor
     func testRefreshPopulatesUserInstalledSourceAndNeedsCLIInstallOffMainThread() async {
         let fakeExe = dir.appendingPathComponent("claude")

@@ -187,7 +187,7 @@ package struct RemoteDesktopHost {
 
     // MARK: First run
 
-    private func onboardingHost() throws -> any OnboardingHostControl {
+    func onboardingHost() throws -> any OnboardingHostControl {
         guard let host = api.onboardingHost else { throw Self.unavailable("The first-run setup") }
         return host
     }
@@ -203,7 +203,7 @@ package struct RemoteDesktopHost {
         return ["models": models.map { ["id": $0.id, "name": $0.name] }, "available": !models.isEmpty]
     }
 
-    private func builtinState(_ host: any OnboardingHostControl) -> [String: Any] {
+    func builtinState(_ host: any OnboardingHostControl) -> [String: Any] {
         var object: [String: Any] = [
             "provider": host.builtinProvider.rawValue,
             "providers": BuiltinAgentProvider.allCases.map { ["id": $0.rawValue, "name": $0.displayName, "key_set": host.builtinKeySet($0)] as [String: Any] },
@@ -429,6 +429,7 @@ package struct RemoteDesktopHost {
         "automations.logRetentionDays": .int(1...365),
         "remote.machineName": .optionalText(max: 80), "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
         "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
+        "chat.builtinOpenAIAuth": .choice(["apiKey", "chatgpt"]),
         "replyDraft.agent": .optionalText(max: 64), "replyDraft.model": .optionalText(max: 128), "replyDraft.myNames": .textList(max: 50),
     ]
 
