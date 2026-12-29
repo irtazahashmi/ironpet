@@ -18,6 +18,8 @@ pub enum Rule {
     Text { max: usize },
     /// Text of up to `max` characters. Empty clears the setting (null).
     OptionalText { max: usize },
+    /// Text of up to `max` characters that may be empty. Empty is a value (the provider's default, or off), never null.
+    FreeText { max: usize },
     Choice(&'static [&'static str]),
     /// An http or https address of up to 500 characters.
     Url,
@@ -48,6 +50,10 @@ impl Rule {
             },
             Rule::OptionalText { max } => match value {
                 Value::Null => Ok(()),
+                Value::String(s) if s.chars().count() <= max => Ok(()),
+                _ => bad(format!("text of up to {max} characters")),
+            },
+            Rule::FreeText { max } => match value {
                 Value::String(s) if s.chars().count() <= max => Ok(()),
                 _ => bad(format!("text of up to {max} characters")),
             },
@@ -208,6 +214,19 @@ pub const FIELDS: &[Field] = &[
     field("nudges.workHours.start", "From", "", Rule::Text { max: 5 }),
     field("nudges.workHours.end", "Until", "", Rule::Text { max: 5 }),
     field("nudges.workHours.weekdays", "On", "", Rule::TextList { max: 7 }),
+    // Desktop agent. The host's `desktopAgentKeys` has the same ranges. Stop words, wait words and Speak replies are not written here yet.
+    field("desktopControl.agentProvider", "Model", "", Rule::Choice(&["anthropic", "openai", "chatgpt"])),
+    field("desktopControl.agentModel", "Model name", "", Rule::FreeText { max: 128 }),
+    field("desktopControl.companion", "Companion", "", Rule::Choice(&["flame", "star", "heart"])),
+    field("desktopControl.elementList", "Element list with the screen", "", Rule::Bool),
+    field("desktopControl.showStatusLabel", "Show status under the flame", "", Rule::Bool),
+    field("desktopControl.showTaskTime", "Show task time", "", Rule::Bool),
+    field("desktopControl.saveFramesFolder", "Folder", "", Rule::FreeText { max: 1024 }),
+    field("desktopControl.agentEffort", "Effort at start", "", Rule::Choice(&["low", "medium", "high"])),
+    field("desktopControl.agentEffortMax", "Highest effort", "", Rule::Choice(&["low", "medium", "high"])),
+    field("desktopControl.taskLimit.enabled", "Money limit per task", "", Rule::Bool),
+    field("desktopControl.taskLimit.dollars", "Money limit per task in dollars", "", Rule::Float { min: 0.01, max: 1000.0 }),
+    field("desktopControl.agentEndPauseSeconds", "End of message pause", "", Rule::Float { min: 0.3, max: 5.0 }),
 ];
 
 /// The setting with this key.
@@ -337,6 +356,11 @@ impl SettingsForm {
         self.error.as_deref()
     }
 
+    /// Shows a refusal of a call that did not go through the form (the flame's reset).
+    pub fn set_error(&mut self, text: String) {
+        self.error = Some(text);
+    }
+
     pub fn clear_error(&mut self) {
         self.error = None;
     }
@@ -359,6 +383,11 @@ impl SettingsForm {
 
     pub fn bool(&self, key: &str) -> bool {
         self.value(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    /// A switch the host may leave out: `default` when the key is missing.
+    pub fn bool_or(&self, key: &str, default: bool) -> bool {
+        self.value(key).and_then(Value::as_bool).unwrap_or(default)
     }
 
     pub fn float(&self, key: &str) -> Option<f64> {
@@ -681,7 +710,9 @@ mod tests {
             "tasks": {"inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true,
                       "inboxReview": false, "inboxReviewMinutes": 120, "meetingSuggestions": true, "meetingSuggestionBubbles": true},
             "screenCapture": {"enabled": true, "ocr": false, "retentionDays": 30, "excludedApps": ["com.apple.Notes"]},
-            "desktopControl": {"enabled": false},
+            "desktopControl": {"enabled": false, "agentProvider": "anthropic", "agentModel": "", "companion": "flame", "elementList": true,
+                               "showStatusLabel": true, "showTaskTime": false, "agentEffort": "low", "agentEffortMax": "high",
+                               "taskLimit": {"enabled": true, "dollars": 10.0}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": ""},
             "journal": {"enabled": true, "retentionDays": 365},
             "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
             "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},
@@ -753,6 +784,10 @@ mod tests {
             Rule::OptionalText { max } => (
                 vec![Value::Null, json!(""), json!("y".repeat(max))],
                 vec![json!("y".repeat(max + 1)), json!(3)],
+            ),
+            Rule::FreeText { max } => (
+                vec![json!(""), json!("y".repeat(max))],
+                vec![json!("y".repeat(max + 1)), json!(3), Value::Null],
             ),
             Rule::Choice(options) => (
                 options.iter().map(|o| json!(o)).collect(),

@@ -68,6 +68,32 @@ final class DesktopAgentRunnerTests: XCTestCase {
         XCTAssertEqual(views.map(\.revision), Array(1...views.count), "every change has the next revision")
     }
 
+    func testWithShowStatusLabelOffNoLabelShowsWhileATaskRunsAndTheCardStill() async throws {
+        var config = Config()
+        config.desktopControl.showStatusLabel = false
+        runner = DesktopAgentRunner(agent: agent, config: { config })
+        runner.sleeper = { seconds in
+            if seconds >= DesktopAgentRunner.answerTimeout { try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
+        }
+        runner.onChange = { [unowned self] view in views.append(view) }
+        provider = FakeProvider([[call("press", ["id": 2, "needs_confirmation": true])], [done()]])
+        let task = try XCTUnwrap(runner.start(transcript: "cancel the review"))
+        try await waitUntil("the question shows") { self.runner.view.mode == .asking }
+        XCTAssertNotNil(runner.view.card, "the card shows with the label off")
+        runner.approve()
+        await task.value
+        XCTAssertFalse(views.contains { $0.mode != .idle && $0.label != nil }, "no label in any view while a task runs")
+
+        config.desktopControl.showStatusLabel = true
+        views = []
+        provider = FakeProvider([[call("press", ["id": 2, "needs_confirmation": true])], [done()]])
+        let second = try XCTUnwrap(runner.start(transcript: "cancel the review"))
+        try await waitUntil("the question shows again") { self.runner.view.mode == .asking }
+        runner.approve()
+        await second.value
+        XCTAssertTrue(views.contains { $0.label != nil }, "the same task with the setting on has a label")
+    }
+
     func testNoOnTheCardDeclinesTheStep() async throws {
         provider = FakeProvider([[call("press", ["id": 2, "needs_confirmation": true])], [done()]])
         let task = try XCTUnwrap(runner.start(transcript: "cancel the review"))

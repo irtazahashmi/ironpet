@@ -466,6 +466,19 @@ impl<S: StatusSource> Permissions<S> {
     }
 }
 
+/// The states as the page last read them, for a page that lists some of them (Settings, Desktop agent).
+impl<S: StatusSource> StatusSource for Permissions<S> {
+    fn microphone(&self) -> Status {
+        self.microphone
+    }
+    fn accessibility(&self) -> Status {
+        self.accessibility
+    }
+    fn screen_recording(&self) -> Status {
+        self.screen_recording
+    }
+}
+
 impl StatusSource for Box<dyn StatusSource> {
     fn microphone(&self) -> Status {
         (**self).microphone()

@@ -1028,11 +1028,12 @@ pub enum SettingsTab {
     Meetings,
     Usage,
     Screen,
+    DesktopAgent,
     Devices,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 17] = [
+    pub const ALL: [SettingsTab; 18] = [
         Self::General,
         Self::Shortcuts,
         Self::Permissions,
@@ -1049,8 +1050,17 @@ impl SettingsTab {
         Self::Meetings,
         Self::Usage,
         Self::Screen,
+        Self::DesktopAgent,
         Self::Devices,
     ];
+
+    /// The tabs the sidebar lists on `platform`. The Desktop agent page is the Mac's, so Windows and Linux do not list it.
+    pub fn for_platform(platform: Platform) -> Vec<SettingsTab> {
+        Self::ALL
+            .into_iter()
+            .filter(|tab| *tab != Self::DesktopAgent || platform == Platform::Mac)
+            .collect()
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -1070,6 +1080,7 @@ impl SettingsTab {
             Self::Meetings => "Meetings",
             Self::Usage => "Usage",
             Self::Screen => "Screen",
+            Self::DesktopAgent => "Desktop agent",
             Self::Devices => "Devices",
         }
     }
@@ -1093,6 +1104,7 @@ impl SettingsTab {
             Self::Meetings => "icons/dash-people.svg",
             Self::Usage => "icons/dash-chart-bar.svg",
             Self::Screen => "icons/screen.svg",
+            Self::DesktopAgent => "icons/window.svg",
             Self::Devices => "icons/phone.svg",
         }
     }
@@ -1690,8 +1702,21 @@ mod tests {
             labels,
             [
                 "General", "Keyboard shortcuts", "Permissions", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connect apps",
-                "API keys", "Voice", "Models", "Meetings", "Usage", "Screen", "Devices"
+                "API keys", "Voice", "Models", "Meetings", "Usage", "Screen", "Desktop agent", "Devices"
             ]
         );
+    }
+
+    #[test]
+    fn only_the_mac_lists_the_desktop_agent_and_it_follows_screen() {
+        let mac = SettingsTab::for_platform(Platform::Mac);
+        let screen = mac.iter().position(|t| *t == SettingsTab::Screen).unwrap();
+        assert_eq!(mac[screen + 1], SettingsTab::DesktopAgent);
+        assert_eq!(mac.len(), SettingsTab::ALL.len());
+        for platform in [Platform::Windows, Platform::Linux] {
+            let tabs = SettingsTab::for_platform(platform);
+            assert!(!tabs.contains(&SettingsTab::DesktopAgent), "{platform:?}");
+            assert_eq!(tabs.len(), SettingsTab::ALL.len() - 1);
+        }
     }
 }

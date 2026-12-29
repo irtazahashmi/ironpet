@@ -700,6 +700,8 @@ pub struct PagesModel {
     pub models_page: crate::models_page::ModelsPageModel,
     /// Settings, General: Claude Code, the built-in agent and the agent programs.
     pub agent_setup: crate::agent_setup::AgentSetupModel,
+    /// The Desktop agent tab (macOS). Its rows come from `form`.
+    pub desktop_agent: crate::desktop_agent_settings::DesktopAgentModel,
     /// The capture status of the Screen tab, or the host's refusal.
     pub screen: Option<Result<crate::screen::Status, String>>,
     /// The apps capture has stored text of, for the Add app menu. Empty when the host lists none.
@@ -779,6 +781,8 @@ impl PagesModel {
                 self.models_page.confirm = None;
                 self.models_page.load(host);
             }
+            // The page reads its settings and the agent's routes itself, because it needs to know where the server is.
+            SettingsTab::DesktopAgent => {}
             SettingsTab::Automations
             | SettingsTab::Inbox
             | SettingsTab::Meetings

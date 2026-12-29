@@ -390,6 +390,8 @@ package struct RemoteDesktopHost {
         case text(max: Int)
         /// A string or null, which clears it.
         case optionalText(max: Int)
+        /// A string that may be empty, never null.
+        case freeText(max: Int)
         case choice([String])
         case url
         case textList(max: Int)
@@ -431,6 +433,21 @@ package struct RemoteDesktopHost {
         "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
         "chat.builtinOpenAIAuth": .choice(["apiKey", "chatgpt"]),
         "replyDraft.agent": .optionalText(max: 64), "replyDraft.model": .optionalText(max: 128), "replyDraft.myNames": .textList(max: 50),
+    ].merging(desktopAgentKeys) { a, _ in a }
+
+    /// Settings, Desktop agent: the keys the desktop app's page writes, with the Mac's ranges. An empty model name or folder is allowed
+    /// (the provider's default, and off), so these are `.freeText`, not `.text`. The words that stop and pause a task are not here yet.
+    private static let desktopAgentKeys: [String: Rule] = [
+        "desktopControl.agentProvider": .choice(DesktopAgentProvider.allCases.map(\.rawValue)),
+        "desktopControl.agentModel": .freeText(max: 128),
+        "desktopControl.companion": .choice(Config.DesktopCompanion.allCases.map(\.rawValue)),
+        "desktopControl.elementList": .bool, "desktopControl.showStatusLabel": .bool, "desktopControl.showTaskTime": .bool,
+        "desktopControl.agentEffort": .choice(DesktopEffortLevel.allCases.map(\.rawValue)),
+        "desktopControl.agentEffortMax": .choice(DesktopEffortLevel.allCases.map(\.rawValue)),
+        "desktopControl.taskLimit.enabled": .bool,
+        "desktopControl.taskLimit.dollars": .double(0.01...DesktopTaskLimit.maxDollars),
+        "desktopControl.agentEndPauseSeconds": .double(Config.DesktopControl.agentEndPauseRange),
+        "desktopControl.saveFramesFolder": .freeText(max: 1024),
     ]
 
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {
@@ -451,6 +468,8 @@ package struct RemoteDesktopHost {
             guard let s = value as? String, !s.trimmingCharacters(in: .whitespaces).isEmpty, s.count <= max else { throw bad("text of 1 to \(max) characters") }
         case .optionalText(let max):
             guard value is NSNull || ((value as? String).map { $0.count <= max } ?? false) else { throw bad("text of up to \(max) characters, or null") }
+        case .freeText(let max):
+            guard let s = value as? String, s.count <= max else { throw bad("text of up to \(max) characters") }
         case .choice(let options):
             guard let s = value as? String, options.contains(s) else { throw bad("one of " + options.joined(separator: ", ")) }
         case .url:
@@ -500,7 +519,7 @@ package struct RemoteDesktopHost {
                       "meetingSuggestionBubbles": c.tasks.meetingSuggestionBubbles],
             "screenCapture": ["enabled": c.screenCapture.enabled, "ocr": c.screenCapture.ocr, "retentionDays": c.screenCapture.retentionDays,
                               "excludedApps": c.screenCapture.excludedApps],
-            "desktopControl": ["enabled": c.desktopControl.enabled],
+            "desktopControl": desktopControlSection(c.desktopControl),
             "journal": ["enabled": c.journal.enabled, "retentionDays": c.journal.retentionDays],
             "meetings": ["enabled": c.meetings.enabled, "autoSummary": c.meetings.autoSummary, "offerToRecordCalls": c.meetings.offerToRecordCalls,
                          "suggestRoomRecordings": c.meetings.suggestRoomRecordings, "recogniseSpeakers": c.meetings.recogniseSpeakers,

@@ -122,6 +122,39 @@ final class MacServerDesktopAgentTests: XCTestCase {
         XCTAssertEqual(app.api.desktopAgent?.runner.modeOn, false)
     }
 
+    // MARK: The Helper log route (feat 1325, S7)
+
+    func testTheHelperLogListsTheRequestsOfTheLastHourForTheDesktopAppOnly() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let phone = try await token(app, kind: .phone)
+        let none = try await call(app, nil, "GET", "/v1/desktop-agent/log")
+        XCTAssertEqual(none.status, 401)
+        let refused = try await call(app, phone, "GET", "/v1/desktop-agent/log")
+        XCTAssertEqual(refused.status, 403)
+        let empty = try await call(app, desktop, "GET", "/v1/desktop-agent/log")
+        XCTAssertEqual(empty.status, 200)
+        XCTAssertEqual((empty.json["rows"] as? [Any])?.count, 0)
+
+        let activity = try XCTUnwrap(app.api.desktop?.activity)
+        let now = Date()
+        activity.start(request: "open the notes app", source: .voice, at: now.addingTimeInterval(-600))
+        activity.finish(kind: .done, summary: "Opened Notes.", at: now.addingTimeInterval(-590))
+        activity.start(request: "rename every file", source: .chat, at: now.addingTimeInterval(-30))
+        activity.finish(kind: .stopped, summary: "Stopped.", at: now.addingTimeInterval(-20))
+        let reply = try await call(app, desktop, "GET", "/v1/desktop-agent/log")
+        XCTAssertEqual(reply.status, 200, "\(reply.json)")
+        let rows = try XCTUnwrap(reply.json["rows"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows.map { $0["words"] as? String }, ["rename every file", "open the notes app"], "newest first")
+        XCTAssertEqual(rows.map { $0["ending"] as? String }, ["Stopped", "Done"])
+        for row in rows {
+            XCTAssertNotNil(row["steps"] as? [String])
+            XCTAssertNotNil(row["ago"] as? String)
+            XCTAssertNotNil(row["id"] as? String)
+        }
+    }
+
     func testARequestPublishesEventsAndReadsBackAsAView() async throws {
         let app = try await start()
         let desktop = try await token(app)

@@ -24,7 +24,9 @@ mod agents;
 mod api_keys;
 pub(super) use api_keys::ApiKeyInputs;
 mod connect_apps;
+mod desktop_agent;
 pub(super) use connect_apps::ConnectInputs;
+pub(super) use desktop_agent::DesktopAgentInputs;
 mod pet_gallery;
 pub(super) use pet_gallery::GalleryUi;
 mod models;
@@ -356,6 +358,7 @@ impl SettingsView {
             connect: ConnectInputs::new(cx),
             api_keys: ApiKeyInputs::new(cx),
             programs: Default::default(),
+            desktop_agent: DesktopAgentInputs::new(cx),
             apps_search,
             pet_name,
             pet_model,
@@ -397,6 +400,7 @@ impl SettingsView {
     pub(super) fn sync_inputs(&mut self, cx: &mut Context<Self>) {
         self.sync_shortcut_inputs(cx);
         self.sync_program_inputs(cx);
+        self.sync_desktop_agent_inputs(cx);
         // After a refusal every field goes back to what the host holds.
         let force = self.pages.form.error().is_some();
         let form = &self.pages.form;
@@ -531,6 +535,7 @@ impl SettingsView {
             SettingsTab::WritingStyle => p.writing.message().map(str::to_string),
             SettingsTab::Connections => p.connections.problem().map(str::to_string),
             SettingsTab::ApiKeys => None,
+            SettingsTab::DesktopAgent => p.form.error().map(str::to_string),
             SettingsTab::Usage => p.usage.message().map(str::to_string),
             SettingsTab::Devices => p.devices.message().map(str::to_string),
             _ => None,
@@ -550,6 +555,7 @@ impl SettingsView {
             SettingsTab::Meetings => self.meetings_page(cx),
             SettingsTab::Usage => self.usage_page(cx),
             SettingsTab::Screen => self.screen_page(cx),
+            SettingsTab::DesktopAgent => self.desktop_agent_page(cx),
             SettingsTab::General => self.general_page(cx),
             SettingsTab::Shortcuts => self.shortcuts_page(cx),
             SettingsTab::Permissions => self.permissions_page(cx),
@@ -4502,6 +4508,9 @@ impl SettingsView {
             vec![self.toggle_row("desktopControl.enabled", cx)],
             Some(DESKTOP_NOTE.to_string()),
         ));
+        if let Some(link) = self.desktop_agent_link_group(cx) {
+            sections.push(link);
+        }
         if self.pages.form.bool("desktopControl.enabled") {
             sections.push(self.recent_actions_group());
         }

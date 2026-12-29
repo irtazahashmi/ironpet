@@ -528,4 +528,19 @@ IronPet Desktop on a Mac draws the voice agent the server runs. The server holds
 - **Esc.** With desktop mode off, one Esc drops a recording and sends nothing. With no recording, one Esc stops a running task, or clears the ink when no task runs. In desktop mode one Esc stops the running task and listening stays on, and a second Esc within 1.5 seconds also turns desktop mode off. The app reads the key from the keyboard state, and only while there is something to drop, stop or clear, or a second Esc to count. While desktop mode only listens, Esc is not watched. It does not take Esc from the app in front, so that app gets the key as well. The key is the `listening.stopDesktopAgent` shortcut ("Stop listening for the desktop agent" in Settings), Esc by default.
 - **Screenshots.** The flame, label, outline, card, chip and ink are left out of the agent's screenshots.
 
-The flame rests beside the pet and follows it, on the side that faces the middle of the pet's display. Until the pet window exists it sits at the bottom right. Once you move the flame it stays at its saved spot. Open settings on the card opens Settings, Integrations. macOS asks for Accessibility, Screen Recording, Microphone and Input Monitoring for IronPet Desktop, once. The [privacy page](/docs/privacy/) lists every prompt.
+The flame rests beside the pet and follows it, on the side that faces the middle of the pet's display. Until the pet window exists it sits at the bottom right. Once you move the flame it stays at its saved spot. Open settings on the card opens Settings, Desktop agent. macOS asks for Accessibility, Screen Recording, Microphone and Input Monitoring for IronPet Desktop, once. The [privacy page](/docs/privacy/) lists every prompt.
+
+### Desktop agent settings in IronPet Desktop
+
+On a Mac, IronPet Desktop has a **Settings → Desktop agent** page after Screen. It edits the settings of the Mac app's page through the server on the same Mac, so each row changes what the next task does. The rows are in the Mac's order:
+
+- Shortcut, with a link to Keyboard shortcuts.
+- Model (Anthropic API key, OpenAI API key or ChatGPT plan), the API key to use (not for the ChatGPT plan) and the model name. Changing the model clears the name, and an empty name uses the default shown in the field.
+- Companion (Flame, Star or Heart), Element list with the screen, Show status under the flame and Show task time.
+- Save the helper's pictures, with a folder field, and Reset flame position when you gave the flame its own resting spot.
+- Effort at start and Highest effort. Picking a start above the highest raises the highest, and picking a highest below the start lowers the start.
+- Money limit per task. The field takes 25, 25.50 or $7, and puts the last amount back for text it cannot read.
+- End of message pause, from 0.3 to 5 seconds in steps of 0.1.
+- Helper log, which opens the last 20 requests of the past hour in the page and reads them once a second while it shows.
+
+At the top, a line says what is missing: Desktop control off, Voice off, or Accessibility, Microphone or Screen Recording not allowed, each with a button. The page shows one line instead of the rows when the server runs on another computer, when it is the Mac app's own server, or when it is too old to publish these settings. Windows and Linux have no Desktop agent page. **Settings → Screen** has an **Open Desktop agent settings** button below Desktop control, and the failure card's **Open Settings** opens this page. Stop words, wait words and Speak replies are not on the page yet.
