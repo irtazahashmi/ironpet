@@ -155,6 +155,33 @@ final class StandaloneUITests: XCTestCase {
         app.tabBars.buttons["More"].tap()
         app.buttons["more-memory"].tap()
         XCTAssertTrue(app.navigationBars["Memory"].appears(timeout: 10), "Memory opens on the phone's own data")
+        // Add a note with a new page title, then edit it from the page: both work with no computer.
+        let add = element(app, "memory-add").firstMatch
+        XCTAssertTrue(add.appears(timeout: 10), "Memory has an Add button")
+        add.tap()
+        let title = element(app, "memory-title-field").firstMatch
+        XCTAssertTrue(title.appears(timeout: 10), "the Add sheet asks for a page title")
+        title.tap()
+        title.typeText("Anna")
+        let note = element(app, "memory-note-field").firstMatch
+        note.tap()
+        note.typeText("Likes tea.")
+        element(app, "memory-note-save").firstMatch.tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'memory-row-' AND label CONTAINS 'Anna'")).firstMatch
+        XCTAssertTrue(row.appears(timeout: 10), "the new page is in the list at once")
+        row.tap()
+        let fact = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'memory-fact-' AND label CONTAINS 'Likes tea.'")).firstMatch
+        XCTAssertTrue(fact.appears(timeout: 10), "the page shows the note")
+        fact.press(forDuration: 1)
+        app.buttons["Edit"].tap()
+        let edit = element(app, "memory-note-field").firstMatch
+        XCTAssertTrue(edit.appears(timeout: 10), "Edit opens the note")
+        edit.tap()
+        edit.typeText(" Green.")
+        element(app, "memory-note-save").firstMatch.tap()
+        let edited = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'memory-fact-' AND label CONTAINS 'Green.'")).firstMatch
+        XCTAssertTrue(edited.appears(timeout: 10), "the edited text replaces the old note")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.buttons["more-automations"].tap()
         XCTAssertTrue(element(app, "local-automations-notice").appears(timeout: 10), "Automations open read-only on the phone's synced copy")

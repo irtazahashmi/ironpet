@@ -79,6 +79,49 @@ final class MemoryModel: SocketModel {
         await reload()
     }
 
+    /// Whether the facts on screen come from the phone's own copy. Edit needs that, because a fact the paired Mac shows has an id the
+    /// phone's copy does not hold. Adding a note switches the screen to the phone's copy, so Edit works after it.
+    var canEdit: Bool { showsLocal && local != nil }
+
+    /// Adds a note to the phone's own copy, which sync sends to the Mac later. Returns nil when it is saved, otherwise the sentence for
+    /// the form. A page is named by `page` (the id of the open page) or, for a new one, by `title`. The list then shows the phone's copy,
+    /// so the note is there at once even while a Mac answers.
+    func addNote(_ text: String, page: String?, title: String) async -> String? {
+        guard let local else { return "This phone cannot keep notes yet." }
+        do {
+            let id: String
+            if let page {
+                try local.addNote(text, toPage: page)
+                id = page
+            } else {
+                id = try local.addNote(text, title: title)
+            }
+            showSaved(local, page: id)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Changes the text of a fact in the phone's own copy. Returns nil when it is saved, otherwise the sentence for the form.
+    func editFact(_ fact: RemoteMemoryFact, to text: String, on page: String) async -> String? {
+        guard let local else { return "This phone cannot keep notes yet." }
+        do {
+            try local.editFact(fact.id, to: text)
+            showSaved(local, page: page)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func showSaved(_ local: LocalMemorySource, page: String) {
+        showsLocal = true
+        if let fresh = local.page(page) { pages[page] = fresh }
+        list = local.list(filter: filter, query: query)
+        loaded = true
+    }
+
     func forgetPage(_ id: String) async {
         if showsLocal, let local {
             local.forgetPage(id)

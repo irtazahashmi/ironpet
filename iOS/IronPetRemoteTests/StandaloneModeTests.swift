@@ -167,6 +167,37 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(source.page(list.pages[0].id)?.facts.map(\.text), ["Leads the Oslo team.", "Likes tea."])
     }
 
+    /// #1315 S1, S3 and S6: with no computer paired, Add and Edit work on the phone's own copy and the list shows them at once.
+    func testNotesAreAddedAndEditedOnThePhonesOwnCopyWithNoComputer() async throws {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x")
+        let model = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
+        model.local = LocalMemorySource(memory: agent.memory)
+        model.localOnly = true
+        await model.reload()
+        XCTAssertEqual(model.list?.pages.count, 0)
+        XCTAssertTrue(model.canEdit, "the screen shows the phone's own copy")
+
+        let added = await model.addNote("Likes tea.", page: nil, title: "Anna")
+        XCTAssertNil(added)
+        XCTAssertEqual(model.list?.pages.map(\.name), ["Anna"], "the page shows at once")
+        let page = try XCTUnwrap(model.list?.pages.first?.id)
+
+        let second = await model.addNote("Leads the Oslo team.", page: page, title: "")
+        XCTAssertNil(second)
+        XCTAssertEqual(model.pages[page]?.facts.map(\.text), ["Likes tea.", "Leads the Oslo team."])
+        let again = await model.addNote(" likes TEA. ", page: page, title: "")
+        XCTAssertEqual(again, "That note is already on this page.")
+        let empty = await model.addNote("  ", page: nil, title: "Anna")
+        XCTAssertNotNil(empty)
+
+        let fact = try XCTUnwrap(model.pages[page]?.facts.first)
+        let edit = await model.editFact(fact, to: "Likes green tea.", on: page)
+        XCTAssertNil(edit)
+        XCTAssertEqual(model.pages[page]?.facts.map(\.text), ["Leads the Oslo team.", "Likes green tea."])
+        XCTAssertEqual(model.list?.pages.first?.factCount, 2)
+    }
+
     /// #704 S4 and S10: with a paired Mac that does not answer, Inbox, Memory and Automations show what the phone synced, in the same
     /// screens, and the Automations are read-only. Dashboards fall back the same way (#706, `DashboardsOfflineTests`). Meetings are not part of this fallback.
     func testTheTabsFallBackToThePhonesCopyWhenThePairedMacDoesNotAnswer() async throws {

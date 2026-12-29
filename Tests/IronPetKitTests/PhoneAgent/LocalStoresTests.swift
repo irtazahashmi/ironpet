@@ -88,4 +88,89 @@ final class LocalStoresTests: XCTestCase {
         XCTAssertThrowsError(try memory.forget(claim: "claim_missing"))
         XCTAssertThrowsError(try memory.pin(claim: claims[0].ref + "x", pinned: false))
     }
+
+    // MARK: Notes the person writes
+
+    private func claimChanges(_ database: StandaloneDatabase) throws -> [Change] {
+        try database.database.read { try SyncLog.changes($0) }.filter { $0.recordType == SyncLog.memoryClaim }
+    }
+
+    func testANoteIsTheLastFactOfThePageAndKeepsTheOthers() throws {
+        let memory = LocalMemory(database: StandaloneDatabase(directory: directory))
+        let id = memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
+        let ref = try memory.add(note: "  Moves to Bergen in May.  ", toPage: id)
+        let claims = try memory.claims(of: id)
+        XCTAssertEqual(claims.map(\.text), ["Leads the Oslo team.", "Likes tea.", "Moves to Bergen in May."])
+        XCTAssertEqual(claims.last?.ref, ref)
+    }
+
+    func testANoteAlreadyOnThePageIsRefusedIgnoringCaseAndEndSpaces() throws {
+        let memory = LocalMemory(database: StandaloneDatabase(directory: directory))
+        let id = memory.write(title: "Anna", body: "Likes tea.")
+        XCTAssertThrowsError(try memory.add(note: "  likes TEA. ", toPage: id)) {
+            XCTAssertEqual(($0 as? AgentError)?.message, "That note is already on this page.")
+        }
+        XCTAssertEqual(try memory.claims(of: id).count, 1)
+    }
+
+    func testANoteWithANewTitleMakesATopicPageAndOneWithAKnownTitleJoinsIt() throws {
+        let memory = LocalMemory(database: StandaloneDatabase(directory: directory))
+        let first = try memory.add(note: "Plays chess.", title: "Bruno")
+        XCTAssertEqual(first.page, "topic:bruno")
+        let second = try memory.add(note: "Has a cat.", title: " bruno ")
+        XCTAssertEqual(second.page, first.page)
+        XCTAssertEqual(try memory.pages().map(\.facts), [["Plays chess.", "Has a cat."]])
+        XCTAssertThrowsError(try memory.add(note: "No page.", title: "   "))
+        XCTAssertThrowsError(try memory.add(note: "Lost.", toPage: "topic:missing"))
+    }
+
+    func testAnEmptyNoteAndOneOverTheMacsLengthAreRefused() throws {
+        let memory = LocalMemory(database: StandaloneDatabase(directory: directory))
+        let id = memory.write(title: "Anna", body: "Likes tea.")
+        XCTAssertThrowsError(try memory.add(note: " \n ", toPage: id))
+        XCTAssertThrowsError(try memory.add(note: String(repeating: "a", count: LocalMemory.noteMaxLength + 1), toPage: id))
+        XCTAssertNoThrow(try memory.add(note: String(repeating: "a", count: LocalMemory.noteMaxLength), toPage: id))
+        XCTAssertEqual(try LocalMemory.cleanNote("- one\ntwo  <!-- x -->"), "one two x")
+    }
+
+    func testAddingANoteIsLoggedAsAnAppendByTheUser() throws {
+        let database = StandaloneDatabase(directory: directory)
+        let memory = LocalMemory(database: database)
+        let id = memory.write(title: "Anna", body: "Likes tea.")
+        let ref = try memory.add(note: "Has a cat.", toPage: id)
+        let appends = try database.database.read { try SyncLog.changes($0) }.filter { $0.op == .append && $0.entry == ref }
+        XCTAssertEqual(appends.count, 1)
+        XCTAssertEqual(appends.first?.recordID, id)
+        XCTAssertNil(appends.first?.agentID, "the person made the change")
+    }
+
+    func testEditingAFactForgetsTheOldOneAndAddsTheNewOneAndKeepsItPinned() throws {
+        let database = StandaloneDatabase(directory: directory)
+        let memory = LocalMemory(database: database)
+        let id = memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
+        let old = try memory.claims(of: id)[0]
+        try memory.pin(claim: old.ref, pinned: true)
+        let new = try memory.edit(claim: old.ref, to: "Leads the Bergen team.")
+        XCTAssertNotEqual(new, old.ref)
+        let claims = try memory.claims(of: id)
+        XCTAssertEqual(claims.map(\.text), ["Likes tea.", "Leads the Bergen team."])
+        XCTAssertEqual(claims.last?.pinned, true)
+        let changes = try claimChanges(database)
+        let delete = try XCTUnwrap(changes.last { $0.op == .delete })
+        XCTAssertEqual(delete.recordID, old.ref)
+        XCTAssertNil(delete.agentID)
+        let appends = try database.database.read { try SyncLog.changes($0) }.filter { $0.op == .append && $0.entry == new }
+        XCTAssertEqual(appends.count, 1)
+        XCTAssertEqual(try memory.edit(claim: new, to: "Leads the Bergen team."), new, "the same text changes nothing")
+        XCTAssertThrowsError(try memory.edit(claim: new, to: " likes tea. "))
+        XCTAssertThrowsError(try memory.edit(claim: old.ref, to: "Gone."), "the old fact is not valid any more")
+    }
+
+    func testNotesAddedAndEditedSurviveANewDatabaseOnTheSameFile() throws {
+        let first = LocalMemory(database: StandaloneDatabase(directory: directory))
+        let added = try first.add(note: "Plays chess.", title: "Bruno")
+        try first.edit(claim: added.claim, to: "Plays chess on Fridays.")
+        let second = LocalMemory(database: StandaloneDatabase(directory: directory))
+        XCTAssertEqual(try second.pages().map(\.facts), [["Plays chess on Fridays."]])
+    }
 }

@@ -159,6 +159,90 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
         }
     }
 
+    // MARK: Notes the person writes
+
+    /// The longest note the Mac keeps by default (`memory.noteMaxLength`). IronPetKit cannot reach the Mac's `MemoryNote.clean`, so the
+    /// phone applies its length and shape rules, but not the check for keys and tokens.
+    public static let noteMaxLength = 240
+
+    /// A note as one line: comment markers and a list marker removed, runs of whitespace as one space. Throws for an empty note and
+    /// for one over `noteMaxLength`, with a sentence the screen shows as it is.
+    public static func cleanNote(_ raw: String) throws -> String {
+        var text = raw.replacingOccurrences(of: "<!--", with: "").replacingOccurrences(of: "-->", with: "")
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        for marker in ["- ", "* "] where text.hasPrefix(marker) { text.removeFirst(marker.count) }
+        guard !text.isEmpty else { throw AgentError("Write a note first.") }
+        guard text.count <= noteMaxLength else { throw AgentError("A note is one line of at most \(noteMaxLength) characters.") }
+        return text
+    }
+
+    private static func sameNote(_ a: String, _ b: String) -> Bool {
+        a.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == b.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// Adds a note as the last fact of a page, and logs it as the user's. Returns the new fact's ref. A note whose text is on the page
+    /// already (ignoring case and spaces at the ends) throws, and so does a page that is not here. Unlike `write`, it keeps every other
+    /// fact of the page.
+    @discardableResult
+    public func add(note raw: String, toPage id: String) throws -> String {
+        let text = try Self.cleanNote(raw)
+        let at = now()
+        return try database.write { db in
+            guard let entity = try Self.resolve(id, db) else { throw AgentError("There is no memory page with that id.") }
+            return try Self.appendNote(text, to: entity, at: at, db)
+        }
+    }
+
+    /// Adds a note to the page with this title, which it makes as a topic page when there is none. Returns the page's id and the new
+    /// fact's ref.
+    @discardableResult
+    public func add(note raw: String, title: String) throws -> (page: String, claim: String) {
+        let text = try Self.cleanNote(raw)
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AgentError("Give the page a title.") }
+        let at = now()
+        return try database.write { db in
+            // With no body, `save` only finds or makes the page and leaves its facts alone.
+            let page = try Self.save(title: title, body: "", date: Self.day(at), replace: false, db, now: at)
+            return (page, try Self.appendNote(text, to: page, at: at, db))
+        }
+    }
+
+    private static func appendNote(_ text: String, to entity: String, at: Date, _ db: Database.Connection) throws -> String {
+        let held = try db.rows("SELECT text FROM standalone_memory_claims WHERE entity = ? AND invalid_at IS NULL", [entity]).compactMap { $0[0] as? String }
+        guard !held.contains(where: { sameNote($0, text) }) else { throw AgentError("That note is already on this page.") }
+        var log = try SyncLogWriter(db, now: at)
+        log?.byUser = true
+        let ref = try addClaim(text, to: entity, date: day(at), pinned: false, node: log?.node, byUser: true, db, log: &log)
+        try log?.save()
+        return ref
+    }
+
+    /// Changes the text of a fact the way the Mac's `editClaim` does: the old fact is forgotten and a new one with the new text is added
+    /// to the same page, keeping the pinned state, both logged as the user's. Returns the new fact's ref, or the old one when the text
+    /// did not change. A text another fact of the page has throws.
+    @discardableResult
+    public func edit(claim ref: String, to raw: String) throws -> String {
+        let text = try Self.cleanNote(raw)
+        let at = now()
+        return try database.write { db in
+            guard let old = try db.rows("SELECT entity, text, pinned FROM standalone_memory_claims WHERE ref = ? AND invalid_at IS NULL", [ref]).first,
+                  let entity = old[0] as? String, let oldText = old[1] as? String else {
+                throw AgentError("There is no memory fact with that id.")
+            }
+            if text == oldText { return ref }
+            let others = try db.rows("SELECT text FROM standalone_memory_claims WHERE entity = ? AND ref != ? AND invalid_at IS NULL", [entity, ref])
+                .compactMap { $0[0] as? String }
+            guard !others.contains(where: { Self.sameNote($0, text) }) else { throw AgentError("That note is already on this page.") }
+            var log = try SyncLogWriter(db, now: at)
+            log?.byUser = true
+            try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE ref = ?", [at.timeIntervalSince1970, ref])
+            try log?.delete(SyncLog.memoryClaim, ref)
+            let new = try Self.addClaim(text, to: entity, date: Self.day(at), pinned: (old[2] as? Int64 ?? 0) != 0, node: log?.node, byUser: true, db, log: &log)
+            try log?.save()
+            return new
+        }
+    }
+
     // MARK: Writing
 
     /// The id of a page made from a title: `topic:` and the title normalized as the Mac's `EntityMatcher.normalize` does, so the same
@@ -230,14 +314,16 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
 
     /// Adds a fact to a page and logs it. A fact is appended to its page once, as on the Mac, and its own fields take their version from
     /// the append.
-    private static func addClaim(_ text: String, to id: String, date: String, node: String?, _ db: Database.Connection,
-                                 log: inout SyncLogWriter?) throws {
+    @discardableResult
+    private static func addClaim(_ text: String, to id: String, date: String, pinned: Bool = false, node: String?, byUser: Bool = false,
+                                 _ db: Database.Connection, log: inout SyncLogWriter?) throws -> String {
         let ref = try newRef("claim", db)
+        let agent = byUser ? nil : node.map { SyncLog.agentRecordID(AgentID.default.rawValue, node: $0) }
         try db.execute("""
-            INSERT INTO standalone_memory_claims(ref, entity, text, date, sources, pinned, node_id, agent_id) VALUES(?, ?, ?, ?, '', 0, ?, ?)
-            """, [ref, id, text, date, node, node.map { SyncLog.agentRecordID(AgentID.default.rawValue, node: $0) }])
-        guard var writer = log else { return }
-        let fields: [(String, Database.Value)] = [("entity", id), ("date", date), ("sources", ""), ("pinned", Int64(0))]
+            INSERT INTO standalone_memory_claims(ref, entity, text, date, sources, pinned, node_id, agent_id) VALUES(?, ?, ?, ?, '', ?, ?, ?)
+            """, [ref, id, text, date, Int64(pinned ? 1 : 0), node, agent])
+        guard var writer = log else { return ref }
+        let fields: [(String, Database.Value)] = [("entity", id), ("date", date), ("sources", ""), ("pinned", Int64(pinned ? 1 : 0))]
         var object = Dictionary(uniqueKeysWithValues: fields)
         object["text"] = text
         let value = SyncLog.json(object)
@@ -245,6 +331,7 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
         try writer.store("\(SyncLog.memoryEntity).claims", ref, "entry", version, value)
         for (field, value) in fields { try writer.store(SyncLog.memoryClaim, ref, field, version, SyncLog.json(value)) }
         log = writer
+        return ref
     }
 
     // MARK: The user's page
