@@ -87,6 +87,21 @@ pub fn apply(enabled: bool) -> Status {
     state.status.clone()
 }
 
+/// The supervisor looked at the front and its status changed. The status shows in Settings. Nothing changes without a host on this
+/// computer.
+pub fn set_status(status: ironpet_shell_core::local_server::FrontStatus) {
+    use ironpet_shell_core::local_server::FrontStatus;
+    let mut state = state();
+    if state.upstream.is_none() {
+        return;
+    }
+    state.status = match status {
+        FrontStatus::Off => Status::Off,
+        FrontStatus::Listening { address, port } => Status::Listening { address, port },
+        FrontStatus::Failed(message) => Status::Failed(message),
+    };
+}
+
 /// After a start gave this app a pairing with the server on this computer (the take-over, a pending start, Try again): remembers
 /// the host and applies the front again, because the first apply at launch ran before the server answered. Call it off the main
 /// thread, since `apply` makes an HTTP call and waits for the front's port.

@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::bundled_server::{self as bs, Binaries, FrontFile, Plain, Screen, Started, Supervisor, SystemIo, Tick};
+use crate::bundled_server::{
+    self as bs, Binaries, FrontAction, FrontFile, FrontRetry, LogDedupe, PhoneAnswer, Plain, Screen, StartFrom, Started, Supervisor, SystemIo, Tick,
+    Unusable,
+};
 use crate::desktop_settings::SettingsStore;
 use crate::pairing::{Pairing, PairingStore};
 
@@ -28,6 +31,8 @@ pub enum Event {
     Screen(Screen),
     /// Five starts in five minutes did not keep the server up.
     GaveUp { log: PathBuf },
+    /// The supervisor looked at the phone front and its status changed.
+    Front(FrontStatus),
 }
 
 /// What the phone front does now.
@@ -77,6 +82,20 @@ pub struct Local {
     started_supervisor: AtomicBool,
     tls_folder: Mutex<Option<PathBuf>>,
     binaries: Binaries,
+    /// The pairing's token after the first good read, so the retry loop does not open the Keychain every few seconds.
+    token: Mutex<TokenCache>,
+    /// One apply at a time: the Settings page and the supervisor both apply the front.
+    front_lock: Mutex<()>,
+    front_log: Mutex<LogDedupe>,
+    /// The remembered front did not bind (its address is gone, Tailscale is not up yet). The next try uses the detected address.
+    remembered_failed: AtomicBool,
+}
+
+#[derive(Default)]
+struct TokenCache {
+    token: Option<String>,
+    /// The token got an answer from the server once. Only then is a 401 a reason to read the Keychain again.
+    worked: bool,
 }
 
 static LOCAL: OnceLock<Arc<Local>> = OnceLock::new();
@@ -85,7 +104,16 @@ pub fn local() -> &'static Arc<Local> {
     LOCAL.get_or_init(|| {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
         let binaries = bs::locate(&var, std::env::current_exe().ok().as_deref());
-        Arc::new(Local { enabled: AtomicBool::new(true), started_supervisor: AtomicBool::new(false), tls_folder: Mutex::new(None), binaries })
+        Arc::new(Local {
+            enabled: AtomicBool::new(true),
+            started_supervisor: AtomicBool::new(false),
+            tls_folder: Mutex::new(None),
+            binaries,
+            token: Mutex::new(TokenCache::default()),
+            front_lock: Mutex::new(()),
+            front_log: Mutex::new(LogDedupe::default()),
+            remembered_failed: AtomicBool::new(false),
+        })
     })
 }
 
@@ -143,6 +171,7 @@ impl Local {
     /// `boot` with the number of times a server that stops at its start is launched. The supervisor passes 1: it counts its own
     /// starts (five in five minutes).
     pub fn boot_with(&self, takeover_confirmed: bool, attempts: u32) -> Boot {
+        *self.token.lock().unwrap_or_else(|e| e.into_inner()) = TokenCache::default();
         let Some(paths) = paths() else { return Boot::NotLocal };
         let base = bs::pairing_base_url(&paths.pairing_file);
         if !bs::wants_local_server(base.as_deref()) {
@@ -190,12 +219,15 @@ impl Local {
         let this = self.clone();
         let _ = std::thread::Builder::new().name("ironpet.supervisor".into()).spawn(move || {
             let mut supervisor = Supervisor::default();
+            let mut retry = FrontRetry::default();
+            let mut last_front: Option<FrontStatus> = None;
             let mut was_enabled = true;
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let enabled = this.enabled.load(Ordering::SeqCst);
                 if enabled && !was_enabled {
                     supervisor.reset();
+                    retry.reset();
                 }
                 was_enabled = enabled;
                 let Some(paths) = paths().filter(|_| enabled) else { continue };
@@ -208,12 +240,21 @@ impl Local {
                             this.started_supervisor.store(false, Ordering::SeqCst);
                             return;
                         }
-                        Boot::Running { .. } | Boot::NotLocal => {
-                            let _ = this.apply_front(SettingsStore::new(paths.config_dir.join("desktop-settings.json")).load().remote_enabled);
-                        }
+                        // The front is looked at below, at once.
+                        Boot::Running { .. } | Boot::NotLocal => retry.reset(),
                     },
                     Tick::GiveUp => {
                         on_event(Event::GaveUp { log: log_file(&paths) });
+                    }
+                }
+                let now = Instant::now();
+                if retry.is_due(now) {
+                    let switch = SettingsStore::new(paths.config_dir.join("desktop-settings.json")).load().remote_enabled;
+                    let (status, settled) = this.apply_front_settled(switch);
+                    retry.applied(Instant::now(), settled);
+                    if last_front.as_ref() != Some(&status) {
+                        last_front = Some(status.clone());
+                        on_event(Event::Front(status));
                     }
                 }
             }
@@ -221,47 +262,146 @@ impl Local {
     }
 
     /// Starts, restarts or stops the phone front to match the server's `phone` answer and this app's switch. The front is its own
-    /// detached process: it keeps running when the app quits.
+    /// detached process: it keeps running when the app quits. A front that listens is never replaced by a worse one when the answer
+    /// is unusable; see `bundled_server::front_decision`.
     pub fn apply_front(&self, switch: bool) -> FrontStatus {
-        let Some(paths) = paths() else { return FrontStatus::Off };
+        self.apply_front_settled(switch).0
+    }
+
+    /// `apply_front` and whether the next look can wait: true after a usable answer with a front that listens.
+    fn apply_front_settled(&self, switch: bool) -> (FrontStatus, bool) {
+        let _one_at_a_time = self.front_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(paths) = paths() else { return (FrontStatus::Off, true) };
         let front = FrontFile::new(&paths.config_dir);
-        let Some(pairing) = stored_pairing(&paths.pairing_file).filter(Pairing::is_same_computer) else {
+        let log = paths.config_dir.join("front.log");
+        // The pairing file names the computer without opening the token store, so a Keychain error never reads as "no pairing".
+        let same_computer = bs::pairing_base_url(&paths.pairing_file).is_some_and(|base| crate::pairing::base_is_same_computer(&base));
+        if !same_computer {
             front.stop();
-            return FrontStatus::Off;
-        };
-        let port = self.port(&paths);
-        let (phone, machine_name, node_id) = match bs::server_info(port, Some(&pairing.token)) {
-            bs::Existing::Server(info) => (info.phone, info.machine_name, info.node_id),
-            _ => (None, None, None),
-        };
-        let tls = self.tls_folder.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| paths.data_folder.join("tls"));
-        let detected = crate::local_server::lan_address();
-        let settings_store = SettingsStore::new(paths.config_dir.join("desktop-settings.json"));
-        let remembered = settings_store.load().front_port;
-        let front_port = pick_front_port(std::env::var("IRONPET_FRONT_PORT").ok().as_deref(), remembered, port);
-        let from_phone = bs::plan_is_from_phone(phone.as_ref());
-        let plan = bs::front_plan(phone.as_ref(), switch, cfg!(target_os = "macos"), detected, port, front_port, tls);
-        let Some(mut plan) = plan else {
-            front.stop();
-            return FrontStatus::Off;
-        };
-        plan.name = machine_name;
-        plan.node_id = node_id;
-        let Some(exe) = self.binaries.front.clone() else {
-            return FrontStatus::Failed("This app has no ironpet-front next to it.".into());
-        };
-        if let Err(e) = front.ensure(&exe, &plan, &paths.config_dir.join("front.log")) {
-            return FrontStatus::Failed(format!("Cannot start the phone front: {e}"));
+            self.log_front(&log, "front stopped: the pairing is not with this computer");
+            return (FrontStatus::Off, true);
         }
-        if wait_listening(plan.listen) {
-            let keep = bs::remembered_front_port(from_phone, plan.listen.port(), remembered);
-            if keep != remembered {
-                settings_store.update(|s| s.front_port = keep);
+        let port = self.port(&paths);
+        let Some(upstream) = port.checked_add(1) else { return (FrontStatus::Off, true) };
+        let answer = self.ask_server(&paths, port);
+        let reason = match &answer {
+            PhoneAnswer::Usable(_) => None,
+            PhoneAnswer::Unusable(why) => Some(why.reason()),
+        };
+        let usable = reason.is_none();
+        let settings_store = SettingsStore::new(paths.config_dir.join("desktop-settings.json"));
+        let settings = settings_store.load();
+        if usable {
+            self.remembered_failed.store(false, Ordering::SeqCst);
+        }
+        let remembered = settings.remembered_front().filter(|_| !self.remembered_failed.load(Ordering::SeqCst));
+        let tls = self.tls_folder.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| paths.data_folder.join("tls"));
+        let detected = lan_address();
+        let front_port = pick_front_port(std::env::var("IRONPET_FRONT_PORT").ok().as_deref(), settings.front_port, port);
+        let fallback = bs::front_plan(None, switch, cfg!(target_os = "macos"), detected, port, front_port, tls.clone());
+        let running = front.running();
+        let why = reason.map(|r| format!("; {r}")).unwrap_or_default();
+        match bs::front_decision(&answer, switch, running.is_some(), remembered.as_ref(), fallback, upstream, &tls) {
+            FrontAction::Stop => {
+                front.stop();
+                self.log_front(&log, &format!("front stopped: nothing to listen on{why}"));
+                (FrontStatus::Off, usable)
             }
-            let address = if plan.listen.ip().is_unspecified() { detected.map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into()) } else { plan.listen.ip().to_string() };
-            FrontStatus::Listening { address, port: plan.listen.port() }
-        } else {
-            FrontStatus::Failed(format!("The phone front did not listen on {}. See front.log in {}.", plan.listen, paths.config_dir.display()))
+            FrontAction::Keep => {
+                let args = running.map(|(_, args)| args).unwrap_or_default();
+                let status = match bs::listen_of_args(&args) {
+                    Some(listen) if wait_listening(listen) => {
+                        self.log_front(&log, &format!("kept the running front on {listen}{why}"));
+                        listening(listen, detected)
+                    }
+                    other => {
+                        let shown = other.map(|l| l.to_string()).unwrap_or_else(|| "an unknown address".into());
+                        self.log_front(&log, &format!("the running front does not listen on {shown}{why}"));
+                        FrontStatus::Failed(format!("The phone front did not listen on {shown}. See front.log in {}.", paths.config_dir.display()))
+                    }
+                };
+                let settled = usable && matches!(status, FrontStatus::Listening { .. });
+                (status, settled)
+            }
+            FrontAction::Start(plan, from) => {
+                let Some(exe) = self.binaries.front.clone() else {
+                    return (FrontStatus::Failed("This app has no ironpet-front next to it.".into()), false);
+                };
+                if let Err(e) = front.ensure(&exe, &plan, &log) {
+                    self.log_front(&log, &format!("cannot start the front on {}: {e}", plan.listen));
+                    return (FrontStatus::Failed(format!("Cannot start the phone front: {e}")), false);
+                }
+                let source = match from {
+                    StartFrom::Answer => "the server's answer",
+                    StartFrom::Remembered => "the remembered answer",
+                    StartFrom::Detected => "the address found on this computer",
+                };
+                if wait_listening(plan.listen) {
+                    self.log_front(&log, &format!("front on {} from {source}{why}", plan.listen));
+                    if let PhoneAnswer::Usable(answered) = &answer {
+                        if settings.remembered_front().as_ref() != Some(answered) {
+                            settings_store.update(|s| s.remember_front(answered));
+                        }
+                    }
+                    (listening(plan.listen, detected), from == StartFrom::Answer)
+                } else {
+                    if from == StartFrom::Remembered {
+                        self.remembered_failed.store(true, Ordering::SeqCst);
+                    }
+                    self.log_front(&log, &format!("the front on {} from {source} did not listen{why}", plan.listen));
+                    (FrontStatus::Failed(format!("The phone front did not listen on {}. See front.log in {}.", plan.listen, paths.config_dir.display())), false)
+                }
+            }
+        }
+    }
+
+    /// `GET /v1/server` with the cached token. A 401 reads the Keychain again only when the token worked before.
+    fn ask_server(&self, paths: &Paths, port: u16) -> PhoneAnswer {
+        let token = match self.cached_token(paths) {
+            Ok(token) => token,
+            Err(why) => return PhoneAnswer::Unusable(why),
+        };
+        let mut answer = bs::phone_answer(port, &token);
+        if matches!(answer, PhoneAnswer::Unusable(Unusable::Unauthorized)) {
+            let worked = {
+                let mut cache = self.token.lock().unwrap_or_else(|e| e.into_inner());
+                std::mem::take(&mut *cache).worked
+            };
+            if worked {
+                if let Ok(fresh) = self.cached_token(paths) {
+                    answer = bs::phone_answer(port, &fresh);
+                }
+            }
+        }
+        if matches!(answer, PhoneAnswer::Usable(_) | PhoneAnswer::Unusable(Unusable::PhoneMissing | Unusable::PhoneDisabled | Unusable::NoAddress)) {
+            self.token.lock().unwrap_or_else(|e| e.into_inner()).worked = true;
+        }
+        answer
+    }
+
+    fn cached_token(&self, paths: &Paths) -> Result<String, Unusable> {
+        let mut cache = self.token.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(token) = &cache.token {
+            return Ok(token.clone());
+        }
+        match PairingStore::system(&paths.pairing_file).load() {
+            Ok(Some(pairing)) => {
+                cache.token = Some(pairing.token.clone());
+                Ok(pairing.token)
+            }
+            Ok(None) => Err(Unusable::PairingStore("the store holds no token".into())),
+            Err(e) => Err(Unusable::PairingStore(e.to_string())),
+        }
+    }
+
+    /// One timestamped line in `front.log`, only when it differs from the last one.
+    fn log_front(&self, file: &std::path::Path, line: &str) {
+        if !self.front_log.lock().unwrap_or_else(|e| e.into_inner()).is_new(line) {
+            return;
+        }
+        use std::io::Write;
+        if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+            let _ = writeln!(out, "ironpet: {} {line}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
         }
     }
 
@@ -354,6 +494,11 @@ pub fn lan_address() -> Option<std::net::IpAddr> {
     socket.connect(("192.0.2.1", 9)).ok()?;
     let ip = socket.local_addr().ok()?.ip();
     (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+fn listening(listen: SocketAddr, detected: Option<std::net::IpAddr>) -> FrontStatus {
+    let address = if listen.ip().is_unspecified() { detected.map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into()) } else { listen.ip().to_string() };
+    FrontStatus::Listening { address, port: listen.port() }
 }
 
 fn wait_listening(addr: SocketAddr) -> bool {

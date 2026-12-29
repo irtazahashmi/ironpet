@@ -102,6 +102,7 @@ pub fn poll_events(cx: &mut App, state: &Entity<AppState>) {
         match event {
             Event::Screen(screen) => open_screen(cx, state, &screen, |_| {}),
             Event::GaveUp { log } => open_model(cx, state, ScreenModel::gave_up(&log), |_| {}),
+            Event::Front(status) => crate::phone::set_status(status),
         }
     }
 }
