@@ -149,6 +149,13 @@ pub trait PagesHost {
     fn set_job_host(&self, _node: &str) -> Result<crate::devices::JobHosts, String> {
         Err("The background jobs host is not available on this host.".into())
     }
+    /// Where sessions open and which agents are watched. `Ok(None)` is a server that is too old to know the route.
+    fn session_settings(&self) -> Result<Option<crate::watch_sessions::SessionSettings>, String> {
+        Ok(None)
+    }
+    fn put_session_settings(&self, _body: &serde_json::Value) -> Result<crate::watch_sessions::SessionSettings, String> {
+        Err("Session settings are not available on this host.".into())
+    }
     fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
         Err("Pets are not available on this host.".into())
     }
@@ -451,6 +458,12 @@ impl PagesHost for Client {
     fn set_job_host(&self, node: &str) -> Result<crate::devices::JobHosts, String> {
         Client::set_job_host(self, node).map_err(|e| host_message(&e))
     }
+    fn session_settings(&self) -> Result<Option<crate::watch_sessions::SessionSettings>, String> {
+        Client::session_settings(self).map_err(|e| host_message(&e))
+    }
+    fn put_session_settings(&self, body: &serde_json::Value) -> Result<crate::watch_sessions::SessionSettings, String> {
+        Client::put_session_settings(self, body).map_err(|e| host_message(&e))
+    }
     fn devices_revoke_others(&self) -> Result<(), String> {
         Client::devices_revoke_others(self).map_err(|e| host_message(&e))
     }
@@ -585,6 +598,8 @@ pub struct PagesModel {
     /// "6 facts on 4 pages", once the Memory tab has read it.
     pub memory_summary: Option<String>,
     pub telegram: crate::telegram::TelegramModel,
+    /// Settings, General: where Open goes and which coding agents are watched.
+    pub sessions: crate::watch_sessions::SessionsModel,
     /// The Meetings tab's speakers, stored voices and Keep recordings.
     pub meetings: crate::meeting_page::MeetingModel,
     /// The recorder's state, for the Start buttons of the Meetings tab.
@@ -621,6 +636,7 @@ impl PagesModel {
                 self.form.load(host);
                 self.pets.load(host);
                 self.skills.load(host);
+                self.sessions.load(host);
             }
             SettingsTab::Memory => {
                 self.form.load(host);

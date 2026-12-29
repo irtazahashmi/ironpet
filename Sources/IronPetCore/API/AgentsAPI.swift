@@ -13,6 +13,9 @@ package final class AgentsAPI {
 
     /// Brings the session's terminal or editor to the front. Only the Mac can do this, so the app owner sets it.
     package var focusHandler: ((AgentSession) -> Void)?
+    /// The server's check whether an app with this bundle id is installed. Nil where the server cannot open windows. The desktop app's
+    /// "Open sessions in" list uses it, so the list names the apps of the server's computer.
+    package var isAppInstalled: ((String) -> Bool)?
     /// Starts a conversation about a session: shows the chat with a prompt about it in the input. The app owner sets it.
     package var askHandler: ((String) -> Void)?
 

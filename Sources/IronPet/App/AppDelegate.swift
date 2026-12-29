@@ -830,6 +830,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         meeting.willOpenMicrophone = { WakeWordController.shared.listener.checkQuietNow() }
         settingsModel.meeting = api.meetings
         api.agents.focusHandler = { [weak pet] session in pet?.jump(to: session) }
+        api.agents.isAppInstalled = Editors.isInstalled
         api.agents.askHandler = { [weak self] prompt in self?.ask(prompt) }
         api.alerts.askHandler = { [weak self] prompt in self?.ask(prompt) }
         setUpWelcomeBack(log, tasks: tasks)

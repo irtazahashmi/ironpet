@@ -191,6 +191,42 @@ final class HostHooksTests: XCTestCase {
         for _ in 0..<100 where installer.isInstalled(.claude) { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertFalse(installer.isInstalled(.claude))
     }
+
+    /// The route type the desktop app's settings call, with the agents found on this computer made up.
+    private func sessionRoute(_ app: HostApp) -> RemoteSessionSettings {
+        RemoteSessionSettings(api: app.api, found: { [.claude, .codex] })
+    }
+
+    func testWatchingAnAgentInstallsItsHooksAndItsSessionsShowUp() async throws {
+        let home = scratch.appendingPathComponent("home-watch")
+        let app = try await startHost(hooksIn: home)
+        let installer = HookInstaller(locations: locations(in: home))
+        ConfigStore.shared.update { $0.integrations.setTracking(true, found: []) }
+        XCTAssertFalse(installer.isInstalled(.codex))
+        _ = try sessionRoute(app).put(["watch": ["id": "codex", "on": true]])
+        for _ in 0..<100 where !installer.isInstalled(.codex) { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(installer.isInstalled(.codex))
+        let key = "codex-\(UUID().uuidString.prefix(8))"
+        app.api.agents.ingest(HookEvent(source: .codex, name: "PreToolUse", payload: ["session_id": key, "tool_name": "Bash"],
+                                        origin: SessionOrigin(workspace: "/tmp/made-up-project")),
+                              trackAgents: app.api.settings.config.integrations.trackAgents)
+        XCTAssertTrue(app.api.agents.sessions.contains { $0.source == .codex })
+    }
+
+    func testTurningOneAgentOffTakesOutOnlyItsHooks() async throws {
+        let home = scratch.appendingPathComponent("home-one-off")
+        ConfigStore.shared.update { $0.integrations.setTracking(true, found: []); $0.integrations.claudeHooks = true; $0.integrations.setWatches(true, .codex) }
+        let app = try await startHost(hooksIn: home)
+        let installer = HookInstaller(locations: locations(in: home))
+        XCTAssertTrue(installer.isInstalled(.claude))
+        XCTAssertTrue(installer.isInstalled(.codex))
+        let answer = try sessionRoute(app).put(["watch": ["id": "codex", "on": false]])
+        for _ in 0..<100 where installer.isInstalled(.codex) { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertFalse(installer.isInstalled(.codex))
+        XCTAssertTrue(installer.isInstalled(.claude))
+        XCTAssertEqual(answer["track_agents"] as? Bool, true)
+        XCTAssertTrue(app.api.settings.config.integrations.claudeHooks)
+    }
     #endif
 
     // MARK: S4
@@ -212,6 +248,20 @@ final class HostHooksTests: XCTestCase {
         XCTAssertEqual(focused, ["w0t1p0:9A8B7C6D-0000-1111-2222-333344445555"])
         XCTAssertEqual(raised, 1)
         XCTAssertTrue(SourceJumper.itermScript(focused[0]).contains(#"if id of s is "9A8B7C6D-0000-1111-2222-333344445555" then"#))
+        #endif
+    }
+
+    func testTheAppChosenInSettingsIsTheOneAFocusOpens() async throws {
+        #if os(macOS)
+        let app = try await startHost()
+        _ = try RemoteSessionSettings(api: app.api, found: { [] }).put(["open_in": "dev.zed.Zed"])
+        XCTAssertEqual(app.api.settings.config.openIn, "dev.zed.Zed")
+        var opened: [String] = []
+        let effects = SourceJumper.Effects(openURL: { opened.append($0.absoluteString); return true }, run: { _, _ in false },
+                                           activate: { _, _ in }, findExecutable: { _, _ in nil }, focusITerm: { _ in false }, raiseITerm: {})
+        HostWindows.focus(session { _ in }, config: app.api.settings.config, effects: effects, isInstalled: { _ in true })
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertTrue(opened.first?.hasPrefix("zed://file/") == true, "\(opened)")
         #endif
     }
 

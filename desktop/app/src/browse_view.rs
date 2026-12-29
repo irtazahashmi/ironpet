@@ -4,6 +4,7 @@
 use ironpet_shell_core::browse::{self, Kind, Row, RowAction, Tone};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::inbox;
+use ironpet_shell_core::watch_sessions::{self, FocusOutcome};
 
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
@@ -46,6 +47,8 @@ pub struct BrowseView {
     cleanup: Option<memory::Cleanup>,
     /// Seconds since 1970 for "5 min. ago". The previews fix it.
     now: Option<i64>,
+    /// Why the server did not open a session's window, shown above the Agents list.
+    open_notice: Option<String>,
 }
 
 impl BrowseView {
@@ -72,6 +75,7 @@ impl BrowseView {
             cleanup: None,
             filter: browse::MemoryFilter::All,
             now: None,
+            open_notice: None,
         };
         if kind == Kind::Transcripts {
             let screen = cx.new(|cx| crate::transcripts_view::TranscriptsView::new(view.state.clone(), cx));
@@ -270,11 +274,18 @@ impl BrowseView {
     fn focus_agent(&mut self, id: String, cx: &mut Context<Self>) {
         self.on_host(
             cx,
-            move |client| client.focus_agent(&id).map_err(|e| e.to_string()),
+            move |client| client.focus_agent(&id),
             |this, result, cx| match result {
-                Err(e) => this.rows = Some(Err(e)),
+                // A 403 or 503 says where Open works. The list stays, with a line above it.
+                Err(e) => match focus_outcome(this, &e, cx) {
+                    FocusOutcome::Notice(text) => this.open_notice = Some(text),
+                    FocusOutcome::Error(text) => this.rows = Some(Err(text)),
+                },
                 // The server marks a finished session as seen, so the list changes.
-                Ok(()) => this.reload(cx),
+                Ok(()) => {
+                    this.open_notice = None;
+                    this.reload(cx);
+                }
             },
         );
     }
@@ -675,6 +686,9 @@ impl BrowseView {
             .flex()
             .flex_col()
             .gap_2();
+        if let Some(text) = &self.open_notice {
+            list = list.child(div().flex_none().px_1().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(text.clone())));
+        }
         let nothing_yet = self.kind == Kind::Memory && matches!(&self.rows, Some(Ok(r)) if r.is_empty());
         if nothing_yet {
             list = list.child(
@@ -917,6 +931,15 @@ fn one_line_title(title: &str) -> String {
     } else {
         first.to_string()
     }
+}
+
+/// What a failed Open shows, naming the server's computer.
+fn focus_outcome(view: &BrowseView, error: &ironpet_shell_core::client::ClientError, cx: &Context<BrowseView>) -> FocusOutcome {
+    let (same, name) = match &view.state.read(cx).setup {
+        Some(setup) => (setup.same_computer(), setup.host_name.clone()),
+        None => (true, String::new()),
+    };
+    watch_sessions::focus_outcome(error, &watch_sessions::place(&name, same))
 }
 
 #[cfg(test)]

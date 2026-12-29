@@ -255,6 +255,13 @@ impl MainView {
                     if ok.is_err() {
                         return;
                     }
+                    // Tracking turned off somewhere else: the Agents list is gone, so leave it.
+                    let _ = this.update(cx, |this, cx| {
+                        let agents_on = this.state.read(cx).chrome.agents_on;
+                        if this.nav.leave_agents_when_off(agents_on) {
+                            cx.notify();
+                        }
+                    });
                 }
                 let wait = if first_read_done { 30 } else { 3 };
                 cx.background_executor().timer(std::time::Duration::from_secs(wait)).await;
@@ -643,8 +650,8 @@ impl MainView {
             .shadow_lg();
         match menu {
             SidebarMenu::Sections => {
-                let journal = self.state.read(cx).chrome.journal_on;
-                for (ix, item) in self.nav.arranged(journal).into_iter().enumerate() {
+                let (journal, agents) = self.state.read(cx).chrome.nav_flags();
+                for (ix, item) in self.nav.arranged_for(journal, agents).into_iter().enumerate() {
                     let shown = !self.nav.is_hidden(item);
                     let line = Self::menu_line(("section", ix), item.label(), shown, item != NavItem::Chat, p.text);
                     panel = panel.child(line.on_click(cx.listener(move |this, _, _, cx| {
@@ -978,8 +985,8 @@ impl MainView {
             .flex()
             .flex_col()
             .gap_1();
-        let journal = self.state.read(cx).chrome.journal_on;
-        let list = self.nav.visible(journal);
+        let (journal, agents) = self.state.read(cx).chrome.nav_flags();
+        let list = self.nav.visible_for(journal, agents);
         // With two or more pets on, each pet has a row where Chat is.
         let pet_rows = self.state.read(cx).pets.rows();
         for (slot, row) in sidebar_rows(&list, pet_rows.len()) {

@@ -24,9 +24,12 @@ enum HostWindows {
         }
     }
 
+    /// Whether an app of this bundle id is installed on this Mac.
+    static var isAppInstalled: ((String) -> Bool)? { { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil } }
+
     /// The target the config picks for the session, opened with `effects`.
     static func focus(_ session: AgentSession, config: Config, effects: SourceJumper.Effects,
-                      isInstalled: (String) -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }) {
+                      isInstalled: (String) -> Bool = { isAppInstalled?($0) ?? false }) {
         // A background job's row opens its thread in a window, which only the app's own windows can show.
         guard session.source != .job else { return }
         let target = Editors.resolve(session: session, openIn: config.openIn, custom: config.editors, isInstalled: isInstalled,
@@ -36,6 +39,7 @@ enum HostWindows {
     #else
     static var appInfo: AppInfo? { nil }
     static func focusHandler(api: IronPetAPI) -> ((AgentSession) -> Void)? { nil }
+    static var isAppInstalled: ((String) -> Bool)? { nil }
     #endif
 }
 

@@ -26,6 +26,7 @@ pub(super) use pet_gallery::GalleryUi;
 mod server;
 mod skills;
 pub(super) use server::ServerPanel;
+mod sessions;
 mod updates;
 
 use super::{AddScope, Effect, Field, OpenMemory, OpenScreen, PageInputs, SettingsView, Synced};
@@ -2135,6 +2136,7 @@ impl SettingsView {
         ));
         sections.push(self.updates_group(cx));
         sections.push(self.skills_group(cx));
+        sections.extend(self.sessions_groups(cx));
         sections.push(
             div().flex().justify_end().child(
                 button("open-config", "Open config.json", p.text)

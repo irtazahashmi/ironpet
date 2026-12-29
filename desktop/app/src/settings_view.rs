@@ -975,6 +975,7 @@ impl SettingsView {
                     this.state.read(cx).refresh_pets();
                 }
                 this.pages = pages;
+                this.sync_agents_item(cx);
                 this.busy = false;
                 this.sync_inputs(cx);
                 this.load_thumbs(cx);

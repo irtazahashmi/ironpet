@@ -629,6 +629,7 @@ package final class RemoteServer {
         addWisprRoutes(to: router)
         addReplyDraftRoutes(to: router)
         addAgentFocusRoutes(to: router)
+        addSessionSettingsRoutes(to: router)
         addDesktopAgentRoutes(to: router)
         addMeetingStartRoutes(to: router)
     }
@@ -1455,7 +1456,7 @@ package final class RemoteServer {
                           sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local))
     }
 
-    private nonisolated func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
+    nonisolated func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         return await Self.reply(200) { try await body(self.host(for: device, context)) }
     }
