@@ -28,6 +28,15 @@ package enum ModelGroup: String, CaseIterable, Equatable {
         case .speakerLabels: "Speaker labels"
         }
     }
+
+    /// The line under the group, which the Mac and the desktop app both show.
+    package var footer: String {
+        switch self {
+        case .speechToText: "Dictation, voice notes, voice mode and meetings share one speech-to-text model. The wake word and the desktop agent always use Parakeet. Deleting the model you use turns these off until you download it again or pick another."
+        case .textToSpeech: "Spoken replies use the model marked in use. Picking another model keeps the first one on disk."
+        case .speakerLabels: "Splits the other side of a call into speakers. Turn it on under Meetings."
+        }
+    }
 }
 
 package enum ModelsPageState: Equatable {

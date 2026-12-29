@@ -262,6 +262,13 @@ pub trait PagesHost {
     fn speech_models_warm_up(&self, _engine: &str) -> Result<crate::speech_models::ModelsState, String> {
         Err(NO_MODELS.into())
     }
+    /// Settings > Models: the groups of models, or why there are none.
+    fn models_page(&self) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
+        Err(crate::models_page::ModelsError::Unavailable)
+    }
+    fn models_action(&self, _verb: &str, _id: &str) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
+        Err(crate::models_page::ModelsError::Unavailable)
+    }
     /// The Telegram bot's state.
     fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
         Err(NO_TELEGRAM.into())
@@ -591,6 +598,12 @@ impl PagesHost for Client {
     fn speech_models_warm_up(&self, engine: &str) -> Result<crate::speech_models::ModelsState, String> {
         Client::speech_models_post(self, "warm-up", serde_json::json!({ "engine": engine }), true).map_err(|e| host_message(&e))
     }
+    fn models_page(&self) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
+        Client::models_page(self).map_err(models_error)
+    }
+    fn models_action(&self, verb: &str, id: &str) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
+        Client::models_post(self, verb, id).map_err(models_error)
+    }
     fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
         Client::telegram_state(self).map_err(|e| host_message(&e))
     }
@@ -667,6 +680,8 @@ pub struct PagesModel {
     pub live: crate::meeting_live::LiveModel,
     pub voice: crate::voice_page::VoiceModel,
     pub models: crate::speech_models::ModelsModel,
+    /// The Models tab.
+    pub models_page: crate::models_page::ModelsPageModel,
     /// The capture status of the Screen tab, or the host's refusal.
     pub screen: Option<Result<crate::screen::Status, String>>,
     /// The apps capture has stored text of, for the Add app menu. Empty when the host lists none.
@@ -707,6 +722,16 @@ impl PagesModel {
         self.screen = Some(host.screen_resume());
     }
 
+    /// Runs a button of the Models tab. Use also reads the settings and the older speech-models state again, so the Voice page's
+    /// engine select shows the new choice.
+    pub fn models_run(&mut self, host: &dyn PagesHost, action: &crate::models_page::RowAction, id: &str) {
+        self.models_page.run(host, action, id);
+        if *action == crate::models_page::RowAction::Use {
+            self.form.load(host);
+            self.models.load(host);
+        }
+    }
+
     /// Reads what `tab` shows from the host.
     pub fn load_tab(&mut self, tab: SettingsTab, host: &dyn PagesHost) {
         self.data.clear();
@@ -730,6 +755,10 @@ impl PagesModel {
                 let on = self.form.bool("voice.enabled");
                 self.voice.load(host, on);
                 self.models.load(host);
+            }
+            SettingsTab::Models => {
+                self.models_page.confirm = None;
+                self.models_page.load(host);
             }
             SettingsTab::Automations
             | SettingsTab::Inbox
@@ -1394,5 +1423,36 @@ mod summary_tests {
         assert_eq!(memory_summary(6, 4), "6 facts on 4 pages");
         assert_eq!(memory_summary(1, 1), "1 fact on 1 page");
         assert_eq!(memory_summary(0, 0), "0 facts on 0 pages");
+    }
+}
+
+/// 404 is an older server and 503 a server without on-device models. Every other failure keeps the host's own message.
+fn models_error(error: crate::client::ClientError) -> crate::models_page::ModelsError {
+    use crate::models_page::ModelsError;
+    match &error {
+        crate::client::ClientError::Api { status: 404, .. } => ModelsError::OldServer,
+        crate::client::ClientError::Api { status: 503, .. } => ModelsError::Unavailable,
+        _ => ModelsError::Failed(host_message(&error)),
+    }
+}
+
+impl<T: PagesHost + ?Sized> crate::models_page::ModelsApi for T {
+    fn page(&self) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
+        self.models_page()
+    }
+    fn act(&self, verb: &str, id: &str) -> Result<crate::models_page::PageState, crate::models_page::ModelsError> {
+        self.models_action(verb, id)
+    }
+    fn legacy_state(&self) -> Result<crate::speech_models::ModelsState, String> {
+        self.speech_models()
+    }
+    fn legacy_download(&self, id: &str) -> Result<crate::speech_models::ModelsState, String> {
+        self.speech_models_download(Some(id))
+    }
+    fn legacy_cancel(&self) -> Result<crate::speech_models::ModelsState, String> {
+        self.speech_models_cancel()
+    }
+    fn legacy_remove(&self, id: &str) -> Result<crate::speech_models::ModelsState, String> {
+        self.speech_models_remove(Some(id))
     }
 }

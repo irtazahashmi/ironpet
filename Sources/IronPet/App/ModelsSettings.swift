@@ -38,7 +38,7 @@ struct ModelsSettings: View {
                 } header: {
                     HStack { Text(group.title); if group.group == .speechToText { RatingsLegendButton() } }
                 } footer: {
-                    Text(Self.footer(group.group)).font(.caption).foregroundStyle(.secondary)
+                    Text(group.group.footer).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -50,14 +50,6 @@ struct ModelsSettings: View {
             Button("Delete \(row.name)", role: .destructive) { delete(row) }
         } message: { row in
             Text(ModelsPage.deleteConfirmation(row: row) ?? "")
-        }
-    }
-
-    static func footer(_ group: ModelGroup) -> String {
-        switch group {
-        case .speechToText: "Dictation, voice notes, voice mode and meetings share one speech-to-text model. The wake word and the desktop agent always use Parakeet. Deleting the model you use turns these off until you download it again or pick another."
-        case .textToSpeech: "Spoken replies use the model marked in use. Picking another model keeps the first one on disk."
-        case .speakerLabels: "Splits the other side of a call into speakers. Turn it on under Meetings."
         }
     }
 

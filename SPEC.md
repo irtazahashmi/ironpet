@@ -226,7 +226,7 @@ On macOS the server links `IronPetMacServer`, the Mac adapters that the Mac app 
 
 | Engine | Server code | What the desktop app draws or sends |
 |---|---|---|
-| On-device speech: Parakeet, Kokoro and Supertonic through FluidAudio, with the model list and downloads | `MacServerSpeech`, `MacServer+Speech.swift`, `MacSpeechModels` | The Speech models page and spoken replies as `tts.*` frames. Linux and Windows keep the cloud voice key and `UnsupportedSpeechOutput` |
+| On-device speech: Parakeet, Kokoro and Supertonic through FluidAudio, with the model list and downloads | `MacServerSpeech`, `MacServer+Speech.swift`, `MacSpeechModels` | The Speech models page, the Models page (`/v1/settings/models*`, one model per call through `SpeechModelsControl`; the desktop app falls back to the speech-models routes on a 404) and spoken replies as `tts.*` frames. Linux and Windows keep the cloud voice key and `UnsupportedSpeechOutput` |
 | Screen capture: Accessibility text, Vision OCR, the store, the time ledger, the journal's screen text, the weekly review and writing style learning | `MacServerCapture`, `CaptureService`, `CaptureAXSource` | The Screen page reads `/v1/screen/*` |
 | Meetings: recorder (microphone and call audio), diarization, call roster readers and the call offer | `MacServerMeetings`, `MeetingController`, `CallMonitor`, `CallRoster*` | The recording panel from `GET /v1/meetings/state`, with `recording_supported`, and the one-time consent notice before `POST /v1/meetings/start` |
 | Terminal for dashboards | `MacServerTerminal`, `MacTerminalProcess` | The terminal component over `GET /v1/terminal` |

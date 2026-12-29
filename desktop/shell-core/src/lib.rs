@@ -35,6 +35,7 @@ pub mod meeting_live;
 pub mod meeting_page;
 pub mod menu;
 pub mod models;
+pub mod models_page;
 pub mod nav;
 pub mod notifications;
 pub mod notify;

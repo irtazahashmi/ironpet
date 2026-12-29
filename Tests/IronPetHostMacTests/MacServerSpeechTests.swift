@@ -35,6 +35,32 @@ final class MacServerSpeechTests: XCTestCase {
         XCTAssertEqual(control.engines.first?.id, SpeechModelID.parakeetUltra.rawValue)
     }
 
+    /// The Models page reads the disk state per row, acts on one row, and lists Whisper Large v3 as an engine once it is downloaded.
+    func testModelRowsActOnOneModelAndLargeV3IsAnEngine() async throws {
+        final class Files { var present: Set<OnDeviceVoiceModels.Kind> = [.whisperLargeV3] }
+        let files = Files()
+        let defaults = makeTestDefaults("macserverspeech-models").defaults
+        defaults.set(true, forKey: "onDeviceVoiceReady.whisperLargeV3")
+        let models = OnDeviceVoiceModels(defaults: defaults, engine: nil,
+                                         download: { kind, _ in files.present.insert(kind) },
+                                         filesPresent: { files.present.contains($0) },
+                                         deleteFiles: { files.present.remove($0) },
+                                         bytesOnDisk: { files.present.contains($0) ? 7 : 0 })
+        let speakers = SpeakerModels(defaults: makeTestDefaults("macserverspeech-speakers").defaults, cachePresent: { false }, download: { _ in })
+        let control = MacSpeechModels(models: models, speakers: speakers)
+        XCTAssertEqual(Set(control.modelStates().keys), Set(OnDeviceVoiceModels.Kind.allCases.map(\.rawValue) + [ModelsPage.speakers]))
+        XCTAssertEqual(control.modelStates()["whisperLargeV3"], .ready, "a model already on disk is recognised")
+        XCTAssertEqual(control.modelBytes()["whisperLargeV3"], 7)
+        XCTAssertEqual(control.engines.map(\.id), ["parakeet-ultra", "whisper-large-v3"])
+        control.downloadModel("speakers")
+        await speakers.waitUntilSettled()
+        XCTAssertEqual(control.modelStates()[ModelsPage.speakers], .ready)
+        XCTAssertEqual(models.downloadCount, 0, "a speaker download starts no speech model")
+        await control.removeModel("whisperLargeV3")
+        XCTAssertEqual(control.modelStates()["whisperLargeV3"], .notDownloaded)
+        XCTAssertEqual(control.modelStates()[ModelsPage.speakers], .ready, "delete acts on one row")
+    }
+
     private func say(_ text: String, to url: URL) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
