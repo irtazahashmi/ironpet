@@ -463,7 +463,7 @@ impl gpui::Render for TerminalView {
         if let Phase::Stopped(why) = &self.session.phase {
             return shell
                 .p(px(PAD * 2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui::tpx(12.0))
                 .text_color(rgb(p.muted))
                 .child(SharedString::from(why.clone()))
                 .into_any_element();
@@ -473,7 +473,7 @@ impl gpui::Render for TerminalView {
             let text = StyledText::new(SharedString::from(line.text));
             let text = if line.runs.is_empty() { text } else { text.with_runs(line.runs) };
             grid = grid.child(
-                div().h(px(LINE_HEIGHT)).flex_none().w_full().overflow_hidden().whitespace_nowrap().font_family(MONO).text_size(px(FONT_SIZE)).child(text),
+                div().h(px(LINE_HEIGHT)).flex_none().w_full().overflow_hidden().whitespace_nowrap().font_family(MONO).text_size(crate::ui::tpx(FONT_SIZE)).child(text),
             );
         }
         let mut shell = shell.child(grid);
@@ -492,7 +492,7 @@ impl gpui::Render for TerminalView {
                     .py(px(2.0))
                     .rounded(px(5.0))
                     .bg(rgb(p.chip_bg))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui::tpx(11.0))
                     .text_color(rgb(p.chip_text))
                     .child(SharedString::from(text)),
             );

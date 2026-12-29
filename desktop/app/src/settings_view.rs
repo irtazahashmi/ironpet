@@ -1112,7 +1112,7 @@ impl Render for SettingsView {
         let message_colour = if self.model.error().is_some() { p.bad } else { p.good };
 
         let mut list = div()
-            .w(px(190.0))
+            .w(px(190.0 * ui::text_scale().max(1.0)))
             .flex_none()
             .h_full()
             .p_2()
@@ -1132,7 +1132,7 @@ impl Render for SettingsView {
                     .items_center()
                     .gap_2()
                     .rounded_md()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui::tpx(13.0))
                     .cursor_pointer()
                     .when(selected, |r| r.bg(crate::ui::field_fill()))
                     .hover(|r| r.bg(crate::ui::hover_fill()))
@@ -1162,9 +1162,9 @@ impl Render for SettingsView {
                     .flex()
                     .flex_col()
                     .gap_5()
-                    .children(page_error.map(|e| div().text_size(px(12.0)).text_color(rgb(p.bad)).child(e)))
+                    .children(page_error.map(|e| div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(e)))
                     .children(sections)
-                    .child(div().min_h(px(16.0)).text_size(px(11.0)).text_color(rgb(message_colour)).child(message)),
+                    .child(div().min_h(px(16.0)).text_size(crate::ui::tpx(11.0)).text_color(rgb(message_colour)).child(message)),
             );
         // Add Rule is a sheet over the whole page, with Cancel and Add, as on the Mac.
         let sheet = (self.adding_rule && self.tab == SettingsTab::WritingStyle).then(|| {
@@ -1275,6 +1275,47 @@ mod tests {
             }
         });
         (url, seen)
+    }
+
+    #[gpui::test]
+    fn the_window_and_pet_settings_are_this_computers_own_and_send_nothing_to_the_host(cx: &mut TestAppContext) {
+        use ironpet_shell_core::theme::TextSize;
+        let (url, seen) = host();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(dir.path().join("s.json")));
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup { client: Arc::new(Client::new(&url, Some("t".into()))), settings: store.clone(), host_name: "Office PC".into() });
+            state
+        });
+        let window = cx.add_window(|window, cx| crate::main_window::MainView::new(state.clone(), ironpet_shell_core::nav::Nav::in_memory(false, false), window, cx));
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        for _ in 0..10 {
+            vcx.run_until_parked();
+            thread::sleep(std::time::Duration::from_millis(40));
+        }
+        seen.lock().unwrap().clear();
+
+        state.update(&mut vcx, |state, cx| {
+            state.set_text_size(TextSize::Large, cx);
+            state.set_auto_hide(true, cx);
+            state.set_pet_shown(false, cx);
+            state.set_pet_on_top(false, cx);
+            state.set_system_notifications(false, cx);
+        });
+        for _ in 0..5 {
+            vcx.run_until_parked();
+            thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let saved = store.load();
+        assert_eq!(saved.text_size, TextSize::Large);
+        assert!(saved.auto_hide && saved.pet_hidden && saved.pet_below_others && saved.system_notifications_off);
+        let writes: Vec<_> = seen.lock().unwrap().iter().filter(|l| !l.starts_with("GET ")).cloned().collect();
+        assert!(writes.is_empty(), "nothing is written to the host: {writes:?}");
+        // The page reads the same values.
+        assert!(!state.read_with(&vcx, |s, _| s.pet_shown));
+        assert_eq!(state.read_with(&vcx, |s, _| s.text_size.scale()), 1.15);
     }
 
     #[gpui::test]

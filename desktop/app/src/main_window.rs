@@ -75,7 +75,7 @@ impl Render for RowLabel {
             .border_1()
             .border_color(ui::divider())
             .shadow_md()
-            .text_size(px(12.0))
+            .text_size(crate::ui::tpx(12.0))
             .text_color(rgb(ui::palette().text))
             .child(self.0.clone())
     }
@@ -144,6 +144,21 @@ fn header_drag_started(start: Point<Pixels>, now: Point<Pixels>) -> bool {
     (now - start).magnitude() > f64::from(HEADER_DRAG_SLOP)
 }
 
+/// What keeps the main window open although another app took the focus, as on the Mac: a file dialog of the app, a meeting being
+/// recorded, a voice recording or transcription under way, and another window of the app that took the focus.
+#[derive(Clone, Copy, Default)]
+struct Holds {
+    dialog_open: bool,
+    capture_running: bool,
+    voice_busy: bool,
+    other_window_active: bool,
+}
+
+/// Whether the window closes now that it lost the focus.
+fn should_auto_hide(enabled: bool, holds: Holds) -> bool {
+    enabled && !(holds.dialog_open || holds.capture_running || holds.voice_busy || holds.other_window_active)
+}
+
 pub struct MainView {
     state: Entity<AppState>,
     nav: Nav,
@@ -162,6 +177,7 @@ pub struct MainView {
     _open_pet_chat: Subscription,
     _open_screen: Subscription,
     _notification_links: Subscription,
+    _auto_hide: Subscription,
     _dashboards: Vec<Subscription>,
     resize: Option<Resize>,
     /// Where the mouse went down on the header, until it moves far enough to drag the window.
@@ -369,6 +385,24 @@ impl MainView {
         let notification_links = cx.subscribe_in(&screens.notifications, window, |this, _, event: &crate::browse_view::OpenSection, window, cx| {
             this.select(event.0, window, cx);
         });
+        // With "Auto-hide chat when not in focus" on, the window closes when another app takes the focus. The setting is read here each
+        // time, so a change applies without a restart.
+        let auto_hide = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                return;
+            }
+            let holds = Holds {
+                dialog_open: ui::dialog_open(),
+                capture_running: crate::meeting_panel::recording(),
+                voice_busy: this.screens.chat.read(cx).voice_busy(),
+                other_window_active: cx.active_window().is_some_and(|other| other != window.window_handle()),
+            };
+            if should_auto_hide(this.state.read(cx).auto_hide, holds) {
+                // The chat and the draft stay in the state, and the next window opens on them.
+                this.screens.chat.update(cx, |chat, cx| chat.stash_draft(cx));
+                window.remove_window();
+            }
+        });
         let mut view = Self {
             state,
             nav,
@@ -387,6 +421,7 @@ impl MainView {
             _open_pet_chat: open_pet_chat,
             _open_screen: open_screen,
             _notification_links: notification_links,
+            _auto_hide: auto_hide,
             _dashboards: dashboards_watch,
             resize: None,
             header_press: None,
@@ -571,13 +606,19 @@ impl MainView {
             Some(r) if r.width < RAIL_SNAP => r.width,
             Some(r) => r.width.max(SIDEBAR_MIN),
             None if self.nav.collapsed() => RAIL_WIDTH,
-            None => self.nav.width(),
+            None => self.nav.width() * Self::sidebar_growth(),
         }
+    }
+
+    /// The sidebar grows with the Text size, so its labels keep room. It never shrinks below the saved width.
+    fn sidebar_growth() -> f32 {
+        // Labels such as "Notifications" are wide, so the sidebar grows faster than the text.
+        ui::text_scale().max(1.0).powf(1.5)
     }
 
     fn end_resize(&mut self, cx: &mut Context<Self>) {
         if let Some(r) = self.resize.take() {
-            self.nav.finish_resize(r.width);
+            self.nav.finish_resize(r.width / Self::sidebar_growth());
             cx.notify();
         }
     }
@@ -603,7 +644,7 @@ impl MainView {
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let Some(r) = this.resize.as_mut() else { return };
-                r.width = (r.start_width + f32::from(event.position.x) - r.start_x).clamp(RAIL_WIDTH, SIDEBAR_MAX);
+                r.width = (r.start_width + f32::from(event.position.x) - r.start_x).clamp(RAIL_WIDTH, SIDEBAR_MAX * Self::sidebar_growth());
                 cx.notify();
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)))
@@ -620,7 +661,7 @@ impl MainView {
             .h(px(24.0))
             .px_1p5()
             .rounded(px(5.0))
-            .text_size(px(13.0))
+            .text_size(crate::ui::tpx(13.0))
             .text_color(rgb(colour))
             .when(!enabled, |d| d.opacity(0.45))
             .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(ui::hover_fill())))
@@ -748,14 +789,14 @@ impl MainView {
                     .text_color(rgb(icon_colour)),
             )
             .when(!collapsed, |row| {
-                row.child(div().flex_1().min_w_0().truncate().text_size(px(13.0)).child(item.label()))
+                row.child(div().flex_1().min_w_0().truncate().text_size(crate::ui::tpx(13.0)).child(item.label()))
                     .when_some(badge, |row, count| {
                         row.child(
                             div()
                                 .px_1p5()
                                 .rounded_full()
                                 .bg(ui::hover_fill())
-                                .text_size(px(11.0))
+                                .text_size(crate::ui::tpx(11.0))
                                 .text_color(rgb(p.muted))
                                 .child(count.to_string()),
                         )
@@ -776,7 +817,7 @@ impl MainView {
                             .justify_center()
                             .rounded_full()
                             .bg(rgb(p.accent))
-                            .text_size(px(10.0))
+                            .text_size(crate::ui::tpx(10.0))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(p.on_accent))
                             .child(count.to_string()),
@@ -844,7 +885,7 @@ impl MainView {
             }))
             .child(face)
             .when(!collapsed, |r| {
-                r.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).child(name))
+                r.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(13.0)).child(name))
                     .when(status == RowState::Working, |r| r.child(dots()))
                     .when(status == RowState::Attention, |r| r.child(div().flex_none().size(px(8.0)).rounded_full().bg(rgb(p.accent))))
             })
@@ -920,9 +961,9 @@ impl MainView {
             .on_click(cx.listener(move |this, _, window, cx| this.select_dashboard(&id, window, cx)))
             .child(svg().path(item.icon).size(px(if collapsed { RAIL_ICON } else { ROW_ICON })).flex_none().text_color(rgb(item.color)))
             .when(!collapsed, |row| {
-                row.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).child(gpui::SharedString::from(item.title.clone())))
+                row.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(13.0)).child(gpui::SharedString::from(item.title.clone())))
                     .when_some(dashboard_badge(item.count), |row, count| {
-                        row.child(div().flex_none().px_1p5().rounded_full().bg(ui::hover_fill()).text_size(px(11.0)).text_color(rgb(p.muted)).child(count.to_string()))
+                        row.child(div().flex_none().px_1p5().rounded_full().bg(ui::hover_fill()).text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(count.to_string()))
                     })
             })
             .when(collapsed, |row| {
@@ -940,7 +981,7 @@ impl MainView {
                             .justify_center()
                             .rounded_full()
                             .bg(rgb(p.accent))
-                            .text_size(px(10.0))
+                            .text_size(crate::ui::tpx(10.0))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(p.on_accent))
                             .child(count.to_string()),
@@ -1032,6 +1073,10 @@ impl Render for MainView {
             WindowAppearance::Light | WindowAppearance::VibrantLight
         );
         ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
+        // The text size too: `tpx` reads the scale while the pages draw, and `text_sm`, `text_xs` and unsized text follow the rem.
+        let scale = self.state.read(cx).text_size.scale();
+        ui::set_text_scale(scale);
+        window.set_rem_size(px(16.0 * scale));
         let background = self.state.read(cx).chrome.background.clone();
         ui::set_content_width(f32::from(window.viewport_size().width) - self.sidebar_width());
         let root = div()
@@ -1143,7 +1188,7 @@ impl MainView {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui::tpx(12.0))
                         .text_color(rgb(p.text))
                         .child(div().flex_1().min_w(px(0.0)).child(SharedString::from(notice.text)))
                         .child(ui::button("on-server-copy", "Copy path", p.text).on_click(cx.listener(move |_, _, _, cx| {
@@ -1181,6 +1226,103 @@ mod rail_tests {
         assert!(RAIL_MARK_INSET >= 0.0 && RAIL_MARK_INSET + RAIL_MARK_SIZE <= icon_h);
         assert!(left >= face_core_right, "the mark starts at {left}, the face's middle ends at {face_core_right}");
         assert!((8.0..=10.0).contains(&RAIL_MARK_SIZE));
+    }
+}
+
+#[cfg(test)]
+mod auto_hide_tests {
+    use super::*;
+
+    #[test]
+    fn the_window_closes_only_when_the_setting_is_on_and_nothing_holds_it() {
+        assert!(should_auto_hide(true, Holds::default()));
+        assert!(!should_auto_hide(false, Holds::default()), "off: it stays open");
+        for held in [
+            Holds { dialog_open: true, ..Holds::default() },
+            Holds { capture_running: true, ..Holds::default() },
+            Holds { voice_busy: true, ..Holds::default() },
+            Holds { other_window_active: true, ..Holds::default() },
+        ] {
+            assert!(!should_auto_hide(true, held));
+        }
+    }
+}
+
+#[cfg(test)]
+mod auto_hide_window_tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    fn open(cx: &mut TestAppContext, auto_hide: bool) -> (gpui::WindowHandle<MainView>, Entity<AppState>) {
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.auto_hide = auto_hide;
+            let record = ironpet_shell_core::pet_records::PetRecord {
+                id: "agent-1".into(),
+                number: 1,
+                name: "Ghost".into(),
+                pet: None,
+                agent_cli: "claude".into(),
+                model: None,
+                instructions: String::new(),
+                enabled: true,
+            };
+            state.pets.set_pets(ironpet_shell_core::pet_chats::sidebar_pets(&[record]));
+            state.pets.select("agent-1");
+            state
+        });
+        let window = cx.add_window(|window, cx| MainView::new(state.clone(), Nav::in_memory(false, false), window, cx));
+        (window, state)
+    }
+
+    #[gpui::test]
+    fn another_app_taking_the_focus_closes_the_window_and_keeps_the_draft(cx: &mut TestAppContext) {
+        let (window, state) = open(cx, true);
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        window.update(&mut vcx, |view, _, cx| view.screens.chat.update(cx, |chat, cx| chat.type_draft("half a message", cx))).unwrap();
+        vcx.deactivate_window();
+        assert!(window.update(&mut vcx, |_, _, _| ()).is_err(), "the window is gone");
+        let kept = state.update(&mut vcx, |state, _| {
+            let key = state.pets.routing().key(Some("agent-1"));
+            state.pets.slot(&key).draft.clone()
+        });
+        assert_eq!(kept, "half a message");
+
+        // The next window shows the draft again.
+        let reopened = vcx.add_window(|window, cx| MainView::new(state.clone(), Nav::in_memory(false, false), window, cx));
+        let shown = reopened.update(&mut vcx, |view, _, cx| view.screens.chat.read(cx).draft(cx)).unwrap();
+        assert_eq!(shown, "half a message");
+    }
+
+    #[gpui::test]
+    fn with_the_setting_off_the_window_stays_open(cx: &mut TestAppContext) {
+        let (window, _state) = open(cx, false);
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        vcx.deactivate_window();
+        assert!(window.update(&mut vcx, |_, _, _| ()).is_ok(), "the window is still open");
+    }
+
+    #[gpui::test]
+    fn the_text_size_sets_the_scale_and_the_rem_of_the_window_at_once(cx: &mut TestAppContext) {
+        let (window, state) = open(cx, false);
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        assert_eq!(window.update(&mut vcx, |_, window, _| f32::from(window.rem_size())).unwrap(), 16.0);
+        assert_eq!(ui::text_scale(), 1.0);
+        state.update(&mut vcx, |state, cx| state.set_text_size(ironpet_shell_core::theme::TextSize::ExtraLarge, cx));
+        vcx.run_until_parked();
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        assert_eq!(ui::text_scale(), 1.3, "the pages draw at the new size without a reopen");
+        let rem = window.update(&mut vcx, |_, window, _| f32::from(window.rem_size())).unwrap();
+        assert!((rem - 20.8).abs() < 0.01, "the rem follows: {rem}");
     }
 }
 

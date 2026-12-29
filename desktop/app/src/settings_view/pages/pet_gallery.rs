@@ -110,7 +110,7 @@ impl SettingsView {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui::tpx(11.0))
                             .text_color(rgb(if tile.current { p.text } else { p.muted }))
                             .child(SharedString::from(tile.name.clone())),
                     ),
@@ -140,7 +140,7 @@ impl SettingsView {
                             .border_color(ui::divider())
                             .child(glyph("icons/wand.svg", 18.0, p.muted)),
                     )
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child("Build a new pet")),
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child("Build a new pet")),
             );
         }
         let mut body = div().flex().flex_col().gap_2().child(grid);
@@ -158,7 +158,7 @@ impl SettingsView {
         }
         body = body.child(buttons);
         body.child(match gallery.error() {
-            Some(error) => div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(error.to_string())),
+            Some(error) => div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(error.to_string())),
             None => muted(gallery.help_line()),
         })
         .pb_3()
@@ -179,7 +179,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::MEDIUM).child("Describe your pet"))
+            .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::MEDIUM).child("Describe your pet"))
             .child(
                 div().flex().items_center().gap_2().child(framed(input)).child(
                     button("pet-describe-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {

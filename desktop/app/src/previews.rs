@@ -2209,6 +2209,10 @@ enum PanelCase {
     ScreenUnavailable,
     /// One capture open.
     ScreenCapture,
+    /// The Text size at Extra Large, to look for text that clips.
+    TextSizeExtraLarge,
+    /// Settings, General: every setting of the App group changed from its default, and the window as tall as the page.
+    WindowSettings,
 }
 
 /// The state of the Settings tabs that read the host's settings.
@@ -2353,7 +2357,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
 /// How far the General page scrolls to show "Open sessions in" at the top.
 const SESSIONS_SCROLL: f32 = 1400.0;
 
-const SHOTS: [Shot; 175] = [
+const SHOTS: &[Shot] = &[
     Shot {
         name: "main-settings-sessions-this-computer",
         item: NavItem::Settings,
@@ -4070,6 +4074,71 @@ const SHOTS: [Shot; 175] = [
         pages: PagesCase::Standard,
         panel: PanelCase::None,
     },
+    Shot {
+        name: "main-settings-app-group",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-app-group-changed",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::WindowSettings,
+    },
+    Shot {
+        name: "main-settings-extra-large",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::TextSizeExtraLarge,
+    },
+    Shot {
+        name: "main-chat-extra-large",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::TextSizeExtraLarge,
+    },
+    Shot {
+        name: "main-tasks-extra-large",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::TextSizeExtraLarge,
+    },
     onboarding_shot("onboarding-welcome", 0),
     onboarding_shot("onboarding-welcome-server-named", 26),
     onboarding_shot("onboarding-welcome-server-unnamed", 27),
@@ -4534,6 +4603,17 @@ fn open_shot(
             crate::wake::preview_heard("remind me to water the plants");
         }
         s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0, notifications: 1 };
+        match shot.panel {
+            PanelCase::TextSizeExtraLarge => s.text_size = ironpet_shell_core::theme::TextSize::ExtraLarge,
+            PanelCase::WindowSettings => {
+                s.text_size = ironpet_shell_core::theme::TextSize::Large;
+                s.auto_hide = true;
+                s.pet_shown = false;
+                s.pet_on_top = false;
+                s.system_notifications_off.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            _ => {}
+        }
     });
     if matches!(shot.panel, PanelCase::PetRows) {
         state.update(cx, |s, cx| apply_sample_pets(s, cx));
@@ -4543,6 +4623,9 @@ fn open_shot(
     }
     let mut opts = if shot.onboarding_step.is_some() {
         options(900.0, 640.0, false)
+    } else if shot.name.contains("-app-group") {
+        // The App group is far down the General page. The window is as tall as the page.
+        options(780.0, 2300.0, false)
     } else if shot.name.starts_with("wide-") {
         // 1,600 points wide, to check that titles and content line up on a wide window.
         options(1600.0, 900.0, false)

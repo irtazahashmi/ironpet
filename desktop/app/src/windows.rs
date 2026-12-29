@@ -17,6 +17,10 @@ use crate::state::AppState;
 #[derive(Default)]
 pub struct Windows {
     pub pet: Option<WindowHandle<PetView>>,
+    /// The pet window is being opened, so the loop does not open a second one before the first is ready.
+    pub pet_opening: bool,
+    /// The "always on top" value last applied to the open pet window.
+    pub pet_on_top: Option<bool>,
     pub main: Option<WindowHandle<MainView>>,
 }
 
@@ -97,7 +101,57 @@ fn main_window_options(cx: &mut App) -> WindowOptions {
     }
 }
 
+/// What the loop does so the pet window matches "Show pet on screen".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PetSync {
+    Open,
+    Close,
+    Keep,
+}
+
+pub fn pet_sync(shown: bool, window_open: bool, opening: bool) -> PetSync {
+    match (shown, window_open, opening) {
+        (true, false, false) => PetSync::Open,
+        (false, true, _) => PetSync::Close,
+        _ => PetSync::Keep,
+    }
+}
+
+/// Opens or closes the pet window to match `AppState::pet_shown`, and applies "Keep pet always on top" to an open one. Called when
+/// the state changes, so the tray, the Settings switch and a restart all go through the one value.
+pub fn sync_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
+    let (shown, on_top) = {
+        let state = state.read(cx);
+        (state.pet_shown, state.pet_on_top)
+    };
+    let (open, opening) = {
+        let w = windows.borrow();
+        (w.pet, w.pet_opening)
+    };
+    match pet_sync(shown, open.is_some(), opening) {
+        PetSync::Open => open_pet(cx, state, windows),
+        PetSync::Close => {
+            let handle = windows.borrow_mut().pet.take();
+            windows.borrow_mut().pet_on_top = None;
+            if let Some(handle) = handle {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+        PetSync::Keep => {
+            if let Some(handle) = open {
+                if windows.borrow().pet_on_top != Some(on_top) {
+                    windows.borrow_mut().pet_on_top = Some(on_top);
+                    let _ = handle.update(cx, |_, window, _| crate::pet_frame::set_on_top(window, on_top));
+                }
+            }
+        }
+    }
+}
+
 pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCell<Windows>>) {
+    windows.borrow_mut().pet_opening = true;
+    let on_top = state.read(cx).pet_on_top;
+    windows.borrow_mut().pet_on_top = Some(on_top);
     let display = cx.primary_display().map(|d| d.bounds());
     let (width, height) = (px(PET_WIDTH), px(PET_HEIGHT));
     // The bottom-right corner of the screen, above the task bar.
@@ -128,6 +182,7 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
         },
         move |window, cx| {
             crate::pet_frame::strip_frame(window);
+            crate::pet_frame::set_on_top(window, on_top);
             cx.new(|cx| {
                 PetView::new(
                     state,
@@ -139,9 +194,14 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
     );
     let windows = windows.clone();
     cx.spawn(async move |_| {
-        if let Ok(handle) = handle.await {
-            windows.borrow_mut().pet = Some(handle);
+        let opened = handle.await;
+        let mut windows = windows.borrow_mut();
+        windows.pet_opening = false;
+        if let Ok(handle) = opened {
+            windows.pet = Some(handle);
         }
+        // The setting may have changed while the window opened. The loop looks again.
+        crate::signal::ring();
     })
     .detach();
 }
@@ -179,6 +239,45 @@ mod tests {
         pet_cx.simulate_click(point(px(40.0), px(40.0)), Modifiers::none());
         pet_cx.run_until_parked();
         assert_eq!(cx.update(|cx| cx.windows().len()), 2);
+    }
+
+    #[test]
+    fn the_pet_window_follows_the_setting() {
+        assert_eq!(pet_sync(true, false, false), PetSync::Open);
+        assert_eq!(pet_sync(true, false, true), PetSync::Keep, "it is still opening");
+        assert_eq!(pet_sync(true, true, false), PetSync::Keep);
+        assert_eq!(pet_sync(false, true, false), PetSync::Close);
+        assert_eq!(pet_sync(false, false, false), PetSync::Keep);
+        assert_eq!(pet_sync(false, false, true), PetSync::Keep);
+    }
+
+    #[gpui::test]
+    fn turning_show_pet_off_removes_the_pet_window_and_on_brings_it_back(cx: &mut TestAppContext) {
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let windows = Rc::new(RefCell::new(Windows::default()));
+
+        cx.update(|cx| sync_pet(cx, &state, &windows));
+        cx.run_until_parked();
+        assert!(windows.borrow().pet.is_some(), "the pet is shown by default");
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+
+        state.update(cx, |state, cx| state.set_pet_shown(false, cx));
+        cx.update(|cx| sync_pet(cx, &state, &windows));
+        cx.run_until_parked();
+        assert!(windows.borrow().pet.is_none());
+        assert_eq!(cx.update(|cx| cx.windows().len()), 0, "the pet window is gone");
+
+        // A second pass opens nothing while it stays off.
+        cx.update(|cx| sync_pet(cx, &state, &windows));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+
+        state.update(cx, |state, cx| state.set_pet_shown(true, cx));
+        cx.update(|cx| sync_pet(cx, &state, &windows));
+        cx.update(|cx| sync_pet(cx, &state, &windows));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.windows().len()), 1, "one pet window, though the loop ran twice while it opened");
     }
 
     #[gpui::test]

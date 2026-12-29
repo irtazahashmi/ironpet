@@ -163,7 +163,7 @@ impl TasksView {
             .overflow_hidden()
             .whitespace_nowrap()
             .rounded_md()
-            .text_size(px(13.0))
+            .text_size(crate::ui::tpx(13.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(|s| s.bg(crate::ui::hover_fill()))
@@ -180,7 +180,7 @@ impl TasksView {
             .items_center()
             .rounded_full()
             .bg(rgb(ui::palette().chip_bg))
-            .text_size(px(11.0))
+            .text_size(crate::ui::tpx(11.0))
             .text_color(rgb(ui::palette().chip_text))
             .child(label)
     }
@@ -290,17 +290,17 @@ impl TasksView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui::tpx(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .truncate()
                     .child(SharedString::from(task.title.clone())),
             )
             .children(task.labels.iter().map(|l| self.chip(SharedString::from(l.clone()))))
             .when_some(due, |row, due| {
-                row.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(due))
+                row.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(due))
             })
             .when_some(ago, |row, ago| {
-                row.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(ago))
+                row.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(ago))
             })
             .when_some(url, |row, url| {
                 row.child(
@@ -313,7 +313,7 @@ impl TasksView {
                         .h(px(20.0))
                         .rounded_md()
                         .bg(crate::ui::field_fill())
-                        .text_size(px(11.0))
+                        .text_size(crate::ui::tpx(11.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(crate::ui::field_hover_fill()))
                         .child("Open")
@@ -330,13 +330,13 @@ impl TasksView {
     fn detail(&self, task: &Task, now: i64, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let card = || div().flex_none().flex().flex_col().gap_2().p(px(14.0)).rounded(px(10.0)).bg(ui::card_fill());
-        let heading = |text: &'static str| div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(text);
+        let heading = |text: &'static str| div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(text);
         let fact = |icon: &'static str, text: String| {
             div()
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .text_size(px(12.0))
+                .text_size(crate::ui::tpx(12.0))
                 .text_color(rgb(p.muted))
                 .child(gpui::svg().path(icon).size(px(13.0)).flex_none().text_color(rgb(p.muted)))
                 .child(SharedString::from(text))
@@ -384,7 +384,7 @@ impl TasksView {
             card()
                 .child(
                     div()
-                        .text_size(px(22.0))
+                        .text_size(crate::ui::tpx(22.0))
                         .font_weight(gpui::FontWeight::BOLD)
                         .whitespace_normal()
                         .child(SharedString::from(task.title.clone())),
@@ -410,7 +410,7 @@ impl TasksView {
                     .items_center()
                     .gap_2()
                     .min_h(px(32.0))
-                    .text_size(px(13.0))
+                    .text_size(crate::ui::tpx(13.0))
                     .when(ix > 0, |d| d.border_t_1().border_color(ui::field_edge()))
                     .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)));
                 if let Some(url) = source.url.clone().filter(|u| !u.is_empty()) {
@@ -420,7 +420,7 @@ impl TasksView {
                             div()
                                 .max_w(gpui::relative(0.6))
                                 .truncate()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui::tpx(12.0))
                                 .text_color(rgb(p.accent))
                                 .child(SharedString::from(url.trim_start_matches("https://").to_string())),
                         )
@@ -603,7 +603,7 @@ impl Render for TasksView {
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .text_size(px(10.0))
+                        .text_size(crate::ui::tpx(10.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(gpui::rgba((p.muted << 8) | 0xcc))
                         .when_some(icon, |d, icon| {
@@ -652,7 +652,7 @@ impl Render for TasksView {
                             .rounded_md()
                             .cursor_pointer()
                             .hover(|s| s.bg(ui::hover_fill()))
-                            .text_size(px(13.0))
+                            .text_size(crate::ui::tpx(13.0))
                             .child(gpui::svg().path("icons/chevron-left.svg").size(px(14.0)).text_color(rgb(p.text)))
                             .child("Inbox")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -675,7 +675,7 @@ impl Render for TasksView {
             .text_color(rgb(p.text))
             .child(
                 ui::view_header("Inbox")
-                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(format!("{open} open")))
+                    .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(format!("{open} open")))
                     .child(
                         Self::menu_button("group-menu", "icons/stack.svg", group_label).on_click(cx.listener(
                             move |this, _, _, cx| {
@@ -706,7 +706,7 @@ impl Render for TasksView {
                             .bg(ui::button_fill())
                             .border_1()
                             .border_color(if ui::mode() == ironpet_shell_core::theme::Mode::Light { gpui::rgba(0x00000026) } else { gpui::rgba((p.accent << 8) | 0x40) })
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(crate::ui::field_hover_fill()))
                             .child(gpui::svg().path("icons/plus.svg").size(px(11.0)).text_color(rgb(p.text)))

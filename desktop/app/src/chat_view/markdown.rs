@@ -187,7 +187,7 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
         col = match block {
             Block::Paragraph(spans) => col.child(
                 div()
-                    .text_size(px(size))
+                    .text_size(crate::ui::tpx(size))
                     .whitespace_normal()
                     .child(ctx.piece(id, spans, colour, None, &here, PieceKind::Text)),
             ),
@@ -195,7 +195,7 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
                 let weight = if *level <= 2 || matches!(ctx.look.headings, Headings::Flat(_)) { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
                 col.child(
                     div()
-                        .text_size(px(ctx.look.heading_px(*level)))
+                        .text_size(crate::ui::tpx(ctx.look.heading_px(*level)))
                         .whitespace_normal()
                         .child(ctx.piece(id, spans, colour, Some(weight), &here, PieceKind::Text)),
                 )
@@ -214,7 +214,7 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
             // The chat draws its own button for this (see `ConnectApp`). Elsewhere it reads as its label.
             Block::Connect { label, .. } => {
                 let spans = [Span { text: label.clone(), style: ironpet_shell_core::transcript::Style::plain() }];
-                col.child(div().text_size(px(size)).whitespace_normal().child(ctx.piece(id, &spans, colour, None, &here, PieceKind::Text)))
+                col.child(div().text_size(crate::ui::tpx(size)).whitespace_normal().child(ctx.piece(id, &spans, colour, None, &here, PieceKind::Text)))
             }
         };
     }
@@ -241,7 +241,7 @@ fn list(items: &[ListItem], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
                         .rounded(px(3.0))
                         .border_1()
                         .border_color(if done { Hsla::from(rgb(p.accent)) } else { muted_colour() })
-                        .when(done, |d| d.bg(rgb(p.accent)).text_color(rgb(p.on_accent)).text_size(px(size - 4.0)).child("\u{2713}")),
+                        .when(done, |d| d.bg(rgb(p.accent)).text_color(rgb(p.on_accent)).text_size(crate::ui::tpx(size - 4.0)).child("\u{2713}")),
                 ),
             Marker::Number(n) => div()
                 .flex_none()
@@ -260,7 +260,7 @@ fn list(items: &[ListItem], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
                 .flex()
                 .gap(px(6.0))
                 .pl(px(14.0 * item.indent as f32))
-                .text_size(px(size))
+                .text_size(crate::ui::tpx(size))
                 .child(marker)
                 .child(
                     div()
@@ -308,7 +308,7 @@ fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope
                 .justify_between()
                 .px(px(10.0))
                 .pt(px(6.0))
-                .text_size(px(10.5))
+                .text_size(crate::ui::tpx(10.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted_colour())
                 .child(SharedString::from(language.unwrap_or("code").to_string()))
@@ -321,7 +321,7 @@ fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope
                 .px(px(10.0))
                 .pt(px(4.0))
                 .pb(px(9.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui::tpx(12.0))
                 .whitespace_nowrap()
                 .child(match &ctx.select {
                     Some((select, message)) => {
@@ -401,6 +401,6 @@ fn table(header: &[Vec<Span>], rows: &[Vec<Vec<Span>>], ctx: &Ctx, colour: Hsla,
         .bg(tint(0.04))
         .border_1()
         .border_color(tint(0.08))
-        .text_size(px(size))
+        .text_size(crate::ui::tpx(size))
         .child(columns)
 }

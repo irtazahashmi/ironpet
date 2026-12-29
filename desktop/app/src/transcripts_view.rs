@@ -255,6 +255,7 @@ impl TranscriptsView {
     // Actions.
 
     fn choose_audio(&mut self, cx: &mut Context<Self>) {
+        let hold = crate::ui::DialogHold::new();
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -263,6 +264,7 @@ impl TranscriptsView {
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
+            drop(hold);
             let _ = this.update(cx, |this, cx| match result {
                 Ok(Ok(Some(paths))) => this.import(paths, cx),
                 Ok(Err(e)) => {
@@ -449,7 +451,7 @@ fn small_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::D
         .gap_1p5()
         .rounded_md()
         .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .cursor_pointer()
         .child(label)
 }
@@ -475,7 +477,7 @@ fn device_label(m: &Meeting) -> Option<gpui::Div> {
             .flex()
             .items_center()
             .gap_1()
-            .text_size(px(10.0))
+            .text_size(crate::ui::tpx(10.0))
             .text_color(rgb(p.muted))
             .child(gpui::svg().path(model::device_icon(&d.symbol)).size(px(10.0)).text_color(rgb(p.muted)))
             .child(SharedString::from(d.name.clone()))
@@ -500,7 +502,7 @@ impl gpui::Render for TranscriptsView {
             .text_color(rgb(p.text))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.import(paths.paths().to_vec(), cx)))
             .child(body)
-            .children(self.error.clone().map(|e| div().px_4().py_1().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e))))
+            .children(self.error.clone().map(|e| div().px_4().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e))))
     }
 }
 
@@ -516,7 +518,7 @@ impl TranscriptsView {
         let busy_import = self.importing.is_some() || matches!(&self.library, Some(Ok(l)) if l.importing.stage.is_some() || l.regeneration.is_some());
         let header = ui::view_header("Transcripts")
             .child(div().flex_1())
-            .children(progress.map(|label| div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(label))))
+            .children(progress.map(|label| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(label))))
             .child(
                 small_button("import", "Import")
                     .when(busy_import, |b| b.opacity(0.4))
@@ -531,8 +533,8 @@ impl TranscriptsView {
         let mut list = div().id("meeting-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
         let pet = self.state.read(cx).chrome.pet_name.clone();
         match &self.library {
-            None => list = list.child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child("Loading")),
-            Some(Err(e)) => list = list.child(div().text_size(px(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
+            None => list = list.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child("Loading")),
+            Some(Err(e)) => list = list.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
             Some(Ok(l)) if l.meetings.is_empty() => {
                 list = list.child(
                     div()
@@ -543,11 +545,11 @@ impl TranscriptsView {
                         .justify_center()
                         .gap_1()
                         .child(gpui::svg().path("icons/transcripts.svg").size(px(24.0)).text_color(rgb(p.muted)))
-                        .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("No meetings yet"))
+                        .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("No meetings yet"))
                         .child(
                             div()
                                 .max_w(px(380.0))
-                                .text_size(px(11.0))
+                                .text_size(crate::ui::tpx(11.0))
                                 .text_color(rgb(p.muted))
                                 .text_center()
                                 .whitespace_normal()
@@ -560,7 +562,7 @@ impl TranscriptsView {
             Some(Ok(l)) => {
                 let shown = model::filter(&l.meetings, &query, offset);
                 if shown.is_empty() {
-                    list = list.child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child("No matches"));
+                    list = list.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child("No matches"));
                 }
                 for (ix, m) in shown.into_iter().enumerate() {
                     let id = m.id.clone();
@@ -592,9 +594,9 @@ impl TranscriptsView {
                                     .flex()
                                     .flex_col()
                                     .gap_0p5()
-                                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(model::heading(m, offset))))
-                                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(model::description(m))))
-                                    .children(progress.map(|label| div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(label))))
+                                    .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(model::heading(m, offset))))
+                                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(model::description(m))))
+                                    .children(progress.map(|label| div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(label))))
                                     .children(device_label(m)),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), cx))),
@@ -623,7 +625,7 @@ impl TranscriptsView {
                 .gap_1p5()
                 .cursor_pointer()
                 .child(gpui::svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                .child(div().text_size(px(13.0)).text_color(rgb(p.muted)).child("Transcripts"))
+                .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Transcripts"))
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         );
 
@@ -640,7 +642,7 @@ impl TranscriptsView {
                         .flex()
                         .items_center()
                         .rounded(px(5.0))
-                        .text_size(px(11.0))
+                        .text_size(crate::ui::tpx(11.0))
                         .font_weight(if on { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
                         .when(on, |d| d.bg(crate::ui::field_hover_fill()))
                         .cursor_pointer()
@@ -702,7 +704,7 @@ impl TranscriptsView {
                 icon_button("delete", "icons/trash.svg")
                     .when(!can_delete, |b| b.opacity(0.4))
                     .when(self.confirm_delete, |b| b.w_auto().px_2().bg(gpui::rgba((p.bad << 8) | 0x33)))
-                    .when(self.confirm_delete, |b| b.child(div().text_size(px(11.0)).text_color(rgb(p.bad)).child("Press again to move to the Trash")))
+                    .when(self.confirm_delete, |b| b.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child("Press again to move to the Trash")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if can_delete {
                             this.delete(cx);
@@ -732,8 +734,8 @@ impl TranscriptsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_size(px(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(heading)))
-            .when(m.title.is_some(), |c| c.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(model::date_label(&m.date, offset)))))
+            .child(div().text_size(crate::ui::tpx(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(heading)))
+            .when(m.title.is_some(), |c| c.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(model::date_label(&m.date, offset)))))
             .children(device_label(&m))
             .children(m.r#ref.clone().map(|r| {
                 div()
@@ -747,22 +749,22 @@ impl TranscriptsView {
                             .rounded_md()
                             .bg(crate::ui::field_fill())
                             .font_family(crate::chat_view::MONO)
-                            .text_size(px(11.0))
+                            .text_size(crate::ui::tpx(11.0))
                             .child(SharedString::from(r)),
                     )
             }))
             .child(toolbar)
             .children(menu)
-            .children(regen_reason.filter(|_| !can_regen).map(|r| div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(r))));
+            .children(regen_reason.filter(|_| !can_regen).map(|r| div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(r))));
 
         let audio = self.audio_card(&m, cx);
         let suggestions = self.suggestions_card(&m, cx);
         let text_card = {
             let title = self.page.title();
             let content = match &self.text {
-                Text::Loading => div().text_size(px(13.0)).text_color(rgb(p.muted)).child("Loading").into_any_element(),
-                Text::Missing => div().text_size(px(13.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("No {} for this meeting.", title.to_lowercase()))).into_any_element(),
-                Text::Failed(e) => div().text_size(px(13.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
+                Text::Loading => div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Loading").into_any_element(),
+                Text::Missing => div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("No {} for this meeting.", title.to_lowercase()))).into_any_element(),
+                Text::Failed(e) => div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
                 Text::Shown(blocks) => crate::chat_view::blocks_view_sized(blocks, window, &format!("transcript-{}", self.selection.as_deref().unwrap_or("")), crate::chat_view::Look { base: 13.0, headings: crate::chat_view::Headings::FirstLevel(16.0) }).into_any_element(),
             };
             div()
@@ -777,7 +779,7 @@ impl TranscriptsView {
                 Some(Ok(l)) => l.regeneration.as_ref().map(|r| r.label.clone()).unwrap_or_default(),
                 _ => String::new(),
             };
-            div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(label))
+            div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(label))
         });
         div()
             .size_full()
@@ -797,7 +799,7 @@ impl TranscriptsView {
                     .gap_3()
                     .child(header_card)
                     .children(status)
-                    .children(failure.map(|f| div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(f))))
+                    .children(failure.map(|f| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(f))))
                     .children(audio)
                     .children(suggestions)
                     .child(text_card),
@@ -819,7 +821,7 @@ impl TranscriptsView {
                     .items_center()
                     .gap_2()
                     .child(gpui::svg().path(icon).size(px(13.0)).text_color(rgb(p.muted)))
-                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(notice))),
+                    .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(SharedString::from(notice))),
             );
         }
         if m.audio.state != "ready" {
@@ -890,7 +892,7 @@ impl TranscriptsView {
                                 .bg(gpui::rgba((p.muted << 8) | 0x99))
                                 .cursor_pointer()
                                 .child(if loading {
-                                    div().text_size(px(10.0)).child("...").into_any_element()
+                                    div().text_size(crate::ui::tpx(10.0)).child("...").into_any_element()
                                 } else {
                                     gpui::svg().path(if playing { "icons/pause.svg" } else { "icons/play.svg" }).size(px(12.0)).text_color(gpui::white()).into_any_element()
                                 })
@@ -899,13 +901,13 @@ impl TranscriptsView {
                         .child(bar)
                         .child(
                             div()
-                                .text_size(px(10.0))
+                                .text_size(crate::ui::tpx(10.0))
                                 .text_color(rgb(p.muted))
                                 .font_family(crate::chat_view::MONO)
                                 .child(SharedString::from(format!("{} / {}", model::clock(position), model::clock(duration)))),
                         ),
                 )
-                .children(failed.map(|e| div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e)))),
+                .children(failed.map(|e| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e)))),
         )
     }
 
@@ -940,7 +942,7 @@ impl TranscriptsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(80.0)).text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(label)))
+                    .child(div().w(px(80.0)).text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(SharedString::from(label)))
                     .child(div().flex_1().flex().child(ui::framed(input)))
                     .child(
                         small_button("accept-speaker", "Use").id(("accept-speaker", i)).on_click(cx.listener(move |this, _, _, cx| {

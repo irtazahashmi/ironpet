@@ -76,6 +76,8 @@ impl SpeakerPrompt {
 
 impl Render for SpeakerPrompt {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The Text size is the main window's. The buttons this window shares with it draw at Medium.
+        ui::set_text_scale(1.0);
         let p = ui::palette();
         let mut list = div().id("speaker-list").overflow_y_scroll().flex().flex_col().gap_2().p_4().size_full().bg(rgb(p.content_bg)).text_color(rgb(p.text));
         list = list.child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Who is this?"));

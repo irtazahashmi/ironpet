@@ -169,6 +169,8 @@ impl Render for ConnectView {
         // No main window exists yet, so this window picks the palette from the saved theme, as the main window does.
         let system_is_light = matches!(window.appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight);
         ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
+        // The Text size is the main window's. The buttons and switches this window shares with it draw at Medium.
+        ui::set_text_scale(1.0);
         let p = ui::palette();
         let busy = self.busy;
         if let Some(notice) = self.token_notice.clone() {

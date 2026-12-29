@@ -276,7 +276,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.0))
+                .text_size(crate::ui::tpx(13.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(p.muted))
                 .child(crate::app_icons::initial(name))
@@ -301,8 +301,8 @@ impl SettingsView {
                 .into_any_element(),
         };
         let note: gpui::AnyElement = match (tile.connected, tile.mark) {
-            (true, _) => div().text_size(px(11.0)).text_color(rgb(p.good)).child("\u{2713} Connected").into_any_element(),
-            (false, Some(mark)) => div().text_size(px(10.5)).text_color(rgb(p.warn)).child(mark).into_any_element(),
+            (true, _) => div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.good)).child("\u{2713} Connected").into_any_element(),
+            (false, Some(mark)) => div().text_size(crate::ui::tpx(10.5)).text_color(rgb(p.warn)).child(mark).into_any_element(),
             (false, None) => div().into_any_element(),
         };
         div()
@@ -325,8 +325,8 @@ impl SettingsView {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).font_weight(gpui::FontWeight::MEDIUM).child(tile.name.clone()))
-                            .child(div().text_size(px(10.5)).text_color(rgb(p.muted)).child(tile.route_label()))
+                            .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::MEDIUM).child(tile.name.clone()))
+                            .child(div().text_size(crate::ui::tpx(10.5)).text_color(rgb(p.muted)).child(tile.route_label()))
                             .children(tile.description.clone().map(muted)),
                     ),
             )
@@ -380,9 +380,9 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .children(model.flow_slug().map(|slug| Self::app_icon(slug, &model.flow_app_name(), cx)))
-                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(step.title.clone())),
+                    .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(step.title.clone())),
             )
-            .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).whitespace_normal().child(step.body.clone()));
+            .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).whitespace_normal().child(step.body.clone()));
         if waiting {
             card = card.child(text_line(model.flow_message().unwrap_or_default()));
         } else if using_key {
@@ -493,7 +493,7 @@ impl SettingsView {
         let message = connections.flow_message().filter(|_| !connections.flow_shows_step()).or(connections.custom_sign_in_message()).or(connections.problem().map(str::to_string));
         if let Some(message) = message {
             let failed = matches!(connections.flow(), FlowState::Failed(..)) || connections.problem().is_some();
-            body = body.child(div().text_size(px(11.5)).text_color(rgb(if failed { p.warn } else { p.muted })).child(message));
+            body = body.child(div().text_size(crate::ui::tpx(11.5)).text_color(rgb(if failed { p.warn } else { p.muted })).child(message));
         }
         let header = div()
             .flex()
@@ -535,8 +535,8 @@ impl SettingsView {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(12.0)).child(row.name.clone()))
-                            .child(div().text_size(px(10.5)).text_color(rgb(p.muted)).child(row.route_label()))
+                            .child(div().text_size(crate::ui::tpx(12.0)).child(row.name.clone()))
+                            .child(div().text_size(crate::ui::tpx(10.5)).text_color(rgb(p.muted)).child(row.route_label()))
                             .children(row.accounts.iter().map(|a| muted(a.clone()))),
                     )
                     .child(button(id("disconnect", &row.slug), "Disconnect", p.text).on_click(cx.listener(move |this, _, _, cx| this.disconnect_app(slug.clone(), route, cx)))),
@@ -560,7 +560,7 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui::tpx(13.0))
                             .text_color(rgb(p.muted))
                             .child(if row.is_command { ">_" } else { "\u{2630}" }),
                     )
@@ -570,8 +570,8 @@ impl SettingsView {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(12.0)).child(row.name.clone()))
-                            .child(div().text_size(px(11.0)).text_color(rgb(if row.problem.is_some() { p.warn } else { p.muted })).whitespace_normal().child(row.status())),
+                            .child(div().text_size(crate::ui::tpx(12.0)).child(row.name.clone()))
+                            .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(if row.problem.is_some() { p.warn } else { p.muted })).whitespace_normal().child(row.status())),
                     )
                     .child(button(id("custom-toggle", &row.id), row.toggle_title(), p.text).on_click(cx.listener(move |this, _, _, cx| {
                         let id = toggle_id.clone();
@@ -593,7 +593,7 @@ impl SettingsView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().text_size(px(11.5)).child(format!("Remove {} and delete its saved values?", row.name)))
+                        .child(div().flex_1().text_size(crate::ui::tpx(11.5)).child(format!("Remove {} and delete its saved values?", row.name)))
                         .child(button("custom-remove-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
                             this.pages.connections.ask_remove(None);
                             cx.notify();
@@ -623,7 +623,7 @@ impl SettingsView {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(12.0)).child("Composio account"))
+                            .child(div().text_size(crate::ui::tpx(12.0)).child("Composio account"))
                             .child(muted(account.account.clone()))
                             .children(account.uses_api_key.then(|| muted("Signed in with an API key"))),
                     )
@@ -641,7 +641,7 @@ impl SettingsView {
                         .p_2p5()
                         .rounded_md()
                         .bg(crate::ui::card_fill())
-                        .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(account.sign_out_title()))
+                        .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(account.sign_out_title()))
                         .child(muted(account.sign_out_message()))
                         .child(
                             div()
@@ -680,7 +680,7 @@ impl SettingsView {
             body = body.child(
                 div()
                     .pt_1()
-                    .text_size(px(11.5))
+                    .text_size(crate::ui::tpx(11.5))
                     .text_color(rgb(p.warn))
                     .child(text),
             );
@@ -698,10 +698,10 @@ impl SettingsView {
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(12.0)).child(row.name.clone()))
+                .child(div().text_size(crate::ui::tpx(12.0)).child(row.name.clone()))
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui::tpx(11.0))
                         .font_family(crate::chat_view::MONO)
                         .text_color(rgb(p.muted))
                         .whitespace_normal()
@@ -709,13 +709,13 @@ impl SettingsView {
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui::tpx(11.0))
                         .text_color(rgb(if warn { p.warn } else { p.muted }))
                         .whitespace_normal()
                         .child(row.state_text.clone()),
                 );
             if !row.environment_names.is_empty() {
-                details = details.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(
+                details = details.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(
                     format!(
                         "Environment: {} (values saved)",
                         row.environment_names.join(", ")
@@ -736,7 +736,7 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui::tpx(13.0))
                             .text_color(rgb(p.muted))
                             .child(">_"),
                     )
@@ -776,7 +776,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::tpx(11.5))
                                 .child(format!("Remove {} and delete its saved values?", row.name)),
                         )
                         .child(button("local-remove-cancel", "Cancel", p.text).on_click(
@@ -837,7 +837,7 @@ impl SettingsView {
             .p_3()
             .rounded_md()
             .bg(crate::ui::card_fill())
-            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(form.title()))
+            .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(form.title()))
             .child(labelled("Name", &inputs.name));
         let kinds = [FormKind::Remote, FormKind::Command].map(|kind| {
             segment(id("custom-kind", kind.title()), kind.title(), form.kind == kind, true).on_click(cx.listener(move |this, _, _, cx| this.edit_form(cx, |f| f.kind = kind)))
@@ -896,7 +896,7 @@ impl SettingsView {
                             .rounded_md()
                             .bg(crate::ui::field_fill())
                             .font_family(crate::chat_view::MONO)
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::tpx(11.5))
                             .whitespace_normal()
                             .child(command_line),
                     );
@@ -912,7 +912,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(form.confirm_title()),
                     )
@@ -947,21 +947,21 @@ impl SettingsView {
                     } else {
                         format!("Found {} {}", tools.len(), if tools.len() == 1 { "tool" } else { "tools" })
                     };
-                    card = card.child(div().text_size(px(12.0)).text_color(rgb(p.good)).child(title));
+                    card = card.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.good)).child(title));
                     for tool in tools.iter().take(8) {
                         card = card.child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_size(px(11.5)).font_family(crate::chat_view::MONO).child(tool.name.clone()))
-                                .children(tool.description.clone().map(|d| div().text_size(px(11.0)).text_color(rgb(p.muted)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(d))),
+                                .child(div().text_size(crate::ui::tpx(11.5)).font_family(crate::chat_view::MONO).child(tool.name.clone()))
+                                .children(tool.description.clone().map(|d| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(d))),
                         );
                     }
                     if tools.len() > 8 {
                         card = card.child(muted(format!("and {} more", tools.len() - 8)));
                     }
                 }
-                Outcome::Failed(message) => card = card.child(div().text_size(px(12.0)).text_color(rgb(p.warn)).whitespace_normal().child(message)),
+                Outcome::Failed(message) => card = card.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.warn)).whitespace_normal().child(message)),
                 Outcome::Untested | Outcome::Testing => {}
             }
             if form.visible_outcome() == Outcome::Testing {
@@ -972,7 +972,7 @@ impl SettingsView {
             }
         }
         if let Some(error) = form.save_error() {
-            card = card.child(div().text_size(px(12.0)).text_color(rgb(p.warn)).whitespace_normal().child(error.to_string()));
+            card = card.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.warn)).whitespace_normal().child(error.to_string()));
         }
         let mut save = button("custom-save", form.save_title(), if form.can_save() { p.accent } else { p.muted });
         if form.can_save() {

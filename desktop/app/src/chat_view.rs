@@ -110,8 +110,8 @@ fn reply_quote(sender: &str, text: &str, on_user: bool) -> gpui::Div {
                 .flex()
                 .flex_col()
                 .gap(px(1.0))
-                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(sender.to_string())))
-                .child(div().text_size(px(11.5)).whitespace_normal().line_clamp(2).child(SharedString::from(quote_start(text)))),
+                .child(div().text_size(crate::ui::tpx(11.0)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(sender.to_string())))
+                .child(div().text_size(crate::ui::tpx(11.5)).whitespace_normal().line_clamp(2).child(SharedString::from(quote_start(text)))),
         )
 }
 
@@ -135,7 +135,7 @@ pub(crate) const MONO: &str = "monospace";
 fn time_label(time: Option<String>) -> Option<gpui::Div> {
     time.map(|t| {
         div()
-            .text_size(px(10.0))
+            .text_size(crate::ui::tpx(10.0))
             .text_color(rgb(ui::palette().muted))
             .child(SharedString::from(t))
     })
@@ -363,6 +363,18 @@ impl ChatView {
                         self.thumbnails.insert((pet.clone(), key.1), entry);
                     }
                 }
+                // A window that opens again shows the draft the last one left in the state (see `stash_draft`).
+                let (draft, files) = self.state.update(cx, |state, _| {
+                    let key = state.pets.routing().key(Some(&pet));
+                    let slot = state.pets.slot(&key);
+                    (std::mem::take(&mut slot.draft), std::mem::take(&mut slot.attachments))
+                });
+                if !draft.is_empty() && self.input.read(cx).text().is_empty() {
+                    self.input.update(cx, |input, cx| input.restore(&draft, cx));
+                }
+                if self.attachments.is_empty() {
+                    self.attachments = files;
+                }
             }
             return;
         };
@@ -431,6 +443,34 @@ impl ChatView {
         }
         self.screen_permission = true;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn type_draft(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    #[cfg(test)]
+    pub fn draft(&self, cx: &gpui::App) -> String {
+        self.input.read(cx).text().to_string()
+    }
+
+    /// Leaves the composer's text and files in the state, with the pet they are for, before the window closes. The next window shows them.
+    pub fn stash_draft(&mut self, cx: &mut Context<Self>) {
+        let draft = self.input.read(cx).text().to_string();
+        let files = std::mem::take(&mut self.attachments);
+        let pet = self.shown.clone();
+        self.state.update(cx, |state, _| {
+            let key = state.pets.routing().key(pet.as_deref());
+            let slot = state.pets.slot(&key);
+            slot.draft = draft;
+            slot.attachments = files;
+        });
+    }
+
+    /// A recording or transcription is under way, so the window must not close under it.
+    pub fn voice_busy(&self) -> bool {
+        self.voice.dictation_busy() || self.voice.in_conversation()
     }
 
     /// A recording in progress (`true`) or a host that has no voice, for previews.
@@ -514,6 +554,7 @@ impl ChatView {
 
     /// The attach button: the system's file dialog, then one chip and one upload for each file.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let hold = crate::ui::DialogHold::new();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -522,6 +563,7 @@ impl ChatView {
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
+            drop(hold);
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(Ok(Some(paths))) => {
@@ -883,7 +925,7 @@ impl ChatView {
                 .bg(ui::field_fill())
                 .border_1()
                 .border_color(ui::field_edge())
-                .text_size(px(12.0))
+                .text_size(crate::ui::tpx(12.0))
                 .child(gpui::svg().path("icons/paperclip.svg").flex_none().size(px(14.0)).text_color(rgb(p.muted)))
                 .child(div().truncate().child(SharedString::from(if loading { "Loading\u{2026}".to_string() } else { name.to_string() })))
                 .into_any_element(),
@@ -1234,7 +1276,7 @@ impl ChatView {
                     .border_1()
                     .border_color(ui::composer_edge())
                     .shadow_md()
-                    .text_size(px(11.5))
+                    .text_size(crate::ui::tpx(11.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(p.text))
                     .cursor_pointer()
@@ -1270,7 +1312,7 @@ impl ChatView {
                 .h(px(24.0))
                 .px_1p5()
                 .rounded(px(5.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui::tpx(13.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(ui::hover_fill()))
                 .child(label)
@@ -1459,7 +1501,7 @@ impl ChatView {
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .text_size(px(11.5))
+                .text_size(crate::ui::tpx(11.5))
                 .child(gpui::svg().path("icons/dash-doc.svg").flex_none().size(px(26.0)).text_color(rgb(p.muted)))
                 .child(div().max_w(px(160.0)).truncate().child(SharedString::from(shorten_name(&chip.name, 28))))
                 .into_any_element(),
@@ -1569,7 +1611,7 @@ impl ChatView {
                                 .gap_2()
                                 .h(px(28.0))
                                 .px_2p5()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui::tpx(13.0))
                                 .when(section.locked, |d| d.opacity(0.5))
                                 .when(!section.locked, |d| {
                                     d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
@@ -1620,10 +1662,10 @@ impl ChatView {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(div().truncate().text_size(px(13.0)).child(SharedString::from(pick.label.clone())))
+                                            .child(div().truncate().text_size(crate::ui::tpx(13.0)).child(SharedString::from(pick.label.clone())))
                                             .when(!pick.detail.is_empty(), |d| {
                                                 d.child(
-                                                    div().truncate().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(pick.detail.clone())),
+                                                    div().truncate().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(pick.detail.clone())),
                                                 )
                                             }),
                                     )
@@ -1871,7 +1913,7 @@ impl Render for ChatView {
                                 .py_1p5()
                                 .rounded(px(16.0))
                                 .bg(rgb(p.accent))
-                                .text_size(px(13.0))
+                                .text_size(crate::ui::tpx(13.0))
                                 .text_color(rgb(p.on_accent))
                                 .whitespace_normal()
                                 .flex()
@@ -2013,8 +2055,8 @@ impl Render for ChatView {
                             .bg(ui::composer_fill())
                             .border_1()
                             .border_color(ui::composer_edge())
-                            .text_size(px(13.5))
-                            .line_height(px(18.0))
+                            .text_size(crate::ui::tpx(13.5))
+                            .line_height(crate::ui::tpx(18.0))
                             .text_color(rgb(p.text))
                             // A click anywhere on the bar, also outside the text, gives the field the keyboard.
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -2091,7 +2133,7 @@ impl Render for ChatView {
                     .child(self.avatar(cx, 24.0))
                     .child(
                         div()
-                            .text_size(px(15.0))
+                            .text_size(crate::ui::tpx(15.0))
                             .font_weight(FontWeight::BOLD)
                             .child(SharedString::from(title)),
                     )
@@ -2148,7 +2190,7 @@ impl Render for ChatView {
                             .border_1()
                             .border_color(ui::composer_edge())
                             .shadow_md()
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::tpx(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
                             .child(gpui::svg().path("icons/arrow-down.svg").size(px(12.0)).text_color(rgb(p.text)))

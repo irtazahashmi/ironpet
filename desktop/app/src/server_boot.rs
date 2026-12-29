@@ -305,6 +305,8 @@ impl Render for ScreenView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let system_is_light = matches!(window.appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight);
         ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
+        // The Text size is the main window's. The buttons and switches this window shares with it draw at Medium.
+        ui::set_text_scale(1.0);
         #[cfg(feature = "e2e-hooks")]
         self.e2e_press(window, cx);
         let p = ui::palette();

@@ -74,7 +74,7 @@ impl Render for ActionsView {
                     .child(svg().path(*icon).size(px(24.0)).text_color(rgb(p.accent)))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui::tpx(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(SharedString::from(name)),
                     ),
@@ -105,7 +105,7 @@ impl Render for ActionsView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(prompt(&pet)))
+                    .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(prompt(&pet)))
                     .child(grid)
                     .children(self.notice.clone().map(|n| div().text_sm().text_color(rgb(p.bad)).child(n))),
             )
