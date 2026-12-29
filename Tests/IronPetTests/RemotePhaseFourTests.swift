@@ -329,6 +329,36 @@ final class RemotePhaseFourTests: XCTestCase {
         XCTAssertEqual(library.meetings.count, before + 1, "the recording became a meeting")
     }
 
+    // Desktop S1, S9: a recording of two tracks over the routes
+    func testATwoTrackRecordingOverTheRoutesBecomesACallMeetingAndCompleteIsRepeatable() async throws {
+        library.importer.transcoder = FixedLengthTranscoder()
+        let before = library.meetings.count
+        h.api.meetings.recordings = MeetingRecordingChunks(folder: root.appendingPathComponent("recordings"))
+        let id = UUID().uuidString
+        let wav = WAV.encode((0..<WAV.sampleRate).map { Int16($0 / 20 % 2 == 0 ? 8000 : -8000) })
+        let state = try await get("/v1/meetings/state")
+        XCTAssertEqual(state.json["client_recording"] as? Bool, true, "a desktop app on another computer reads this to know the server takes tracks")
+        let bad = try await put("/v1/meeting-recordings/\(id)/chunks/0?track=left", wav, token: token)
+        XCTAssertEqual(bad.status, 400)
+        for track in ["me", "them"] {
+            let r = try await put("/v1/meeting-recordings/\(id)/chunks/0?track=\(track)", wav, token: token)
+            XCTAssertEqual(r.status, 200, String(decoding: r.data, as: UTF8.self))
+        }
+        let early = try await post("/v1/meeting-recordings/\(id)/complete", ["counts": ["me": 1, "them": 2], "startedAt": 1_795_000_000, "app": "Zoom"])
+        XCTAssertEqual(early.status, 409)
+        let done = try await post("/v1/meeting-recordings/\(id)/complete", ["counts": ["me": 1, "them": 1], "startedAt": 1_795_000_000, "app": "Zoom"])
+        XCTAssertEqual(done.status, 200, String(decoding: done.data, as: UTF8.self))
+        XCTAssertEqual(done.json["accepted"] as? String, id)
+        for _ in 0..<100 where library.meetings.count == before {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            await library.reloaded()
+        }
+        XCTAssertEqual(library.meetings.count, before + 1)
+        let again = try await post("/v1/meeting-recordings/\(id)/complete", ["counts": ["me": 1, "them": 1], "startedAt": 1_795_000_000, "app": "Zoom"])
+        XCTAssertEqual(again.status, 200)
+        XCTAssertEqual(again.json["accepted"] as? String, id)
+    }
+
     // S4
     func testTheUploadRoutesRefuseTheWrongKindAndSizeWithTheMacsMessages() async throws {
         let wrongKind = try await post("/v1/meeting-uploads", ["id": UUID().uuidString, "fileName": "talk.ogg", "size": 20])

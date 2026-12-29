@@ -956,16 +956,20 @@ mod tests {
     #[test]
     fn the_mode_goes_to_its_route_and_an_off_carries_its_reason() {
         use crate::desktop_mode::OffReason;
-        let fake = serve(vec![(200, r#"{"on":true}"#), (200, r#"{"on":false}"#), (200, r#"{"on":false}"#)]);
+        let fake = serve(vec![(200, r#"{"on":true}"#), (200, r#"{"on":false}"#), (200, r#"{"on":false}"#), (200, r#"{"on":false}"#)]);
         let client = Client::new(&fake.url, Some("t".into()));
         client.desktop_agent_mode(true, None).unwrap();
         client.desktop_agent_mode(false, Some(OffReason::EscTwice.tag())).unwrap();
         client.desktop_agent_mode(false, Some(OffReason::MicStalled.tag())).unwrap();
+        // A recording on this computer starts: the mode turns off with the meeting reason.
+        crate::meeting_recorder::turn_desktop_mode_off(&client);
         let seen = fake.seen.lock().unwrap();
         assert!(seen.iter().all(|r| r.line == "POST /v1/desktop-agent/mode HTTP/1.1"));
         assert_eq!(seen[0].body, r#"{"on":true}"#);
         assert_eq!(seen[1].body, r#"{"on":false,"reason":"esc-twice"}"#);
         assert_eq!(seen[2].body, r#"{"on":false,"reason":"mic-stalled"}"#);
+        assert_eq!(seen[3].line, "POST /v1/desktop-agent/mode HTTP/1.1");
+        assert_eq!(seen[3].body, r#"{"on":false,"reason":"meeting"}"#, "S7: the mode-off is posted when a recording starts here");
     }
 
     #[test]

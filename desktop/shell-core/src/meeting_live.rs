@@ -44,6 +44,10 @@ pub struct LiveState {
     pub recording_supported: bool,
     #[serde(default)]
     pub chunks_waiting: u32,
+    /// The server takes `track` on a chunk and `counts` on `complete`, so a desktop app on another computer may record for it. An
+    /// older server does not send the key.
+    #[serde(default)]
+    pub client_recording: bool,
 }
 
 /// "03:05" for 185 seconds, "1:02:03" from one hour on.
@@ -57,7 +61,8 @@ pub fn clock(seconds: f64) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Panel {
     /// Recording: the app, the time, the speaker and the button.
-    Recording { title: String, elapsed: String, speaker: Option<String>, levels: Vec<f32> },
+    /// `place` says where the audio is recorded and goes, when this computer records for a server elsewhere.
+    Recording { title: String, elapsed: String, speaker: Option<String>, levels: Vec<f32>, place: Option<String> },
     /// The recording ended and the server is working on it.
     Working { text: &'static str },
 }
@@ -92,6 +97,7 @@ impl LiveState {
                 elapsed: clock(self.elapsed(now)),
                 speaker: self.current_speaker.clone().filter(|s| !s.trim().is_empty()),
                 levels: self.tracks.iter().map(|t| t.level.clamp(0.0, 1.0)).collect(),
+                place: None,
             }),
             "finishing" => Some(Panel::Working { text: "Transcribing remaining audio\u{2026}" }),
             "summarizing" => Some(Panel::Working { text: "Summarizing\u{2026}" }),
@@ -120,6 +126,23 @@ impl LiveState {
             StartEntry { label: "Start meeting transcript", app: None },
             StartEntry { label: "Record meeting in the room", app: Some(ROOM_APP) },
         ]
+    }
+}
+
+impl LiveState {
+    /// The Start buttons for a `route` (see `meeting_recorder::route`). The server's own recorder decides when it records. When this
+    /// computer records or the switch is off the buttons are there anyway, because Start says what is wrong, and only a recording that
+    /// runs on this computer (`local_busy`) hides them.
+    pub fn start_entries_for(&self, meetings_enabled: bool, route: crate::meeting_recorder::Route, local_busy: bool) -> Vec<StartEntry> {
+        use crate::meeting_recorder::Route;
+        match route {
+            Route::ServerRecords => self.start_entries(meetings_enabled),
+            _ if !meetings_enabled || local_busy => Vec::new(),
+            _ => vec![
+                StartEntry { label: "Start meeting transcript", app: None },
+                StartEntry { label: "Record meeting in the room", app: Some(ROOM_APP) },
+            ],
+        }
     }
 }
 
@@ -157,8 +180,22 @@ impl LiveHost for Client {
     }
 }
 
+/// A recording that runs on this computer, as the pill shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocalRecording {
+    /// The app whose audio is recorded, or "Room" for the microphone alone.
+    pub title: String,
+    /// Seconds recorded.
+    pub seconds: f64,
+    pub levels: Vec<f32>,
+    /// The server's name, for "sent to".
+    pub server_name: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LiveModel {
+    /// The recording on this computer, set by the app each time it reads the model. It replaces the server's own panel.
+    pub local: Option<LocalRecording>,
     pub state: LiveState,
     /// Why the state could not be read, or what the last press was refused with.
     pub error: Option<String>,
@@ -230,9 +267,23 @@ impl LiveModel {
         if self.start(host, app) { StartPress::Started } else { StartPress::Refused }
     }
 
+    /// What the pill draws: the recording on this computer, else the server's own.
+    pub fn panel(&self, now: i64) -> Option<Panel> {
+        if let Some(local) = &self.local {
+            return Some(Panel::Recording {
+                title: local.title.clone(),
+                elapsed: clock(local.seconds),
+                speaker: None,
+                levels: local.levels.iter().map(|l| l.clamp(0.0, 1.0)).collect(),
+                place: Some(crate::meeting_recorder::place_text(&local.server_name)),
+            });
+        }
+        self.state.panel(now)
+    }
+
     /// Whether the panel window should be open.
     pub fn visible(&self, now: i64) -> bool {
-        self.state.panel(now).is_some()
+        self.panel(now).is_some()
     }
 }
 
@@ -282,7 +333,7 @@ mod tests {
         model.refresh(&fake);
         assert_eq!(
             model.state.panel(0),
-            Some(Panel::Recording { title: "Zoom".into(), elapsed: "03:05".into(), speaker: Some("Sam Lee".into()), levels: vec![0.4, 1.0] })
+            Some(Panel::Recording { title: "Zoom".into(), elapsed: "03:05".into(), speaker: Some("Sam Lee".into()), levels: vec![0.4, 1.0], place: None })
         );
         assert!(model.visible(0));
     }
@@ -403,5 +454,39 @@ mod tests {
         model.refresh(&fake);
         assert!(model.state.recording());
         assert_eq!(model.error.as_deref(), Some("the server did not answer"));
+    }
+
+    // S8
+    #[test]
+    fn a_recording_on_this_computer_says_where_it_is_and_where_it_goes() {
+        let mut model = LiveModel::default();
+        assert!(!model.visible(0));
+        model.local = Some(LocalRecording { title: "Zoom".into(), seconds: 185.0, levels: vec![0.4, 2.0], server_name: "Studio".into() });
+        assert!(model.visible(0), "the pill shows although the server records nothing");
+        assert_eq!(
+            model.panel(0),
+            Some(Panel::Recording {
+                title: "Zoom".into(),
+                elapsed: "03:05".into(),
+                speaker: None,
+                levels: vec![0.4, 1.0],
+                place: Some("Recording on this computer, sent to Studio".into())
+            })
+        );
+    }
+
+    #[test]
+    fn the_start_buttons_follow_the_route() {
+        use crate::meeting_recorder::Route;
+        let idle: LiveState = serde_json::from_value(serde_json::json!({"phase": "idle", "recording_supported": false, "client_recording": true})).unwrap();
+        assert!(idle.client_recording);
+        assert!(idle.start_entries_for(true, Route::ServerRecords, false).is_empty(), "a server that cannot record offers nothing");
+        assert_eq!(idle.start_entries_for(true, Route::ThisComputerRecords, false).len(), 2);
+        assert_eq!(idle.start_entries_for(true, Route::Off, false).len(), 2, "Start is there to say that recording here is off");
+        assert_eq!(idle.start_entries_for(true, Route::ServerTooOld, false).len(), 2);
+        assert!(idle.start_entries_for(true, Route::ThisComputerRecords, true).is_empty(), "not while this computer records");
+        assert!(idle.start_entries_for(false, Route::ThisComputerRecords, false).is_empty(), "Meeting transcripts are off");
+        let old: LiveState = serde_json::from_value(serde_json::json!({"phase": "idle"})).unwrap();
+        assert!(!old.client_recording, "an older server does not send the key");
     }
 }

@@ -43,6 +43,8 @@
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>@NAME@ listens through the microphone for voice in the chat, for "Hey" followed by your pet's name, and for meeting transcripts, only when you turn those on in Settings.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>@NAME@ records the audio of the app you choose for meeting transcripts, only when you start a recording.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>@NAME@ takes a picture of a screen or window for the agents of the server you paired with, only when you turn on the screen tool in Settings, Permissions.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

@@ -29,6 +29,9 @@ package struct RemoteMeetings {
                                                           regenerationErrors: meetings.regenerationErrors))
         // For the desktop app's recording pill. A phone's decoder ignores the extra keys.
         object["recording_supported"] = meetings.recordingSupported
+        // A server that takes `track` on a chunk and `counts` on `complete`. An older server lacks the key, and a desktop app on another
+        // computer does not record for it, because it would build a room meeting of two voices on one track.
+        object["client_recording"] = true
         object["elapsed_seconds"] = status.startedAt.map { max(0, Int(Date().timeIntervalSince($0))) } ?? 0
         object["current_speaker"] = meetings.currentSpeaker ?? NSNull()
         object["tracks"] = status.phase == "recording" || status.phase == "finishing"
@@ -99,13 +102,19 @@ package struct RemoteMeetings {
         return ["accepted": id]
     }
 
-    package func storeChunk(id: String, index: Int, data: Data) throws -> [String: Any] {
-        try meetings.storeChunk(id: id, index: index, data: data)
+    package func storeChunk(id: String, index: Int, data: Data, track: MeetingTrack = .room) throws -> [String: Any] {
+        try meetings.storeChunk(id: id, index: index, data: data, track: track)
         return ["id": id, "index": index]
     }
 
     package func completeRecording(id: String, count: Int, startedAt: Date) throws -> [String: Any] {
         try meetings.completeRecording(id: id, count: count, startedAt: startedAt)
+        return ["accepted": id]
+    }
+
+    /// Completes a recording of two tracks, from a computer with the desktop app. `counts` has `me` and `them`.
+    package func completeRecording(id: String, counts: [MeetingTrack: Int], startedAt: Date, app: String?) throws -> [String: Any] {
+        try meetings.completeRecording(id: id, counts: counts, startedAt: startedAt, app: app)
         return ["accepted": id]
     }
 

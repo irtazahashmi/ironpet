@@ -69,16 +69,30 @@ package final class MeetingImporter {
     /// and `date` is when the recording started. They go through the same chunker and regenerator as an imported file.
     @discardableResult
     package func importRecording(chunks: [URL], date: Date) async throws -> MeetingRecord {
-        let seconds = await Task.detached { MeetingChunkLengths.seconds(of: chunks) }.value
-        return try await build(label: "The recording", date: { date }, check: {
-            guard seconds <= Self.maxSeconds else { throw self.fail(MeetingUploadLimits.tooLong("The recording")) }
+        try await importRecording(tracks: [.room: chunks], date: date, appName: Self.appName)
+    }
+
+    /// Turns the chunks of a recording into a meeting. A recording made on a computer with the desktop app has two tracks, `.me` (its
+    /// microphone) and `.them` (the app's audio), and is laid out as `MeetingController` lays out a call: `mic-NNN.wav` and
+    /// `them-NNN.wav`, so the transcript, the speakers and the summary run as for a call. `appName` is what the transcript header says.
+    @discardableResult
+    package func importRecording(tracks: [MeetingTrack: [URL]], date: Date, appName: String) async throws -> MeetingRecord {
+        let longest = await Task.detached { tracks.values.map { MeetingChunkLengths.seconds(of: $0) }.max() ?? 0 }.value
+        return try await build(label: "The recording", date: { date }, appName: appName, check: {
+            guard longest <= Self.maxSeconds else { throw self.fail(MeetingUploadLimits.tooLong("The recording")) }
         }) { folder in
-            try await Self.split(chunks: chunks, into: folder, chunker: self.makeChunker())
+            var written = 0
+            for (track, chunks) in tracks.sorted(by: { $0.key < $1.key }) {
+                let count = try await Self.split(chunks: chunks, track: track, into: folder, chunker: self.makeChunker())
+                // A track with no sound at all (the app was silent) writes nothing. Only a recording with no audio on any track fails.
+                written += count
+            }
+            return written
         }
     }
 
     /// The steps both imports share: check, create the folder, write `room-NNN.wav` through `write`, then rebuild.
-    private func build(label: String, date: () -> Date, check: () throws -> Void, write: (URL) async throws -> Int) async throws -> MeetingRecord {
+    private func build(label: String, date: () -> Date, appName: String = MeetingImporter.appName, check: () throws -> Void, write: (URL) async throws -> Int) async throws -> MeetingRecord {
         guard !isImporting else { throw fail("Another import is running. Try again when it is done.") }
         if let activeID = library.regenerator.activeID, !activeID.isEmpty {
             throw fail("Another meeting is being rebuilt. Try again when it is done.")
@@ -113,7 +127,7 @@ package final class MeetingImporter {
             throw fail("The meeting folder was written but is not in the list.")
         }
         stage = nil
-        let ok = await library.regenerator.regenerate(record, mode: .full, appName: Self.appName)
+        let ok = await library.regenerator.regenerate(record, mode: .full, appName: appName)
         await library.reloaded()
         if !ok {
             let reason = library.regenerator.errors[record.id] ?? "The meeting could not be built."
@@ -137,13 +151,13 @@ package final class MeetingImporter {
     }
 
     /// Reads the phone's WAV chunks off the main thread and cuts them into `room-NNN.wav`. Returns how many it wrote.
-    private nonisolated static func split(chunks: [URL], into folder: URL, chunker start: Chunker) async throws -> Int {
+    private nonisolated static func split(chunks: [URL], track: MeetingTrack = .room, into folder: URL, chunker start: Chunker) async throws -> Int {
         try await Task.detached {
             var chunker = start
             var index = 0
             func write(_ samples: [Int16]) throws {
                 index += 1
-                let url = folder.appendingPathComponent(String(format: "%@-%03d.wav", MeetingTrack.room.filePrefix, index))
+                let url = folder.appendingPathComponent(String(format: "%@-%03d.wav", track.filePrefix, index))
                 try WAV.encode(samples).write(to: url, options: .atomic)
             }
             for url in chunks {

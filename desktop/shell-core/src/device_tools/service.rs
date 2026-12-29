@@ -327,6 +327,11 @@ impl ToolService {
         self.switches.get(&group).cloned().unwrap_or_else(SwitchStore::never_on)
     }
 
+    /// The switch key of the pairing this service follows (`switch::pairing_key`), or none without a pairing that has an id.
+    pub fn pairing_key(&self) -> Option<String> {
+        self.state().key.clone()
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }

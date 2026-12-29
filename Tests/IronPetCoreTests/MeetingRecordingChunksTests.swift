@@ -108,4 +108,61 @@ final class MeetingRecordingChunksTests: XCTestCase {
         XCTAssertNoThrow(try api.storeChunk(id: id, index: 0, data: chunk()))
         XCTAssertThrowsError(try api.recordings.files(id: id, count: 1))
     }
+
+    // Desktop S1: two tracks become a two-track meeting
+    func testTwoTrackChunksImportAsATwoTrackMeetingWithTheAppName() async throws {
+        for index in 0..<2 {
+            try api.storeChunk(id: id, index: index, data: chunk(8000), track: .me)
+            try api.storeChunk(id: id, index: index, data: chunk(6000), track: .them)
+        }
+        XCTAssertEqual(try api.recordings.files(id: id, count: 2, track: .me).map(\.lastPathComponent), ["mic-000000.wav", "mic-000001.wav"])
+        XCTAssertThrowsError(try api.completeRecording(id: id, counts: [.me: 2, .them: 3], startedAt: Date(), app: "Zoom"), "a missing them chunk") {
+            XCTAssertEqual(($0 as? APIError)?.code, .conflict)
+        }
+        let started = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 9, minute: 30))!
+        let task = try api.completeRecording(id: id, counts: [.me: 2, .them: 2], startedAt: started, app: "Zoom (work)\nx")
+        await task.value
+        await library.reloaded()
+        let record = try XCTUnwrap(library.meetings.first)
+        XCTAssertFalse(record.isRoom, "a call, not a room meeting")
+        let files = try FileManager.default.contentsOfDirectory(atPath: record.folder.path)
+        XCTAssertTrue(files.contains { $0.hasPrefix("mic-") }, "\(files)")
+        XCTAssertTrue(files.contains { $0.hasPrefix("them-") }, "\(files)")
+        XCTAssertFalse(files.contains { $0.hasPrefix("room-") })
+        let transcript = try String(contentsOf: record.transcriptURL, encoding: .utf8)
+        XCTAssertTrue(transcript.hasPrefix("# Meeting 2026-11-28 09:30 (Zoom workx)"), transcript)
+        XCTAssertTrue(transcript.contains("**Me**") || transcript.contains("Me"), transcript)
+    }
+
+    func testARecordingMixingRoomAndTwoTracksIsRefused() async throws {
+        XCTAssertThrowsError(try api.completeRecording(id: id, counts: [.room: 1, .me: 1], startedAt: Date(), app: nil))
+        XCTAssertThrowsError(try api.completeRecording(id: id, counts: [.me: 1], startedAt: Date(), app: nil))
+    }
+
+    // Desktop S9: complete again after a restart of the server
+    func testCompleteAfterARestartAnswersAcceptedAndImportsNothingTwice() async throws {
+        try api.storeChunk(id: id, index: 0, data: chunk(), track: .me)
+        try api.storeChunk(id: id, index: 0, data: chunk(), track: .them)
+        let task = try api.completeRecording(id: id, counts: [.me: 1, .them: 1], startedAt: Date(), app: "Meet")
+        await task.value
+        await library.reloaded()
+        XCTAssertEqual(library.meetings.count, 1)
+        // A new server process: a new API over the same folders.
+        let restarted = MeetingsAPI(recorder: UnsupportedMeetingRecorder(), library: library)
+        restarted.recordings = MeetingRecordingChunks(folder: dir.appendingPathComponent("recordings"))
+        XCTAssertNoThrow(try restarted.completeRecording(id: id, counts: [.me: 1, .them: 1], startedAt: Date(), app: "Meet"), "no 409 for missing chunks")
+        XCTAssertNoThrow(try restarted.storeChunk(id: id, index: 0, data: chunk(), track: .me), "a late chunk is confirmed and ignored")
+        await library.reloaded()
+        XCTAssertEqual(library.meetings.count, 1, "no second meeting")
+        XCTAssertThrowsError(try restarted.recordings.files(id: id, count: 1, track: .me), "the chunk was not written again")
+    }
+
+    func testTheAcceptedMarkerOutlivesTheChunksUntilItIsOld() throws {
+        let store = api.recordings
+        store.markAccepted(id: id, .init(startedAt: Date(), counts: ["mic": 1], app: nil))
+        store.removeStale(olderThan: 2 * 86400)
+        XCTAssertNotNil(store.accepted(id: id))
+        store.removeStale(olderThan: 2 * 86400, now: Date().addingTimeInterval(MeetingRecordingChunks.markerAge + 10))
+        XCTAssertNil(store.accepted(id: id))
+    }
 }

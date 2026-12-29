@@ -35,6 +35,8 @@ pub enum OffReason {
     VoiceMode,
     MicFailed,
     MicStalled,
+    /// This computer started recording a meeting. The server turns the mode off for its own recorder by itself.
+    Meeting,
 }
 
 impl OffReason {
@@ -47,6 +49,7 @@ impl OffReason {
             OffReason::VoiceMode => "voice-mode",
             OffReason::MicFailed => "mic-failed",
             OffReason::MicStalled => "mic-stalled",
+            OffReason::Meeting => "meeting",
         }
     }
 }
@@ -845,10 +848,11 @@ mod tests {
             OffReason::VoiceMode,
             OffReason::MicFailed,
             OffReason::MicStalled,
+            OffReason::Meeting,
         ]
         .iter()
         .map(|r| r.tag())
         .collect();
-        assert_eq!(tags, ["shortcut", "esc-twice", "close-button", "voice-shortcut", "voice-mode", "mic-failed", "mic-stalled"]);
+        assert_eq!(tags, ["shortcut", "esc-twice", "close-button", "voice-shortcut", "voice-mode", "mic-failed", "mic-stalled", "meeting"]);
     }
 }

@@ -38,6 +38,7 @@ pub mod memory;
 pub mod local_server;
 pub mod login_item;
 pub mod meeting_live;
+pub mod meeting_recorder;
 pub mod meeting_page;
 pub mod menu;
 pub mod models;

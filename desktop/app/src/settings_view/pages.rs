@@ -4002,15 +4002,43 @@ impl SettingsView {
     }
 
     /// Names a speaker of the last meeting with what was typed in its field.
+    /// Who records when Start is pressed, and the server's name for the texts.
+    fn meeting_route(&self, cx: &Context<Self>) -> (ironpet_shell_core::meeting_recorder::Route, String, Option<String>) {
+        use ironpet_shell_core::meeting_recorder::{route, RouteInputs};
+        #[cfg(feature = "previews")]
+        if let Some((server, on)) = &self.preview_meetings {
+            let found = if *on { ironpet_shell_core::meeting_recorder::Route::ThisComputerRecords } else { ironpet_shell_core::meeting_recorder::Route::Off };
+            return (found, server.clone(), Some("preview".into()));
+        }
+        let state = self.state.read(cx);
+        let Some(setup) = state.setup.as_ref() else {
+            return (ironpet_shell_core::meeting_recorder::Route::ServerRecords, String::new(), None);
+        };
+        let key = ironpet_shell_core::device_tools::service::global().pairing_key();
+        let live = &self.pages.live.state;
+        let found = route(RouteInputs {
+            same_computer: setup.same_computer(),
+            supported_platform: cfg!(target_os = "macos"),
+            switch_on: key.as_deref().is_some_and(|k| meetings_switch().is_some_and(|s| s.is_on(k))),
+            server_state_known: !live.phase.is_empty(),
+            server_takes_tracks: live.client_recording,
+        });
+        (found, setup.host_name.clone(), key)
+    }
+
     /// A Start button. The first one on this computer shows the notice and sends nothing.
     fn press_start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        use ironpet_shell_core::meeting_recorder::{press_start, Press, Route};
+        self.meeting_refusal = None;
+        self.meeting_switch_flash = false;
         let shown = self.state.read(cx).setup.as_ref().is_some_and(|s| s.settings.load().meeting_consent_shown);
-        if shown {
-            self.start_meeting(app, cx);
-        } else {
-            self.meeting_consent = Some(app);
-            cx.notify();
+        let (route, name, _) = self.meeting_route(cx);
+        match press_start(route, &name, shown) {
+            Press::Refuse(text) => self.meeting_refusal = Some((text, route == Route::Off)),
+            Press::NeedsConsent => self.meeting_consent = Some(app),
+            Press::Start(_) => return self.start_meeting(app, cx),
         }
+        cx.notify();
     }
 
     fn confirm_meeting_consent(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
@@ -4022,11 +4050,47 @@ impl SettingsView {
     }
 
     fn start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        use ironpet_shell_core::meeting_recorder::Route;
+        let (route, name, key) = self.meeting_route(cx);
+        if route == Route::ThisComputerRecords {
+            let (Some(setup), Some(key)) = (self.state.read(cx).setup.clone(), key) else { return };
+            let request = crate::meeting_client::Start {
+                client: setup.client.clone(),
+                key,
+                server_name: name,
+                app: app.map(str::to_string),
+                running: crate::meeting_client::running_apps(),
+            };
+            let task = cx.background_spawn(async move { crate::meeting_client::start(request) });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.meeting_refusal = result.err().map(|e| (e, false));
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         self.run_pages(cx, move |pages, client| {
             pages.live.start(client, app);
             pages.live.refresh(client);
             Effect::None
         });
+    }
+
+    /// The switch "Record meetings on this computer". It writes `device-meetings.json` for the current pairing.
+    fn toggle_meetings_here(&mut self, cx: &mut Context<Self>) {
+        let key = ironpet_shell_core::device_tools::service::global().pairing_key();
+        let (Some(key), Some(store)) = (key, meetings_switch()) else {
+            self.local_error = Some("There is no pairing to turn this on for.".into());
+            return cx.notify();
+        };
+        let on = store.is_on(&key);
+        self.local_error = store.set(&key, !on).err().map(|e| format!("Could not change the switch: {e}"));
+        self.meeting_refusal = None;
+        self.meeting_switch_flash = false;
+        cx.notify();
     }
 
     fn name_speaker(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -4326,7 +4390,9 @@ impl SettingsView {
             div().py_2().flex().items_center().gap_2().child(framed(self.inputs.ignore_app.clone())).child(add),
         );
         let mut start_rows = Vec::new();
-        for (ix, entry) in self.pages.live.state.start_entries(self.pages.form.bool("meetings.enabled")).into_iter().enumerate() {
+        let (route, server_name, key) = self.meeting_route(cx);
+        let entries = self.pages.live.state.start_entries_for(self.pages.form.bool("meetings.enabled"), route, crate::meeting_client::recording());
+        for (ix, entry) in entries.into_iter().enumerate() {
             let app = entry.app;
             start_rows.push(
                 div().py_2().flex().items_center().child(
@@ -4360,11 +4426,51 @@ impl SettingsView {
                     ),
             );
         }
+        if let Some((text, with_button)) = self.meeting_refusal.clone() {
+            let mut row = div().py_1().flex().items_center().gap_2().child(
+                div().flex_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(SharedString::from(text)),
+            );
+            if with_button {
+                row = row.child(button("show-meetings-switch", "Show the switch", ui::palette().text).on_click(cx.listener(|this, _, _, cx| {
+                    this.meeting_switch_flash = true;
+                    cx.notify();
+                })));
+            }
+            start_rows.push(row);
+        }
         if let Some(error) = &self.pages.live.error {
             start_rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(error.clone()));
         }
+        if let Some(local) = crate::meeting_client::status() {
+            let text = ironpet_shell_core::meeting_recorder::place_text(&local.server_name);
+            start_rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().text)).child(SharedString::from(text)));
+        }
+        if let Some(text) = crate::meeting_client::waiting_text(&server_name) {
+            start_rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().muted)).child(SharedString::from(text)));
+        }
         if !start_rows.is_empty() {
             sections.push(group(None, start_rows, None));
+        }
+        // The switch is drawn only when the server is on another computer, on a system that can record for it.
+        #[allow(unused_mut)]
+        let mut here = self.state.read(cx).setup.as_ref().is_some_and(|s| !s.same_computer());
+        #[allow(unused_mut)]
+        let mut on = key.as_deref().is_some_and(|k| meetings_switch().is_some_and(|s| s.is_on(k)));
+        #[cfg(feature = "previews")]
+        if let Some((_, preview_on)) = &self.preview_meetings {
+            here = true;
+            on = *preview_on;
+        }
+        if here && (cfg!(target_os = "macos") || cfg!(feature = "previews")) {
+            let mut row = line(
+                ironpet_shell_core::meeting_recorder::SWITCH_LABEL,
+                None,
+                ui::switch("meetings-here", on, true).on_click(cx.listener(|this, _, _, cx| this.toggle_meetings_here(cx))),
+            );
+            if self.meeting_switch_flash {
+                row = row.border_1().border_color(rgb(ui::palette().accent)).rounded_md();
+            }
+            sections.push(group(Some("On this computer"), vec![row], Some(ironpet_shell_core::meeting_recorder::switch_footer(&server_name))));
         }
         sections.extend(vec![
             group(None, vec![self.toggle_row("meetings.enabled", cx)], Some(MEETINGS_NOTE.to_string())),
@@ -4854,4 +4960,10 @@ fn qr_block(link: &str) -> Div {
         )
         .size_full(),
     )
+}
+
+/// The store of the switch "Record meetings on this computer", in the folder of the pairing file.
+fn meetings_switch() -> Option<ironpet_shell_core::device_tools::switch::SwitchStore> {
+    let path = ironpet_shell_core::pairing::PairingStore::default_path()?;
+    Some(ironpet_shell_core::meeting_recorder::switch_store(path.parent()?))
 }

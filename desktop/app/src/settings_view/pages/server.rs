@@ -95,6 +95,39 @@ impl SettingsView {
         (rows, self.server.note.as_ref().map(|(_, t)| t.clone()))
     }
 
+    /// Test hook: presses Start as the Meetings page does, with the first-recording notice already confirmed. `app` is `room` or none.
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_meeting_start(&mut self, room: bool, cx: &mut Context<Self>) {
+        if let Some(setup) = self.state.read(cx).setup.clone() {
+            setup.settings.update(|s| s.meeting_consent_shown = true);
+        }
+        self.press_start_meeting(room.then_some(ironpet_shell_core::meeting_live::ROOM_APP), cx);
+    }
+
+    /// Test hook: the switch "Record meetings on this computer" as the page's handler flips it, and what Start and the page say now.
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_meeting_switch(&mut self, on: bool, cx: &mut Context<Self>) {
+        let key = ironpet_shell_core::device_tools::service::global().pairing_key();
+        let now_on = key.as_deref().is_some_and(|k| super::meetings_switch().is_some_and(|s| s.is_on(k)));
+        if key.is_some() && now_on != on {
+            self.toggle_meetings_here(cx);
+        }
+    }
+
+    #[cfg(feature = "e2e-hooks")]
+    pub fn e2e_meeting_state(&self, cx: &mut Context<Self>) -> serde_json::Value {
+        let (route, name, _) = self.meeting_route(cx);
+        serde_json::json!({
+            "route": format!("{route:?}"),
+            "refusal": self.meeting_refusal.as_ref().map(|(t, b)| serde_json::json!({"text": t, "show_switch_button": b})),
+            "pill": crate::meeting_client::status().map(|l| serde_json::json!({
+                "title": l.title, "seconds": l.seconds,
+                "place": ironpet_shell_core::meeting_recorder::place_text(&l.server_name)})),
+            "waiting": crate::meeting_client::waiting_text(&name),
+            "notice": crate::meeting_client::notice(),
+        })
+    }
+
     /// The group at the top of Devices: the server's name, address, whether it answers, Full control, and Connect to another server.
     pub(in crate::settings_view) fn server_group(&self, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
