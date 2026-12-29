@@ -36,6 +36,7 @@ package final class HostHooks {
     func start(api: IronPetAPI, settings: HostSettings) {
         if let appInfo = HostWindows.appInfo { api.agents.attach(appInfo: appInfo) }
         api.agents.focusHandler = HostWindows.focusHandler(api: api)
+        api.agents.isAppInstalled = HostWindows.isAppInstalled
         // The pet's mood and badge follow the sessions, so the desktop app's pet shows a running agent and a question.
         petTokens = api.pet.follow(agents: api.agents, alerts: api.alerts)
         #if !os(Windows)

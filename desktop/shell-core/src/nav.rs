@@ -64,8 +64,13 @@ impl NavItem {
 
     /// The entries to list now: `MAIN`, with Timeline after Memory only while the journal is on, as the Mac lists it.
     pub fn items(journal: bool) -> Vec<NavItem> {
+        Self::items_for(journal, true)
+    }
+
+    /// `items`, without Agents while ironpet does not track coding agents.
+    pub fn items_for(journal: bool, agents: bool) -> Vec<NavItem> {
         let mut items = Vec::with_capacity(Self::MAIN.len() + 1);
-        for item in Self::MAIN {
+        for item in Self::MAIN.into_iter().filter(|i| agents || *i != NavItem::Agents) {
             items.push(item);
             if item == NavItem::Memory && journal {
                 items.push(NavItem::Timeline);
@@ -309,12 +314,30 @@ impl Nav {
 
     /// Every section in the person's order, hidden ones included, for the right-click list.
     pub fn arranged(&self, journal: bool) -> Vec<NavItem> {
-        arrange(&NavItem::items(journal), &self.order, |i| i.label().to_string())
+        self.arranged_for(journal, true)
+    }
+
+    /// `arranged`, without Agents while tracking is off. The saved order keeps Agents where it was.
+    pub fn arranged_for(&self, journal: bool, agents: bool) -> Vec<NavItem> {
+        arrange(&NavItem::items_for(journal, agents), &self.order, |i| i.label().to_string())
     }
 
     /// The sections the sidebar shows, in the person's order.
     pub fn visible(&self, journal: bool) -> Vec<NavItem> {
-        self.arranged(journal).into_iter().filter(|i| !self.is_hidden(*i)).collect()
+        self.visible_for(journal, true)
+    }
+
+    pub fn visible_for(&self, journal: bool, agents: bool) -> Vec<NavItem> {
+        self.arranged_for(journal, agents).into_iter().filter(|i| !self.is_hidden(*i)).collect()
+    }
+
+    /// Goes to Chat when the Agents list is open and tracking is off, since the item is gone. Answers whether it moved.
+    pub fn leave_agents_when_off(&mut self, agents_on: bool) -> bool {
+        if agents_on || self.selected != NavItem::Agents {
+            return false;
+        }
+        self.select(NavItem::Chat);
+        true
     }
 
     /// Chat always stays, as on the Mac.
@@ -607,6 +630,31 @@ mod tests {
         assert_eq!(Nav::badge(NavItem::Tasks, &Badges::default()), None);
         assert_eq!(Nav::badge(NavItem::Chat, &counts), None);
         assert_eq!(Nav::badge(NavItem::Automations, &counts), None);
+    }
+
+    #[test]
+    fn agents_is_left_out_while_tracking_is_off_and_the_others_keep_their_order() {
+        assert!(NavItem::items_for(false, true).contains(&NavItem::Agents));
+        let off = NavItem::items_for(false, false);
+        assert!(!off.contains(&NavItem::Agents));
+        assert_eq!(off.len(), NavItem::items(false).len() - 1);
+        let nav = Nav::in_memory(false, false);
+        assert!(!nav.visible_for(true, false).contains(&NavItem::Agents));
+        assert!(nav.visible_for(true, true).contains(&NavItem::Agents));
+        assert_eq!(nav.visible(true), nav.visible_for(true, true));
+    }
+
+    #[test]
+    fn the_open_agents_list_gives_way_to_chat_only_while_tracking_is_off() {
+        let mut nav = Nav::in_memory(false, false);
+        nav.select(NavItem::Agents);
+        assert!(!nav.leave_agents_when_off(true));
+        assert_eq!(nav.selected(), NavItem::Agents);
+        assert!(nav.leave_agents_when_off(false));
+        assert_eq!(nav.selected(), NavItem::Chat);
+        nav.select(NavItem::Tasks);
+        assert!(!nav.leave_agents_when_off(false));
+        assert_eq!(nav.selected(), NavItem::Tasks);
     }
 
     #[test]

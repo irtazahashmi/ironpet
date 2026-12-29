@@ -91,6 +91,8 @@ pub struct Chrome {
     pub background: String,
     pub pet_name: String,
     pub journal_on: bool,
+    /// Whether ironpet tracks coding agents (`integrations.trackAgents`, on by default). Off hides the Agents item.
+    pub agents_on: bool,
 }
 
 /// What a text calls the pet before the host has told its name and when none was saved. The pet's own name replaces it as soon as it
@@ -105,11 +107,16 @@ pub fn sentence_name(name: &str) -> String {
 
 impl Default for Chrome {
     fn default() -> Self {
-        Self { background: FALLBACK_ID.into(), pet_name: NEUTRAL_PET_NAME.into(), journal_on: false }
+        Self { background: FALLBACK_ID.into(), pet_name: NEUTRAL_PET_NAME.into(), journal_on: false, agents_on: true }
     }
 }
 
 impl Chrome {
+    /// What the sidebar's list depends on: whether the journal is on and whether ironpet tracks coding agents.
+    pub fn nav_flags(&self) -> (bool, bool) {
+        (self.journal_on, self.agents_on)
+    }
+
     pub fn from_settings(settings: &serde_json::Value) -> Self {
         Self {
             background: id_from_settings(settings),
@@ -120,6 +127,7 @@ impl Chrome {
                 .unwrap_or(NEUTRAL_PET_NAME)
                 .to_string(),
             journal_on: settings.pointer("/journal/enabled").and_then(|v| v.as_bool()).unwrap_or(false),
+            agents_on: settings.pointer("/agents/trackAgents").and_then(|v| v.as_bool()).unwrap_or(true),
         }
     }
 
@@ -186,7 +194,7 @@ mod tests {
         let store = crate::desktop_settings::SettingsStore::new(dir.path().join("desktop-settings.json"));
         // Nothing saved yet: the neutral defaults.
         assert_eq!(Chrome::from_saved(&store.load()), Chrome::default());
-        let seen = Chrome { background: "ghosts".into(), pet_name: "Mochi".into(), journal_on: true };
+        let seen = Chrome { background: "ghosts".into(), pet_name: "Mochi".into(), journal_on: true, agents_on: true };
         assert!(seen.remember(&store));
         assert!(!seen.remember(&store), "an unchanged value writes nothing");
         let start = Chrome::from_saved(&store.load());
@@ -235,6 +243,9 @@ mod tests {
         }));
         assert_eq!((c.background.as_str(), c.pet_name.as_str(), c.journal_on), ("ghosts", "Rex", true));
         assert_eq!(Chrome::from_settings(&serde_json::json!({})), Chrome::default());
+        assert!(Chrome::default().agents_on, "tracking is on unless the host says it is off");
+        assert!(!Chrome::from_settings(&serde_json::json!({"agents": {"trackAgents": false}})).agents_on);
+        assert!(Chrome::from_settings(&serde_json::json!({"agents": {"trackAgents": true}})).agents_on);
     }
 
     #[test]

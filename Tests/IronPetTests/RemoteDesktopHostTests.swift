@@ -65,6 +65,21 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual((try XCTUnwrap(hours.json["buckets"] as? [[String: Any]])).count, 24)
     }
 
+    func testAPhoneGetsDesktopOnlyOnTheSessionSettingsAndTheDesktopCanSetWhereOpenGoes() async throws {
+        for method in ["GET", "PUT"] {
+            let reply = try await call(method, "/v1/settings/sessions", as: phone, method == "PUT" ? ["open_in": "dev.zed.Zed"] : nil)
+            XCTAssertEqual(reply.status, 403)
+            XCTAssertEqual((reply.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
+        }
+        XCTAssertNotEqual(config.config.openIn, "dev.zed.Zed")
+        let put = try await call("PUT", "/v1/settings/sessions", as: desktop, ["open_in": "dev.zed.Zed"])
+        XCTAssertEqual(put.status, 200)
+        XCTAssertEqual(put.json["open_in"] as? String, "dev.zed.Zed")
+        XCTAssertEqual(config.config.openIn, "dev.zed.Zed")
+        let bad = try await call("PUT", "/v1/settings/sessions", as: desktop, ["watch": ["id": "emacs", "on": true]])
+        XCTAssertEqual(bad.status, 400)
+    }
+
     func testAPhoneCannotWriteAPrompt() async throws {
         let phoneWrite = try await call("PUT", "/v1/prompts/chat-preamble", as: phone, ["text": "x"])
         XCTAssertEqual(phoneWrite.status, 403)

@@ -1875,7 +1875,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills() }
+    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills() }
 }
 
 /// The Skills group of General: one skill installed for two agents, one with an update, one not installed, and one whose last install
@@ -1903,6 +1903,39 @@ fn sample_skills() -> ironpet_shell_core::skills::SkillsModel {
             .into_iter()
             .collect(),
         ..Default::default()
+    }
+}
+
+/// What the server answers for "Open sessions in" and "Watch sessions": Zed is chosen, Codex is watched but no longer installed.
+fn sample_sessions() -> ironpet_shell_core::watch_sessions::SessionsModel {
+    use ironpet_shell_core::watch_sessions::{AgentRow, OpenChoice, SessionSettings, SessionsModel};
+    let agent = |id: &str, name: &str, present: bool, watched: bool, note: Option<&str>, file: &str| AgentRow {
+        id: id.into(),
+        name: name.into(),
+        present,
+        watched,
+        note: note.map(String::from),
+        config_file: file.into(),
+    };
+    SessionsModel {
+        state: Some(Ok(Some(SessionSettings {
+            open_in: "dev.zed.Zed".into(),
+            can_open: true,
+            open_choices: vec![
+                OpenChoice { id: "com.todesktop.230313mzl4w4u92".into(), name: "Cursor".into() },
+                OpenChoice { id: "com.microsoft.VSCode".into(), name: "VS Code".into() },
+                OpenChoice { id: "dev.zed.Zed".into(), name: "Zed".into() },
+            ],
+            track_agents: true,
+            can_watch: true,
+            agents: vec![
+                agent("cursor", "Cursor", true, true, None, "~/.cursor/hooks.json"),
+                agent("claude", "Claude Code", true, true, None, "~/.claude/settings.json"),
+                agent("codex", "Codex", false, true, Some("Codex asks you to trust new hooks: open /hooks in Codex once and approve ironpet's."), "~/.codex/hooks.json"),
+            ],
+        }))),
+        busy: false,
+        error: None,
     }
 }
 
@@ -2173,6 +2206,9 @@ enum PanelCase {
 #[derive(Clone, Copy, PartialEq)]
 enum PagesCase {
     Standard,
+    /// Settings, General, scrolled to "Open sessions in" and "Watch sessions", for a server on this computer and one on another.
+    SessionsThisComputer,
+    SessionsOtherComputer,
     /// Devices, as the desktop app on another computer sees it: the server's name, address and status, and Full control off.
     ServerRemote,
     /// Devices, as the desktop app on the server's computer sees it: other desktop devices have a Full control switch.
@@ -2301,7 +2337,36 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 171] = [
+/// How far the General page scrolls to show "Open sessions in" at the top.
+const SESSIONS_SCROLL: f32 = 1400.0;
+
+const SHOTS: [Shot; 173] = [
+    Shot {
+        name: "main-settings-sessions-this-computer",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::SessionsThisComputer,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-sessions-other-computer",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::SessionsOtherComputer,
+        panel: PanelCase::None,
+    },
     Shot {
         name: "main-waiting-one",
         item: NavItem::Chat,
@@ -4736,6 +4801,12 @@ fn open_shot(
                         if !remote {
                             view.preview_scroll(520.0);
                         }
+                    }
+                    PagesCase::SessionsThisComputer | PagesCase::SessionsOtherComputer => {
+                        use ironpet_shell_core::server::ServerStatus;
+                        let other = matches!(case_pages, PagesCase::SessionsOtherComputer);
+                        view.preview_server(ServerStatus::from_parts(Some("Office Mac"), if other { "https://192.168.1.20:47800" } else { "http://127.0.0.1:47800" }));
+                        view.preview_scroll(SESSIONS_SCROLL);
                     }
                     PagesCase::SignedOutKey => view.preview_composio_key(),
                     PagesCase::ConnectGrid => view.preview_scroll(240.0),

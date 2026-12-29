@@ -119,7 +119,7 @@ A shortcut can use a key another scope uses, but not one in an overlapping scope
 
 ## Opening sessions
 
-**Open sessions in** (`openIn`) is `"auto"`, which opens the app that started the agent (found by walking the agent's parent processes), or the bundle id of a fixed app such as `"dev.zed.Zed"`. The picker in Settings → General offers Cursor, VS Code, Zed, Band, Windsurf, Xcode, Finder, Orca, cmux, T3 Code, herdr, Claude and Codex when installed, plus your `editors` entries. Orca opens the session's worktree. cmux, T3 Code, herdr, Claude and Codex open the exact tab or thread of the session when the hook saw its id, and otherwise only bring the app forward.
+**Open sessions in** (`openIn`) is `"auto"`, which opens the app that started the agent (found by walking the agent's parent processes), or the bundle id of a fixed app such as `"dev.zed.Zed"`. The picker in Settings → General offers Cursor, VS Code, Zed, Band, Windsurf, Xcode, Finder, Orca, cmux, T3 Code, herdr, Claude and Codex when installed, plus your `editors` entries. The desktop app's picker lists the apps installed on the server's computer, and Open works only in the ironpet app on that computer. Orca opens the session's worktree. cmux, T3 Code, herdr, Claude and Codex open the exact tab or thread of the session when the hook saw its id, and otherwise only bring the app forward.
 
 Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. Entries without a name or bundle id are ignored. In `urlTemplate`, `{cwd}` becomes the percent-encoded session folder and `{session}` the agent's session id. Without a template the folder is opened with the app.
 

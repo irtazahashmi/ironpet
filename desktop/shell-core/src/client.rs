@@ -741,6 +741,20 @@ impl Client {
         self.put("/v1/settings/skills/auto-update", json!({ "on": on }))
     }
 
+    /// `GET /v1/settings/sessions`. A server that does not know the route answers 404, which is `None`.
+    pub fn session_settings(&self) -> Result<Option<crate::watch_sessions::SessionSettings>, ClientError> {
+        match self.get("/v1/settings/sessions") {
+            Ok(settings) => Ok(Some(settings)),
+            Err(ClientError::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `PUT /v1/settings/sessions` with one of `open_in`, `track_agents` and `watch`.
+    pub fn put_session_settings(&self, body: &serde_json::Value) -> Result<crate::watch_sessions::SessionSettings, ClientError> {
+        self.put("/v1/settings/sessions", body.clone())
+    }
+
     /// `GET /v1/settings/meetings`: the speakers to name, the stored voices and Keep recordings.
     pub fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, ClientError> {
         self.get("/v1/settings/meetings")
@@ -2143,6 +2157,25 @@ mod tests {
         assert_eq!(body, json!({"id":"abc"}));
         assert_eq!(seen[2].line, "DELETE /v1/devices/me HTTP/1.1");
         assert_eq!(seen[2].header("authorization"), Some("Bearer t"));
+    }
+
+    #[test]
+    fn the_session_settings_are_read_written_and_an_older_server_is_none() {
+        let fake = serve(vec![
+            (200, r#"{"open_in":"dev.zed.Zed","can_open":true,"open_choices":[{"id":"dev.zed.Zed","name":"Zed"}],"track_agents":true,"can_watch":true,"agents":[]}"#),
+            (200, r#"{"open_in":"auto","can_open":true,"open_choices":[],"track_agents":false,"can_watch":true,"agents":[]}"#),
+            (404, r#"{"error":{"code":"not_found","message":"no such route"}}"#),
+            (500, r#"{"error":{"code":"failed","message":"broken"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let read = client.session_settings().unwrap().unwrap();
+        assert_eq!(read.open_in, "dev.zed.Zed");
+        let written = client.put_session_settings(&json!({"track_agents": false})).unwrap();
+        assert!(!written.track_agents);
+        assert_eq!(client.session_settings().unwrap(), None, "a 404 is a server too old for the route");
+        assert!(client.session_settings().is_err(), "another failure stays an error");
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[1].line, "PUT /v1/settings/sessions HTTP/1.1");
     }
 
     #[test]

@@ -30,7 +30,7 @@ ironpet backs up each config it edits next to the original as `*.ironpet-backup`
 
 Hooks never slow down or block an agent: they have a one-second timeout and always succeed. They only report sessions you started yourself. A chat that ironpet runs for you over ACP sets `IRONPET_ACP_RUN=1`, and the hook skips it, so it isn't listed twice.
 
-**Track coding agents** in Settings → General (`integrations.trackAgents`, on by default) turns all of it off at once. It removes ironpet's hooks from every agent, ignores hook events still arriving from running sessions, and hides the Agents section on the Mac and the iPhone. Your per-agent choices come back when you turn it on again.
+**Track coding agents** in Settings → General (`integrations.trackAgents`, on by default) turns all of it off at once. It removes ironpet's hooks from every agent, ignores hook events still arriving from running sessions, and hides the Agents section on the Mac, the desktop app and the iPhone. The desktop app has the same switches in Settings → General, also for a server on another computer, where the list shows the agents found on that computer. Your per-agent choices come back when you turn it on again.
 
 ## On your iPhone
 
