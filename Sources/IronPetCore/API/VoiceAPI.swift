@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 #if canImport(Combine)
 import Combine
 #endif
@@ -77,12 +80,17 @@ package final class VoiceAPI {
         let voice = await MainActor.run { SettingsAPI.live.config.voice }
         let key = await MainActor.run { [weak self] in self?.voiceKey ?? .unsupported }
         let prompt = await MainActor.run { VoiceVocabulary.shared.prompt() }
-        let transcriber = Transcriber.configured(voice, apiKey: key.load(), usageFeature: .voiceTranscription, prompt: prompt)
+        let session = await MainActor.run { [weak self] in self?.session ?? .shared }
+        var transcriber = Transcriber.configured(voice, apiKey: key.load(), usageFeature: .voiceTranscription, prompt: prompt)
+        transcriber.session = session
         // Decodes formats the server may not read (Telegram's Opus voice notes) when macOS can, and sends the rest as they are.
         let transcoder = await MainActor.run { [weak self] in self?.transcoder ?? UnsupportedAudioTranscoder() }
         let text = try await TelegramVoice.transcribe(audio, name: name, with: transcriber, transcoder: transcoder)
         return text.isEmpty ? text : await VoiceVocabulary.shared.correct(text)
     }
+
+    /// Where transcription requests go. Tests point it at a stub.
+    package var session: URLSession = .shared
 
     /// Decodes audio before it is sent. `AppDelegate` sets the Mac one.
     package var transcoder: AudioTranscoder = UnsupportedAudioTranscoder()

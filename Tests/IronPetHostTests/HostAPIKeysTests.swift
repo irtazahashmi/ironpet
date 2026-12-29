@@ -13,15 +13,19 @@ import XCTest
 final class HostAPIKeysTests: XCTestCase {
     private var host: HostApp?
     private var savedConfig: Config?
+    private var savedRegistry: AgentRegistry?
 
     override func setUp() async throws {
         savedConfig = ConfigStore.shared.config
+        savedRegistry = AgentRegistry.live
         ConfigStore.shared.update { $0.apiKeys = Config.APIKeyList() }
     }
 
     override func tearDown() async throws {
         await host?.stop()
         host = nil
+        // The host sets the process-wide registry. In one test process it would reach the tests that run after this class.
+        AgentRegistry.live = savedRegistry
         if let savedConfig { ConfigStore.shared.update { $0 = savedConfig } }
     }
 
