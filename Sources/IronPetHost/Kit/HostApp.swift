@@ -263,6 +263,8 @@ package final class HostApp {
         self.apiKeys = apiKeys
         api.apiKeys = apiKeys
         APIKeys.live = apiKeys
+        // Transcription and Settings read the key the list selected for Voice, from the host's own store.
+        api.voice.voiceKey = VoiceKey(store: secrets, keys: apiKeys)
         server.secrets = secrets
         server.permissionProbe = HostServerPermissionProbe.make()
         server.skills = SkillManager(home: settings.skillsHome ?? RemoteSkills.home())
