@@ -3436,6 +3436,7 @@ dependencies = [
  "imagesize 0.13.0",
  "ironpet-front",
  "libc",
+ "mdns-sd",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-service-management",

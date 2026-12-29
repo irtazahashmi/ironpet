@@ -293,6 +293,49 @@ impl Local {
         }
     }
 
+    /// "Run IronPet on this computer" while the pairing names another computer: starts the bundled server as on a first start, pairs
+    /// with the loopback link it prints and saves that pairing. The remote pairing stays until the new one is saved. When the start
+    /// or the pairing fails, the server this call started is stopped again and the app keeps using the remote server. `before_save`
+    /// runs when the new token works and before it is saved, as in `switch_server`.
+    pub fn switch_to_local(&self, device_name: &str, before_save: impl FnOnce()) -> Result<Pairing, bs::LocalSwitchError> {
+        let pair_error = |text: &str| bs::LocalSwitchError::Unavailable(text.to_string());
+        let paths = paths().ok_or_else(|| pair_error("Cannot find the folder for the pairing file."))?;
+        let server_exe = self.binaries.server.clone().ok_or_else(|| pair_error("This app has no server program next to it."))?;
+        if bs::is_first_open_of_existing_folder(&paths.data_folder) {
+            // Data of the Swift app that no backup protects yet: the take-over screen is the way in.
+            return Err(bs::LocalSwitchError::Screen(Screen::TakeOver));
+        }
+        let port = self.port(&paths);
+        let plain = Plain {
+            server_exe,
+            port,
+            // The pairing file names another computer, so for this server it is a first start: it prints a fresh loopback link.
+            pairing_file_exists: false,
+            log_dir: paths.data_folder.clone(),
+            data_folder: paths.data_folder.clone(),
+            config_dir: paths.config_dir.clone(),
+            attempts: bs::START_ATTEMPTS,
+            app_version: bs::APP_VERSION.to_string(),
+            app_build: bs::APP_BUILD.map(str::to_string),
+            bundled_schema: bs::BUNDLED_SCHEMA.and_then(|s| s.parse().ok()),
+        };
+        let store = PairingStore::system(&paths.pairing_file);
+        let front = FrontFile::new(&paths.config_dir);
+        let result = bs::switch_to_local(
+            &plain,
+            // The token of the remote server never goes to the local port.
+            &SystemIo { token: None },
+            |link| {
+                crate::server::switch_server(link, device_name, &store, Duration::from_secs(1), || {}, before_save)
+                    .map(|switched| switched.pairing)
+                    .map_err(|e| e.to_string())
+            },
+            || bs::quit_and_stop(None, port, &front),
+        );
+        self.enabled.store(result.is_ok(), Ordering::SeqCst);
+        result
+    }
+
     /// After a switch back to this computer: the server starts again and the supervisor watches it.
     pub fn resume_after_switch(&self) -> Boot {
         self.boot(true)

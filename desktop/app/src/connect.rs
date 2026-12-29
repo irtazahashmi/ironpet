@@ -56,6 +56,8 @@ pub fn connect<V: 'static>(
         let result = task.await;
         // The new pairing is already saved, so the app state moves even when the window that asked has closed.
         if let Ok(pairing) = &result {
+            // A switch is the person's choice of where IronPet runs.
+            ironpet_shell_core::desktop_settings::SettingsStore::remember_server_choice(pairing.is_same_computer());
             let _ = state.update(cx, |state, cx| state.use_server(pairing, cx));
         }
         let _ = this.update(cx, |this, cx| done(this, result, cx));

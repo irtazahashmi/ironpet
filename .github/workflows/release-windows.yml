@@ -281,16 +281,33 @@ jobs:
           $env:IRONPET_ROOT = $data
           $env:APPDATA = Join-Path $env:RUNNER_TEMP 'launcher-appdata'
           New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
+          # A clean start asks "Where IronPet runs" and starts no server until the person chooses. Write the choice the screen saves
+          # for "Run IronPet on this computer" next to the pairing file, so the app starts IronPetHost as this step requires.
+          $settings = Join-Path $env:APPDATA 'IronPet'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'desktop-settings.json') -Value '{"server_choice":"local"}' -Encoding ascii
           try {
             # IronPet.cmd is what a user double-clicks. It runs IronPet.ps1 and returns once the app has been started.
             & "$env:SystemRoot\System32\cmd.exe" /c (Join-Path $folder 'IronPet.cmd')
             "IronPet.cmd exit code: $LASTEXITCODE"
             if ($LASTEXITCODE -ne 0) { throw 'IronPet.cmd failed' }
 
-            $hostProcess = Get-Process -Name IronPetHost -ErrorAction SilentlyContinue
-            if (-not $hostProcess) { throw 'the launcher did not leave IronPetHost running' }
-            "IronPetHost is running, process $($hostProcess.Id)"
+            # IronPet.cmd returns as soon as it has started ironpet.exe. The app starts IronPetHost itself, a few seconds later on a
+            # runner, so wait for the host process and for its "listening" line. Both are still required.
             $hostLog = Join-Path $data 'host.log'
+            $deadline = (Get-Date).AddSeconds(90)
+            do {
+              $hostProcess = Get-Process -Name IronPetHost -ErrorAction SilentlyContinue
+              $listening = (Test-Path $hostLog) -and ((Get-Content -Raw $hostLog) -match 'listening port=\d+')
+              if ($hostProcess -and $listening) { break }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            if (-not $hostProcess) {
+              foreach ($name in 'host.log', 'host.err.log', 'launcher.log') { $f = Join-Path $data $name; if (Test-Path $f) { "--- $name"; Get-Content $f } }
+              "ironpet.exe running: $([bool](Get-Process -Name ironpet -ErrorAction SilentlyContinue))"
+              throw 'the launcher did not leave IronPetHost running'
+            }
+            "IronPetHost is running, process $($hostProcess.Id)"
             Get-Content $hostLog
             $port = [regex]::Match((Get-Content -Raw $hostLog), 'listening port=(\d+)').Groups[1].Value
             if (-not $port) { throw 'host.log has no listening line' }

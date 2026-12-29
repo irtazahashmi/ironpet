@@ -48,6 +48,7 @@ mod screen_capture;
 mod screen_view;
 mod selectable_text;
 mod server_boot;
+mod server_choice_view;
 mod settings_view;
 mod state;
 mod tasks_view;
@@ -107,7 +108,9 @@ fn main() {
     // A link given at start wins over the saved pairing. It is used before the bundled server starts, see `use_start_link`.
     let start_link = use_start_link_arg();
     // The server that comes with the app starts first, when the pairing allows it. A first start gives the link to pair with.
-    let found = server_boot::boot();
+    // A new install asks where IronPet runs before any server starts. An existing install boots as before.
+    let ask_where = ironpet_shell_core::first_start::ask_at_start(!matches!(start_link, StartLink::NoLink));
+    let found = if ask_where { server_boot::Found::none() } else { server_boot::boot() };
     let (found_screen, found_backup) = (found.screen.clone(), found.backup.clone());
     let mut found_pending = found.pending;
     // With no pairing the app opens its Connect window instead of exiting. The backend then waits for a pairing.
@@ -201,6 +204,8 @@ fn main() {
                 }
                 (Some(screen), None) => server_boot::open_screen(cx, &state, screen, open_app),
                 (None, None) if paired => open_app(cx),
+                // The question comes first. The server of the app starts only when the person chooses it.
+                (None, None) if ask_where => server_choice_view::open(cx, &state, open_app),
                 (None, None) => {
                     connect::open_connect_window(cx, &state, token_notice.clone(), link_note.clone(), open_app);
                 }
@@ -212,7 +217,7 @@ fn main() {
                 server_boot::open_link_notice(cx, &state, reason, kept);
             }
             // While the start is pending the waiting window starts the supervisor, after the start ended.
-            if found_screen.is_none() && !is_pending {
+            if found_screen.is_none() && !is_pending && !ask_where {
                 server_boot::supervise();
             }
 
@@ -651,6 +656,14 @@ mod tests {
     use super::*;
     use crate::state::Setup;
     use gpui::TestAppContext;
+
+    #[test]
+    fn the_server_boots_exactly_when_the_first_start_question_is_not_asked() {
+        let source = include_str!("main.rs");
+        let code = &source[..source.find("#[cfg(all(test").expect("the test module")];
+        assert_eq!(code.matches("server_boot::boot()").count(), 1, "one call of boot");
+        assert!(code.contains("if ask_where { server_boot::Found::none() } else { server_boot::boot() }"));
+    }
 
     #[gpui::test]
     fn hide_pet_in_the_tray_flips_the_value_the_settings_switch_reads_and_saves_it(cx: &mut TestAppContext) {

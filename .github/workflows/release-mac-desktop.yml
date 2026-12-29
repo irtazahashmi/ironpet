@@ -143,6 +143,7 @@ jobs:
           ./desktop/release/macos/test_release_checks.sh
           ./desktop/release/macos/test_build_mac.sh
           ./desktop/release/macos/test_update_keys.sh
+          ./desktop/release/macos/test_check_local_network.sh
           ./desktop/release/macos/test_test_build_workflow.sh
           ./desktop/release/test_check_acp.sh
           ./desktop/release/test_check_pets.sh

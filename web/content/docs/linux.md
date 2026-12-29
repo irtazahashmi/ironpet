@@ -22,7 +22,7 @@ sha256sum -c IronPet-<version>-linux-amd64.deb.sha256
 sudo apt install ./IronPet-<version>-linux-amd64.deb
 ```
 
-`sha256sum` prints `OK` when the file is complete. `apt` installs the libraries the app needs, including the Vulkan driver, and puts IronPet in the application menu. Open Activities, type IronPet and press Enter. The app has no pairing yet, so it starts its own server and pairs with it.
+`sha256sum` prints `OK` when the file is complete. `apt` installs the libraries the app needs, including the Vulkan driver, and puts IronPet in the application menu. Open Activities, type IronPet and press Enter. The first start asks where IronPet runs. Choose **Run IronPet on this computer** and the app starts its own server and pairs with it, or choose **Connect to my server** to use one that the app finds on your network ([Choose where IronPet runs](/docs/windows/#choose-where-ironpet-runs) has the steps). No server starts before you choose.
 
 The package is not signed. Check it against the `.sha256` file from the same release page.
 

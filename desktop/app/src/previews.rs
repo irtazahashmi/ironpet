@@ -6216,6 +6216,49 @@ pub fn run(dir: PathBuf) {
                 })
                 .collect()
             };
+            // The first-start question, in the states a person sees: looking, nothing found, one server found, waiting, and each failure.
+            let choice_windows: Vec<_> = {
+                use ironpet_shell_core::ask_pairing::AskError;
+                use ironpet_shell_core::discovery::{BrowseEvent, FoundServer};
+                use ironpet_shell_core::first_start::ChoiceModel;
+                let studio = FoundServer { key: "Studio._ironpet._tcp.local.".into(), name: "Studio".into(), node_id: Some("n-1".into()), base_url: "https://192.0.2.10:47382".into() };
+                let with_server = || {
+                    let mut model = ChoiceModel::new();
+                    model.apply([BrowseEvent::Found(studio.clone())]);
+                    model
+                };
+                let searching = ChoiceModel::new();
+                let mut none = ChoiceModel::new();
+                none.set_elapsed(Duration::from_secs(6));
+                let one = with_server();
+                let mut waiting = with_server();
+                waiting.continue_pressed();
+                waiting.digits("123456".into());
+                let failed = |reason: AskError| {
+                    let mut model = with_server();
+                    model.continue_pressed();
+                    model.ask_failed(reason);
+                    model
+                };
+                let mut link = ChoiceModel::new();
+                link.open_link();
+                vec![
+                    ("server-choice-searching", searching),
+                    ("server-choice-none-found", none),
+                    ("server-choice-one-found", one),
+                    ("server-choice-waiting", waiting),
+                    ("server-choice-denied", failed(AskError::Denied)),
+                    ("server-choice-expired", failed(AskError::Expired)),
+                    ("server-choice-old-server", failed(AskError::OldServer)),
+                    ("server-choice-link", link),
+                ]
+                .into_iter()
+                .map(|(name, model)| {
+                    let own = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+                    (name, cx.open_window(options(960.0, 680.0, false), move |_, cx| cx.new(|cx| crate::server_choice_view::ServerChoiceView::with_model(own, model, None, cx))))
+                })
+                .collect()
+            };
             // The same window when the Keychain is locked.
             let locked_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
             let locked_window = cx.open_window(options(520.0, 260.0, false), move |_, cx| {
@@ -6318,6 +6361,15 @@ pub fn run(dir: PathBuf) {
                     Err(e) => {
                         eprintln!("ironpet: the locked connect window did not open: {e}");
                         std::process::exit(1);
+                    }
+                }
+                for (name, task) in choice_windows {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 for (name, task) in server_windows {

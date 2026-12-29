@@ -26,15 +26,30 @@ The pet's sprite sheet comes from the host, so the pet you chose on your Mac or 
 
 ## Download and start it
 
-A release that changes the Windows app has a file named `IronPet-<version>-windows-x64-unsigned.zip` on its GitHub Releases page. Unzip it anywhere and double-click `IronPet.cmd`. The launcher only starts the app. The app starts `IronPetHost.exe`, which is in the zip, and pairs with it on the first start, so you do not start the server yourself. The server's output goes to `%LOCALAPPDATA%\IronPet\host.log`. The server keeps running when you close the app, and the app starts it again if it stops.
+A release that changes the Windows app has a file named `IronPet-<version>-windows-x64-unsigned.zip` on its GitHub Releases page. Unzip it anywhere and double-click `IronPet.cmd`. The launcher only starts the app. If you choose to run IronPet on this PC, the app starts `IronPetHost.exe`, which is in the zip, and pairs with it, so you do not start the server yourself. A new install first asks where IronPet runs (see below). The server's output goes to `%LOCALAPPDATA%\IronPet\host.log`. The server keeps running when you close the app, and the app starts it again if it stops.
 
 The zip holds everything the two programs need, so it runs on a PC with no Swift or Visual C++ install. It is not signed, so Windows SmartScreen warns about it. Choose More info, then Run anyway. A release that changes only the Mac app has no Windows file, so the newest Windows download can be older than the newest Mac one.
 
 To stop ironpet, choose Quit and stop the server in the tray menu. Quit closes the app and leaves the server running, so agents and automations keep going.
 
+## Choose where IronPet runs
+
+The first start of a new install shows "Where IronPet runs" and starts no server until you choose. There are two cards.
+
+- **Run IronPet on this computer** starts the server that comes with the app and opens the setup steps at Welcome.
+- **Connect to my server** uses IronPet that already runs on another computer. The app looks for it on your network while the window is open, and lists each server it finds with its name and address. Click one and press Continue.
+
+When the app finds a server, it suggests connecting to it. When it finds none, it suggests running IronPet on this computer. Being found gives the app no access.
+
+After you press Continue on a found server, the app asks it for approval. A computer that is already connected to that server shows an Allow request with six digits, such as `123 456`. The window on this PC shows the same six digits. If they match, press Allow there. The new device gets Full control, as a device paired with a code does. A device in between, with a certificate of its own, makes the two sets of digits differ, so do not press Allow when they do. The request waits up to two minutes. If someone presses Deny, nobody answers in time, the server is already waiting for another approval, or the server runs an older IronPet that cannot approve this way, the window says which, and offers Try again, Use a pairing link and Run IronPet on this computer.
+
+A server is found only while its remote access is on, in Settings, Devices on that computer. If yours is not listed, turn it on there, or press **Use a pairing link** and paste the link from [Use a server on another computer](#use-a-server-on-another-computer).
+
+The choice is saved. An update of an app that already has a setup never shows this window. You can change the choice in Settings, Devices, Server: **Run IronPet on this computer** starts the server of this app and pairs with it. Your chats stay on the other server, and the other pairing stays until the new one works. **Connect to another server** switches the other way and stops the server of this app.
+
 ## Pair it once
 
-With the server on this PC you pair nothing by hand. The first start starts the server and pairs with it on the loopback address, with no link. A link is for a server that is already running, or one on another computer. Start the app with it:
+If you chose to run IronPet on this PC you pair nothing by hand. The app starts the server and pairs with it on the loopback address, with no link. A link is for a server that is already running, or one on another computer. Start the app with it:
 
 ```
 ironpet.exe --pair "ironpet://pair?u=http://127.0.0.1:PORT&c=CODE"
@@ -50,7 +65,7 @@ The app does not have to run on the computer that runs the host. You can keep th
 
 **Make the link on the server.** Open the pairing link for a phone on the server, because the app and a phone pair the same way. On a Windows or Linux host run `ironpet --phone-link "<loopback link>"` or `ironpet-front link "<loopback link>"` as the section on pairing an iPhone describes. On a Mac, open Settings, Devices, turn on the remote API and press Copy pairing link. The link starts with `ironpet://pair?u=https://` and has an `f` part, the fingerprint of the server's certificate. A link that starts with `http://` for another computer is refused, because nothing on the network could then tell the real server from another one.
 
-**Connect.** Start the app with the link, or paste it in the Connect window that an app with no pairing opens, or, in an app that already has a server, open Settings, Devices and use Connect to another server. A desktop app that finds a server on the network can also ask to connect without a link. The person presses Allow on a device already connected to that server, and the app then has Full control of it. Check the server's name and address in the Server group when you are done.
+**Connect.** A new install lists servers it finds on the network and asks them for approval (see Choose where IronPet runs). The person presses Allow on a device already connected to that server, and the app then has Full control of it. Otherwise start the app with the link, or paste it in the Connect window that an app with no pairing opens, or, in an app that already has a server, open Settings, Devices and use Connect to another server. Check the server's name and address in the Server group when you are done.
 
 **No Allow on the server.** The link works once and expires after five minutes, so make a new one if it was used or too old. Five wrong codes close every open code. A valid code lets the app in at once, and the server shows the notice "<this computer> paired with <server>" with a Remove button, so the person at the server can see it and take it out again. Anyone who has the link within those five minutes can pair, so share it only with your own computers. If you connect to another server from Settings, the app keeps its current server until the new one has accepted it. A link that is refused, used or expired leaves the current server in place and says why.
 

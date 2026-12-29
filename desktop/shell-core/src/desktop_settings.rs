@@ -8,8 +8,21 @@ use serde::{Deserialize, Serialize};
 use crate::pairing::PairingStore;
 use crate::theme::{TextSize, ThemeChoice};
 
+/// Where IronPet runs, as the person chose on the first start or in Settings, Devices, Server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerChoice {
+    /// This computer runs the server that comes with the app.
+    Local,
+    /// A server on another computer.
+    Remote,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopSettings {
+    /// Where IronPet runs. None until the person chose, and for an install from before the first-start question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_choice: Option<ServerChoice>,
     /// The sidebar shows only icons.
     #[serde(default)]
     pub sidebar_collapsed: bool,
@@ -137,6 +150,13 @@ impl SettingsStore {
     /// `desktop-settings.json` in the folder of the pairing file.
     pub fn default_path() -> Option<PathBuf> {
         Some(PairingStore::default_path()?.with_file_name("desktop-settings.json"))
+    }
+
+    /// Saves where IronPet runs. Does nothing when the config folder is unknown, so no file lands in the current folder.
+    pub fn remember_server_choice(local: bool) {
+        if let Some(path) = Self::default_path() {
+            Self::new(path).update(|s| s.server_choice = Some(if local { ServerChoice::Local } else { ServerChoice::Remote }));
+        }
     }
 
     pub fn path(&self) -> &Path {
