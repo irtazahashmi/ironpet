@@ -132,8 +132,8 @@ package final class MacServerDesktopAgent {
             MainActor.assumeIsolated { runner?.drawing(shapes, message: message, window: window, app: app) }
         }
         screen.drawAvoid = { [weak runner] in MainActor.assumeIsolated { runner?.areas ?? [] } }
-        runner.transcribe = dependencies.transcribe ?? { [secrets = host.secretStore] clip, _ in
-            try await Self.transcribe(clip, config: config.config.desktopControl, voiceKey: VoiceKey(store: secrets))
+        runner.transcribe = dependencies.transcribe ?? { [secrets = host.secretStore, keys = host.apiKeys] clip, _ in
+            try await Self.transcribe(clip, config: config.config.desktopControl, voiceKey: VoiceKey(store: secrets, keys: keys))
         }
         self.runner = runner
         agent.modeOn = { false }

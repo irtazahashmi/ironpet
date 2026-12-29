@@ -83,6 +83,8 @@ enum Field {
     NewMisheard,
     TelegramToken,
     TelegramUser,
+    /// The title and key fields of the API keys forms.
+    ApiKeyForm,
 }
 
 /// Where a new writing rule applies.
@@ -242,6 +244,8 @@ struct PageInputs {
     composio_key: Entity<TextInput>,
     /// The custom server form of Connect apps.
     connect: pages::ConnectInputs,
+    /// The forms of Settings, API keys and the drop-downs of keys.
+    api_keys: pages::ApiKeyInputs,
     /// The Connect apps search field. Its text goes to the host's catalogue search.
     apps_search: Entity<TextInput>,
     pet_name: Entity<TextInput>,
@@ -420,6 +424,8 @@ impl SettingsView {
         };
         view.sync_shortcut_inputs(cx);
         view.run(cx, |model, client| model.load(client));
+        let paired = view.model.host().to_string();
+        view.pages.api_keys.set_paired_name(&paired);
         view.load_tab(cx);
         view
     }

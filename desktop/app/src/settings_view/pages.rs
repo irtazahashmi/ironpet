@@ -20,6 +20,8 @@ use ironpet_shell_core::theme::{TextSize, ThemeChoice};
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
 
+mod api_keys;
+pub(super) use api_keys::ApiKeyInputs;
 mod connect_apps;
 pub(super) use connect_apps::ConnectInputs;
 mod pet_gallery;
@@ -350,6 +352,7 @@ impl SettingsView {
             ignore_app,
             composio_key,
             connect: ConnectInputs::new(cx),
+            api_keys: ApiKeyInputs::new(cx),
             apps_search,
             pet_name,
             pet_model,
@@ -484,6 +487,10 @@ impl SettingsView {
     }
 
     pub(super) fn clear_field(&mut self, field: Field, cx: &mut Context<Self>) {
+        if let Field::ApiKeyForm = field {
+            self.clear_api_key_inputs(cx);
+            return;
+        }
         let input = match field {
             Field::RuleText => &self.inputs.rule_text,
             Field::VoiceKey => &self.inputs.voice_key,
@@ -493,6 +500,7 @@ impl SettingsView {
             Field::NewMisheard => &self.inputs.new_misheard,
             Field::TelegramToken => &self.inputs.tg_token,
             Field::TelegramUser => &self.inputs.tg_user,
+            Field::ApiKeyForm => return,
         };
         input.update(cx, |i, cx| i.set_text("", cx));
         if matches!(field, Field::RuleText) {
@@ -518,6 +526,7 @@ impl SettingsView {
             SettingsTab::Prompts => p.prompts.message().map(str::to_string),
             SettingsTab::WritingStyle => p.writing.message().map(str::to_string),
             SettingsTab::Connections => p.connections.problem().map(str::to_string),
+            SettingsTab::ApiKeys => None,
             SettingsTab::Usage => p.usage.message().map(str::to_string),
             SettingsTab::Devices => p.devices.message().map(str::to_string),
             _ => None,
@@ -531,6 +540,7 @@ impl SettingsView {
             SettingsTab::Prompts => self.prompts_page(cx),
             SettingsTab::WritingStyle => self.writing_page(cx),
             SettingsTab::Connections => self.connections_page(cx),
+            SettingsTab::ApiKeys => self.api_keys_page(cx),
             SettingsTab::Voice => self.voice_page(cx),
             SettingsTab::Meetings => self.meetings_page(cx),
             SettingsTab::Usage => self.usage_page(cx),
@@ -1797,18 +1807,24 @@ impl SettingsView {
         if state.keychain_access_needed {
             body.push(muted("The host cannot read the saved bot token until its secret store is unlocked."));
         }
-        let mut token_row = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(div().flex_1().child(framed(self.inputs.tg_token.clone())))
-            .child(button("tg-save", "Save", p.text).on_click(cx.listener(|this, _, _, cx| this.save_telegram_token(cx))));
-        if state.has_token {
-            token_row = token_row.child(button("tg-remove", "Remove", p.bad).on_click(cx.listener(|this, _, _, cx| this.remove_telegram_token(cx))));
+        if let Some(picker) = self.api_key_picker("telegram", "Bot token", cx) {
+            // With the server's list of keys the token is picked from the drop-down, and Test asks Telegram who it belongs to.
+            body.push(picker);
+            body.push(div().flex().child(button("tg-test", "Test", p.text).on_click(cx.listener(|this, _, _, cx| this.test_telegram(cx)))));
+        } else {
+            let mut token_row = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().child(framed(self.inputs.tg_token.clone())))
+                .child(button("tg-save", "Save", p.text).on_click(cx.listener(|this, _, _, cx| this.save_telegram_token(cx))));
+            if state.has_token {
+                token_row = token_row.child(button("tg-remove", "Remove", p.bad).on_click(cx.listener(|this, _, _, cx| this.remove_telegram_token(cx))));
+            }
+            token_row = token_row.child(button("tg-test", "Test", p.text).on_click(cx.listener(|this, _, _, cx| this.test_telegram(cx))));
+            body.push(token_row);
+            body.push(muted(if state.has_token { "A token is saved on the host. Paste a new one to replace it." } else { "No token is saved." }));
         }
-        token_row = token_row.child(button("tg-test", "Test", p.text).on_click(cx.listener(|this, _, _, cx| this.test_telegram(cx))));
-        body.push(token_row);
-        body.push(muted(if state.has_token { "A token is saved on the host. Paste a new one to replace it." } else { "No token is saved." }));
         if let Some(e) = &model.token_error {
             body.push(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(e.clone()));
         }
@@ -3788,28 +3804,35 @@ impl SettingsView {
         sections.push(self.models_group(vec![line("Voice runs on", None, segmented(providers)), muted(in_use).py_2()], !server, cx));
         if server {
             let key_set = form.voice_key_set();
-            let mut key_row = div()
-                .flex()
-                .gap_2()
-                .child(framed(self.inputs.voice_key.clone()))
-                .child(
-                    button("save-voice-key", "Save", p.text)
-                        .on_click(cx.listener(|this, _, _, cx| this.save_voice_key(cx))),
-                );
-            if key_set {
-                key_row = key_row.child(
-                    button("remove-voice-key", "Remove", p.bad)
-                        .on_click(cx.listener(|this, _, _, cx| this.remove_voice_key(cx))),
-                );
-            }
-            let key_help = if key_set { "A key is saved on the host. Paste a new one to replace it." } else { "No key is saved. A local server needs none." };
+            // With the server's list of keys the key is picked from the drop-down. Without it the paste field stays.
+            let key_row = match self.api_key_picker("voice", "API key", cx) {
+                Some(picker) => picker,
+                None => {
+                    let mut key_row = div()
+                        .flex()
+                        .gap_2()
+                        .child(framed(self.inputs.voice_key.clone()))
+                        .child(
+                            button("save-voice-key", "Save", p.text)
+                                .on_click(cx.listener(|this, _, _, cx| this.save_voice_key(cx))),
+                        );
+                    if key_set {
+                        key_row = key_row.child(
+                            button("remove-voice-key", "Remove", p.bad)
+                                .on_click(cx.listener(|this, _, _, cx| this.remove_voice_key(cx))),
+                        );
+                    }
+                    let key_help = if key_set { "A key is saved on the host. Paste a new one to replace it." } else { "No key is saved. A local server needs none." };
+                    stacked("API key", Some(key_help), key_row)
+                }
+            };
             sections.push(group(
                 Some("Server"),
                 vec![
                     self.text_row("voice.baseUrl", &self.inputs.voice_url.input, true, cx),
                     self.text_row("voice.model", &self.inputs.voice_model.input, true, cx),
                     self.text_row("speech.model", &self.inputs.speech_model.input, true, cx),
-                    stacked("API key", Some(key_help), key_row),
+                    key_row,
                 ]
                 .into_iter()
                 .chain(self.data_rows(Action::TestVoice, "Connection", p.text, cx))

@@ -626,6 +626,7 @@ package final class RemoteServer {
         addToolRoutes(to: router)
         addSyncRoutes(to: router)
         addKeyImportRoutes(to: router)
+        addAPIKeyRoutes(to: router)
         addWisprRoutes(to: router)
         addReplyDraftRoutes(to: router)
         addAgentFocusRoutes(to: router)
@@ -1044,7 +1045,7 @@ package final class RemoteServer {
                 // The desktop app also reads the sections the Mac's Settings pages edit. A secret is never in them.
                 if RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) {
                     let host = RemoteDesktopHost(api: api, desktop: true, sameMachine: false)
-                    object = RemoteDesktopHost.merged(object, host.settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                    object = RemoteDesktopHost.merged(object, host.settingsSections(voiceKeySet: self.secrets.map { self.voiceKey(in: $0).isSet } ?? false))
                 }
                 return object
             }
@@ -1070,7 +1071,7 @@ package final class RemoteServer {
                 // The Telegram switch starts or stops the polling, as the Mac's does.
                 if let on = (body["telegram"] as? [String: Any])?["enabled"] as? Bool { api.telegram?.setEnabled(on) }
                 var result = RemotePhoneSettings(api: api).get()
-                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true, sameMachine: false).settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true, sameMachine: false).settingsSections(voiceKeySet: self.secrets.map { self.voiceKey(in: $0).isSet } ?? false))
                 return result
             }
         }
@@ -1188,7 +1189,7 @@ package final class RemoteServer {
                     throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "this host has no secret store")
                 }
                 guard let key = body["key"] as? String, key.count <= 512 else { throw RemoteFailure.invalid("key must be text of up to 512 characters") }
-                guard VoiceKey(store: secrets).save(key) else { throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: "the host could not store the key") }
+                guard self.voiceKey(in: secrets).save(key) else { throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: "the host could not store the key") }
                 return ["key_set": !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty]
             }
         }
@@ -1351,7 +1352,7 @@ package final class RemoteServer {
             await self.desktopHost(context) { host in
                 guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
                 let voice = host.api.settings.config.voice
-                let key = self.secrets.flatMap { VoiceKey(store: $0).load() }
+                let key = self.secrets.flatMap { self.voiceKey(in: $0).load() }
                 let problem = await VoiceAPICheck().run(baseURL: voice.baseUrl, model: voice.model, apiKey: key)
                 return problem.map { ["ok": false, "message": $0] } ?? ["ok": true, "message": "Connected. The server accepted the test clip."]
             }
@@ -1455,6 +1456,9 @@ package final class RemoteServer {
         RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
                           sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local))
     }
+
+    /// The voice key of this server: the one picked in Settings, API keys, or the older item while it has not moved.
+    @MainActor func voiceKey(in store: any SecretStore) -> VoiceKey { VoiceKey(store: store, keys: api.apiKeys) }
 
     nonisolated func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }

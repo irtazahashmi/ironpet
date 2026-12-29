@@ -1,7 +1,7 @@
 //! What the new Settings tabs (Memory, Inbox, Prompts, Writing style, Connections, Voice, Meetings, Usage and Screen) ask of the host,
 //! and the models of their pages in one value, so the screen can hand a copy to a background task. `Client` is the real host.
 
-use crate::client::{host_message, Client};
+use crate::client::{host_message, Client, ClientError};
 use crate::connections::{AddAnswer, Catalog, CatalogApp, ConnectAnswer, Connection, ConnectionList, ConnectionsModel, SignInState, Status, Tool};
 use crate::data_actions::{DataModel, ExportFile, VoiceTest};
 use crate::devices::{Device, DevicesModel};
@@ -17,6 +17,28 @@ pub trait PagesHost {
     fn settings(&self) -> Result<serde_json::Value, String>;
     fn patch_settings(&self, patch: &serde_json::Value) -> Result<serde_json::Value, String>;
     fn put_voice_key(&self, key: &str) -> Result<bool, String>;
+    /// The saved API keys and each feature's choice. An older server, or one that keeps its keys in its own app, is `Unsupported`.
+    fn api_keys(&self) -> Result<crate::api_keys::KeyList, crate::api_keys::KeysError> {
+        Err(crate::api_keys::KeysError::Unsupported(404))
+    }
+    /// Saves a key, and with `feature` selects it there. The value goes to the server's secret store and is never answered.
+    fn add_api_key(&self, _title: &str, _value: &str, _feature: Option<&str>) -> Result<crate::api_keys::KeyList, String> {
+        Err(NO_API_KEYS.into())
+    }
+    fn rename_api_key(&self, _id: &str, _title: &str) -> Result<crate::api_keys::KeyList, String> {
+        Err(NO_API_KEYS.into())
+    }
+    fn replace_api_key(&self, _id: &str, _value: &str) -> Result<crate::api_keys::KeyList, String> {
+        Err(NO_API_KEYS.into())
+    }
+    /// Removes a key. The answer lists the features that lost it in `affected`.
+    fn remove_api_key(&self, _id: &str) -> Result<crate::api_keys::KeyList, String> {
+        Err(NO_API_KEYS.into())
+    }
+    /// Picks the key for a feature, or none for `None`.
+    fn select_api_key(&self, _feature: &str, _id: Option<&str>) -> Result<crate::api_keys::KeyList, String> {
+        Err(NO_API_KEYS.into())
+    }
     fn prompts(&self) -> Result<Vec<Prompt>, String>;
     fn save_prompt(&self, id: &str, text: &str) -> Result<Prompt, String>;
     fn reset_prompt(&self, id: &str) -> Result<Prompt, String>;
@@ -284,6 +306,28 @@ impl PagesHost for Client {
     }
     fn put_voice_key(&self, key: &str) -> Result<bool, String> {
         Client::put_voice_key(self, key).map_err(|e| host_message(&e))
+    }
+    fn api_keys(&self) -> Result<crate::api_keys::KeyList, crate::api_keys::KeysError> {
+        Client::api_keys(self).map_err(|e| match e {
+            // An older server has no such route. The Swift Mac app's own server has no secret store, so it answers 503.
+            ClientError::Api { status: status @ (404 | 503), .. } => crate::api_keys::KeysError::Unsupported(status),
+            other => crate::api_keys::KeysError::Failed(host_message(&other)),
+        })
+    }
+    fn add_api_key(&self, title: &str, value: &str, feature: Option<&str>) -> Result<crate::api_keys::KeyList, String> {
+        Client::add_api_key(self, title, value, feature).map_err(|e| host_message(&e))
+    }
+    fn rename_api_key(&self, id: &str, title: &str) -> Result<crate::api_keys::KeyList, String> {
+        Client::rename_api_key(self, id, title).map_err(|e| host_message(&e))
+    }
+    fn replace_api_key(&self, id: &str, value: &str) -> Result<crate::api_keys::KeyList, String> {
+        Client::replace_api_key(self, id, value).map_err(|e| host_message(&e))
+    }
+    fn remove_api_key(&self, id: &str) -> Result<crate::api_keys::KeyList, String> {
+        Client::remove_api_key(self, id).map_err(|e| host_message(&e))
+    }
+    fn select_api_key(&self, feature: &str, id: Option<&str>) -> Result<crate::api_keys::KeyList, String> {
+        Client::select_api_key(self, feature, id).map_err(|e| host_message(&e))
     }
     fn prompts(&self) -> Result<Vec<Prompt>, String> {
         Client::prompts(self).map_err(|e| host_message(&e))
@@ -576,6 +620,7 @@ impl PagesHost for Client {
     }
 }
 
+const NO_API_KEYS: &str = "API keys are not available on this host.";
 const NO_MODELS: &str = "On-device speech models are not available on this host.";
 const NO_VOICE: &str = "Voice is not available on this host.";
 const NO_TELEGRAM: &str = "Telegram is not available on this host.";
@@ -595,6 +640,8 @@ pub struct PagesModel {
     pub prompts: PromptsModel,
     pub writing: WritingModel,
     pub connections: ConnectionsModel,
+    /// The saved API keys, read when the API keys page or a drop-down of a key opens.
+    pub api_keys: crate::api_keys::ApiKeysModel,
     pub usage: UsageModel,
     pub data: DataModel,
     pub skills: crate::skills::SkillsModel,
@@ -656,6 +703,10 @@ impl PagesModel {
     /// Reads what `tab` shows from the host.
     pub fn load_tab(&mut self, tab: SettingsTab, host: &dyn PagesHost) {
         self.data.clear();
+        // The page and the drop-downs of Voice, Connect apps and Integrations read the same list.
+        if matches!(tab, SettingsTab::ApiKeys | SettingsTab::Voice | SettingsTab::Connections | SettingsTab::Integrations) {
+            self.api_keys.load(host);
+        }
         match tab {
             SettingsTab::General => {
                 self.form.load(host);
@@ -689,6 +740,11 @@ impl PagesModel {
             }
             // Read from the system, or from the desktop app's own settings, not the host.
             SettingsTab::Permissions | SettingsTab::Shortcuts => {}
+            SettingsTab::ApiKeys => {
+                // The server's name for its computer is in its settings.
+                self.form.load(host);
+                self.api_keys.set_machine_name(self.form.text("remote.machineName"));
+            }
             SettingsTab::Prompts => self.prompts.load(host),
             SettingsTab::WritingStyle => self.writing.load(host),
             SettingsTab::Connections => {
@@ -785,6 +841,9 @@ pub(crate) mod fake {
         pub skills: RefCell<Option<crate::skills::SkillsList>>,
         /// What an install or a remove answers.
         pub skill_answer: RefCell<crate::skills::SkillAnswer>,
+        /// The saved API keys the fake server holds (no values), and the status an older server answers instead of them.
+        pub keys: RefCell<crate::api_keys::KeyList>,
+        pub keys_unsupported: RefCell<Option<u16>>,
     }
 
     impl FakePages {
@@ -818,7 +877,37 @@ pub(crate) mod fake {
                 local_drafts: RefCell::new(Vec::new()),
                 skills: RefCell::new(None),
                 skill_answer: RefCell::new(Default::default()),
+                keys: RefCell::new(crate::api_keys::KeyList::default()),
+                keys_unsupported: RefCell::new(None),
             }
+        }
+
+        /// The features the fake server's API keys list knows, as `(use, name)`.
+        pub fn seed_api_keys(&self, features: &[(&str, &str)]) {
+            self.keys.borrow_mut().features = features
+                .iter()
+                .map(|(feature, name)| crate::api_keys::Feature { feature: feature.to_string(), name: name.to_string(), selected: None, choices: Vec::new() })
+                .collect();
+        }
+
+        /// What the server answers: each row lists the features that selected it, and each feature the keys it may pick.
+        fn answer_keys(&self, affected: Vec<String>) -> crate::api_keys::KeyList {
+            let mut list = self.keys.borrow_mut();
+            let names: Vec<(String, String)> = list.features.iter().map(|f| (f.feature.clone(), f.name.clone())).collect();
+            let selected: Vec<(String, Option<String>)> = list.features.iter().map(|f| (f.feature.clone(), f.selected.clone())).collect();
+            for row in list.keys.iter_mut() {
+                row.used_by = selected
+                    .iter()
+                    .filter(|(_, id)| id.as_deref() == Some(row.id.as_str()))
+                    .filter_map(|(feature, _)| names.iter().find(|(f, _)| f == feature))
+                    .map(|(feature, name)| crate::api_keys::KeyUse { feature: feature.clone(), name: name.clone() })
+                    .collect();
+            }
+            let ids: Vec<String> = list.keys.iter().map(|k| k.id.clone()).collect();
+            for feature in list.features.iter_mut() {
+                feature.choices = ids.clone();
+            }
+            crate::api_keys::KeyList { affected, ..list.clone() }
         }
 
         fn check(&self, call: String) -> Result<(), String> {
@@ -866,6 +955,61 @@ pub(crate) mod fake {
         fn set_skills_auto_update(&self, on: bool) -> Result<crate::skills::SkillsList, String> {
             self.check(format!("set_skills_auto_update {on}"))?;
             Ok(self.skills.borrow().clone().unwrap_or_default())
+        }
+        fn api_keys(&self) -> Result<crate::api_keys::KeyList, crate::api_keys::KeysError> {
+            self.check("api_keys".into())?;
+            if let Some(status) = *self.keys_unsupported.borrow() {
+                return Err(crate::api_keys::KeysError::Unsupported(status));
+            }
+            Ok(self.answer_keys(Vec::new()))
+        }
+        fn add_api_key(&self, title: &str, _value: &str, feature: Option<&str>) -> Result<crate::api_keys::KeyList, String> {
+            // The value is never recorded, so a test can tell it stays out of every call.
+            self.check(format!("api_key_add {title} {}", feature.unwrap_or("-")))?;
+            {
+                let mut list = self.keys.borrow_mut();
+                if list.keys.iter().any(|k| k.title.to_lowercase() == title.trim().to_lowercase()) {
+                    return Err(format!("A key titled \"{}\" already exists. Pick another title.", title.trim()));
+                }
+                let id = format!("key-{}", list.keys.len() + 1);
+                list.keys.push(crate::api_keys::KeyRow { id: id.clone(), title: title.trim().into(), used_by: Vec::new() });
+                if let Some(f) = list.features.iter_mut().find(|f| Some(f.feature.as_str()) == feature) {
+                    f.selected = Some(id);
+                }
+            }
+            Ok(self.answer_keys(Vec::new()))
+        }
+        fn rename_api_key(&self, id: &str, title: &str) -> Result<crate::api_keys::KeyList, String> {
+            self.check(format!("api_key_rename {id} {title}"))?;
+            if let Some(row) = self.keys.borrow_mut().keys.iter_mut().find(|k| k.id == id) {
+                row.title = title.trim().into();
+            }
+            Ok(self.answer_keys(Vec::new()))
+        }
+        fn replace_api_key(&self, id: &str, _value: &str) -> Result<crate::api_keys::KeyList, String> {
+            self.check(format!("api_key_replace {id}"))?;
+            Ok(self.answer_keys(Vec::new()))
+        }
+        fn remove_api_key(&self, id: &str) -> Result<crate::api_keys::KeyList, String> {
+            self.check(format!("api_key_remove {id}"))?;
+            let affected: Vec<String> = {
+                let mut list = self.keys.borrow_mut();
+                list.keys.retain(|k| k.id != id);
+                let mut names = Vec::new();
+                for f in list.features.iter_mut().filter(|f| f.selected.as_deref() == Some(id)) {
+                    f.selected = None;
+                    names.push(f.name.clone());
+                }
+                names
+            };
+            Ok(self.answer_keys(affected))
+        }
+        fn select_api_key(&self, feature: &str, id: Option<&str>) -> Result<crate::api_keys::KeyList, String> {
+            self.check(format!("api_key_select {feature} {}", id.unwrap_or("-")))?;
+            if let Some(f) = self.keys.borrow_mut().features.iter_mut().find(|f| f.feature == feature) {
+                f.selected = id.map(str::to_string);
+            }
+            Ok(self.answer_keys(Vec::new()))
         }
         fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
             self.check("meeting_state".into())?;

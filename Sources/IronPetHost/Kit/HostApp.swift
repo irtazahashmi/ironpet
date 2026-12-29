@@ -144,6 +144,8 @@ package final class HostApp {
     private let agentToken: String
     /// The host's secret store: the peer tokens of the sync clients are in it, next to the voice key and the Composio account.
     package let secretStore: any SecretStore
+    /// The saved API keys (Settings, API keys). Their values are in `secretStore`, and the features read them through this list.
+    package let apiKeys: APIKeys
 
     package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, petCreator: PetCreator? = nil,
                  secrets injectedSecrets: (any SecretStore)? = nil,
@@ -257,18 +259,22 @@ package final class HostApp {
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
         let secrets = injectedSecrets ?? FileSecretStore.host()
         secretStore = secrets
+        let apiKeys = APIKeys(secrets: secrets, config: config)
+        self.apiKeys = apiKeys
+        api.apiKeys = apiKeys
+        APIKeys.live = apiKeys
         server.secrets = secrets
         server.permissionProbe = HostServerPermissionProbe.make()
         server.skills = SkillManager(home: settings.skillsHome ?? RemoteSkills.home())
         #if os(macOS)
         server.keyImporter = HostMacSecrets.shared.importer
         #endif
-        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: composioTransport, known: ComposioKnownApps.standard())
+        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets, keys: apiKeys), transport: composioTransport, known: ComposioKnownApps.standard())
         self.composio = composio
         connections = ConnectionsAPI(store: ConnectionStore.standard(), secrets: ConnectionSecrets(store: secrets), composio: composio)
         agentToken = try Self.loadAgentToken()
         // The built-in agent: its keys stay in the host's secret store, and its download runs on this host's spawner.
-        BuiltinAgent.keys = BuiltinAgentKeys(store: secrets)
+        BuiltinAgent.keys = BuiltinAgentKeys(store: secrets, registry: apiKeys)
         BuiltinAgentSetup.shared.spawner = spawner
         Task { await BuiltinAgentSetup.shared.updateIfDue() }
         let petAPI = api.pet
@@ -314,7 +320,7 @@ package final class HostApp {
         server.composioRedirect = { HostComposioRedirect() }
         server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
         // Telegram runs on this host too. A pairing request shows as a bubble the desktop app can answer, and the Integrations page lists it too.
-        let telegramTokens = TelegramToken(secrets: secrets)
+        let telegramTokens = TelegramToken(secrets: secrets, keys: apiKeys)
         let offsetFile = Paths.root.appendingPathComponent("telegram-offset")
         let telegram = TelegramBridge(
             client: TelegramAPI(token: { telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
@@ -332,7 +338,13 @@ package final class HostApp {
         api.attach(telegram: telegram)
         telegram.showPairingRequests(show: { bubbleStore.show($0) }, dismiss: { bubbleStore.dismiss($0) }, petName: { config.config.pet.name })
         if config.config.telegram.enabled { telegram.setEnabled(true) }
-        Task { await composio.loadCredential(); composio.scheduleRenewal() }
+        // A key that is replaced or picked changes what Composio signs in with and what Telegram polls with, so both read it again.
+        apiKeys.didChange = { [weak telegram] in
+            Task { await composio.reloadCredential() }
+            telegram?.refreshToken()
+        }
+        // Moves the keys of earlier versions into the list before Composio reads its credential.
+        Task { _ = await apiKeys.migrate(); await composio.loadCredential(); composio.scheduleRenewal() }
         // Every agent session gets ironpet's own entry, and Composio's tools come through it, so no session holds the credential.
         if let executable = Bundle.main.executablePath {
             let servers = MCPEndpoint.defaultServers(executable: executable, isolatedRoot: Paths.isIsolated ? Paths.root.path : nil)
