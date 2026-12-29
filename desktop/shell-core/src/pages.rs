@@ -73,6 +73,10 @@ pub trait PagesHost {
         Err(NO_LOCAL.into())
     }
     fn usage(&self, days: u32) -> Result<Usage, String>;
+    /// The models an agent offers, for the reply draft model menu.
+    fn agent_models(&self, _agent: &str) -> Result<crate::onboarding_agent::AgentModels, String> {
+        Err("The host does not list the models of an agent.".into())
+    }
     /// Adds a fact to a memory page. Returns the fact's ref.
     fn add_fact(&self, page: &str, text: &str) -> Result<String, String>;
     fn forget_fact(&self, fact_ref: &str) -> Result<(), String>;
@@ -371,6 +375,9 @@ impl PagesHost for Client {
     fn local_remove(&self, id: &str) -> Result<(), String> {
         crate::device_tools::service::global().local_remove(id)
     }
+    fn agent_models(&self, agent: &str) -> Result<crate::onboarding_agent::AgentModels, String> {
+        Client::agent_models(self, agent).map_err(|e| host_message(&e))
+    }
     fn usage(&self, days: u32) -> Result<Usage, String> {
         Client::usage(self, days).map_err(|e| host_message(&e))
     }
@@ -612,11 +619,29 @@ pub struct PagesModel {
     pub screen_apps: Vec<crate::screen::SeenApp>,
     /// Last skipped and Recent actions of the Screen tab. Empty when the host has none.
     pub screen_extras: crate::screen::Extras,
+    /// The models each agent offers, by agent id, for the reply draft model menu. Read when General opens and when the agent changes.
+    pub reply_models: std::collections::HashMap<String, Vec<crate::onboarding_agent::ModelChoice>>,
 }
 
 impl PagesModel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Reads the models of `agent` for the reply draft model menu. A host that cannot list them leaves the menu with its fixed entries.
+    pub fn load_reply_models(&mut self, host: &dyn PagesHost, agent: &str) {
+        let models = match host.agent_models(agent) {
+            Ok(answer) if answer.available => answer.models,
+            _ => Vec::new(),
+        };
+        self.reply_models.insert(agent.to_string(), models);
+    }
+
+    /// Chooses who writes reply drafts (`None` is the chat's own agent) and reads the models of the agent that will write them.
+    /// `chat_agent` is the chat's agent, used when none is chosen.
+    pub fn set_reply_agent(&mut self, host: &dyn PagesHost, agent: Option<&str>, chat_agent: &str) {
+        self.form.set_agent(host, "replyDraft.agent", agent);
+        self.load_reply_models(host, agent.unwrap_or(chat_agent));
     }
 
     /// Pauses screen capture. The status the host answers replaces the one shown.
@@ -1060,6 +1085,13 @@ pub(crate) mod fake {
         }
         fn local_remove(&self, id: &str) -> Result<(), String> {
             self.check(format!("local_remove {id}"))
+        }
+        fn agent_models(&self, agent: &str) -> Result<crate::onboarding_agent::AgentModels, String> {
+            self.check(format!("agent_models {agent}"))?;
+            Ok(crate::onboarding_agent::AgentModels {
+                models: vec![crate::onboarding_agent::ModelChoice { id: format!("{agent}-big"), name: format!("{agent} big") }],
+                available: true,
+            })
         }
         fn usage(&self, days: u32) -> Result<Usage, String> {
             self.check(format!("usage {days}"))?;

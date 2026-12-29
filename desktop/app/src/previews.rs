@@ -1580,6 +1580,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},
         "chat": {"background": "paws", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60},
         "remote": {"machineName": "Studio PC"},
+        REPLY_DRAFT_JSON
         "journal": {"enabled": true, "retentionDays": 365},
         "meetings": {"enabled": true, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
                      "recogniseSpeakers": true, "summaryAgent": "claude", "summaryModel": null, "transcriptCharacters": 200000},
@@ -1588,6 +1589,14 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "host": {"memory": true, "journal": true, "screen": HAS_CAPTURE, "meeting_recording": HAS_CAPTURE}
     }"#
     .replace("LAST_ERROR", if matches!(case, PagesCase::MemoryFailed) { r#""The agent claude was not found on this computer.""# } else { "null" })
+    .replace(
+        "REPLY_DRAFT_JSON",
+        if matches!(case, PagesCase::ReplyDraftOldHost) {
+            ""
+        } else {
+            r#""replyDraft": {"agent": null, "model": null, "myNames": ["Sam", "Sam R."]},"#
+        },
+    )
     .replace("HAS_CAPTURE", if matches!(case, PagesCase::NoCapture) { "false" } else { "true" })
     .replace("CAPTURE_ON", if matches!(case, PagesCase::ScreenOff) { "false" } else { "true" })
     .replace("INBOX_ON", if matches!(case, PagesCase::InboxOff) { "false" } else { "true" }),
@@ -1875,7 +1884,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills() }
+    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default() }
 }
 
 /// The Skills group of General: one skill installed for two agents, one with an update, one not installed, and one whose last install
@@ -2231,6 +2240,10 @@ enum PagesCase {
     ServerFolders,
     /// Permissions with both groups off, reached by a web address, and another connection having taken the channel.
     CommandsPublic,
+    /// General scrolled to Shortcuts, with the reply draft rows.
+    ReplyDraft,
+    /// The same page on an older host, whose settings answer has no reply draft object.
+    ReplyDraftOldHost,
     /// Permissions scrolled to the last calls of all tool groups.
     CommandsLog,
     /// Permissions on a Mac that has not allowed Screen Recording: its row and button, and the Screen block with its extra line.
@@ -2340,7 +2353,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
 /// How far the General page scrolls to show "Open sessions in" at the top.
 const SESSIONS_SCROLL: f32 = 1400.0;
 
-const SHOTS: [Shot; 173] = [
+const SHOTS: [Shot; 175] = [
     Shot {
         name: "main-settings-sessions-this-computer",
         item: NavItem::Settings,
@@ -3590,6 +3603,32 @@ const SHOTS: [Shot; 173] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-general-reply-draft",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::ReplyDraft,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-reply-draft-old-host",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::ReplyDraftOldHost,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-screen-unavailable",
         item: NavItem::Settings,
         collapsed: false,
@@ -4784,6 +4823,7 @@ fn open_shot(
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
                     PagesCase::SkillsGroup => view.preview_scroll(4000.0),
+                    PagesCase::ReplyDraft | PagesCase::ReplyDraftOldHost => view.preview_scroll(900.0),
                     PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
                         use ironpet_shell_core::secret::{FileReason, TokenKeeping};
                         use ironpet_shell_core::server::{DeviceMe, ServerStatus};

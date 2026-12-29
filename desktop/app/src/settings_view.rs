@@ -15,6 +15,7 @@ use ironpet_shell_core::client::Client;
 use ironpet_shell_core::data_actions::{ExportFile, Pending};
 use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::pairing::PairingStore;
+use ironpet_shell_core::reply_draft_settings;
 use ironpet_shell_core::permissions::{Kind, Permissions, Status, StatusSource, SystemStatus};
 use ironpet_shell_core::setup::{SettingsModel, SettingsTab};
 use ironpet_shell_core::theme::ThemeChoice;
@@ -234,6 +235,7 @@ struct PageInputs {
     voice_model: Synced,
     voice_key: Entity<TextInput>,
     reflect_model: Synced,
+    my_names: Synced,
     summary_model: Synced,
     exclude_app: Entity<TextInput>,
     ignore_app: Entity<TextInput>,
@@ -931,8 +933,13 @@ impl SettingsView {
 
     fn load_tab(&mut self, cx: &mut Context<Self>) {
         let tab = self.tab;
+        let chat_agent = self.chat_agent();
         self.run_pages(cx, move |pages, client| {
             pages.load_tab(tab, client);
+            if tab == SettingsTab::General && reply_draft_settings::offered() && pages.form.has_reply_draft() {
+                let agent = pages.form.text("replyDraft.agent").map_or(chat_agent, str::to_string);
+                pages.load_reply_models(client, &agent);
+            }
             if tab == SettingsTab::Meetings {
                 pages.live.refresh(client);
             }

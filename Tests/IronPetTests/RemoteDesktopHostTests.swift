@@ -327,6 +327,35 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(port.status, 403)
     }
 
+    func testTheReplyDraftAgentModelAndNamesAreKeysAndComeBackInTheAnswer() async throws {
+        let set = try await call("PATCH", "/v1/settings", as: desktop,
+                                 ["replyDraft": ["agent": "codex", "model": "default", "myNames": ["Sam", "Sam R."]]])
+        XCTAssertEqual(set.status, 200)
+        let section = try XCTUnwrap(set.json["replyDraft"] as? [String: Any])
+        XCTAssertEqual(section["agent"] as? String, "codex")
+        XCTAssertEqual(section["model"] as? String, "default")
+        XCTAssertEqual(section["myNames"] as? [String], ["Sam", "Sam R."])
+        XCTAssertEqual(h.api.settings.config.replyDraft.agent, "codex")
+        let read = try await call("GET", "/v1/settings", as: desktop)
+        XCTAssertEqual((read.json["replyDraft"] as? [String: Any])?["myNames"] as? [String], ["Sam", "Sam R."])
+        let cleared = try await call("PATCH", "/v1/settings", as: desktop, ["replyDraft": ["agent": NSNull(), "model": NSNull()]])
+        XCTAssertEqual(cleared.status, 200)
+        let after = try XCTUnwrap(cleared.json["replyDraft"] as? [String: Any])
+        XCTAssertTrue(after["agent"] is NSNull)
+        XCTAssertTrue(after["model"] is NSNull)
+        XCTAssertNil(h.api.settings.config.replyDraft.agent)
+    }
+
+    func testAReplyDraftValueOfTheWrongTypeIsRefusedAndWritesNothing() async throws {
+        for bad: [String: Any] in [["myNames": "Sam"], ["agent": 3], ["myNames": [1, 2]], ["model": ["x"]]] {
+            let refused = try await call("PATCH", "/v1/settings", as: desktop, ["replyDraft": bad])
+            XCTAssertEqual(refused.status, 400, "\(bad)")
+        }
+        XCTAssertEqual(h.api.settings.config.replyDraft, Config.ReplyDraft())
+        let phone = try await call("PATCH", "/v1/settings", as: phone, ["replyDraft": ["agent": "codex"]])
+        XCTAssertEqual(phone.status, 403)
+    }
+
     func testThePairingRouteRevokeAndRevokeOthers() async throws {
         let denied = try await call("POST", "/v1/devices/pairing", as: phone)
         XCTAssertEqual(denied.status, 403)
