@@ -11,12 +11,18 @@
 # real agent, so the turn may end in any other error, or in the notice that the machine needs a runtime (no Node 22), which is fine here.
 # --real: the user's own PATH and the installed `claude`. The check fails unless an assistant message arrives in 180 seconds.
 #
-# Uses only bash, curl, sed and grep. It stops the host by the PID it started.
+# Uses only bash, curl, sed and grep (and uname and cygpath on Windows). It stops the host by the PID it started.
+# It runs on a Mac, on Linux and on Windows under Git Bash (release-windows.yml). On Windows the stub is also a claude.cmd and a copy of
+# a system .exe, because the host there runs only a file with a PATHEXT extension that FileManager accepts as executable. IRONPET_ROOT
+# and the host's PATH (IRONPET_LOGIN_PATH) are passed as Windows paths.
 set -uo pipefail
 host="${1:?usage: check_chat.sh <IronPetHost> [--real]}"
 mode="${2:-stub}"
 case "$mode" in stub | --real) ;; *) echo "usage: check_chat.sh <IronPetHost> [--real]" >&2; exit 2 ;; esac
-[ -x "$host" ] || { echo "error: $host is not an executable file" >&2; exit 1; }
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows="" ;; esac
+# Git Bash reports no execute bit for some .exe files, so on Windows a regular file is enough.
+if [ -n "$windows" ]; then [ -f "$host" ] || { echo "error: $host is not a file" >&2; exit 1; }
+else [ -x "$host" ] || { echo "error: $host is not an executable file" >&2; exit 1; }; fi
 host="$(cd "$(dirname "$host")" && pwd)/$(basename "$host")"
 command -v curl >/dev/null 2>&1 || { echo "error: curl is not on PATH" >&2; exit 1; }
 
@@ -38,6 +44,12 @@ mkdir -p "$work/data" "$work/cwd" "$work/bin"
 if [ "$mode" = stub ]; then
   printf '#!/bin/sh\necho "claude stub"\nexit 1\n' > "$work/bin/claude"
   chmod +x "$work/bin/claude"
+  if [ -n "$windows" ]; then
+    # The host lists an agent whose program it finds on its PATH and that FileManager.isExecutableFile accepts. A .cmd file may not pass
+    # that test on Windows, so the stub is also a copy of a system .exe (never run: the host looks for the adapter before it starts the agent).
+    printf '@echo claude stub\r\n@exit /b 1\r\n' > "$work/bin/claude.cmd"
+    cp "$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/hostname.exe" "$work/bin/claude.exe" || fail "cannot copy hostname.exe as the stub claude.exe"
+  fi
   export PATH="$work/bin:$PATH"
 else
   command -v claude >/dev/null 2>&1 || fail "--real needs the claude CLI on PATH"
@@ -52,7 +64,17 @@ done
 [ -n "$port" ] || fail "no free port found"
 
 cd "$work/cwd" || exit 1
-IRONPET_ROOT="$work/data" "$host" --port "$port" --auto-allow > "$work/host.out" 2> "$work/host.err" &
+data_root="$work/data"
+login_path=""
+# An empty IRONPET_LOGIN_PATH would give the host an empty PATH, so the variable is set on Windows only.
+if [ -n "$windows" ]; then
+  data_root="$(cygpath -w "$work/data")"
+  # Pass the PATH to the host in Windows form, as the host's own variable for it (LoginShell.resolve), so the lookup of claude
+  # does not depend on how Git Bash converts PATH for a native program.
+  login_path="$(cygpath -wp "$PATH")"
+  export IRONPET_LOGIN_PATH="$login_path"
+fi
+IRONPET_ROOT="$data_root" "$host" --port "$port" --auto-allow > "$work/host.out" 2> "$work/host.err" &
 pid=$!
 
 for _ in $(seq 1 240); do
@@ -88,7 +110,7 @@ auth="Authorization: Bearer $token"
 
 # The chat's agent may not be Claude Code (the first agent of the catalog is the default). Choose it the way the desktop app does.
 selected="$(curl -sS --max-time 20 -o "$work/options.out" -w '%{http_code}' -X PATCH "$base/v1/chat/options" -H "$auth" -H 'Content-Type: application/json' -d '{"agent":"claude"}')" || fail "PATCH /v1/chat/options failed"
-case "$selected" in 2??) echo "agent: claude" ;; *) fail "choosing Claude Code answered $selected: $(cat "$work/options.out")" ;; esac
+case "$selected" in 2??) echo "agent: claude" ;; *) fail "choosing Claude Code answered $selected: $(cat "$work/options.out") (stub folder: $(find "$work/bin" -type f | tr '\n' ' '), host PATH: ${login_path:-$PATH})" ;; esac
 
 text='Reply with OK'
 if [ "$mode" = stub ]; then wait_seconds=60; else wait_seconds=180; fi
@@ -112,6 +134,9 @@ done
 reply="$(cat "$work/chat.out" 2>/dev/null)"
 echo "chat after $kind: $reply" | cut -c1-"${CHECK_CHAT_WIDTH:-600}"
 [ -n "$kind" ] || fail "no assistant or error item in $wait_seconds seconds"
-if grep -q 'adapter is missing' "$work/chat.out"; then fail "the package has no chat adapter: the reply says the adapter is missing"; fi
+if grep -q 'adapter is missing' "$work/chat.out"; then
+  missing="$(sed -n 's/.*The \([A-Za-z0-9_.-]*\) adapter is missing.*/\1/p' "$work/chat.out" | sed -n 1p)"
+  fail "the package has no ${missing:+$missing }chat adapter: the reply says the adapter is missing"
+fi
 if [ "$mode" = --real ] && [ "$kind" != assistant ]; then fail "the agent did not answer, the chat ended in an error"; fi
 echo "ok   chat with $host ($mode): $kind item, no missing adapter"
