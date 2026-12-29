@@ -1,0 +1,13 @@
+## row 5: a command the server starts (an automation with a shell action, approved in the app), build 0.1.15-test.2, a macOS VM
+command: ls of Desktop, Documents and Downloads
+result file:
+== Desktop
+== Documents
+== Downloads
+IronPet-0.1.15.dmg
+IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg
+IronPet-Desktop-0.1.15-test.2-macos-arm64.dmg
+
+SIP: System Integrity Protection status: disabled.
+TCC rows for the folder services: 0
+No prompt appeared on the VM screen during the run at 10:39 (the app's Notifications window showed only the approval card, then Done). Not an update test: the grant-holds clause needs a real Mac, where the prompt exists.

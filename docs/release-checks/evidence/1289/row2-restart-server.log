@@ -1,0 +1,9 @@
+## row 2, step A: kill the server (exact pid), the app starts a new one
+  809 Tue Dec 29 10:25:25 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380 --auto-allo
+ 1038 Tue Dec 29 10:29:14 2026     zsh -c ps -axo pid,lstart,command | grep "[I]ronPetHost" | cut -c1-120; P=$(pgrep -x 
+killing pid 809
+ 1038 Tue Dec 29 10:29:14 2026     zsh -c ps -axo pid,lstart,command | grep "[I]ronPetHost" | cut -c1-120; P=$(pgrep -x 
+ 1048 Tue Dec 29 10:29:18 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+ironpet host listening port=47380 secure=none kind=mac front=47381
+pairing loopback ironpet://pair?u=http://127.0.0.1:47380&c=<code>
+tls folder /Users/admin/.ironpet/tls

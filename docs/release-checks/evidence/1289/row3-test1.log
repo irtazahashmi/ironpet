@@ -1,0 +1,82 @@
+## build: IronPet-Desktop-0.1.15-test.1 in a macOS VM (26.6.2)
+f6f46f6f39b394be59a9c6730bd65ca140bc3d5cb0035a6bb88382bc74e6cb0c  ~/Downloads/IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg
+
+### <mount of the test build>/IronPet Desktop.app
+-- verify --strict
+--prepared:/private<mount of the test build>/IronPet Desktop.app/Contents/MacOS/IronPetHost
+--validated:/private<mount of the test build>/IronPet Desktop.app/Contents/MacOS/IronPetHost
+--prepared:/private<mount of the test build>/IronPet Desktop.app/Contents/MacOS/ironpet-front
+--validated:/private<mount of the test build>/IronPet Desktop.app/Contents/MacOS/ironpet-front
+--prepared:/private<mount of the test build>/IronPet Desktop.app/Contents/Frameworks/Sparkle.framework/Versions/Current/.
+--prepared:/private<mount of the test build>/IronPet Desktop.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate
+--validated:/private<mount of the test build>/IronPet Desktop.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate
+--prepared:/private<mount of the test build>/IronPet Desktop.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Updater.app
+--validated:/private<mount of the test build>/IronPet Desktop.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Updater.app
+--validated:/private<mount of the test build>/IronPet Desktop.app/Contents/Frameworks/Sparkle.framework/Versions/Current/.
+<mount of the test build>/IronPet Desktop.app: valid on disk
+<mount of the test build>/IronPet Desktop.app: satisfies its Designated Requirement
+exit 0
+-- display
+Identifier=ai.ironpet.desktop
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=240574 flags=0x10000(runtime) hashes=7507+7 location=embedded
+Authority=Developer ID Application: <owner> (HQWC8SCC63)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=Dec 29, 2026 at 8:57:39 AM
+Info.plist entries=22
+TeamIdentifier=HQWC8SCC63
+Sealed Resources version=2 rules=13 files=13
+
+### <mount of the test build>/IronPet Desktop.app/Contents/MacOS/IronPetHost
+-- verify --strict
+<mount of the test build>/IronPet Desktop.app/Contents/MacOS/IronPetHost: valid on disk
+<mount of the test build>/IronPet Desktop.app/Contents/MacOS/IronPetHost: satisfies its Designated Requirement
+exit 0
+-- display
+Identifier=ai.ironpet.desktop.server
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=427493 flags=0x10000(runtime) hashes=13348+7 location=embedded
+Authority=Developer ID Application: <owner> (HQWC8SCC63)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=Dec 29, 2026 at 8:57:39 AM
+Info.plist=not bound
+TeamIdentifier=HQWC8SCC63
+Sealed Resources=none
+
+### <mount of the test build>/IronPet Desktop.app/Contents/MacOS/ironpet-front
+-- verify --strict
+<mount of the test build>/IronPet Desktop.app/Contents/MacOS/ironpet-front: valid on disk
+<mount of the test build>/IronPet Desktop.app/Contents/MacOS/ironpet-front: satisfies its Designated Requirement
+exit 0
+-- display
+Identifier=ai.ironpet.desktop.front
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=24484 flags=0x10000(runtime) hashes=754+7 location=embedded
+Authority=Developer ID Application: <owner> (HQWC8SCC63)
+Authority=Developer ID Certification Authority
+Authority=Apple Root CA
+Timestamp=Dec 29, 2026 at 8:57:39 AM
+Info.plist=not bound
+TeamIdentifier=HQWC8SCC63
+Sealed Resources=none
+
+### stapler
+Processing: ~/Downloads/IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg
+The validate action worked!
+exit 0
+
+### spctl dmg
+~/Downloads/IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg: accepted
+source=Notarized Developer ID
+override=security disabled
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 0
+
+### spctl app (exec)
+<mount of the test build>/IronPet Desktop.app: accepted
+source=Notarized Developer ID
+override=security disabled
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 0

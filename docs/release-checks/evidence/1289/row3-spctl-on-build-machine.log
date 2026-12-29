@@ -1,0 +1,9 @@
+## Run on the build machine (a Mac), not in the VM. Only the assessment of the DMG file: it was not mounted, opened or run, and no Gatekeeper setting was changed.
+## Why: in the VM, spctl rejected every notarized control as well (see row3-spctl-and-controls.log), so its result says nothing about this build.
+$ spctl -a -vv -t open --context context:primary-signature IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg
+IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: <owner> (HQWC8SCC63)
+exit 0 (the line above says accepted)
+
+f6f46f6f39b394be59a9c6730bd65ca140bc3d5cb0035a6bb88382bc74e6cb0c  IronPet-Desktop-0.1.15-test.1-macos-arm64.dmg

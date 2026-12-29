@@ -1,0 +1,18 @@
+## row 2, step C: replace IronPet Desktop.app (test.1) with test.2, open it
+before: 0.1.15-test.1 build 1
+stopping ironpet-front pid 1176
+stopping IronPetHost pid 1127
+after: 0.1.15-test.2 build 2
+signature valid
+ 1188 Tue Dec 29 10:30:04 2026     zsh -c APP="/Applications/IronPet Desktop.app"; echo "before: $(defaults re
+ 1219 Tue Dec 29 10:30:13 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet
+ 1225 Tue Dec 29 10:30:13 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+ 1275 Tue Dec 29 10:30:13 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls 
+{  "backup" : "\/Users\/admin\/.ironpet-backup-20261229-102525",  "date" : "2026-12-29T10:25:25Z",  "keys_imported" : "2026-12-29T10:25:57Z",  "schema" : 660,  "version" : "0.1.15-test.1"}
+ironpet host listening port=47380 secure=none kind=mac front=47381
+pairing loopback ironpet://pair?u=http://127.0.0.1:47380&c=<code>
+tls folder /Users/admin/.ironpet/tls
+## after the update to test.2: the server answers with the old phone token, and the Swift item's access list is still the same
+devices/me: Release check script
+usage: IronPetHost [--port N | IRONPET_PORT] [--bind 127.0.0.1|none] [--name NAME] [--auto-allow]
+Swift item access lists identical to before the take-over and the update

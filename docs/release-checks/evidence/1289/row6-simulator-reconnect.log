@@ -1,0 +1,10 @@
+## row 6 support (simulator, a macOS VM): phone paired with the Swift app 0.1.15 on port 47380
+before the restart (test.2 running, front on 47380): launching the simulator app moved last_seen of its device row from 1798539351 to 1798540247 (it reconnected)
+after the VM restart: front log lines:
+front listening addr=192.168.64.2:47380 fingerprint=62ab3c4d7e5d095b062d43a641d8
+front listening addr=192.168.64.2:47380 fingerprint=62ab3c4d7e5d095b062d43a641d8
+front listening addr=192.168.64.2:47380 fingerprint=62ab3c4d7e5d095b062d43a641d8
+front listening addr=192.168.64.2:47382 fingerprint=62ab3c4d7e5d095b062d43a641d8
+ironpet-front --listen 192.168.64.2:47382 --upstream 47381
+port 47380 on the VM address: closed; 47382: open
+launching the simulator app again at 11:38: last_seen of its device row stayed at 1798540247 (no reconnect in 30 s)

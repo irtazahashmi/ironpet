@@ -1,0 +1,12 @@
+## row 4: Launch at login switched on in Settings, General (banner: Login Item Added)
+before restart: boot time 272662
+ 1219 /Applications/IronPet Desktop.app/Contents/MacOS/ironpet
+ 1225 /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+ 1275 /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls /Users/ad
+## after a real restart of the VM (guest reboot, 'shutdown -r now')
+  391 Tue Dec 29 10:33:32 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet
+  416 Tue Dec 29 10:33:32 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+  514 Tue Dec 29 10:33:34 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls 
+kern.boottime: { sec = 1798540406, usec = 943258 } Tue Dec 29 10:33:26 2026
+nobody started the app by hand; it opened from the login item after the sign-in at 10:33:31
+{"error":{"code":"unauthorized","message":"unauthorized"}}
