@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::pairing::PairingStore;
-use crate::theme::ThemeChoice;
+use crate::theme::{TextSize, ThemeChoice};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopSettings {
@@ -39,6 +39,21 @@ pub struct DesktopSettings {
     /// System, Light or Dark. System follows the operating system.
     #[serde(default)]
     pub theme: ThemeChoice,
+    /// The Mac's Text size. Kept on this computer, not on the host, so two computers on one server can differ.
+    #[serde(default, skip_serializing_if = "is_medium")]
+    pub text_size: TextSize,
+    /// "Auto-hide chat when not in focus": the main window closes when another app takes the focus. Off until the person turns it on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_hide: bool,
+    /// "Show pet on screen" is off. Stored as "off" so the default, shown, needs no field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pet_hidden: bool,
+    /// "Keep pet always on top" is off, so other windows cover the pet. Stored as "off" so the default, on, needs no field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pet_below_others: bool,
+    /// "Show system notifications" is off: bubbles and approvals wait in the app and no notification shows. Stored as "off".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system_notifications_off: bool,
     /// Phones may pair and connect through this app's TLS front. Off until the person turns it on, as on the Mac.
     #[serde(default)]
     pub remote_enabled: bool,
@@ -93,6 +108,10 @@ pub struct DesktopSettings {
     /// macOS only: "Download and install updates automatically" is off, so Sparkle asks before it downloads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub updates_install_off: bool,
+}
+
+fn is_medium(size: &TextSize) -> bool {
+    *size == TextSize::Medium
 }
 
 /// `IRONPET_DESKTOP_CONFIG`, a folder that holds the pairing and settings files instead of the user's app-data folder. Tests and
@@ -189,6 +208,34 @@ mod tests {
         assert!(SettingsStore::new(&path).load().updates_off);
         SettingsStore::new(&path).update(|s| s.updates_off = false);
         assert!(!std::fs::read_to_string(&path).unwrap().contains("updates_off"));
+    }
+
+    #[test]
+    fn the_window_and_pet_settings_stay_on_this_computer_and_an_old_file_loads_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        std::fs::write(&path, r#"{"sidebar_collapsed": true}"#).unwrap();
+        let old = SettingsStore::new(&path).load();
+        assert_eq!(old.text_size, TextSize::Medium);
+        assert!(!old.auto_hide && !old.pet_hidden && !old.pet_below_others && !old.system_notifications_off);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("text_size"));
+
+        SettingsStore::new(&path).update(|s| {
+            s.text_size = TextSize::ExtraLarge;
+            s.auto_hide = true;
+            s.pet_hidden = true;
+            s.pet_below_others = true;
+            s.system_notifications_off = true;
+        });
+        let again = SettingsStore::new(&path).load();
+        assert_eq!(again.text_size, TextSize::ExtraLarge);
+        assert!(again.auto_hide && again.pet_hidden && again.pet_below_others && again.system_notifications_off);
+
+        SettingsStore::new(&path).update(|s| *s = DesktopSettings::default());
+        let text = std::fs::read_to_string(&path).unwrap();
+        for key in ["text_size", "auto_hide", "pet_hidden", "pet_below_others", "system_notifications_off"] {
+            assert!(!text.contains(key), "{key} is written only when it differs from the default");
+        }
     }
 
     #[test]

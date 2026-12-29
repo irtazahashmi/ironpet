@@ -43,6 +43,10 @@ The package is not signed. Check it against the `.sha256` file from the same rel
 - **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
 - **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the six shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
 
+## Window and pet settings
+
+Settings, General, App has Text size, Auto-hide chat when not in focus and Show pet on screen, as on the other systems. Two rows are missing. Keep pet always on top is not shown, because the window manager decides how windows stack and the app leaves it alone. Show system notifications is not shown, because the app does not show system notifications on Linux yet. See [Window and pet settings](/docs/windows/) for what each row does.
+
 ## Permissions
 
 Settings > Permissions says that Linux asks ironpet for no permissions. On Wayland it adds that dictated text cannot be pasted into other apps and stays on the clipboard.

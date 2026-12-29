@@ -16,7 +16,7 @@ use ironpet_shell_core::prompts::PromptState;
 use ironpet_shell_core::reply_draft_settings;
 use ironpet_shell_core::settings_form::{self, stepper_label};
 use ironpet_shell_core::setup::SettingsTab;
-use ironpet_shell_core::theme::ThemeChoice;
+use ironpet_shell_core::theme::{TextSize, ThemeChoice};
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
 
@@ -96,7 +96,7 @@ fn group_with(title: Option<SharedString>, rows: Vec<Div>, note: Option<String>)
         .flex()
         .flex_col()
         .gap_2()
-        .children(title.map(|t| div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.text)).child(t)))
+        .children(title.map(|t| div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.text)).child(t)))
         .child(card)
         .children(note.map(muted))
 }
@@ -105,7 +105,7 @@ fn group_with(title: Option<SharedString>, rows: Vec<Div>, note: Option<String>)
 /// The help shows as a tooltip on the label, as on the Mac, never as a line under it.
 fn line(label: impl Into<SharedString>, help: Option<&'static str>, control: impl IntoElement) -> Div {
     let label: SharedString = label.into();
-    let title = div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).child(label.clone());
+    let title = div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(12.0)).child(label.clone());
     let title: gpui::AnyElement = match help {
         Some(text) => title.id(SharedString::from(format!("help-{label}"))).tooltip(ui::tooltip(text)).into_any_element(),
         None => title.into_any_element(),
@@ -133,7 +133,7 @@ fn shortcut_line(title: &'static str, detail: &'static str, control: impl IntoEl
         .flex()
         .items_center()
         .gap_3()
-        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(title)).child(muted(detail)))
+        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(crate::ui::tpx(12.0)).child(title)).child(muted(detail)))
         .child(div().flex_none().child(control))
 }
 
@@ -144,13 +144,13 @@ fn stacked(label: impl Into<SharedString>, help: Option<&str>, control: impl Int
         .flex_col()
         .gap_1p5()
         .py_2()
-        .child(div().text_size(px(12.0)).child(label.into()))
+        .child(div().text_size(crate::ui::tpx(12.0)).child(label.into()))
         .children(help.map(|h| muted(h.to_string())))
         .child(control)
 }
 
 fn text_line(text: impl Into<SharedString>) -> Div {
-    div().py_2().text_size(px(12.0)).child(text.into())
+    div().py_2().text_size(crate::ui::tpx(12.0)).child(text.into())
 }
 
 /// A row that does something when pressed.
@@ -206,7 +206,7 @@ fn segment(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: 
         .px_3()
         .py_1()
         .rounded(px(5.0))
-        .text_size(px(12.0))
+        .text_size(crate::ui::tpx(12.0))
         .when(chosen, |c| c.bg(crate::ui::field_hover_fill()).font_weight(gpui::FontWeight::SEMIBOLD))
         .when(!enabled, |c| c.opacity(0.4))
         .when(enabled, |c| c.cursor_pointer())
@@ -220,6 +220,17 @@ fn segmented(items: Vec<Stateful<Div>>) -> Div {
 
 fn id(prefix: &str, key: &str) -> SharedString {
     SharedString::from(format!("{prefix}-{key}"))
+}
+
+/// The notification row's label, or None where the app has no system notifications to switch (Linux, see #1310).
+fn system_notifications_label() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("Show macOS notifications")
+    } else if cfg!(windows) {
+        Some("Show Windows notifications")
+    } else {
+        None
+    }
 }
 
 impl SettingsView {
@@ -567,9 +578,9 @@ impl SettingsView {
         };
         // The permission belongs to the host, so a person cannot grant it from here.
         let accessibility = if status.accessibility {
-            div().flex().items_center().gap_1().text_size(px(12.0)).text_color(rgb(p.good)).child(glyph("icons/check.svg", 11.0, p.good)).child("Allowed")
+            div().flex().items_center().gap_1().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.good)).child(glyph("icons/check.svg", 11.0, p.good)).child("Allowed")
         } else {
-            div().text_size(px(12.0)).text_color(rgb(p.warn)).child("Not allowed. Allow it in the host's system settings.")
+            div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.warn)).child("Not allowed. Allow it in the host's system settings.")
         };
         let capture = match status.state() {
             State::Paused => status.headline(offset),
@@ -775,7 +786,7 @@ impl SettingsView {
                         .py_1()
                         .rounded_md()
                         .bg(crate::ui::field_fill())
-                        .text_size(px(12.0))
+                        .text_size(crate::ui::tpx(12.0))
                         .cursor_pointer()
                         .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -815,15 +826,15 @@ impl SettingsView {
         }
         if !saved_text.is_empty() {
             if let Some(warning) = ironpet_shell_core::hotkey::Hotkey::parse(&saved_text).ok().and_then(|h| shortcuts::system_warning(&h)) {
-                row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(warning));
+                row = row.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(warning));
             }
             if let Some(note) = crate::shortcut_status::note(shortcut) {
-                row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(note));
+                row = row.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(note));
             }
         }
         if let Some((which, message)) = &self.shortcut_error {
             if *which == shortcut {
-                row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(message.clone()));
+                row = row.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(message.clone()));
             }
         }
         row
@@ -838,7 +849,7 @@ impl SettingsView {
             .items_end()
             .gap_0p5()
             .child(muted_value(keys))
-            .child(div().text_size(px(10.0)).text_color(rgb(ui::palette().muted)).child(FIXED_KEY_NOTE));
+            .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(ui::palette().muted)).child(FIXED_KEY_NOTE));
         shortcut_line(key.title, key.detail, control).py_2()
     }
 
@@ -875,7 +886,7 @@ impl SettingsView {
                 .flex_col()
                 .gap_1p5()
                 .py_2()
-                .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Reset all shortcuts?"))
+                .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Reset all shortcuts?"))
                 .child(muted("Every shortcut above goes back to its default."))
                 .child(
                     div()
@@ -906,7 +917,7 @@ impl SettingsView {
             .child(
                 div()
                     .id(id("shortcut-change", shortcut.title()))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .text_color(rgb(p.accent))
                     .cursor_pointer()
                     .child(CHANGE_SHORTCUT_LINK)
@@ -1007,7 +1018,7 @@ impl SettingsView {
                     .flex_col()
                     .gap_1p5()
                     .py_2()
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(why.clone()))
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(why.clone()))
                     .child(div().flex().child(action("wake-retry", format!("Download {size} again"), Command::Download))),
             };
             rows.push(model_row);
@@ -1110,7 +1121,7 @@ impl SettingsView {
                     .py_0p5()
                     .rounded(px(5.0))
                     .bg(crate::ui::field_fill())
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .child(format!("{hour:02}:{minute:02}")),
             )
             .child(stepper(SharedString::from("review-time"), on, up, down));
@@ -1129,7 +1140,7 @@ impl SettingsView {
             rows.push(line("Status", None, muted_value(status)));
             if !capture {
                 rows.push(
-                    div().py_2().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(
+                    div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(
                         "The review needs screen capture. Without it ironpet has no record of where your time went, so the review does not run. Turn on screen capture above.",
                     ),
                 );
@@ -1160,9 +1171,9 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .py_2()
-                    .child(div().text_size(px(12.0)).child(pattern))
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child("\u{2192}"))
-                    .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(project))
+                    .child(div().text_size(crate::ui::tpx(12.0)).child(pattern))
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child("\u{2192}"))
+                    .child(div().flex_1().min_w(px(0.0)).text_size(crate::ui::tpx(12.0)).child(project))
                     .child(
                         div()
                             .id(id("remove-rule", &index.to_string()))
@@ -1254,16 +1265,16 @@ impl SettingsView {
         let mut sections: Vec<Div> = Vec::new();
         if crate::phone::available() {
             let status_text = match &status {
-                crate::phone::Status::Off => div().text_size(px(12.0)).text_color(rgb(p.muted)).child("Off"),
+                crate::phone::Status::Off => div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child("Off"),
                 crate::phone::Status::Listening { address, port } => div()
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .text_color(rgb(p.good))
                     .child(gpui::svg().path("icons/check-circle.svg").size(px(12.0)).text_color(rgb(p.good)))
                     .child(format!("Listening on {address}:{port} (HTTPS)")),
-                crate::phone::Status::Failed(message) => div().text_size(px(11.0)).text_color(rgb(p.warn)).child(message.clone()),
+                crate::phone::Status::Failed(message) => div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(message.clone()),
             };
             let switch = ui::switch("switch-remote", saved.remote_enabled || matches!(status, crate::phone::Status::Listening { .. }), true)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)));
@@ -1292,18 +1303,18 @@ impl SettingsView {
             if row.full_control_switch {
                 let grant_id = row.id.clone();
                 let granted = row.full_control;
-                controls = controls.child(div().text_size(px(12.0)).child("Full control")).child(
+                controls = controls.child(div().text_size(crate::ui::tpx(12.0)).child("Full control")).child(
                     ui::switch(id("device-full-control", &row.id), granted, true)
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_full_control(grant_id.clone(), !granted, cx))),
                 );
             }
-            controls = controls.child(div().text_size(px(12.0)).child("Screen text")).child(switch);
+            controls = controls.child(div().text_size(crate::ui::tpx(12.0)).child("Screen text")).child(switch);
             let revoke_id = row.id.clone();
             controls = controls.child(
                 button(id("revoke-device", &row.id), "Revoke", p.text)
                     .on_click(cx.listener(move |this, _, _, cx| this.revoke_device(revoke_id.clone(), cx))),
             );
-            let mut text = div().flex_1().min_w(px(180.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(row.title));
+            let mut text = div().flex_1().min_w(px(180.0)).flex().flex_col().gap_0p5().child(div().text_size(crate::ui::tpx(12.0)).child(row.title));
             // One block of details, as the Mac shows. A device that sent no dates falls back to its kind and last seen.
             if row.lines.is_empty() {
                 text = text.child(muted(row.detail));
@@ -1355,7 +1366,7 @@ impl SettingsView {
             |this, cx| this.submit_pair_code(cx),
         ));
         if let Some((ok, text)) = devices.pair_note.clone() {
-            rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(text));
+            rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(text));
         }
         if devices.has_others() {
             if self.rotate_confirm {
@@ -1365,7 +1376,7 @@ impl SettingsView {
                         .flex_col()
                         .gap_1p5()
                         .py_2()
-                        .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Revoke every device and make a new certificate?"))
+                        .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Revoke every device and make a new certificate?"))
                         .child(muted("Every other device must pair again, and QR codes made earlier stop working. This app stays paired."))
                         .child(
                             div()
@@ -1417,7 +1428,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(title)).child(muted(help)))
+                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(crate::ui::tpx(12.0)).child(title)).child(muted(help)))
                 .child(button(open_id, open_label, p.text).on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))),
         );
         if open {
@@ -1477,7 +1488,7 @@ impl SettingsView {
         });
         let refresh = button("refresh-network", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx)));
         let mut rows = vec![
-            line("Name", None, div().w(px(280.0)).flex().justify_end().text_size(px(12.0)).text_color(rgb(p.text)).child(self.inputs.machine_name.input.clone())),
+            line("Name", None, div().w(px(280.0)).flex().justify_end().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.text)).child(self.inputs.machine_name.input.clone())),
             line("Network", None, div().flex().items_center().gap_2().child(network).child(refresh)),
         ];
         if self.custom_address {
@@ -1514,7 +1525,7 @@ impl SettingsView {
                                 .flex_col()
                                 .items_start()
                                 .gap_2()
-                                .child(div().w_full().whitespace_normal().text_size(px(11.0)).child(QR_NOTE))
+                                .child(div().w_full().whitespace_normal().text_size(crate::ui::tpx(11.0)).child(QR_NOTE))
                                 .child(button("regenerate-code", "Regenerate code", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx))))
                                 .child(
                                     button("copy-link", if copied { "Copied" } else { "Copy pairing link" }, p.text).on_click(cx.listener(move |this, _, _, cx| {
@@ -1526,10 +1537,10 @@ impl SettingsView {
                         ),
                 );
             }
-            Some(Err(reason)) => rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(reason.clone())),
+            Some(Err(reason)) => rows.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(reason.clone())),
             None => {
                 if let Some(e) = &self.pages.devices.pairing_error {
-                    rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(e.clone()));
+                    rows.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(e.clone()));
                     rows.push(div().py_1().child(button("regenerate-code", "Regenerate code", p.text).on_click(cx.listener(|this, _, _, cx| this.regenerate_pairing(cx)))));
                 } else {
                     rows.push(muted("Making a pairing code\u{2026}").py_2());
@@ -1685,8 +1696,8 @@ impl SettingsView {
                     .gap_2()
                     .cursor_pointer()
                     .child(glyph(chevron, 12.0, p.muted))
-                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
-                    .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(status.1)).child(status.0))
+                    .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_string()))
+                    .child(div().text_size(crate::ui::tpx(11.0)).font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(status.1)).child(status.0))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         toggle(this, cx);
                         cx.notify();
@@ -1724,7 +1735,7 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(tg::MCP_CONFIRM_TITLE))
+                    .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(tg::MCP_CONFIRM_TITLE))
                     .child(muted(tg::MCP_CONFIRM_TEXT))
                     .child(
                         div()
@@ -1781,7 +1792,7 @@ impl SettingsView {
             }));
         let mut body = vec![muted(tg::TELEGRAM_NOTE)];
         if let Some(detail) = detail.filter(|_| tone != tg::Badge::Quiet) {
-            body.push(div().text_size(px(11.0)).text_color(rgb(colour)).child(detail));
+            body.push(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(colour)).child(detail));
         }
         if state.keychain_access_needed {
             body.push(muted("The host cannot read the saved bot token until its secret store is unlocked."));
@@ -1799,13 +1810,13 @@ impl SettingsView {
         body.push(token_row);
         body.push(muted(if state.has_token { "A token is saved on the host. Paste a new one to replace it." } else { "No token is saved." }));
         if let Some(e) = &model.token_error {
-            body.push(div().text_size(px(11.0)).text_color(rgb(p.bad)).child(e.clone()));
+            body.push(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(e.clone()));
         }
         if let Some((ok, text)) = &model.test {
-            body.push(div().text_size(px(11.0)).text_color(rgb(if *ok { p.good } else { p.bad })).child(text.clone()));
+            body.push(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(if *ok { p.good } else { p.bad })).child(text.clone()));
         }
         if !state.pending.is_empty() {
-            body.push(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Waiting for approval"));
+            body.push(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Waiting for approval"));
             for request in &state.pending {
                 let id_value = request.id;
                 body.push(
@@ -1816,7 +1827,7 @@ impl SettingsView {
                         .child(
                             div()
                                 .flex_1()
-                                .child(div().text_size(px(12.0)).child(request.name.clone()))
+                                .child(div().text_size(crate::ui::tpx(12.0)).child(request.name.clone()))
                                 .child(muted(tg::user_detail(request.username.as_deref(), request.id))),
                         )
                         .child(button(id("tg-allow", &request.id.to_string()), "Allow", p.text).on_click(cx.listener(move |this, _, _, cx| this.decide_telegram(id_value, true, cx))))
@@ -1824,7 +1835,7 @@ impl SettingsView {
                 );
             }
         }
-        body.push(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Allowed users"));
+        body.push(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Allowed users"));
         if state.users.is_empty() {
             body.push(muted("Nobody yet. Message your bot /start and allow the request."));
         }
@@ -1838,7 +1849,7 @@ impl SettingsView {
                     .child(
                         div()
                             .flex_1()
-                            .child(div().text_size(px(12.0)).child(user.name.clone()))
+                            .child(div().text_size(crate::ui::tpx(12.0)).child(user.name.clone()))
                             .child(muted(tg::user_detail(user.username.as_deref(), user.id))),
                     )
                     .child(button(id("tg-remove-user", &user.id.to_string()), "Remove", p.text).on_click(cx.listener(move |this, _, _, cx| this.remove_telegram_user(id_value, cx)))),
@@ -1857,7 +1868,7 @@ impl SettingsView {
                 ),
         );
         body.push(muted(tg::ALLOWED_NOTE));
-        body.push(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Set up"));
+        body.push(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Set up"));
         body.push(muted(tg::SETUP_NOTE));
         let telegram = self.accordion("telegram", "Telegram", (label.to_string(), colour), self.tg_open, switch, body, |this, _| this.tg_open = !this.tg_open, cx);
         vec![mcp, telegram]
@@ -1946,7 +1957,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_size(px(12.0)).min_w(px(56.0)).flex().justify_end().child(format!("{value} {unit}")))
+                .child(div().text_size(crate::ui::tpx(12.0)).min_w(px(56.0)).flex().justify_end().child(format!("{value} {unit}")))
                 .child(stepper(id("stepper", key), self.pages.form.is_enabled(key), up, down)),
         )
     }
@@ -2029,14 +2040,14 @@ impl SettingsView {
                         .items_center()
                         .gap_3()
                         .py_2()
-                        .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).child(SharedString::from(toggle.label.clone())))
+                        .child(div().flex_1().min_w(px(0.0)).text_size(crate::ui::tpx(12.0)).child(SharedString::from(toggle.label.clone())))
                         .child(div().flex_none().child(
                             ui::switch(group.id(), toggle.on, true).on_click(cx.listener(move |this, _, _, cx| this.toggle_group(group, cx))),
                         )),
                 );
             }
             for note in &block.help {
-                rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
+                rows.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
             }
             if rows.is_empty() {
                 continue;
@@ -2045,10 +2056,10 @@ impl SettingsView {
         }
         let mut channel = Vec::new();
         if let Some(sentence) = model.channel.public_certificate {
-            channel.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(sentence));
+            channel.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(sentence));
         }
         for note in &model.channel.notes {
-            channel.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
+            channel.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(note.clone())));
         }
         sections.push(group(Some("Tool channel"), channel, None));
         let group_model = model.channel;
@@ -2065,12 +2076,12 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_size(px(12.0)).text_color(rgb(if line.ok { p.text } else { p.warn })).child(SharedString::from(line.summary.clone())))
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("{when}, {}", line.source)))),
+                    .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(if line.ok { p.text } else { p.warn })).child(SharedString::from(line.summary.clone())))
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("{when}, {}", line.source)))),
             );
         }
         if log.is_empty() {
-            log.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child(ironpet_shell_core::permissions::LOG_EMPTY));
+            log.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(ironpet_shell_core::permissions::LOG_EMPTY));
         }
         sections.push(group(Some("Recent calls"), log, None));
         sections
@@ -2135,19 +2146,63 @@ impl SettingsView {
             shortcut_note = Some(REPLY_DRAFT_NOTE.to_string());
         }
         sections.push(group(Some("Shortcuts"), shortcut_rows, shortcut_note));
-        sections.push(group(
-            Some("App"),
-            vec![
-                line("Appearance", Some("System follows the operating system."), appearance),
-                line(
-                    "Launch at login",
-                    None,
-                    ui::switch("launch-at-login", self.launch_at_login, true).on_click(cx.listener(|this, _, _, cx| this.toggle_login(cx))),
-                ),
-                self.toggle_row("welcomeBack.enabled", cx),
-            ],
-            Some(self.welcome_back_note()),
+        let text_size = self.state.read(cx).text_size;
+        let sizes: Vec<(String, String)> = TextSize::ALL.iter().map(|s| (s.label().to_string(), s.label().to_string())).collect();
+        let text_size = self.select(SharedString::from("select-text-size"), text_size.label(), sizes, true, cx, |this, label, cx| {
+            if let Some(size) = TextSize::ALL.into_iter().find(|s| s.label() == label) {
+                this.state.update(cx, |state, cx| state.set_text_size(size, cx));
+            }
+        });
+        let mut app = vec![
+            line("Appearance", Some("System follows the operating system."), appearance),
+            line("Text size", None, text_size),
+            line(
+                "Launch at login",
+                None,
+                ui::switch("launch-at-login", self.launch_at_login, true).on_click(cx.listener(|this, _, _, cx| this.toggle_login(cx))),
+            ),
+        ];
+        // These settings are this computer's own: changing one sends nothing to the host, so two computers on one server can differ.
+        let (auto_hide, pet_shown, pet_on_top, notifications_off) = {
+            let state = self.state.read(cx);
+            (state.auto_hide, state.pet_shown, state.pet_on_top, state.system_notifications_off.load(std::sync::atomic::Ordering::Relaxed))
+        };
+        if let Some(label) = system_notifications_label() {
+            app.push(line(
+                label,
+                None,
+                ui::switch("system-notifications", !notifications_off, true).on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |state, cx| state.set_system_notifications(notifications_off, cx));
+                })),
+            ));
+        }
+        app.push(line(
+            "Auto-hide chat when not in focus",
+            None,
+            ui::switch("auto-hide", auto_hide, true).on_click(cx.listener(move |this, _, _, cx| {
+                this.state.update(cx, |state, cx| state.set_auto_hide(!auto_hide, cx));
+            })),
         ));
+        app.push(line(
+            "Show pet on screen",
+            None,
+            ui::switch("show-pet", pet_shown, true).on_click(cx.listener(move |this, _, _, cx| {
+                this.state.update(cx, |state, cx| state.set_pet_shown(!pet_shown, cx));
+            })),
+        ));
+        match crate::pet_frame::on_top_row(crate::pet_frame::Platform::current(), pet_shown) {
+            crate::pet_frame::OnTopRow::Hidden => {}
+            crate::pet_frame::OnTopRow::Disabled => app.push(line("Keep pet always on top", None, ui::switch("keep-pet-on-top", pet_on_top, false))),
+            crate::pet_frame::OnTopRow::Enabled => app.push(line(
+                "Keep pet always on top",
+                None,
+                ui::switch("keep-pet-on-top", pet_on_top, true).on_click(cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |state, cx| state.set_pet_on_top(!pet_on_top, cx));
+                })),
+            )),
+        }
+        app.push(self.toggle_row("welcomeBack.enabled", cx));
+        sections.push(group(Some("App"), app, Some(self.welcome_back_note())));
         sections.push(self.updates_group(cx));
         sections.push(self.skills_group(cx));
         sections.extend(self.sessions_groups(cx));
@@ -2206,7 +2261,7 @@ impl SettingsView {
                 .px_1()
                 .h(px(22.0))
                 .rounded_md()
-                .when(asked, |c| c.bg(crate::ui::field_fill()).text_color(rgb(p.bad)).text_size(px(12.0)).child("Remove?"))
+                .when(asked, |c| c.bg(crate::ui::field_fill()).text_color(rgb(p.bad)).text_size(crate::ui::tpx(12.0)).child("Remove?"))
                 .when(!asked, |c| c.child(glyph("icons/trash.svg", 14.0, p.muted)))
                 .opacity(if can_remove { 1.0 } else { 0.3 })
                 .when(can_remove, |c| {
@@ -2242,7 +2297,7 @@ impl SettingsView {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::MEDIUM).child(name))
+                            .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::MEDIUM).child(name))
                             .child(muted(harness)),
                     )
                     .child(right),
@@ -2278,7 +2333,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap_1()
-            .text_size(px(12.0))
+            .text_size(crate::ui::tpx(12.0))
             .text_color(rgb(p.muted))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.close_pet(cx)))
@@ -2339,7 +2394,7 @@ impl SettingsView {
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_background(picked.clone(), cx)))
                     .child(swatch)
-                    .child(div().text_size(px(11.0)).text_color(rgb(if selected { p.text } else { p.muted })).child(SharedString::from(title))),
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(if selected { p.text } else { p.muted })).child(SharedString::from(title))),
             );
         }
         group(Some("Chat background"), vec![grid], Some(BACKGROUND_NOTE.to_string()))
@@ -2471,7 +2526,7 @@ impl SettingsView {
             .items_center()
             .gap_2()
             .justify_end()
-            .text_size(px(12.0))
+            .text_size(crate::ui::tpx(12.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .opacity(if enabled { 1.0 } else { 0.4 })
             .when(enabled, |t| {
@@ -2541,7 +2596,7 @@ impl SettingsView {
                         .items_center()
                         .gap_2()
                         .rounded_md()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui::tpx(13.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(crate::ui::hover_fill()))
                         .child(div().w(px(12.0)).when(picked, |c| c.child(glyph("icons/check.svg", 11.0, p.text))))
@@ -2830,6 +2885,7 @@ impl SettingsView {
             });
             return;
         }
+        let hold = crate::ui::DialogHold::new();
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -2838,6 +2894,7 @@ impl SettingsView {
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
+            drop(hold);
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(Ok(Some(paths))) => {
@@ -3009,7 +3066,7 @@ impl SettingsView {
                         .flex_col()
                         .gap_1p5()
                         .py_2()
-                        .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(ask.title))
+                        .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(ask.title))
                         .child(muted(ask.message))
                         .child(
                             div()
@@ -3031,8 +3088,8 @@ impl SettingsView {
             }
         }
         match data.note(action) {
-            Some(Note::Done(text)) => rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(p.good)).child(text.clone())),
-            Some(Note::Failed(text)) => rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(p.bad)).child(text.clone())),
+            Some(Note::Done(text)) => rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.good)).child(text.clone())),
+            Some(Note::Failed(text)) => rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(text.clone())),
             _ => {}
         }
         rows
@@ -3072,6 +3129,7 @@ impl SettingsView {
 
     /// Asks for a folder, then writes the export's files in it. `prompt_for_paths` is the only folder dialog GPUI has.
     pub(super) fn choose_export_folder(&mut self, files: Vec<ExportFile>, cx: &mut Context<Self>) {
+        let hold = crate::ui::DialogHold::new();
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -3080,6 +3138,7 @@ impl SettingsView {
         });
         cx.spawn(async move |this, cx| {
             let result = picked.await;
+            drop(hold);
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(Ok(Some(paths))) => {
@@ -3264,7 +3323,7 @@ impl SettingsView {
             self.toggle_row("memory.learnFromScreen", cx),
         ];
         if let Some(failure) = self.pages.form.memory_failure() {
-            learning.push(div().py_2().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(failure));
+            learning.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(failure));
         }
         vec![group(None, vec![open_memory], None), group(
             Some("Learning"),
@@ -3321,7 +3380,7 @@ impl SettingsView {
             vec![
                 div()
                     .py_2()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .text_color(rgb(p.muted))
                     .child(PROMPTS_NOTE.replace("PET", &self.pet_name())),
                 line("Prompt", None, picker),
@@ -3338,7 +3397,7 @@ impl SettingsView {
                 .iter()
                 .map(|change| {
                     div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui::tpx(11.0))
                         .text_color(rgb(if change.removed { p.bad } else { p.good }))
                         .child(change.text())
                 })
@@ -3351,7 +3410,7 @@ impl SettingsView {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_size(px(12.0)).child(format!(
+                        .child(div().text_size(crate::ui::tpx(12.0)).child(format!(
                             "{}'s default for this prompt changed in an update. Your text is kept until you choose.",
                             self.pet_name()
                         )))
@@ -3392,7 +3451,7 @@ impl SettingsView {
                 .min_h(px(180.0))
                 .rounded_md()
                 .bg(crate::ui::field_fill())
-                .text_size(px(12.0))
+                .text_size(crate::ui::tpx(12.0))
                 .font_family(crate::chat_view::MONO)
                 .text_color(rgb(p.text))
                 .child(self.inputs.prompt.clone()),
@@ -3409,7 +3468,7 @@ impl SettingsView {
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui::tpx(11.0))
                         .text_color(rgb(state_colour))
                         .child(prompt.state.label()),
                 )
@@ -3449,7 +3508,7 @@ impl SettingsView {
         let mut sections = vec![group(
             None,
             vec![
-                div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(WRITING_NOTE),
+                div().py_2().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(WRITING_NOTE),
                 div().py_2().flex().items_center().gap_2().child(framed(self.inputs.rule_query.clone())).child(filter),
             ],
             None,
@@ -3460,7 +3519,7 @@ impl SettingsView {
             div()
                 .flex()
                 .items_center()
-                .child(div().flex_1().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(count))
+                .child(div().flex_1().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(count))
                 .child(button("add-rule-open", "Add Rule\u{2026}", p.text).on_click(cx.listener(|this, _, _, cx| {
                     this.adding_rule = true;
                     this.add_scope = match this.rule_filter.scope() {
@@ -3472,7 +3531,7 @@ impl SettingsView {
         );
         let mut rows: Vec<Div> = Vec::new();
         if shown.is_empty() {
-            rows.push(div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(empty_text_for(writing.rules(), &query)));
+            rows.push(div().py_2().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(empty_text_for(writing.rules(), &query)));
         }
         for (ix, rule) in shown.iter().enumerate() {
             let Some(synced) = self.inputs.rules.get(&rule.id) else {
@@ -3506,7 +3565,7 @@ impl SettingsView {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(crate::ui::tpx(13.0))
                                     .text_color(rgb(if on { p.text } else { p.muted }))
                                     .child(synced.input.clone()),
                             )
@@ -3543,13 +3602,13 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
                     .child(
                         div()
                             .p_2()
                             .rounded_md()
                             .bg(crate::ui::field_fill())
-                            .text_size(px(11.0))
+                            .text_size(crate::ui::tpx(11.0))
                             .font_family(crate::chat_view::MONO)
                             .whitespace_normal()
                             .child(text),
@@ -3577,9 +3636,9 @@ impl SettingsView {
         }
         let mut rows: Vec<Div> = Vec::new();
         if let Some(reason) = &writing.drafts_error {
-            rows.push(div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(reason.clone()));
+            rows.push(div().py_2().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(reason.clone()));
         } else if writing.drafts.is_empty() {
-            rows.push(div().py_2().text_size(px(12.0)).text_color(rgb(p.muted)).child(
+            rows.push(div().py_2().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(
                 "No drafts kept. With screen capture on, each run of the reply shortcut shows up here.",
             ));
         }
@@ -3603,7 +3662,7 @@ impl SettingsView {
                                 .gap_0p5()
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(crate::ui::tpx(13.0))
                                         .text_color(rgb(if written { p.text } else { p.muted }))
                                         .child(draft.summary()),
                                 )
@@ -3655,7 +3714,7 @@ impl SettingsView {
             rows.push(stacked("Website", None, div().flex().child(framed(self.inputs.rule_site.clone()))));
         }
         if let Some(message) = writing.message() {
-            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(message.to_string()));
+            rows.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(message.to_string()));
         }
         rows.push(
             div()
@@ -3716,7 +3775,7 @@ impl SettingsView {
                     None,
                     vec![pressable(
                         "microphone-status",
-                        line(text, None, div().flex().items_center().gap_1().text_size(px(12.0)).text_color(rgb(p.bad)).child("Open Permissions")),
+                        line(text, None, div().flex().items_center().gap_1().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child("Open Permissions")),
                         cx.listener(|this, _, _, cx| this.open_tab(SettingsTab::Permissions, cx)),
                     )],
                     None,
@@ -3783,13 +3842,13 @@ impl SettingsView {
             return group(Some("Speech models"), rows, None);
         };
         if !state.supported {
-            rows.push(div().py_2().text_size(px(11.0)).text_color(rgb(p.warn)).child(state.message.clone().unwrap_or_default()));
+            rows.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(state.message.clone().unwrap_or_default()));
         }
         for row in &state.models {
             let id_value = row.id.clone();
             let status = sm::row_status(row);
             let colour = if row.state == "failed" { p.bad } else { p.muted };
-            let mut right = div().flex().items_center().gap_2().child(div().text_size(px(12.0)).max_w(px(260.0)).text_color(rgb(colour)).child(status));
+            let mut right = div().flex().items_center().gap_2().child(div().text_size(crate::ui::tpx(12.0)).max_w(px(260.0)).text_color(rgb(colour)).child(status));
             match row.state.as_str() {
                 "notDownloaded" | "failed" => {
                     let label = if row.state == "failed" { "Retry" } else { "Download" };
@@ -3870,7 +3929,7 @@ impl SettingsView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_size(px(12.0)).min_w(px(40.0)).flex().justify_end().child(ironpet_shell_core::voice_page::speed_text(speed)))
+                .child(div().text_size(crate::ui::tpx(12.0)).min_w(px(40.0)).flex().justify_end().child(ironpet_shell_core::voice_page::speed_text(speed)))
                 .child(stepper("stepper-speed".into(), true, up, down)),
         );
         let playing = self.speaker.as_ref().is_some_and(crate::voice_io::Speaker::playing);
@@ -3881,7 +3940,7 @@ impl SettingsView {
         };
         let mut rows = vec![voice_row, speed_row, line("Preview", None, preview)];
         if let Some(result) = &self.pages.voice.preview {
-            rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(if result.ok { p.good } else { p.bad })).child(result.message.clone()));
+            rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(if result.ok { p.good } else { p.bad })).child(result.message.clone()));
         }
         div()
             .flex()
@@ -3889,7 +3948,7 @@ impl SettingsView {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(p.text))
                     .child(format!("{name} talks back")),
@@ -4034,7 +4093,7 @@ impl SettingsView {
     fn speaker_list_group(&self, cx: &mut Context<Self>) -> Option<Div> {
         let state = self.pages.meetings.state.as_ref().filter(|s| !s.speakers.is_empty())?;
         let p = ui::palette();
-        let mut rows = vec![div().py_2().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Who is this?")];
+        let mut rows = vec![div().py_2().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Who is this?")];
         for speaker in &state.speakers {
             let sid = speaker.id;
             let playing = self.clip_speaker == Some(sid) && self.speaker.as_ref().is_some_and(crate::voice_io::Speaker::playing);
@@ -4060,10 +4119,10 @@ impl SettingsView {
                         .items_center()
                         .gap_2()
                         .child(play)
-                        .child(div().text_size(px(11.0)).font_weight(gpui::FontWeight::MEDIUM).child(speaker.title())),
+                        .child(div().text_size(crate::ui::tpx(11.0)).font_weight(gpui::FontWeight::MEDIUM).child(speaker.title())),
                 );
             if let Some(line) = &speaker.line {
-                card = card.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(format!("\u{201C}{line}\u{201D}")));
+                card = card.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(format!("\u{201C}{line}\u{201D}")));
             }
             if let Some(suggestion) = &speaker.suggestion {
                 let named = suggestion.clone();
@@ -4072,7 +4131,7 @@ impl SettingsView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_size(px(12.0)).child(format!("Is this {suggestion}?")))
+                        .child(div().text_size(crate::ui::tpx(12.0)).child(format!("Is this {suggestion}?")))
                         .child(
                             button(id("speaker-yes", &sid.to_string()), "Yes", p.text)
                                 .on_click(cx.listener(move |this, _, _, cx| this.meeting_act(MeetingAction::Name { speaker: sid, name: named.clone() }, cx))),
@@ -4164,7 +4223,7 @@ impl SettingsView {
                         })));
                 } else {
                     row = row
-                        .child(div().flex_1().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).child(voice.name.clone()))
+                        .child(div().flex_1().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(12.0)).child(voice.name.clone()))
                         .child(muted(voice.detail()))
                         .child(
                             button(id("voice-rename", &voice.id), "Rename", p.text)
@@ -4178,7 +4237,7 @@ impl SettingsView {
                 rows.push(row);
             }
             if let Some(error) = &model.error {
-                rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(p.bad)).child(error.clone()));
+                rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(error.clone()));
             }
             let any = !state.voices.is_empty() || state.has_voice_file;
             let mut forget = button("forget-all-voices", "Forget all voices", if any { p.bad } else { p.muted });
@@ -4193,7 +4252,7 @@ impl SettingsView {
                         .items_center()
                         .gap_2()
                         .py_2()
-                        .child(div().flex_1().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_page::FORGET_ALL_TITLE))
+                        .child(div().flex_1().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_page::FORGET_ALL_TITLE))
                         .child(button("forget-all-go", "Forget all voices", p.bad).on_click(cx.listener(|this, _, _, cx| this.press_forget_all_voices(cx))))
                         .child(button("forget-all-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
                             this.voices_confirm = false;
@@ -4287,8 +4346,8 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_live::CONSENT_TITLE))
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(meeting_live::CONSENT_BODY))
+                    .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_live::CONSENT_TITLE))
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(meeting_live::CONSENT_BODY))
                     .child(
                         div()
                             .flex()
@@ -4304,7 +4363,7 @@ impl SettingsView {
             );
         }
         if let Some(error) = &self.pages.live.error {
-            start_rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(error.clone()));
+            start_rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(error.clone()));
         }
         if !start_rows.is_empty() {
             sections.push(group(None, start_rows, None));
@@ -4381,9 +4440,9 @@ impl SettingsView {
             if form.bool("screenCapture.ocr") {
                 if let Some(Ok(status)) = &self.pages.screen {
                     let value = if status.screen_recording {
-                        div().flex().items_center().gap_1().text_size(px(12.0)).text_color(rgb(p.good)).child(glyph("icons/check.svg", 11.0, p.good)).child("Allowed")
+                        div().flex().items_center().gap_1().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.good)).child(glyph("icons/check.svg", 11.0, p.good)).child("Allowed")
                     } else {
-                        div().text_size(px(12.0)).text_color(rgb(p.warn)).child("Not allowed. Allow it in the host's system settings.")
+                        div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.warn)).child("Not allowed. Allow it in the host's system settings.")
                     };
                     ocr.push(line("Screen Recording", None, value));
                 }
@@ -4487,9 +4546,9 @@ impl SettingsView {
                                 .items_center()
                                 .gap_2()
                                 .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(action.title.clone()))
-                                .child(div().flex_none().text_size(px(11.0)).text_color(rgb(p.muted)).child(action.when(offset))),
+                                .child(div().flex_none().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(action.when(offset))),
                         )
-                        .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(action.line.clone()))
+                        .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(action.line.clone()))
                 })
                 .collect()
         };
@@ -4530,7 +4589,7 @@ impl SettingsView {
         let mut head = vec![line("Range", None, segmented(ranges)), line("Chart", None, segmented(metrics))];
         let mut note = String::new();
         if let Some(usage) = model.usage() {
-            head.push(div().py_2().text_size(px(12.0)).child(usage::summary_line(usage.today_cost, usage.range_cost)));
+            head.push(div().py_2().text_size(crate::ui::tpx(12.0)).child(usage::summary_line(usage.today_cost, usage.range_cost)));
             head.push(self.usage_chart(usage, cx));
             if self.usage_metric == Metric::Cost && usage.uncosted_events > 0 {
                 let n = usage.uncosted_events;
@@ -4546,7 +4605,7 @@ impl SettingsView {
         let has_groups = !groups.is_empty();
         for group_ in groups {
             let mut table = div().py_2().flex().flex_col().gap_1p5().child(
-                div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(group_.title),
+                div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(group_.title),
             );
             for row in group_.rows {
                 table = table.child(
@@ -4558,7 +4617,7 @@ impl SettingsView {
                             div()
                                 .flex()
                                 .gap_3()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui::tpx(12.0))
                                 .child(div().flex_1().min_w(px(0.0)).child(row.model))
                                 .child(div().child(row.requests))
                                 .child(div().w(px(70.0)).flex().justify_end().child(row.time))
@@ -4628,7 +4687,7 @@ impl SettingsView {
                     .child(bar),
             );
             labels = labels.child(
-                div().flex_1().flex().justify_center().text_size(px(10.0)).text_color(rgb(p.muted)).child(
+                div().flex_1().flex().justify_center().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(
                     div().flex_none().whitespace_nowrap().child(column.label.clone()),
                 ),
             );
@@ -4651,7 +4710,7 @@ impl SettingsView {
                 .bg(rgb(p.sidebar_bg))
                 .border_1()
                 .border_color(ui::divider())
-                .text_size(px(10.0))
+                .text_size(crate::ui::tpx(10.0))
                 .flex()
                 .flex_col()
                 .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(column.title.clone()));
@@ -4692,7 +4751,7 @@ impl SettingsView {
                     .absolute()
                     .left(px(6.0))
                     .top(px(plot_h - (*tick / top) as f32 * plot_h - 6.0))
-                    .text_size(px(10.0))
+                    .text_size(crate::ui::tpx(10.0))
                     .text_color(rgb(p.muted))
                     .child(axis_label(metric, *tick)),
             );
@@ -4704,7 +4763,7 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui::tpx(11.0))
                     .child(div().size(px(7.0)).rounded_full().bg(rgb(feature_colour(feature))))
                     .child(feature_title(feature)),
             );
@@ -4766,7 +4825,7 @@ fn chip_text(text: &str) -> String {
 
 /// A read-only value at the right of a row, in the secondary text colour.
 fn muted_value(text: impl Into<SharedString>) -> Div {
-    div().text_size(px(12.0)).text_color(rgb(ui::palette().muted)).child(text.into())
+    div().text_size(crate::ui::tpx(12.0)).text_color(rgb(ui::palette().muted)).child(text.into())
 }
 
 fn qr_block(link: &str) -> Div {

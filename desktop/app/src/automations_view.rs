@@ -202,7 +202,7 @@ fn bar(title: &'static str) -> gpui::Div {
         .items_center()
         .rounded_md()
         .bg(gpui::rgba((p.field_bg << 8) | 0x55))
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(p.muted))
         .child(title)
@@ -220,7 +220,7 @@ fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, 
         .items_center()
         .rounded_md()
         .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .text_color(rgb(colour))
         .cursor_pointer()
         .hover(|s| s.bg(crate::ui::field_hover_fill()))
@@ -304,7 +304,7 @@ impl AutomationsView {
                         .flex()
                         .items_center()
                         .rounded_md()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui::tpx(12.0))
                         .text_color(rgb(colour))
                         .cursor_pointer()
                         .hover(|s| s.bg(crate::ui::hover_fill()))
@@ -358,13 +358,13 @@ impl AutomationsView {
                             .min_w_0()
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| this.open_detail(&name_id, cx)))
-                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.name.clone())))
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.name.clone())))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui::tpx(11.0))
                                     .text_color(rgb(p.muted))
                                     .child(SharedString::from(meta))
                                     .when(!device.is_empty(), |d| {
@@ -466,10 +466,10 @@ impl AutomationsView {
                 .gap_2p5()
                 .when(ix > 0, |r| r.border_t_1().border_color(ui::divider()))
                 .child(icon(glyph, 14.0, p.muted))
-                .child(div().flex_1().text_size(px(13.0)).text_color(rgb(p.muted)).child(label))
+                .child(div().flex_1().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child(label))
                 .child(value)
         };
-        let text_value = |t: String| div().text_size(px(13.0)).child(SharedString::from(t)).into_any_element();
+        let text_value = |t: String| div().text_size(crate::ui::tpx(13.0)).child(SharedString::from(t)).into_any_element();
         let enabled_value = div()
             .id("detail-switch")
             .cursor_pointer()
@@ -503,7 +503,7 @@ impl AutomationsView {
                             .gap_1p5()
                             .px_3()
                             .h(px(28.0))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .text_color(rgb(p.muted))
                             .cursor_pointer()
                             .child(icon("icons/chevron-left.svg", 12.0, p.muted))
@@ -521,20 +521,20 @@ impl AutomationsView {
                                         .items_center()
                                         .rounded_full()
                                         .bg(gpui::rgba((tag_colour << 8) | 0x30))
-                                        .text_size(px(11.0))
+                                        .text_size(crate::ui::tpx(11.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(tag_colour))
                                         .child(if on { "On" } else { "Off" }),
                                 ),
                             )
-                            .child(div().text_size(px(22.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(row.name.clone())))
+                            .child(div().text_size(crate::ui::tpx(22.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(row.name.clone())))
                             .child(
                                 div()
                                     .id("copy-id")
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui::tpx(11.0))
                                     .font_family(crate::chat_view::MONO)
                                     .text_color(rgb(p.muted))
                                     .cursor_pointer()
@@ -627,10 +627,10 @@ impl AutomationsView {
                             .items_center()
                             .gap_2()
                             .child(div().size(px(8.0)).flex_none().rounded_full().bg(rgb(outcome_colour(&e.outcome))))
-                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().flex_1().min_w_0().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.clone())))
-                            .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(inbox::list_time(&e.date, offset)))),
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().flex_1().min_w_0().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.clone())))
+                            .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(inbox::list_time(&e.date, offset)))),
                     )
-                    .child(div().pl(px(16.0)).text_size(px(11.0)).text_color(rgb(p.muted)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(e.summary.clone()))),
+                    .child(div().pl(px(16.0)).text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(SharedString::from(e.summary.clone()))),
             );
         }
         if entries.is_empty() {
@@ -656,24 +656,24 @@ impl AutomationsView {
                                     .items_center()
                                     .rounded_full()
                                     .bg(gpui::rgba((colour << 8) | 0x30))
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui::tpx(11.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(colour))
                                     .child(SharedString::from(e.outcome.clone())),
                             ),
                         )
-                        .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(name.clone())))
-                        .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(format!(
+                        .child(div().text_size(crate::ui::tpx(14.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(name.clone())))
+                        .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(format!(
                             "{} \u{b7} {:.2} s",
                             inbox::long_time(&e.date, offset, true),
                             e.duration
                         )))),
                     )
                     .child(bar("SUMMARY"))
-                    .child(card().p_3().text_size(px(13.0)).whitespace_normal().child(SharedString::from(e.summary.clone())))
+                    .child(card().p_3().text_size(crate::ui::tpx(13.0)).whitespace_normal().child(SharedString::from(e.summary.clone())))
                     .when(!e.detail.is_empty(), |c| {
                         c.child(bar("OUTPUT")).child(
-                            card().p_3().text_size(px(11.0)).font_family(crate::chat_view::MONO).whitespace_normal().child(SharedString::from(e.detail.clone())),
+                            card().p_3().text_size(crate::ui::tpx(11.0)).font_family(crate::chat_view::MONO).whitespace_normal().child(SharedString::from(e.detail.clone())),
                         )
                     })
             }
@@ -702,7 +702,7 @@ impl AutomationsView {
                             .items_center()
                             .gap_1p5()
                             .h(px(22.0))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .text_color(rgb(p.muted))
                             .cursor_pointer()
                             .child(icon("icons/chevron-left.svg", 12.0, p.muted))
@@ -710,7 +710,7 @@ impl AutomationsView {
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                     )
                     .child(
-                        card().p_2().flex_row().items_center().gap_3().child(div().text_size(px(13.0)).child("Automation")).child(
+                        card().p_2().flex_row().items_center().gap_3().child(div().text_size(crate::ui::tpx(13.0)).child("Automation")).child(
                             div()
                                 .flex()
                                 .items_center()
@@ -719,7 +719,7 @@ impl AutomationsView {
                                 .h(px(22.0))
                                 .rounded_md()
                                 .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
-                                .text_size(px(12.0))
+                                .text_size(crate::ui::tpx(12.0))
                                 .child(SharedString::from(which))
                                 .child(icon("icons/chevron-down.svg", 10.0, p.muted)),
                         )
@@ -730,7 +730,7 @@ impl AutomationsView {
                                 .items_center()
                                 .gap_1p5()
                                 .cursor_pointer()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui::tpx(13.0))
                                 .child(
                                     div()
                                         .size(px(14.0))
@@ -773,7 +773,7 @@ impl AutomationsView {
                             .child(card().w(px(300.0)).flex_none().h_full().child(left))
                             .child(right),
                     )
-                    .child(div().flex_none().text_size(px(11.0)).text_color(rgb(p.muted)).child("Logs older than 14 days are deleted. Change this under Automations in the ironpet window on the host.")),
+                    .child(div().flex_none().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child("Logs older than 14 days are deleted. Change this under Automations in the ironpet window on the host.")),
             )
             .into_any_element()
     }
@@ -808,7 +808,7 @@ impl Render for AutomationsView {
             .flex_col()
             .text_color(rgb(p.text))
             .child(page)
-            .child(div().flex_none().px(ui::gutter(12.0)).h(px(22.0)).text_size(px(11.0)).text_color(rgb(p.muted)).child(status))
+            .child(div().flex_none().px(ui::gutter(12.0)).h(px(22.0)).text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(status))
             .when_some(sheet, |root, sheet| {
                 root.child(
                     div()

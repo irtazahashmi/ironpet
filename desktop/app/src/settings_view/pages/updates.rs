@@ -2,7 +2,7 @@
 //! daily look at the latest release, and, when a newer one exists, a row with the link to its page. What decides each state is in
 //! `ironpet_shell_core::updates` and `crate::updates`.
 
-use gpui::{div, prelude::*, px, Context, Div};
+use gpui::{div, prelude::*, Context, Div};
 
 use super::{button, group, line, muted, muted_value, SettingsView};
 use crate::ui;
@@ -60,7 +60,7 @@ impl SettingsView {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(div().flex_1().text_size(px(12.0)).child(format!("A new version is available: {}", release.version)))
+                            .child(div().flex_1().text_size(crate::ui::tpx(12.0)).child(format!("A new version is available: {}", release.version)))
                             .child(
                                 button("open-release-page", "Open the download page", p.text)
                                     .on_click(cx.listener(move |_, _, _, _| crate::tasks_view::open_in_browser(&url))),

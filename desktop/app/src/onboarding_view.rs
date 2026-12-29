@@ -487,7 +487,7 @@ impl OnboardingView {
                         .items_center()
                         .gap(px(5.0))
                         .child(dots)
-                        .child(div().text_size(px(10.5)).text_color(rgb(p.muted)).child(SharedString::from(step.indicator()))),
+                        .child(div().text_size(crate::ui::tpx(10.5)).text_color(rgb(p.muted)).child(SharedString::from(step.indicator()))),
                 )
                 .child(
                     div()
@@ -497,7 +497,7 @@ impl OnboardingView {
                         .flex()
                         .items_center()
                         .gap(px(7.0))
-                        .text_size(px(14.0))
+                        .text_size(crate::ui::tpx(14.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(svg().path("icons/paw.svg").size(px(15.0)).text_color(rgb(p.text)))
                         .child("IronPet"),
@@ -542,7 +542,7 @@ impl Render for OnboardingView {
                 .gap(px(10.0))
                 .child(chat)
                 .when(!error.is_empty(), |c| {
-                    c.child(div().ml(px(parts::INDENT)).text_size(px(12.0)).text_color(rgb(p.bad)).whitespace_normal().child(error))
+                    c.child(div().ml(px(parts::INDENT)).text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).whitespace_normal().child(error))
                 }),
         );
         let left: AnyElement = if step == Step::Welcome {
@@ -551,14 +551,14 @@ impl Render for OnboardingView {
                 None => Place::ThisComputer,
             };
             let line = privacy_line(self.model.platform(), &place);
-            div().text_size(px(10.5)).text_color(faint(0x66)).child(SharedString::from(line)).into_any_element()
+            div().text_size(crate::ui::tpx(10.5)).text_color(faint(0x66)).child(SharedString::from(line)).into_any_element()
         } else {
             div()
                 .id("back")
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                .text_size(px(12.5))
+                .text_size(crate::ui::tpx(12.5))
                 .text_color(rgb(p.muted))
                 .cursor_pointer()
                 .child(svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))

@@ -83,11 +83,11 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_size(px(12.0)).child(row.name.clone()))
-                    .child(div().text_size(px(11.0)).text_color(rgb(status_colour)).child(skills::status_text(row))),
+                    .child(div().text_size(crate::ui::tpx(12.0)).child(row.name.clone()))
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(status_colour)).child(skills::status_text(row))),
             )
             .child(div().flex_none().child(buttons));
-        let problem = self.pages.skills.problems.get(&row.name).map(|text| div().pb_2().text_size(px(11.0)).text_color(rgb(p.bad)).child(text.clone()));
+        let problem = self.pages.skills.problems.get(&row.name).map(|text| div().pb_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(text.clone()));
         div().flex().flex_col().child(head).children(problem)
     }
 

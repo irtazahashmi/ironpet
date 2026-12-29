@@ -107,7 +107,7 @@ impl SettingsView {
             rows.push(line(
                 row.label,
                 None,
-                div().max_w(px(380.0)).text_size(px(12.0)).text_color(rgb(colour)).child(SharedString::from(row.value)),
+                div().max_w(px(380.0)).text_size(crate::ui::tpx(12.0)).text_color(rgb(colour)).child(SharedString::from(row.value)),
             ));
         }
         if let Some(keeping) = &self.server.keeping {
@@ -131,7 +131,7 @@ impl SettingsView {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_size(px(12.0)).child("Connect to another server"))
+                        .child(div().text_size(crate::ui::tpx(12.0)).child("Connect to another server"))
                         .child(muted(CONNECT_HELP)),
                 )
                 .child(button("server-connect-open", "Connect\u{2026}", p.text).on_click(cx.listener(|this, _, _, cx| {
@@ -154,7 +154,7 @@ impl SettingsView {
         }
         rows.push(connect_row);
         if let Some((ok, text)) = self.server.note.clone() {
-            rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(SharedString::from(text)));
+            rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(SharedString::from(text)));
         }
         group(Some("Server"), rows, status.full_control_hint())
     }

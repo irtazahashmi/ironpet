@@ -53,7 +53,7 @@ fn tag(label: String) -> gpui::Div {
         .items_center()
         .rounded_md()
         .bg(gpui::rgba((p.accent << 8) | 0x2e))
-        .text_size(px(10.0))
+        .text_size(crate::ui::tpx(10.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(p.accent))
         .child(SharedString::from(label))
@@ -68,7 +68,7 @@ fn mono_chip(text: String) -> gpui::Div {
         .rounded_md()
         .bg(crate::ui::field_fill())
         .font_family(crate::chat_view::MONO)
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .child(SharedString::from(text))
 }
 
@@ -298,9 +298,11 @@ impl BrowseView {
     fn export_page(&mut self, cx: &mut Context<Self>) {
         let Some(details) = self.ui.details.clone() else { return };
         let dir = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from).unwrap_or_default();
+        let hold = crate::ui::DialogHold::new();
         let picked = cx.prompt_for_new_path(&dir, Some(&memory::export_name(&details.name)));
         cx.spawn(async move |this, cx| {
             let result = picked.await;
+            drop(hold);
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(Ok(Some(path))) => {
@@ -401,7 +403,7 @@ impl BrowseView {
         row = row.child(
             div()
                 .id("memory-root")
-                .text_size(px(15.0))
+                .text_size(crate::ui::tpx(15.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(p.accent))
                 .cursor_pointer()
@@ -412,12 +414,12 @@ impl BrowseView {
         for (i, (_, title)) in self.trail.iter().enumerate() {
             row = row.child(gpui::svg().path("icons/chevron-right.svg").size(px(9.0)).text_color(rgb(p.muted)));
             row = if i == last {
-                row.child(div().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title.clone())))
+                row.child(div().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title.clone())))
             } else {
                 row.child(
                     div()
                         .id(("trail", i))
-                        .text_size(px(15.0))
+                        .text_size(crate::ui::tpx(15.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(p.accent))
                         .cursor_pointer()
@@ -434,8 +436,8 @@ impl BrowseView {
         let p = ui::palette();
         let offset = 0;
         let body = match &self.page {
-            None => div().px_4().text_size(px(12.0)).text_color(rgb(p.muted)).child("Loading").into_any_element(),
-            Some(Err(e)) => div().px_4().text_size(px(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
+            None => div().px_4().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child("Loading").into_any_element(),
+            Some(Err(e)) => div().px_4().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
             Some(Ok(page)) => {
                 let page = page.clone();
                 self.page_body(&page, offset, cx)
@@ -471,7 +473,7 @@ impl BrowseView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(page.title.clone())))
+                .child(div().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(page.title.clone())))
                 .child(tag(page.type_label.clone()))
                 .child(div().flex_1())
                 .child(icon_button("page-rename", "icons/pencil.svg").on_click(cx.listener(move |this, _, _, cx| this.start_renaming(rename_from.clone(), cx))))
@@ -485,7 +487,7 @@ impl BrowseView {
                 .child(
                     icon_button("page-forget", "icons/trash.svg")
                         .when(confirming, |b| b.w_auto().px_2().bg(gpui::rgba((p.bad << 8) | 0x33)))
-                        .when(confirming, |b| b.child(div().text_size(px(11.0)).text_color(rgb(p.bad)).child("Press again to forget")))
+                        .when(confirming, |b| b.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child("Press again to forget")))
                         .on_click(cx.listener(move |this, _, _, cx| this.forget_page(forget_id.clone(), cx))),
                 ),
         );
@@ -514,11 +516,11 @@ impl BrowseView {
                             })))
                             .child(primary("rename-save", if is_me { "Save" } else { "Rename" }).on_click(cx.listener(|this, _, _, cx| this.submit_rename(cx)))),
                     )
-                    .child(div().text_size(px(11.0)).text_color(rgb(hint.1)).child(SharedString::from(hint.0))),
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(hint.1)).child(SharedString::from(hint.0))),
             );
         }
         if let Some(relation) = details.relation.clone() {
-            header = header.child(div().text_size(px(13.0)).text_color(rgb(p.muted)).child(SharedString::from(relation)));
+            header = header.child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child(SharedString::from(relation)));
         }
         if is_me {
             let name = details.user_name.clone();
@@ -526,7 +528,7 @@ impl BrowseView {
                 div()
                     .flex()
                     .gap_1p5()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui::tpx(13.0))
                     .child(div().text_color(rgb(p.muted)).child("Name:"))
                     .child(match name {
                         Some(n) => div().child(SharedString::from(n)),
@@ -546,7 +548,7 @@ impl BrowseView {
                     .gap_1()
                     .rounded_md()
                     .bg(crate::ui::field_fill())
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .when(mono, |c| c.font_family(crate::chat_view::MONO))
                     .child(SharedString::from(value))
                     .child(
@@ -567,7 +569,7 @@ impl BrowseView {
                     div()
                         .flex()
                         .gap_1p5()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui::tpx(13.0))
                         .child(div().text_color(rgb(p.muted)).child(if page.aliases.len() == 1 { "Alias:" } else { "Aliases:" }))
                         .child(SharedString::from(page.aliases.join(", "))),
                 );
@@ -585,13 +587,13 @@ impl BrowseView {
                 .flex()
                 .items_center()
                 .gap_1()
-                .text_size(px(11.0))
+                .text_size(crate::ui::tpx(11.0))
                 .text_color(rgb(p.muted))
                 .child(SharedString::from(format!("{} \u{b7}", memory::meta_line(page, offset))))
                 .child(mono_chip(page.id.clone())),
         );
         if let Some(note) = self.ui.note.clone() {
-            header = header.child(div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(note)));
+            header = header.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(note)));
         }
 
         let section = |label: &str, count: usize| {
@@ -604,7 +606,7 @@ impl BrowseView {
                 .items_center()
                 .rounded_md()
                 .bg(gpui::rgba((p.field_bg << 8) | 0x99))
-                .text_size(px(10.0))
+                .text_size(crate::ui::tpx(10.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(gpui::rgba((p.muted << 8) | 0xcc))
                 .child(SharedString::from(format!("{}  {count}", label.to_uppercase())))
@@ -625,7 +627,7 @@ impl BrowseView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .child(gpui::svg().path("icons/merge.svg").size(px(13.0)).text_color(rgb(p.accent)))
                     .child(
                         div()
@@ -656,7 +658,7 @@ impl BrowseView {
                     .child(
                         icon_button("banner-merge", "icons/merge.svg")
                             .when(confirm, |b| b.w_auto().px_2().bg(gpui::rgba((p.accent << 8) | 0x33)))
-                            .when(confirm, |b| b.child(div().text_size(px(11.0)).text_color(rgb(p.accent)).child("Press again to merge")))
+                            .when(confirm, |b| b.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.accent)).child("Press again to merge")))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.ui.confirm_merge {
                                     this.do_merge(ids.clone(), cx);
@@ -683,7 +685,7 @@ impl BrowseView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui::tpx(11.0))
                     .text_color(rgb(p.accent))
                     .cursor_pointer()
                     .child(gpui::svg().path("icons/plus.svg").size(px(10.0)).text_color(rgb(p.accent)))
@@ -694,7 +696,7 @@ impl BrowseView {
         let mut facts = div().mx_4().mt_1().rounded(px(10.0)).bg(ui::card_fill()).flex().flex_col();
         if let Some(input) = self.ui.adding.clone() {
             facts = facts.child(
-                div().px_3().py_2().flex().flex_col().gap_2().child(ui::framed(input)).children(self.ui.add_error.clone().map(|e| div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e)))).child(
+                div().px_3().py_2().flex().flex_col().gap_2().child(ui::framed(input)).children(self.ui.add_error.clone().map(|e| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e)))).child(
                     div()
                         .flex()
                         .justify_end()
@@ -708,7 +710,7 @@ impl BrowseView {
             );
         }
         if page.facts.is_empty() && self.ui.adding.is_none() {
-            facts = facts.child(div().p_3().text_size(px(13.0)).text_color(rgb(p.muted)).child("Nothing on this page yet."));
+            facts = facts.child(div().p_3().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Nothing on this page yet."));
         }
         let shown = if self.ui.show_all { page.facts.len() } else { page.facts.len().min(memory::COLLAPSED_FACTS) };
         for (ix, fact) in page.facts.iter().take(shown).enumerate() {
@@ -726,7 +728,7 @@ impl BrowseView {
                     .gap_2()
                     .border_t_1()
                     .border_color(ui::divider())
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .text_color(rgb(p.muted))
                     .cursor_pointer()
                     .child(gpui::svg().path(if all { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(9.0)).text_color(rgb(p.muted)))
@@ -750,7 +752,7 @@ impl BrowseView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .text_color(rgb(p.muted))
                     .cursor_pointer()
                     .child(gpui::svg().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).size(px(9.0)).text_color(rgb(p.muted)))
@@ -777,13 +779,13 @@ impl BrowseView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().text_size(px(13.0)).text_color(rgb(p.muted)).line_through().whitespace_normal().child(SharedString::from(fact.text.clone())))
+                            .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).line_through().whitespace_normal().child(SharedString::from(fact.text.clone())))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .text_size(px(10.0))
+                                    .text_size(crate::ui::tpx(10.0))
                                     .text_color(rgb(p.muted))
                                     .child(SharedString::from(memory::fact_date(&fact.date)))
                                     .children(self.source_chips(fact, cx)),
@@ -810,7 +812,7 @@ impl BrowseView {
                         .cursor_pointer()
                         .when(i > 0, |r| r.border_t_1().border_color(ui::divider()))
                         .child(gpui::svg().path("icons/check.svg").size(px(13.0)).text_color(rgb(p.muted)))
-                        .child(div().flex_1().text_size(px(13.0)).child(SharedString::from(item.title.clone())))
+                        .child(div().flex_1().text_size(crate::ui::tpx(13.0)).child(SharedString::from(item.title.clone())))
                         .child(gpui::svg().path("icons/chevron-right.svg").size(px(9.0)).text_color(rgb(p.muted)))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSection(NavItem::Actions)))),
                 );
@@ -824,7 +826,7 @@ impl BrowseView {
             col = col.child(section("Links", links));
             let mut card = div().mx_4().mt_1().rounded(px(10.0)).bg(ui::card_fill()).flex().flex_col().px_3().py_2().gap_1p5();
             for (gi, group) in page.link_groups.iter().enumerate() {
-                card = card.child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.muted)).child(SharedString::from(group.title.clone())));
+                card = card.child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.muted)).child(SharedString::from(group.title.clone())));
                 for (li, link) in group.links.iter().enumerate() {
                     let (id, name) = (link.id.clone(), link.name.clone());
                     let seen = memory_seen(&link.last_seen, self.now(), offset);
@@ -836,10 +838,10 @@ impl BrowseView {
                             .gap_2()
                             .cursor_pointer()
                             .child(gpui::svg().path(if link.kind == "project" { "icons/folder.svg" } else { "icons/person.svg" }).size(px(13.0)).text_color(rgb(p.accent)))
-                            .child(div().text_size(px(13.0)).text_color(rgb(p.accent)).child(SharedString::from(link.name.clone())))
+                            .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.accent)).child(SharedString::from(link.name.clone())))
                             .child(tag(link.type_label.clone()))
                             .child(div().flex_1())
-                            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("{} \u{b7} last seen {seen}", memory::mentions_text(link.mentions)))))
+                            .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("{} \u{b7} last seen {seen}", memory::mentions_text(link.mentions)))))
                             .child(gpui::svg().path("icons/chevron-right.svg").size(px(9.0)).text_color(rgb(p.muted)))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_page(id.clone(), name.clone(), cx))),
                     );
@@ -887,7 +889,7 @@ impl BrowseView {
             if id == fact.id {
                 return tint(div().flex_none().px_3().py_2().flex().flex_col().gap_2().when(ix > 0, |r| r.border_t_1().border_color(ui::divider())))
                     .child(ui::framed(input))
-                    .children(self.ui.edit_error.clone().map(|e| div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e))))
+                    .children(self.ui.edit_error.clone().map(|e| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e))))
                     .child(
                         div()
                             .flex()
@@ -915,13 +917,13 @@ impl BrowseView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_size(px(13.0)).whitespace_normal().child(SharedString::from(fact.text.clone())))
+                    .child(div().text_size(crate::ui::tpx(13.0)).whitespace_normal().child(SharedString::from(fact.text.clone())))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_size(px(10.0))
+                            .text_size(crate::ui::tpx(10.0))
                             .text_color(rgb(p.muted))
                             .child(SharedString::from(if pinned && !date.is_empty() { format!("Pinned \u{b7} {date}") } else if pinned { "Pinned".to_string() } else { date }))
                             .children(chips),
@@ -939,7 +941,7 @@ impl BrowseView {
                             .child(
                                 icon_button(("fact-forget", ix), "icons/trash.svg")
                                     .when(forgetting, |b| b.w_auto().px_2().bg(gpui::rgba((p.bad << 8) | 0x33)))
-                                    .when(forgetting, |b| b.child(div().text_size(px(11.0)).text_color(rgb(p.bad)).child("Press again to forget")))
+                                    .when(forgetting, |b| b.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child("Press again to forget")))
                                     .on_click(cx.listener(move |this, _, _, cx| this.forget_fact(forget_id.clone(), cx))),
                             ),
                     )
@@ -969,7 +971,7 @@ impl BrowseView {
             .collect();
         let mut list = div().id("merge-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1p5();
         if candidates.is_empty() {
-            list = list.child(div().py_2().text_size(px(11.0)).text_color(rgb(p.muted)).child("No matching pages."));
+            list = list.child(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child("No matching pages."));
         }
         for (i, row) in candidates.into_iter().enumerate() {
             let picked = selected.contains(&row.id);
@@ -993,10 +995,10 @@ impl BrowseView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::MEDIUM).child(SharedString::from(row.title.clone())))
-                            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(row.subtitle.clone()))),
+                            .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::MEDIUM).child(SharedString::from(row.title.clone())))
+                            .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(row.subtitle.clone()))),
                     )
-                    .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(row.count_label.clone().unwrap_or_default())))
+                    .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(row.count_label.clone().unwrap_or_default())))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(m) = &mut this.ui.merge {
                             if let Some(at) = m.selected.iter().position(|s| *s == id) {
@@ -1015,7 +1017,7 @@ impl BrowseView {
             div()
                 .flex()
                 .items_center()
-                .child(div().flex_1().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(format!("Merge into {title}"))))
+                .child(div().flex_1().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(format!("Merge into {title}"))))
                 .child(small("merge-cancel", 0, "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
                     this.ui.merge = None;
                     cx.notify();
@@ -1025,7 +1027,7 @@ impl BrowseView {
                 ui::framed(filter).flex_none().into_any_element(),
                 list.into_any_element(),
                 div()
-                    .text_size(px(10.0))
+                    .text_size(crate::ui::tpx(10.0))
                     .text_color(rgb(p.muted))
                     .whitespace_normal()
                     .child(SharedString::from(format!("Moves facts and links onto {title}, keeps their names as aliases, and deletes the merged pages. This cannot be undone. Only {kind_label} pages are listed.")))
@@ -1067,8 +1069,8 @@ impl BrowseView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_size(px(12.5)).font_weight(gpui::FontWeight::MEDIUM).whitespace_normal().child(SharedString::from(proposal.title)))
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(proposal.detail)))
+                    .child(div().text_size(crate::ui::tpx(12.5)).font_weight(gpui::FontWeight::MEDIUM).whitespace_normal().child(SharedString::from(proposal.title)))
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(proposal.detail)))
                     .child(
                         div()
                             .flex()
@@ -1103,13 +1105,13 @@ impl BrowseView {
                             div()
                                 .flex()
                                 .items_center()
-                                .child(div().flex_1().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child("Clean up memory"))
+                                .child(div().flex_1().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::BOLD).child("Clean up memory"))
                                 .child(small("cleanup-done", 0, "Done", p.text).on_click(cx.listener(|this, _, _, cx| {
                                     this.cleanup = None;
                                     cx.notify();
                                 }))),
                         )
-                        .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(if running {
+                        .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(if running {
                             "Looking for notes on the wrong page and duplicate pages".to_string()
                         } else {
                             message.unwrap_or_default()
@@ -1136,7 +1138,7 @@ fn small(id: &'static str, ix: usize, label: &'static str, colour: u32) -> gpui:
         .items_center()
         .rounded_md()
         .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .text_color(rgb(colour))
         .cursor_pointer()
         .child(label)
@@ -1158,7 +1160,7 @@ fn primary(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .rounded_md()
         .bg(rgb(p.accent))
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(gpui::white())
         .cursor_pointer()

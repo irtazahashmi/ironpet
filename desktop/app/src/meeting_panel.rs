@@ -73,6 +73,8 @@ use ironpet_shell_core::inbox::now;
 
 impl Render for PanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The Text size is the main window's. The stop button this panel shares with it draws at Medium.
+        ui::set_text_scale(1.0);
         let model = self.model.clone();
         let (panel, error) = {
             let m = self.model.read(cx);
@@ -117,6 +119,13 @@ enum Slot {
     Open(WindowHandle<PanelView>),
 }
 
+static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A meeting is being recorded on this computer now. The main window stays open then, whatever has the focus.
+pub fn recording() -> bool {
+    RECORDING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Starts the poll that opens the panel while a meeting records and the speaker prompt when one ends. One call from `main`.
 pub fn start(cx: &mut App, state: &Entity<AppState>) {
     let model = cx.new(|_| Model { live: LiveModel::default() });
@@ -140,6 +149,7 @@ pub fn start(cx: &mut App, state: &Entity<AppState>) {
                     cx.notify();
                 });
                 let show = model.read(cx).live.visible(now());
+                RECORDING.store(show, std::sync::atomic::Ordering::Relaxed);
                 let current = std::mem::take(&mut *slot.borrow_mut());
                 match (show, current) {
                     (true, Slot::Closed) => open(cx, &model, &slot),

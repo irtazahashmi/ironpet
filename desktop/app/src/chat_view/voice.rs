@@ -786,7 +786,7 @@ impl ChatView {
                 .px(px(6.0))
                 .h(px(28.0))
                 .child(div().flex_1().min_w_0().h_full().opacity(if caption.is_some() { 0.3 } else { 1.0 }).child(waveform))
-                .child(div().flex_none().text_size(px(12.0)).text_color(rgb(ui::palette().muted)).child(SharedString::from(words))),
+                .child(div().flex_none().text_size(crate::ui::tpx(12.0)).text_color(rgb(ui::palette().muted)).child(SharedString::from(words))),
         )
     }
 

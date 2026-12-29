@@ -42,7 +42,7 @@ pub fn neutral_field(input: gpui::Entity<crate::text_input::TextInput>) -> Div {
         .py_1p5()
         .rounded_md()
         .bg(rgb(if dark() { 0x474747 } else { 0xf6f6f6 }))
-        .text_size(px(12.0))
+        .text_size(crate::ui::tpx(12.0))
         .text_color(rgb(ui::palette().text))
         .child(input)
 }
@@ -111,8 +111,8 @@ pub fn bubble(text: impl Into<SharedString>) -> Div {
         .py(px(8.0))
         .rounded(px(16.0))
         .bg(card_bg())
-        .text_size(px(14.0))
-        .line_height(px(19.0))
+        .text_size(crate::ui::tpx(14.0))
+        .line_height(crate::ui::tpx(19.0))
         .whitespace_normal()
         .child(text.into())
 }
@@ -144,8 +144,8 @@ pub fn bubble_rich(window: &Window, segments: &[(&str, bool)]) -> Div {
         .py(px(8.0))
         .rounded(px(16.0))
         .bg(card_bg())
-        .text_size(px(14.0))
-        .line_height(px(19.0))
+        .text_size(crate::ui::tpx(14.0))
+        .line_height(crate::ui::tpx(19.0))
         .child(StyledText::new(text).with_runs(runs))
 }
 
@@ -160,8 +160,8 @@ pub fn user_bubble(text: impl Into<SharedString>) -> Div {
             .rounded(px(16.0))
             .bg(rgb(0x0a7aff))
             .text_color(rgb(p.on_accent))
-            .text_size(px(14.0))
-            .line_height(px(19.0))
+            .text_size(crate::ui::tpx(14.0))
+            .line_height(crate::ui::tpx(19.0))
             .whitespace_normal()
             .child(text.into()),
     )
@@ -179,7 +179,7 @@ pub fn grey_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString
         .items_center()
         .gap_1()
         .rounded(px(6.0))
-        .text_size(px(12.5))
+        .text_size(crate::ui::tpx(12.5))
         .when(dark(), |d| d.bg(rgb(0x5d616c)).text_color(rgb(0xffffff)))
         .when(!dark(), |d| d.bg(rgb(0xffffff)).border_1().border_color(rgb(0xd4d4d8)).text_color(rgb(p.text)))
         .child(label.into());
@@ -202,7 +202,7 @@ pub fn link(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> S
     div()
         .id(id)
         .flex_none()
-        .text_size(px(12.5))
+        .text_size(crate::ui::tpx(12.5))
         .text_color(rgb(if dark() { 0x4aa3ff } else { 0x0a6cf0 }))
         .cursor_pointer()
         .child(label.into())
@@ -236,7 +236,7 @@ pub fn letter_tile(size: f32, fill: u32, letter: impl Into<SharedString>) -> Div
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(size * 0.5))
+        .text_size(crate::ui::tpx(size * 0.5))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(0xffffff))
         .child(letter.into())
@@ -283,7 +283,7 @@ pub fn badge(text: impl Into<SharedString>, tone: Tone) -> Div {
         .items_center()
         .rounded_full()
         .bg(rgb(fill))
-        .text_size(px(10.5))
+        .text_size(crate::ui::tpx(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(ink))
         .child(text.into())
@@ -291,7 +291,7 @@ pub fn badge(text: impl Into<SharedString>, tone: Tone) -> Div {
 
 /// A small heading over a group of cards, such as "On this PC".
 pub fn group_label(text: impl Into<SharedString>) -> Div {
-    div().text_size(px(12.0)).text_color(dim_text()).pt(px(2.0)).child(text.into())
+    div().text_size(crate::ui::tpx(12.0)).text_color(dim_text()).pt(px(2.0)).child(text.into())
 }
 
 /// The icon at the start of a note.
@@ -316,7 +316,7 @@ pub fn note(icon: NoteIcon, text: impl Into<SharedString>) -> Div {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(9.0))
+            .text_size(crate::ui::tpx(9.0))
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(0x000000))
             .child("!")
@@ -327,7 +327,7 @@ pub fn note(icon: NoteIcon, text: impl Into<SharedString>) -> Div {
         .flex()
         .items_start()
         .gap(px(7.0))
-        .text_size(px(11.5))
+        .text_size(crate::ui::tpx(11.5))
         .text_color(dim_text())
         .child(div().flex_none().mt(px(1.0)).child(glyph))
         .child(div().flex_1().min_w(px(0.0)).whitespace_normal().child(text.into()))
@@ -343,7 +343,7 @@ fn info_dot(ink: u32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(8.5))
+        .text_size(crate::ui::tpx(8.5))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(ink))
         .child("i")
@@ -376,7 +376,7 @@ pub fn radio_pill(label: &'static str, on: bool) -> Div {
         .rounded_full()
         .border_1()
         .border_color(if on { rgb(0x0a7aff) } else { faint(0x40) })
-        .text_size(px(12.5))
+        .text_size(crate::ui::tpx(12.5))
         .child(radio(on))
         .child(label)
 }
@@ -432,7 +432,7 @@ pub fn answer_chip(
         .bg(card_bg())
         .border_1()
         .border_color(if on { rgb(0x0a7aff) } else { faint(0x30) })
-        .text_size(px(13.5))
+        .text_size(crate::ui::tpx(13.5))
         .cursor_pointer()
         .when_some(checked, |c, on| c.child(checkbox(on)))
         .when(dashed, |c| c.child(svg().path("icons/pencil.svg").size(px(11.0)).text_color(dim_text())))

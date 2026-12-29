@@ -198,7 +198,7 @@ fn chip(text: String, colour: u32) -> gpui::Div {
         .items_center()
         .rounded_full()
         .bg(rgba((colour << 8) | 0x2e))
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(colour))
         .child(SharedString::from(text))
@@ -216,7 +216,7 @@ impl NotificationsView {
             .gap_1p5()
             .rounded_md()
             .cursor_pointer()
-            .text_size(px(12.0))
+            .text_size(crate::ui::tpx(12.0))
             .hover(|s| s.bg(crate::ui::hover_fill()))
             .child(gpui::svg().path(icon).size(px(12.0)).text_color(rgb(p.text)))
             .child(SharedString::from(label))
@@ -244,7 +244,7 @@ impl NotificationsView {
                 .items_center()
                 .gap_2()
                 .rounded_md()
-                .text_size(px(13.0))
+                .text_size(crate::ui::tpx(13.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(crate::ui::hover_fill()))
                 .child(div().w(px(12.0)).when(chosen, |c| c.child(gpui::svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(p.text)))))
@@ -323,7 +323,7 @@ impl NotificationsView {
         let waiting = crate::waiting_view::group(&self.state.read(cx).waiting, &self.state);
         let body: AnyElement = match &self.list {
             None => div().flex_1().flex().items_center().justify_center().child(ui::muted("Loading")).into_any_element(),
-            Some(Err(e)) => div().p_4().text_size(px(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
+            Some(Err(e)) => div().p_4().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
             Some(Ok(l)) if l.notifications.is_empty() => {
                 let (title, detail) = model::empty_state(self.kind.is_some(), self.source.is_some(), &self.state.read(cx).chrome.pet_name);
                 div()
@@ -334,8 +334,8 @@ impl NotificationsView {
                     .justify_center()
                     .gap_1()
                     .child(gpui::svg().path("icons/tray.svg").size(px(24.0)).text_color(rgb(p.muted)))
-                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(detail)))
+                    .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(detail)))
                     .into_any_element()
             }
             Some(Ok(l)) => {
@@ -377,14 +377,14 @@ impl NotificationsView {
                                     .gap_0p5()
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(crate::ui::tpx(13.0))
                                             .font_weight(if unread { gpui::FontWeight::BOLD } else { gpui::FontWeight::NORMAL })
                                             .child(SharedString::from(item.title.clone())),
                                     )
-                                    .when(!item.summary.is_empty(), |c| c.child(ui::muted(item.summary.clone()).text_size(px(11.0)).whitespace_normal()))
-                                    .child(div().text_size(px(10.0)).text_color(rgba((p.muted << 8) | 0x99)).child(SharedString::from(model::row_note(item, &l.types)))),
+                                    .when(!item.summary.is_empty(), |c| c.child(ui::muted(item.summary.clone()).text_size(crate::ui::tpx(11.0)).whitespace_normal()))
+                                    .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgba((p.muted << 8) | 0x99)).child(SharedString::from(model::row_note(item, &l.types)))),
                             )
-                            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(model::when(&item.created, now))))
+                            .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(model::when(&item.created, now))))
                             .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx))),
                     );
                 }
@@ -434,7 +434,7 @@ impl NotificationsView {
                 .gap_1p5()
                 .cursor_pointer()
                 .child(gpui::svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                .child(div().text_size(px(13.0)).text_color(rgb(p.muted)).child("Notifications"))
+                .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Notifications"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open = None;
                     cx.notify();
@@ -447,7 +447,7 @@ impl NotificationsView {
         let mut page = div().id("notification-detail").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_3();
         match self.open.as_ref().and_then(|(_, d)| d.as_ref()) {
             None => page = page.child(ui::muted("Loading")),
-            Some(Err(e)) => page = page.child(div().text_size(px(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
+            Some(Err(e)) => page = page.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
             Some(Ok(detail)) => {
                 let n = &detail.notification;
                 let sections = n.sections();
@@ -468,13 +468,13 @@ impl NotificationsView {
                                 .child(chip(model::type_title(&n.kind, &types), 0xaf52de))
                                 .child(chip(model::source_title(&n.source), 0x8e8e93)),
                         )
-                        .child(div().text_size(px(24.0)).font_weight(gpui::FontWeight::BOLD).whitespace_normal().child(SharedString::from(n.title.clone())))
+                        .child(div().text_size(crate::ui::tpx(24.0)).font_weight(gpui::FontWeight::BOLD).whitespace_normal().child(SharedString::from(n.title.clone())))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui::tpx(12.0))
                                 .text_color(rgb(p.muted))
                                 .child(gpui::svg().path(model::type_icon(&n.kind)).size(px(12.0)).text_color(rgb(p.muted)))
                                 .child(SharedString::from(ironpet_shell_core::transcripts::date_label(&n.created, offset))),
@@ -489,17 +489,17 @@ impl NotificationsView {
                                     .rounded_md()
                                     .bg(crate::ui::field_fill())
                                     .font_family(crate::chat_view::MONO)
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui::tpx(11.0))
                                     .child(SharedString::from(r)),
                             )
                         })),
                 );
                 if sections.contains(&"Summary") {
-                    page = page.child(titled("Summary", div().p(px(14.0)).text_size(px(13.0)).whitespace_normal().child(SharedString::from(n.summary.clone())).into_any_element()));
+                    page = page.child(titled("Summary", div().p(px(14.0)).text_size(crate::ui::tpx(13.0)).whitespace_normal().child(SharedString::from(n.summary.clone())).into_any_element()));
                 }
                 if sections.contains(&"Details") {
                     let blocks = transcript::markdown(&n.description);
-                    page = page.child(titled("Details", div().p(px(14.0)).child(crate::chat_view::blocks_view(&blocks, window, &format!("note-{}", n.id)).text_size(px(13.0))).into_any_element()));
+                    page = page.child(titled("Details", div().p(px(14.0)).child(crate::chat_view::blocks_view(&blocks, window, &format!("note-{}", n.id)).text_size(crate::ui::tpx(13.0))).into_any_element()));
                 }
                 if sections.contains(&"Links") {
                     let mut links = div().flex().flex_col();
@@ -516,7 +516,7 @@ impl NotificationsView {
                                     .items_center()
                                     .gap_2()
                                     .cursor_pointer()
-                                    .text_size(px(12.5))
+                                    .text_size(crate::ui::tpx(12.5))
                                     .text_color(rgb(p.accent))
                                     .child(gpui::svg().path(link.icon()).size(px(13.0)).text_color(rgb(p.accent)))
                                     .child(div().min_w_0().overflow_hidden().child(SharedString::from(link.title().to_string())))

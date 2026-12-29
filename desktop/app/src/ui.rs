@@ -20,7 +20,7 @@ impl gpui::Render for TextTip {
             .border_1()
             .border_color(divider())
             .shadow_md()
-            .text_size(px(12.0))
+            .text_size(crate::ui::tpx(12.0))
             .text_color(rgb(p.text))
             .child(self.0.clone())
     }
@@ -96,6 +96,51 @@ static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
 /// Switches every view to the palette of `mode`. The caller redraws the windows.
 pub fn set_mode(mode: Mode) {
     LIGHT_MODE.store(mode == Mode::Light, Ordering::Relaxed);
+}
+
+thread_local! {
+    /// The factor of the Text size setting. 1.0 is Medium. GPUI draws every window on the main thread, so the factor belongs to that
+    /// thread. A test that draws a window at another size then does not change what the tests on other threads draw.
+    static TEXT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Sets the Text size every main window page draws with. The caller redraws the windows.
+pub fn set_text_scale(scale: f32) {
+    TEXT_SCALE.with(|s| s.set(scale));
+}
+
+pub fn text_scale() -> f32 {
+    TEXT_SCALE.with(|s| s.get())
+}
+
+/// A font size or line height in pixels at the chosen Text size. The main window's pages use it for every `text_size` and
+/// `line_height` (a test fails on a plain `px`); the pet, the pill and the other small windows keep fixed sizes.
+pub fn tpx(size: f32) -> gpui::Pixels {
+    px(size * text_scale())
+}
+
+/// How many file dialogs the app has open. A dialog takes the focus from the main window, which must not read that as the person
+/// leaving for another app ("Auto-hide chat when not in focus").
+static DIALOGS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Held while a file dialog the app opened is on screen.
+pub struct DialogHold(());
+
+impl DialogHold {
+    pub fn new() -> Self {
+        DIALOGS_OPEN.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for DialogHold {
+    fn drop(&mut self) {
+        DIALOGS_OPEN.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub fn dialog_open() -> bool {
+    DIALOGS_OPEN.load(Ordering::Relaxed) > 0
 }
 
 pub fn is_light() -> bool {
@@ -230,7 +275,7 @@ pub fn group_title(text: impl Into<SharedString>) -> Div {
         .flex_none()
         .pt_2()
         .px_1()
-        .text_size(px(10.0))
+        .text_size(crate::ui::tpx(10.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(gpui::rgba((palette().muted << 8) | 0xcc))
         .child(SharedString::from(text.to_uppercase()))
@@ -256,7 +301,7 @@ pub fn view_header(title: impl Into<SharedString>) -> Div {
             div()
                 .flex_none()
                 .whitespace_nowrap()
-                .text_size(px(15.0))
+                .text_size(crate::ui::tpx(15.0))
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(title.into()),
         )
@@ -279,7 +324,7 @@ pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
         .bg(field_fill())
         .border_1()
         .border_color(field_edge())
-        .text_size(px(13.0))
+        .text_size(crate::ui::tpx(13.0))
         .text_color(rgb(p.text))
         .child(
             gpui::svg()
@@ -293,7 +338,7 @@ pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
 
 pub fn heading(text: &'static str) -> Div {
     div()
-        .text_size(px(13.0))
+        .text_size(crate::ui::tpx(13.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(palette().text))
         .child(text)
@@ -301,7 +346,7 @@ pub fn heading(text: &'static str) -> Div {
 
 pub fn muted(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(11.0))
+        .text_size(crate::ui::tpx(11.0))
         .text_color(rgb(palette().muted))
         .child(text.into())
 }
@@ -328,7 +373,7 @@ pub fn button(
         .rounded_md()
         .bg(button_fill())
         .when(mode() == Mode::Light, |s| s.border_1().border_color(gpui::rgba(0x00000026)))
-        .text_size(px(12.0))
+        .text_size(crate::ui::tpx(12.0))
         .text_color(rgb(colour))
         .cursor_pointer()
         .hover(|s| s.bg(crate::ui::field_hover_fill()))
@@ -344,7 +389,7 @@ pub fn framed(input: Entity<crate::text_input::TextInput>) -> Div {
         .py_1p5()
         .rounded_md()
         .bg(crate::ui::field_fill())
-        .text_size(px(12.0))
+        .text_size(crate::ui::tpx(12.0))
         .text_color(rgb(palette().text))
         .child(input)
 }
@@ -485,5 +530,66 @@ mod tests {
         // Exactly the cap.
         set_content_width(768.0);
         assert_eq!(gutter(0.0), px(0.0));
+    }
+
+    #[test]
+    fn tpx_multiplies_a_size_by_the_text_scale_of_this_thread() {
+        set_text_scale(1.3);
+        assert_eq!(tpx(10.0), px(13.0));
+        set_text_scale(0.9);
+        assert_eq!(tpx(20.0), px(18.0));
+        set_text_scale(1.0);
+        assert_eq!(tpx(12.0), px(12.0));
+    }
+
+    /// Every file of the main window draws its text through `tpx`, so the Text size reaches it. The small windows below keep fixed
+    /// sizes on purpose: the pet, the dictation bar, the reply overlay, the desktop agent, the meeting panel, the speaker prompt, the
+    /// Connect window and the server windows. Previews draw those too.
+    #[test]
+    fn a_main_window_file_sizes_text_with_tpx_and_not_with_a_plain_px() {
+        const FIXED_SIZE_FILES: [&str; 10] = [
+            "pet_view.rs",
+            "pill.rs",
+            "reply_overlay.rs",
+            "meeting_panel.rs",
+            "speaker_prompt.rs",
+            "connect.rs",
+            "server_boot.rs",
+            "windows.rs",
+            "previews.rs",
+            "desktop_agent/",
+        ];
+        fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    rust_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&root, &mut files);
+        // The needles are built here, so this file does not match itself.
+        let needles = [format!("{}(px(", "text_size"), format!("{}(px(", "line_height")];
+        let mut offenders = Vec::new();
+        for file in files {
+            let name = file.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            if FIXED_SIZE_FILES.iter().any(|fixed| name == *fixed || (fixed.ends_with('/') && name.starts_with(fixed))) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (number, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if needles.iter().any(|n| line.contains(n.as_str())) {
+                    offenders.push(format!("{name}:{}", number + 1));
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "use crate::ui::tpx(..) for text sizes and line heights of the main window: {offenders:?}");
     }
 }

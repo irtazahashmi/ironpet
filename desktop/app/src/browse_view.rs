@@ -206,7 +206,7 @@ impl BrowseView {
                     .flex()
                     .items_center()
                     .rounded_full()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .font_weight(if on { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
                     .bg(if on { rgb(p.accent) } else { gpui::rgba((p.field_bg << 8) | 0xff) })
                     .text_color(if on { gpui::white() } else { rgb(p.text).into() })
@@ -330,7 +330,7 @@ impl BrowseView {
                 .rounded_md()
                 .bg(crate::ui::button_fill())
                 .when(crate::ui::is_light(), |b| b.border_1().border_color(crate::ui::field_edge()))
-                .text_size(px(11.0))
+                .text_size(crate::ui::tpx(11.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(crate::ui::field_hover_fill()))
                 .when(with_icon, |b| b.child(gpui::svg().path("icons/sparkle.svg").size(px(11.0)).text_color(rgb(p.text))))
@@ -356,9 +356,9 @@ impl BrowseView {
                     .flex()
                     .flex_col()
                     .gap(px(3.0))
-                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).line_height(px(16.0)).font_weight(gpui::FontWeight::MEDIUM).child(SharedString::from(title)))
+                    .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(13.0)).line_height(crate::ui::tpx(16.0)).font_weight(gpui::FontWeight::MEDIUM).child(SharedString::from(title)))
                     .when(!row.subtitle.is_empty(), |c| {
-                        c.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(11.0)).line_height(px(13.0)).text_color(rgb(p.muted)).child(SharedString::from(row.subtitle.clone())))
+                        c.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(11.0)).line_height(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child(SharedString::from(row.subtitle.clone())))
                     })
                     .child(
                         div()
@@ -385,7 +385,7 @@ impl BrowseView {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui::tpx(11.0))
                     .child(div().font_weight(gpui::FontWeight::BOLD).text_color(rgb(colour)).child(SharedString::from(row.badge.as_ref().map(|b| b.0.clone()).unwrap_or_default())))
                     // The time gives way to the dismiss button while the pointer is over the card.
                     .child(
@@ -459,7 +459,7 @@ fn count_dots(rows: Option<&Vec<Row>>) -> gpui::Div {
                     .items_center()
                     .rounded_full()
                     .bg(gpui::rgba((colour << 8) | 0x33))
-                    .text_size(px(10.0))
+                    .text_size(crate::ui::tpx(10.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(colour))
                     .child(SharedString::from(n.to_string())),
@@ -502,7 +502,7 @@ fn agent_card(ix: usize, row: &Row, card: browse::AgentCard) -> gpui::Stateful<g
             .gap_1p5()
             .rounded_md()
             .bg(gpui::rgba((p.field_hover << 8) | 0x88))
-            .text_size(px(11.0))
+            .text_size(crate::ui::tpx(11.0))
             .text_color(rgb(text))
             .child(gpui::svg().path(glyph).size(px(11.0)).flex_none().text_color(rgb(text)))
             .child(div().min_w_0().text_ellipsis().overflow_hidden().whitespace_nowrap().child(SharedString::from(d)))
@@ -525,9 +525,9 @@ fn agent_card(ix: usize, row: &Row, card: browse::AgentCard) -> gpui::Stateful<g
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
+                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(13.0)).line_height(crate::ui::tpx(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
                 .when(!row.subtitle.is_empty(), |c| {
-                    c.child(div().text_size(px(11.0)).line_height(px(14.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone())))
+                    c.child(div().text_size(crate::ui::tpx(11.0)).line_height(crate::ui::tpx(14.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone())))
                 })
                 .children(chip.map(|c| div().flex().pt_1().child(c))),
         )
@@ -537,7 +537,7 @@ fn agent_card(ix: usize, row: &Row, card: browse::AgentCard) -> gpui::Stateful<g
                 .flex()
                 .items_start()
                 .gap_2()
-                .text_size(px(11.0))
+                .text_size(crate::ui::tpx(11.0))
                 .child(
                     div()
                         .px_2()
@@ -605,7 +605,7 @@ fn memory_card(ix: usize, row: &Row) -> gpui::Stateful<gpui::Div> {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
+                        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(crate::ui::tpx(13.0)).line_height(crate::ui::tpx(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(row.title.clone())))
                         .children(row.badge.as_ref().map(|(label, _)| {
                             div()
                                 .px_1p5()
@@ -614,13 +614,13 @@ fn memory_card(ix: usize, row: &Row) -> gpui::Stateful<gpui::Div> {
                                 .items_center()
                                 .rounded_md()
                                 .bg(gpui::rgba((p.accent << 8) | 0x2e))
-                                .text_size(px(10.0))
+                                .text_size(crate::ui::tpx(10.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(p.accent))
                                 .child(SharedString::from(label.clone()))
                         })),
                 )
-                .child(div().text_size(px(11.0)).line_height(px(14.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone()))),
+                .child(div().text_size(crate::ui::tpx(11.0)).line_height(crate::ui::tpx(14.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(row.subtitle.clone()))),
         )
         .child(
             div()
@@ -629,9 +629,9 @@ fn memory_card(ix: usize, row: &Row) -> gpui::Stateful<gpui::Div> {
                 .flex_col()
                 .items_end()
                 .gap_0p5()
-                .text_size(px(11.0))
+                .text_size(crate::ui::tpx(11.0))
                 .child(div().child(SharedString::from(row.count_label.clone().unwrap_or_default())))
-                .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(row.when.clone().unwrap_or_default()))),
+                .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(row.when.clone().unwrap_or_default()))),
         )
 }
 
@@ -687,7 +687,7 @@ impl BrowseView {
             .flex_col()
             .gap_2();
         if let Some(text) = &self.open_notice {
-            list = list.child(div().flex_none().px_1().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(text.clone())));
+            list = list.child(div().flex_none().px_1().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(SharedString::from(text.clone())));
         }
         let nothing_yet = self.kind == Kind::Memory && matches!(&self.rows, Some(Ok(r)) if r.is_empty());
         if nothing_yet {
@@ -700,11 +700,11 @@ impl BrowseView {
                     .justify_center()
                     .gap_1()
                     .child(gpui::svg().path("icons/memory.svg").size(px(24.0)).text_color(rgb(p.muted)))
-                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("No pages yet"))
+                    .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("No pages yet"))
                     .child(
                         div()
                             .max_w(px(360.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::ui::tpx(11.0))
                             .text_color(rgb(p.muted))
                             .text_center()
                             .whitespace_normal()
@@ -721,7 +721,7 @@ impl BrowseView {
                             .gap_1p5()
                             .rounded_md()
                             .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
-                            .text_size(px(11.0))
+                            .text_size(crate::ui::tpx(11.0))
                             .cursor_pointer()
                             .child(gpui::svg().path("icons/settings.svg").size(px(11.0)).text_color(rgb(p.text)))
                             .child("Memory settings")
@@ -749,7 +749,7 @@ impl BrowseView {
                             h.child(
                                 div()
                                     .id("clear-finished")
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui::tpx(11.0))
                                     .text_color(rgb(p.muted))
                                     .cursor_pointer()
                                     .hover(|s| s.text_color(rgb(p.text)))
@@ -766,7 +766,7 @@ impl BrowseView {
                 continue;
             }
             if row.id.starts_with("line-") {
-                list = list.child(div().flex_none().px_1().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(row.title.clone())));
+                list = list.child(div().flex_none().px_1().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(SharedString::from(row.title.clone())));
                 continue;
             }
             if let Some(card) = row.agent.clone() {
@@ -799,12 +799,12 @@ impl BrowseView {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(13.0)).line_height(px(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(row.title)))
+                        .child(div().text_size(crate::ui::tpx(13.0)).line_height(crate::ui::tpx(17.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(row.title)))
                         .when(!row.subtitle.is_empty(), |col| {
                             col.child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .line_height(px(14.0))
+                                    .text_size(crate::ui::tpx(11.0))
+                                    .line_height(crate::ui::tpx(14.0))
                                     .text_color(rgb(p.muted))
                                     .whitespace_normal()
                                     .child(SharedString::from(row.subtitle.clone())),
@@ -898,7 +898,7 @@ impl BrowseView {
                         h.child(
                             div()
                                 .id("clear-all")
-                                .text_size(px(11.0))
+                                .text_size(crate::ui::tpx(11.0))
                                 .text_color(rgb(p.muted))
                                 .cursor_pointer()
                                 .hover(|s| s.text_color(rgb(p.text)))

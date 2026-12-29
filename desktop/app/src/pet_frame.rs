@@ -1,6 +1,7 @@
 //! The pet window must show nothing but the sprite. On macOS, GPUI makes every window a titled panel, even one without a titlebar,
 //! so AppKit draws a rounded frame with a border and a shadow around it, and its titlebar region takes mouse clicks. This strips
-//! the frame after the window opens. Windows has no such frame, and the other platforms do nothing.
+//! the frame after the window opens. Windows has no such frame, and the other platforms do nothing. The module also sets whether
+//! the pet floats above other windows (`set_on_top`): the panel level on macOS, `SetWindowPos` on Windows, nothing on Linux.
 
 /// `NSWindowStyleMask` bits.
 const TITLED: usize = 1 << 0;
@@ -64,9 +65,162 @@ pub fn click_through(window: &gpui::Window) {
 #[cfg(not(target_os = "macos"))]
 pub fn strip_frame(_window: &gpui::Window) {}
 
+/// The systems the pet's stacking differs on. Linux window managers decide it, so the app leaves it alone there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Mac,
+    Windows,
+    Other,
+}
+
+impl Platform {
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// `NSPopUpWindowLevel`, the level GPUI gives a pop-up window, and `NSNormalWindowLevel`.
+const MAC_POP_UP_LEVEL: isize = 101;
+const MAC_NORMAL_LEVEL: isize = 0;
+
+/// The macOS window level the pet panel gets: above the other windows, or level with them.
+pub fn mac_level(keep_on_top: bool) -> isize {
+    if keep_on_top {
+        MAC_POP_UP_LEVEL
+    } else {
+        MAC_NORMAL_LEVEL
+    }
+}
+
+/// How the adapter stacks the pet window on `platform`. None means it changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stacking {
+    /// macOS: `setLevel:` with this value.
+    MacLevel(isize),
+    /// Windows: `SetWindowPos` with `HWND_TOPMOST` (true) or `HWND_NOTOPMOST` (false).
+    Topmost(bool),
+}
+
+pub fn stacking(keep_on_top: bool, platform: Platform) -> Option<Stacking> {
+    match platform {
+        Platform::Mac => Some(Stacking::MacLevel(mac_level(keep_on_top))),
+        Platform::Windows => Some(Stacking::Topmost(keep_on_top)),
+        Platform::Other => None,
+    }
+}
+
+/// How Settings shows the "Keep pet always on top" row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnTopRow {
+    /// Not offered: the system decides.
+    Hidden,
+    /// Offered, and greyed out while the pet is hidden.
+    Disabled,
+    Enabled,
+}
+
+pub fn on_top_row(platform: Platform, pet_shown: bool) -> OnTopRow {
+    match (platform, pet_shown) {
+        (Platform::Other, _) => OnTopRow::Hidden,
+        (_, false) => OnTopRow::Disabled,
+        (_, true) => OnTopRow::Enabled,
+    }
+}
+
+/// Puts the pet window above the other windows or level with them.
+pub fn set_on_top(window: &gpui::Window, keep_on_top: bool) {
+    let Some(stacking) = stacking(keep_on_top, Platform::current()) else {
+        return;
+    };
+    apply_stacking(window, stacking);
+}
+
+#[cfg(target_os = "macos")]
+fn apply_stacking(window: &gpui::Window, stacking: Stacking) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Stacking::MacLevel(level) = stacking else {
+        return;
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: the handle holds the window's NSView, alive while `window` is borrowed, and this runs on the main thread.
+    unsafe {
+        let view = appkit.ns_view.as_ptr() as *mut AnyObject;
+        let panel: *mut AnyObject = msg_send![view, window];
+        if !panel.is_null() {
+            let _: () = msg_send![panel, setLevel: level];
+        }
+    }
+}
+
+#[cfg(windows)]
+fn apply_stacking(window: &gpui::Window, stacking: Stacking) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+
+    let Stacking::Topmost(topmost) = stacking else {
+        return;
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: the handle holds the window's HWND, alive while `window` is borrowed. The call only changes the z-order: it does not
+    // move, resize or activate the window.
+    unsafe {
+        SetWindowPos(
+            win32.hwnd.get() as _,
+            if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST },
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn apply_stacking(_window: &gpui::Window, _stacking: Stacking) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pet_is_stacked_per_platform_and_left_alone_on_linux() {
+        assert_eq!(stacking(true, Platform::Mac), Some(Stacking::MacLevel(101)));
+        assert_eq!(stacking(false, Platform::Mac), Some(Stacking::MacLevel(0)));
+        assert_eq!(stacking(true, Platform::Windows), Some(Stacking::Topmost(true)));
+        assert_eq!(stacking(false, Platform::Windows), Some(Stacking::Topmost(false)));
+        assert_eq!(stacking(true, Platform::Other), None);
+        assert_eq!(stacking(false, Platform::Other), None);
+    }
+
+    #[test]
+    fn the_on_top_row_is_hidden_on_linux_and_disabled_while_the_pet_is_hidden() {
+        assert_eq!(on_top_row(Platform::Mac, true), OnTopRow::Enabled);
+        assert_eq!(on_top_row(Platform::Windows, true), OnTopRow::Enabled);
+        assert_eq!(on_top_row(Platform::Mac, false), OnTopRow::Disabled);
+        assert_eq!(on_top_row(Platform::Windows, false), OnTopRow::Disabled);
+        assert_eq!(on_top_row(Platform::Other, true), OnTopRow::Hidden);
+        assert_eq!(on_top_row(Platform::Other, false), OnTopRow::Hidden);
+    }
 
     #[test]
     fn the_frame_bits_go_and_the_panel_bits_stay() {

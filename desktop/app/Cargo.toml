@@ -72,6 +72,8 @@ notify-rust = { version = "=4.19.0", default-features = false, features = ["z"] 
 x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 
 [target.'cfg(windows)'.dependencies]
+# The pet window's stacking reads the window's HWND. Already in the lock through GPUI.
+raw-window-handle = "0.6"
 # Sends Ctrl+V to the app that has the cursor, for dictation into any app.
 windows-sys = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",

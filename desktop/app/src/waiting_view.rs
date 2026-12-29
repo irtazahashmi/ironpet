@@ -37,9 +37,9 @@ fn card(item: &Item, state: &Entity<AppState>, id: &str, trailing: Option<AnyEle
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(item.title.clone())))
+                .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_normal().child(SharedString::from(item.title.clone())))
                 .when(!item.text.is_empty(), |c| {
-                    c.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(item.text.clone())))
+                    c.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(item.text.clone())))
                 }),
         )
         .children(trailing)

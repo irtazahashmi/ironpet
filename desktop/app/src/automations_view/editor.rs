@@ -274,7 +274,7 @@ impl AutomationsView {
             .shadow_lg()
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(crate::ui::tpx(14.0))
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(SharedString::from(title)),
             )
@@ -357,7 +357,7 @@ impl AutomationsView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().text_size(px(13.0)).child("Host"))
+                    .child(div().text_size(crate::ui::tpx(13.0)).child("Host"))
                     .child(
                         div()
                             .flex()
@@ -367,7 +367,7 @@ impl AutomationsView {
                             .h(px(22.0))
                             .rounded_md()
                             .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .child(SharedString::from(if self.device.is_empty() { "This host".to_string() } else { self.device.clone() }))
                             .child(gpui::svg().path("icons/chevron-down.svg").size(px(10.0)).text_color(rgb(p.muted))),
                     ),

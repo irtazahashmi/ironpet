@@ -11,6 +11,17 @@ use crate::signal::Tx;
 /// loop opens the window. Callable from any thread.
 pub type Notifier = Arc<dyn Fn(NotificationRequest) + Send + Sync>;
 
+/// The notifier of bubbles and approvals, behind the "Show system notifications" switch. The flag is read when each announcement
+/// arrives, so a change applies without a restart. With the switch off nothing reaches `inner`: what waits still shows in the banner,
+/// the Notifications page and the count. The update notices and the `notify` tool do not go through this.
+pub fn gated(inner: Notifier, off: Arc<std::sync::atomic::AtomicBool>) -> Notifier {
+    Arc::new(move |request: NotificationRequest| {
+        if !off.load(std::sync::atomic::Ordering::Relaxed) {
+            inner(request);
+        }
+    })
+}
+
 #[cfg(windows)]
 pub fn system_notifier(clicks: Tx<Click>) -> Notifier {
     use tauri_winrt_notification::Toast;
@@ -198,6 +209,43 @@ impl Notify for ToolNotifier {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn escape_markup(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn request() -> NotificationRequest {
+        NotificationRequest {
+            title: "t".into(),
+            body: "b".into(),
+            target: ironpet_shell_core::notify::Target::Chat,
+            notification: None,
+            agent: None,
+            buttons: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_gate_passes_a_notification_on_and_holds_it_back_off_and_reads_the_flag_each_time() {
+        let shown = Arc::new(AtomicUsize::new(0));
+        let counter = shown.clone();
+        let inner: Notifier = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+        let off = Arc::new(AtomicBool::new(false));
+        let gate = gated(inner, off.clone());
+        gate(request());
+        assert_eq!(shown.load(Ordering::Relaxed), 1, "on: the inner notifier is called once");
+        off.store(true, Ordering::Relaxed);
+        gate(request());
+        assert_eq!(shown.load(Ordering::Relaxed), 1, "off: the inner notifier is not called");
+        off.store(false, Ordering::Relaxed);
+        gate(request());
+        assert_eq!(shown.load(Ordering::Relaxed), 2, "turned on again without a restart");
+    }
 }
 
 #[cfg(all(test, not(any(windows, target_os = "macos"))))]

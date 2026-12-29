@@ -176,10 +176,10 @@ impl ScreenView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(top)))
-                    .when(!text.is_empty(), |c| c.child(ui::muted(text).text_size(px(11.0)))),
+                    .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(top)))
+                    .when(!text.is_empty(), |c| c.child(ui::muted(text).text_size(crate::ui::tpx(11.0)))),
             )
-            .child(div().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(when)))
+            .child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(when)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_capture(capture, cx)))
             .into_any_element()
     }
@@ -205,14 +205,14 @@ impl ScreenView {
         }
         let recent = self.model.recent();
         if let Some(r) = recent {
-            let mut head = div().flex().flex_col().gap_1().px_0p5().child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.summary(self.now()))));
+            let mut head = div().flex().flex_col().gap_1().px_0p5().child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.summary(self.now()))));
             if !r.enabled {
                 head = head.child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child("Screen capture is off"))
+                        .child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child("Screen capture is off"))
                         .child(
                             div()
                                 .id("open-settings")
@@ -222,7 +222,7 @@ impl ScreenView {
                                 .items_center()
                                 .rounded_md()
                                 .bg(crate::ui::field_hover_fill())
-                                .text_size(px(11.0))
+                                .text_size(crate::ui::tpx(11.0))
                                 .cursor_pointer()
                                 .child("Open Settings")
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenSettings))),
@@ -245,7 +245,7 @@ impl ScreenView {
                 list = list.child(ui::muted("Loading"));
             }
             if let Some(text) = self.model.empty_text() {
-                list = list.child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(text));
+                list = list.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(text));
             }
             for (ix, c) in recent.map(|r| r.captures.as_slice()).unwrap_or(&[]).iter().enumerate() {
                 let top = screen::capture_title(&c.app, &c.window, c.url.as_deref());
@@ -253,7 +253,7 @@ impl ScreenView {
             }
         }
         if let Some(r) = recent {
-            list = list.child(div().px_0p5().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.footer())));
+            list = list.child(div().px_0p5().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(r.footer())));
         }
         list.into_any_element()
     }
@@ -277,21 +277,21 @@ impl ScreenView {
                             .child(div().flex().child(ui::pill(capture.app.clone(), p.chip_text)))
                             .child(
                                 div()
-                                    .text_size(px(20.0))
+                                    .text_size(crate::ui::tpx(20.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .whitespace_normal()
                                     .child(SharedString::from(screen::capture_title(&capture.app, &capture.window, capture.url.as_deref()))),
                             )
-                            .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(ironpet_shell_core::transcripts::date_label(&capture.time, offset))))
+                            .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(SharedString::from(ironpet_shell_core::transcripts::date_label(&capture.time, offset))))
                             .children(capture.reference.clone().map(|r| {
                                 div().flex().child(
-                                    div().px_1p5().h(px(18.0)).flex().items_center().rounded_md().bg(crate::ui::field_fill()).font_family(MONO).text_size(px(11.0)).child(SharedString::from(r)),
+                                    div().px_1p5().h(px(18.0)).flex().items_center().rounded_md().bg(crate::ui::field_fill()).font_family(MONO).text_size(crate::ui::tpx(11.0)).child(SharedString::from(r)),
                                 )
                             })),
                     )
                     .child(group_title("Captured text".into()))
                     .child(
-                        card().p(px(14.0)).flex().flex_col().text_size(px(12.0)).children(
+                        card().p(px(14.0)).flex().flex_col().text_size(crate::ui::tpx(12.0)).children(
                             lines.into_iter().map(|line| div().whitespace_normal().child(SharedString::from(if line.is_empty() { " ".to_string() } else { line }))),
                         ),
                     );
@@ -312,7 +312,7 @@ impl ScreenView {
                         .gap_1p5()
                         .cursor_pointer()
                         .child(gpui::svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                        .child(div().text_size(px(13.0)).text_color(rgb(p.muted)).child("Screen"))
+                        .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Screen"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.model.close();
                             cx.notify();

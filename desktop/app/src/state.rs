@@ -14,7 +14,7 @@ use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
-use ironpet_shell_core::theme::ThemeChoice;
+use ironpet_shell_core::theme::{TextSize, ThemeChoice};
 use ironpet_shell_core::waiting::Waiting;
 
 use crate::backend::{Command, Sheet, Update};
@@ -75,6 +75,16 @@ pub struct AppState {
     pub pending_notification: Option<String>,
     /// What the person chose in Settings. The main window resolves it against the system appearance.
     pub theme: ThemeChoice,
+    /// The Mac's Text size. The main window sets the scale of its pages from it on every frame.
+    pub text_size: TextSize,
+    /// "Auto-hide chat when not in focus": the main window closes when another app takes the focus.
+    pub auto_hide: bool,
+    /// "Show pet on screen". The loop in `main.rs` opens or closes the pet window to match, and the tray entry reads it.
+    pub pet_shown: bool,
+    /// "Keep pet always on top". Off lets other windows cover the pet.
+    pub pet_on_top: bool,
+    /// "Show system notifications" is off. Shared with the notifier of bubbles and approvals, which reads it when each one arrives.
+    pub system_notifications_off: Arc<std::sync::atomic::AtomicBool>,
     /// The background, the pet's name and the journal switch, read from the host's settings.
     pub chrome: Chrome,
     /// The counts the sidebar shows beside Agents and Alerts. Inbox is counted from the task list.
@@ -111,6 +121,11 @@ impl AppState {
             chat_requests: Vec::new(),
             pending_notification: None,
             theme: ThemeChoice::System,
+            text_size: TextSize::Medium,
+            auto_hide: false,
+            pet_shown: true,
+            pet_on_top: true,
+            system_notifications_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chrome: Chrome::default(),
             counts: Badges::default(),
             desktop_agent: Default::default(),
@@ -154,6 +169,53 @@ impl AppState {
                 }
             }
         }));
+    }
+
+    /// Takes the window and pet settings from the saved file, at start.
+    pub fn load_window_settings(&mut self, saved: &ironpet_shell_core::desktop_settings::DesktopSettings) {
+        self.text_size = saved.text_size;
+        self.auto_hide = saved.auto_hide;
+        self.pet_shown = !saved.pet_hidden;
+        self.pet_on_top = !saved.pet_below_others;
+        self.system_notifications_off.store(saved.system_notifications_off, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Writes one change to this computer's settings file. These settings never go to the host.
+    fn save_setting(&self, change: impl FnOnce(&mut ironpet_shell_core::desktop_settings::DesktopSettings)) {
+        if let Some(setup) = &self.setup {
+            setup.settings.update(change);
+        }
+    }
+
+    pub fn set_text_size(&mut self, size: TextSize, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.text_size = size);
+        self.text_size = size;
+        cx.notify();
+    }
+
+    pub fn set_auto_hide(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.auto_hide = on);
+        self.auto_hide = on;
+        cx.notify();
+    }
+
+    /// "Show pet on screen", and the tray's Show pet and Hide pet. The loop in `main.rs` opens or closes the pet window to match.
+    pub fn set_pet_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.pet_hidden = !shown);
+        self.pet_shown = shown;
+        cx.notify();
+    }
+
+    pub fn set_pet_on_top(&mut self, on_top: bool, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.pet_below_others = !on_top);
+        self.pet_on_top = on_top;
+        cx.notify();
+    }
+
+    pub fn set_system_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.system_notifications_off = !on);
+        self.system_notifications_off.store(!on, std::sync::atomic::Ordering::Relaxed);
+        cx.notify();
     }
 
     /// Opens or reveals a path the server sent. A server on this computer gets the system opener. A server elsewhere never does: the
@@ -494,6 +556,38 @@ mod tests {
     use crate::backend::{coalesce, Command, Update};
     use gpui::AppContext as _;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn the_saved_window_and_pet_settings_load_at_start_and_the_tray_gets_the_pet() {
+        use ironpet_shell_core::desktop_settings::SettingsStore;
+        use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().join("s.json"));
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut fresh = AppState::new(commands);
+        fresh.load_window_settings(&store.load());
+        assert_eq!((fresh.text_size, fresh.auto_hide, fresh.pet_shown, fresh.pet_on_top), (TextSize::Medium, false, true, true));
+        assert!(!fresh.system_notifications_off.load(std::sync::atomic::Ordering::Relaxed));
+
+        store.update(|s| {
+            s.text_size = TextSize::Large;
+            s.auto_hide = true;
+            s.pet_hidden = true;
+            s.pet_below_others = true;
+            s.system_notifications_off = true;
+        });
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut restarted = AppState::new(commands);
+        restarted.load_window_settings(&store.load());
+        assert_eq!((restarted.text_size, restarted.auto_hide, restarted.pet_shown, restarted.pet_on_top), (TextSize::Large, true, false, false));
+        assert!(restarted.system_notifications_off.load(std::sync::atomic::Ordering::Relaxed));
+        // `main` builds the tray with this value.
+        let label = tray_menu(restarted.pet_shown).into_iter().find_map(|e| match e {
+            MenuEntry::Item { action: MenuAction::TogglePet, label } => Some(label),
+            _ => None,
+        });
+        assert_eq!(label, Some("Show pet"));
+    }
 
     #[test]
     fn a_429_is_worded_as_a_limit_not_as_unreachable() {

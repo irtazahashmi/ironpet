@@ -53,10 +53,10 @@ fn agent_card(
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.to_string())))
+                        .child(div().text_size(crate::ui::tpx(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(name.to_string())))
                         .when_some(badge, |d, (text, tone)| d.child(badge_el(text, tone))),
                 )
-                .child(div().text_size(px(12.5)).text_color(dim_text()).whitespace_normal().child(line.into())),
+                .child(div().text_size(crate::ui::tpx(12.5)).text_color(dim_text()).whitespace_normal().child(line.into())),
         )
         .when_some(right, |d, r| d.child(r))
 }
@@ -95,7 +95,7 @@ impl OnboardingView {
         let start = grey_button("begin", "Let's set up", true)
             .h(px(28.0))
             .px(px(11.0))
-            .text_size(px(13.5))
+            .text_size(crate::ui::tpx(13.5))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.model.begin();
                 cx.notify();
@@ -243,7 +243,7 @@ impl OnboardingView {
                     .child(
                         div()
                             .flex()
-                            .text_size(px(12.5))
+                            .text_size(crate::ui::tpx(12.5))
                             .child(div().flex_1().child(phase))
                             .child(div().text_color(dim_text()).child(state.detail.clone().unwrap_or_default())),
                     )
@@ -256,19 +256,19 @@ impl OnboardingView {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .text_size(px(12.5))
+                        .text_size(crate::ui::tpx(12.5))
                         .child(svg().path("icons/check.svg").size(px(12.0)).text_color(rgb(0x30d158)))
                         .child(format!("The built-in agent{version} is ready.")),
                 );
             }
             "failed" => {
                 status = status
-                    .child(div().text_size(px(12.5)).text_color(rgb(p.bad)).whitespace_normal().child(state.message.clone().unwrap_or_else(|| "The download failed.".into())))
+                    .child(div().text_size(crate::ui::tpx(12.5)).text_color(rgb(p.bad)).whitespace_normal().child(state.message.clone().unwrap_or_else(|| "The download failed.".into())))
                     .child(div().flex().child(grey_button("retry-builtin", "Try again", true).on_click(cx.listener(|this, _, _, cx| {
                         this.run(cx, |model, client| model.install_builtin(client));
                     }))));
             }
-            _ => status = status.child(div().text_size(px(12.5)).text_color(dim_text()).child(copy::BUILTIN_WAITING)),
+            _ => status = status.child(div().text_size(crate::ui::tpx(12.5)).text_color(dim_text()).child(copy::BUILTIN_WAITING)),
         }
         let mut tabs = div().flex().rounded(px(7.0)).border_1().border_color(ui::divider()).overflow_hidden().w(px(360.0));
         for (ix, (id, name)) in providers.iter().enumerate() {
@@ -282,7 +282,7 @@ impl OnboardingView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(12.5))
+                    .text_size(crate::ui::tpx(12.5))
                     .cursor_pointer()
                     .when(on, |d| d.bg(faint(0x2e)).font_weight(gpui::FontWeight::SEMIBOLD))
                     .child(SharedString::from(name.clone()))
@@ -298,7 +298,7 @@ impl OnboardingView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(div().text_size(px(12.0)).text_color(dim_text()).child(format!("{provider_name} API key")))
+            .child(div().text_size(crate::ui::tpx(12.0)).text_color(dim_text()).child(format!("{provider_name} API key")))
             .child(
                 div()
                     .flex()
@@ -315,7 +315,7 @@ impl OnboardingView {
                         .flex()
                         .items_center()
                         .gap(px(5.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::ui::tpx(12.0))
                         .text_color(rgb(0x30d158))
                         .child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(0x30d158)))
                         .child(format!("A {provider_name} key is saved.")),
@@ -344,7 +344,7 @@ impl OnboardingView {
         let loading = list == ModelList::Loading;
         let row = |key: &'static str, (title, detail): (&'static str, &'static str), chosen: Option<String>, cx: &mut Context<Self>| {
             let control: AnyElement = if loading {
-                div().w(px(190.0)).text_size(px(12.0)).text_color(dim_text()).child("Reading the list\u{2026}").into_any_element()
+                div().w(px(190.0)).text_size(crate::ui::tpx(12.0)).text_color(dim_text()).child("Reading the list\u{2026}").into_any_element()
             } else {
                 self.model_select(key, chosen.unwrap_or_default(), options.clone(), cx).into_any_element()
             };
@@ -362,8 +362,8 @@ impl OnboardingView {
                         .flex()
                         .flex_col()
                         .gap(px(3.0))
-                        .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                        .child(div().text_size(px(12.5)).text_color(dim_text()).whitespace_normal().child(detail)),
+                        .child(div().text_size(crate::ui::tpx(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_size(crate::ui::tpx(12.5)).text_color(dim_text()).whitespace_normal().child(detail)),
                 )
                 .child(control)
         };
@@ -402,14 +402,14 @@ impl OnboardingView {
         let steps_to_show = model.sign_in_steps();
         if list == ModelList::Unavailable && id != "builtin" && !steps_to_show.is_empty() {
             let mut steps_card = card().p(px(14.0)).flex().flex_col().gap(px(8.0)).child(
-                div().text_size(px(12.0)).text_color(dim_text()).child(format!("If {name} needs a sign-in, do this on this computer")),
+                div().text_size(crate::ui::tpx(12.0)).text_color(dim_text()).child(format!("If {name} needs a sign-in, do this on this computer")),
             );
             for (ix, text) in steps_to_show.into_iter().enumerate() {
                 steps_card = steps_card.child(
                     div()
                         .flex()
                         .gap(px(10.0))
-                        .text_size(px(13.5))
+                        .text_size(crate::ui::tpx(13.5))
                         .child(div().w(px(18.0)).text_color(dim_text()).child(format!("{}.", ix + 1)))
                         .child(div().flex_1().whitespace_normal().child(text)),
                 );
@@ -435,7 +435,7 @@ impl OnboardingView {
             .justify_between()
             .rounded(px(6.0))
             .bg(faint(0x1c))
-            .text_size(px(12.0))
+            .text_size(crate::ui::tpx(12.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -475,7 +475,7 @@ impl OnboardingView {
                         .items_center()
                         .gap_2()
                         .rounded_md()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui::tpx(13.0))
                         .cursor_pointer()
                         .hover(|s| s.bg(crate::ui::hover_fill()))
                         .child(div().w(px(12.0)).when(picked, |c| c.child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(p.text)))))
@@ -510,7 +510,7 @@ impl OnboardingView {
                 .items_center()
                 .gap(px(10.0))
                 .cursor_pointer()
-                .child(div().text_size(px(13.5)).child(copy::LOGIN_SWITCH))
+                .child(div().text_size(crate::ui::tpx(13.5)).child(copy::LOGIN_SWITCH))
                 .child(ui::switch(("login", 1usize), login.enabled, true))
                 .tooltip(ui::tooltip(login_item::how_it_works(platform)))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -520,7 +520,7 @@ impl OnboardingView {
                 })),
         );
         if let Some(error) = login.error.clone() {
-            card_el = card_el.child(div().text_size(px(12.5)).text_color(rgb(p.bad)).whitespace_normal().child(error));
+            card_el = card_el.child(div().text_size(crate::ui::tpx(12.5)).text_color(rgb(p.bad)).whitespace_normal().child(error));
             if let (Some(label), Some(url)) = (login_item::settings_label(platform), login_item::settings_url(platform)) {
                 card_el = card_el.child(div().flex().child(grey_button("login-settings", label, true).on_click(cx.listener(move |_, _, _, _| open_in_browser(url)))));
             }
@@ -559,8 +559,8 @@ impl OnboardingView {
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(step.title.clone()))
-                .child(div().text_size(px(12.5)).text_color(faint(0x99)).whitespace_normal().child(step.body.clone()));
+                .child(div().text_size(crate::ui::tpx(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(step.title.clone()))
+                .child(div().text_size(crate::ui::tpx(12.5)).text_color(faint(0x99)).whitespace_normal().child(step.body.clone()));
             if waiting {
                 card_el = card_el.child(note(NoteIcon::Wait, connections.flow_message().unwrap_or_default()));
             } else if self.apps_key_open {
@@ -597,13 +597,13 @@ impl OnboardingView {
                     .flex()
                     .items_center()
                     .gap(px(4.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .text_color(rgb(0x30d158))
                     .child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(0x30d158)))
                     .child("Connected")
                     .into_any_element()
             } else if opening {
-                div().text_size(px(11.0)).text_color(faint(0x59)).child("Opening\u{2026}").into_any_element()
+                div().text_size(crate::ui::tpx(11.0)).text_color(faint(0x59)).child("Opening\u{2026}").into_any_element()
             } else {
                 grey_button(("connect", ix), "Connect", true)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -629,8 +629,8 @@ impl OnboardingView {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(13.5)).whitespace_normal().child(tile.name))
-                            .child(div().text_size(px(10.5)).text_color(faint(0x99)).child(route)),
+                            .child(div().text_size(crate::ui::tpx(13.5)).whitespace_normal().child(tile.name))
+                            .child(div().text_size(crate::ui::tpx(10.5)).text_color(faint(0x99)).child(route)),
                     )
                     .child(state),
             );
@@ -679,7 +679,7 @@ fn field(label: &'static str, input: gpui::Entity<crate::text_input::TextInput>)
         .flex()
         .flex_col()
         .gap(px(4.0))
-        .child(div().text_size(px(12.0)).text_color(dim_text()).child(label))
+        .child(div().text_size(crate::ui::tpx(12.0)).text_color(dim_text()).child(label))
         .child(div().flex().child(neutral_field(input)))
 }
 
@@ -706,7 +706,7 @@ impl OnboardingView {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .text_size(px(12.5))
+                                .text_size(crate::ui::tpx(12.5))
                                 .child(svg().path(icon).size(px(12.0)).text_color(dim_text()))
                                 .child(div().flex_1().child(format!("{} \u{b7} {}", row.title, row.model)))
                                 .child(div().text_color(dim_text()).child(row.status)),
@@ -730,8 +730,8 @@ impl OnboardingView {
                 try_button
             };
             let side: AnyElement = match &self.try_error {
-                Some(error) => div().flex_1().text_size(px(11.0)).text_color(rgb(ui::palette().bad)).whitespace_normal().child(error.clone()).into_any_element(),
-                None if !ready => div().flex_1().text_size(px(11.0)).text_color(faint(0x59)).child("Available when both downloads finish").into_any_element(),
+                Some(error) => div().flex_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(ui::palette().bad)).whitespace_normal().child(error.clone()).into_any_element(),
+                None if !ready => div().flex_1().text_size(crate::ui::tpx(11.0)).text_color(faint(0x59)).child("Available when both downloads finish").into_any_element(),
                 None => div().flex_1().into_any_element(),
             };
             downloads = downloads.child(
@@ -745,7 +745,7 @@ impl OnboardingView {
                     .child(try_button)
                     .child(side)
                     .when(!shortcut.is_empty(), |d| {
-                        d.child(div().text_size(px(11.0)).text_color(dim_text()).child(format!("Talk to me with {shortcut}")))
+                        d.child(div().text_size(crate::ui::tpx(11.0)).text_color(dim_text()).child(format!("Talk to me with {shortcut}")))
                     }),
             );
             if !state.downloading && !state.ready {
@@ -781,9 +781,9 @@ impl OnboardingView {
                     .items_center()
                     .gap(px(8.0))
                     .child(svg().path(icon).size(px(14.0)).text_color(rgb(tint)))
-                    .child(div().text_size(px(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(text))
+                    .child(div().text_size(crate::ui::tpx(14.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(text))
             };
-            let dimmer = |text: &'static str| div().text_size(px(12.0)).text_color(dim_text()).whitespace_normal().child(text);
+            let dimmer = |text: &'static str| div().text_size(crate::ui::tpx(12.0)).text_color(dim_text()).whitespace_normal().child(text);
             let mut host = card_for("voice-host", choice == Some(VoiceChoice::Host))
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -808,10 +808,10 @@ impl OnboardingView {
                                         .flex_1()
                                         .flex()
                                         .flex_col()
-                                        .child(div().text_size(px(12.5)).child(row.title))
-                                        .child(div().text_size(px(10.5)).text_color(faint(0x66)).child(row.model)),
+                                        .child(div().text_size(crate::ui::tpx(12.5)).child(row.title))
+                                        .child(div().text_size(crate::ui::tpx(10.5)).text_color(faint(0x66)).child(row.model)),
                                 )
-                                .child(div().text_size(px(12.0)).text_color(dim_text()).child(row.size)),
+                                .child(div().text_size(crate::ui::tpx(12.0)).text_color(dim_text()).child(row.size)),
                         );
                     }
                     host = host.child(
@@ -822,7 +822,7 @@ impl OnboardingView {
                             .border_color(ui::divider())
                             .flex()
                             .justify_between()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Total download")
                             .child(total),
@@ -889,9 +889,9 @@ impl OnboardingView {
                         .items_center()
                         .gap(px(8.0))
                         .child(svg().path(icon).size(px(14.0)).text_color(rgb(tint)))
-                        .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title)),
+                        .child(div().text_size(crate::ui::tpx(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title)),
                 )
-                .child(div().text_size(px(12.0)).text_color(dim_text()).whitespace_normal().child(text))
+                .child(div().text_size(crate::ui::tpx(12.0)).text_color(dim_text()).whitespace_normal().child(text))
         };
         let switch_row = |id: &'static str, title: &'static str, help: &'static str, on: bool, enabled: bool, bold: bool| {
             div()
@@ -909,11 +909,11 @@ impl OnboardingView {
                         .gap(px(2.0))
                         .child(
                             div()
-                                .text_size(px(13.5))
+                                .text_size(crate::ui::tpx(13.5))
                                 .when(bold, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                                 .child(title),
                         )
-                        .child(div().text_size(px(11.5)).text_color(dim_text()).whitespace_normal().child(help)),
+                        .child(div().text_size(crate::ui::tpx(11.5)).text_color(dim_text()).whitespace_normal().child(help)),
                 )
                 .child(ui::switch((id, 1usize), on, enabled))
         };
@@ -928,7 +928,7 @@ impl OnboardingView {
                     .flex()
                     .items_center()
                     .rounded(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .cursor_pointer()
                     .bg(if chosen { rgb(0x0a7aff) } else { faint(0x14) })
                     .text_color(if chosen { rgb(0xffffff) } else { rgb(ui::palette().text) })
@@ -970,7 +970,7 @@ impl OnboardingView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(13.5)).child("Keep captures for"))
+                    .child(div().text_size(crate::ui::tpx(13.5)).child("Keep captures for"))
                     .child(retention),
             );
         let mut chat = column()
@@ -1005,8 +1005,8 @@ impl OnboardingView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.0))
-                                .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                                .child(div().text_size(px(11.5)).text_color(dim_text()).whitespace_normal().child(line)),
+                                .child(div().text_size(crate::ui::tpx(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                                .child(div().text_size(crate::ui::tpx(11.5)).text_color(dim_text()).whitespace_normal().child(line)),
                         )
                         .child(badge(copy::PERMISSION_WHERE, Tone::Quiet)),
                 );
@@ -1082,7 +1082,7 @@ impl OnboardingView {
                         .flex()
                         .gap(px(8.0))
                         .child(div().mt(px(7.0)).flex_none().size(px(5.0)).rounded_full().bg(rgb(0x0a7aff)))
-                        .child(div().flex_1().min_w(px(0.0)).text_size(px(13.5)).whitespace_normal().child(line)),
+                        .child(div().flex_1().min_w(px(0.0)).text_size(crate::ui::tpx(13.5)).whitespace_normal().child(line)),
                 );
             }
             chat = chat
@@ -1152,7 +1152,7 @@ impl OnboardingView {
                     .child(avatar(&picture, 72.0, false))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(crate::ui::tpx(12.5))
                             .when(pet.selected, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                             .child(pet.name.clone()),
                     )
@@ -1196,7 +1196,7 @@ impl OnboardingView {
                         .items_center()
                         .gap(px(7.0))
                         .child(svg().path("icons/pencil.svg").size(px(12.0)).text_color(rgb(0x0a7aff)))
-                        .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child("Create your own")),
+                        .child(div().text_size(crate::ui::tpx(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child("Create your own")),
                 )
                 .child(div().flex().child(neutral_field(self.pet_prompt.clone())))
                 .child(note(icon, line)),
@@ -1250,12 +1250,12 @@ impl OnboardingView {
                         .h(px(39.0))
                         .px(px(14.0))
                         .when(ix > 0, |d| d.border_t_1().border_color(ui::divider()))
-                        .child(div().w(px(122.0)).flex_none().text_size(px(13.0)).text_color(dim_text()).child(row.label))
+                        .child(div().w(px(122.0)).flex_none().text_size(crate::ui::tpx(13.0)).text_color(dim_text()).child(row.label))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
-                                .text_size(px(13.5))
+                                .text_size(crate::ui::tpx(13.5))
                                 .text_color(if skipped { faint(0x59) } else { rgb(ui::palette().text) })
                                 .child(row.detail),
                         )
@@ -1275,7 +1275,7 @@ impl OnboardingView {
                     .bg(faint(0x14))
                     .flex()
                     .justify_center()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .child(key),
             );
         }
@@ -1286,7 +1286,7 @@ impl OnboardingView {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(13.5)).child(copy::SHORTCUT_HINT))
+                .child(div().text_size(crate::ui::tpx(13.5)).child(copy::SHORTCUT_HINT))
                 .child(chips),
         ));
         let footer = vec![self.footer_button("finish", "Start", true, cx, |this, cx| {

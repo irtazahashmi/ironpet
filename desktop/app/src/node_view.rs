@@ -139,7 +139,7 @@ pub(crate) fn badge(text: &str, tone: Tone) -> gpui::Div {
         .items_center()
         .rounded_full()
         .bg(crate::ui::field_fill())
-        .text_size(px(10.0))
+        .text_size(crate::ui::tpx(10.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(colour))
         .child(SharedString::from(text.to_string()))
@@ -156,7 +156,7 @@ pub(crate) fn small_button(id: impl Into<gpui::ElementId>, label: &str) -> gpui:
         .justify_center()
         .rounded_md()
         .bg(ui::button_fill())
-        .text_size(px(12.0))
+        .text_size(crate::ui::tpx(12.0))
         .cursor_pointer()
         .hover(|s| s.bg(crate::ui::field_hover_fill()))
         .child(SharedString::from(label.to_string()))
@@ -205,7 +205,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(5.0))
-                                .text_size(px(12.0))
+                                .text_size(crate::ui::tpx(12.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .cursor_pointer()
                                 .when(ix == selected, |b| b.bg(selected_fill))
@@ -222,7 +222,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                                 c.child(
                                     div()
                                         .flex_none()
-                                        .text_size(px(12.0))
+                                        .text_size(crate::ui::tpx(12.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(p.muted))
                                         .child(SharedString::from(title)),
@@ -247,7 +247,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                         div().flex().child(
                             div()
                                 .id(id("more"))
-                                .text_size(px(12.0))
+                                .text_size(crate::ui::tpx(12.0))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(p.accent))
                                 .cursor_pointer()
@@ -273,7 +273,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui::tpx(11.0))
                                 .text_color(rgb(p.muted))
                                 .child(div().flex_1().min_w_0().child(SharedString::from(label)))
                                 .child(SharedString::from(range_value_text(node))),
@@ -325,7 +325,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui::tpx(12.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(SharedString::from(node.text.clone().unwrap_or_default())),
                             )
@@ -349,11 +349,11 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                 let text = SharedString::from(node.text.clone().unwrap_or_default());
                 let base = div().whitespace_normal();
                 match node.style.as_deref() {
-                    Some("title") => base.text_size(px(17.0)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(tone_colour(tone))),
-                    Some("heading") => base.text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(tone_colour(tone))),
-                    Some("caption") => base.text_size(px(10.0)).text_color(rgb(if tone == Tone::Neutral { p.muted } else { tone_colour(tone) })),
-                    Some("code") => base.text_size(px(10.0)).font_family(MONO).text_color(rgb(tone_colour(tone))),
-                    _ => base.text_size(px(12.0)).text_color(rgb(tone_colour(tone))),
+                    Some("title") => base.text_size(crate::ui::tpx(17.0)).font_weight(gpui::FontWeight::BOLD).text_color(rgb(tone_colour(tone))),
+                    Some("heading") => base.text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(tone_colour(tone))),
+                    Some("caption") => base.text_size(crate::ui::tpx(10.0)).text_color(rgb(if tone == Tone::Neutral { p.muted } else { tone_colour(tone) })),
+                    Some("code") => base.text_size(crate::ui::tpx(10.0)).font_family(MONO).text_color(rgb(tone_colour(tone))),
+                    _ => base.text_size(crate::ui::tpx(12.0)).text_color(rgb(tone_colour(tone))),
                 }
                 .child(text)
                 .into_any_element()
@@ -409,7 +409,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(crate::ui::tpx(13.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .whitespace_normal()
                                         .child(SharedString::from(item.text.clone().unwrap_or_default())),
@@ -451,11 +451,11 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                         .flex_none()
                         .whitespace_nowrap()
                         .py(px(3.0))
-                        .line_height(px(15.0))
+                        .line_height(crate::ui::tpx(15.0))
                         .min_h(px(15.0 + 6.0))
                         .when(!last, |c| c.pr(px(16.0)))
                         .text_color(rgb(if head { p.muted } else { p.text }))
-                        .text_size(px(if head { 11.0 } else { 12.0 }))
+                        .text_size(crate::ui::tpx(if head { 11.0 } else { 12.0 }))
                         .when(head, |c| c.font_weight(gpui::FontWeight::SEMIBOLD))
                         .child(SharedString::from(text.to_string()))
                 };
@@ -494,7 +494,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                     .flex_col()
                     .gap_1p5()
                     .when_some(node.text.clone(), |c, t| {
-                        c.child(div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(t)))
+                        c.child(div().text_size(crate::ui::tpx(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(t)))
                     })
                     .child(
                         canvas(
@@ -506,7 +506,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                     )
                     .when(!node.labels.is_empty(), |c| {
                         c.child(div().flex().children(node.labels.iter().map(|l| {
-                            div().flex_1().flex().justify_center().text_size(px(10.0)).text_color(rgb(p.muted)).child(SharedString::from(l.clone()))
+                            div().flex_1().flex().justify_center().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(l.clone()))
                         })))
                     })
                     .into_any_element()
@@ -530,7 +530,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                             .rounded(px(7.0))
                             .bg(rgba((colour << 8) | 0x26))
                             .hover(|s| s.bg(rgba((colour << 8) | 0x3d)))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(colour))
                             .cursor_pointer()
@@ -577,7 +577,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                         .bg(ui::field_fill())
                         .border_1()
                         .border_color(crate::ui::field_edge())
-                        .text_size(px(12.0))
+                        .text_size(crate::ui::tpx(12.0))
                         .when(magnifier, |d| d.child(gpui::svg().path("icons/search.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted))))
                         .child(div().flex_1().min_w_0().child(field))
                         .into_any_element()
@@ -595,7 +595,7 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
                         .py_1p5()
                         .rounded_md()
                         .bg(crate::ui::card_fill())
-                        .text_size(px(10.0))
+                        .text_size(crate::ui::tpx(10.0))
                         .text_color(rgb(p.muted))
                         .child(SharedString::from(format!("Image: {alt}")))
                         .into_any_element(),
@@ -632,7 +632,7 @@ fn control(env: &NodeEnv, node: &Node, path: &str) -> AnyElement {
         let id = |what: &str| SharedString::from(format!("{}dc-{what}-{path}", env.prefix));
         let handler = node.action.clone();
         let label = node.label.clone().unwrap_or_default();
-        let row = || div().flex().items_center().gap_2().text_size(px(12.0));
+        let row = || div().flex().items_center().gap_2().text_size(crate::ui::tpx(12.0));
         match node.kind.as_str() {
             "toggle" => {
                 let on = value == "true";
@@ -670,7 +670,7 @@ fn control(env: &NodeEnv, node: &Node, path: &str) -> AnyElement {
                             .items_center()
                             .justify_center()
                             .rounded(px(5.0))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui::tpx(12.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .cursor_pointer()
                             .when(selected, |b| b.bg(selected_fill))

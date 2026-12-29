@@ -148,7 +148,7 @@ impl super::ChatView {
                     .bg(if open { rgb(p.accent) } else { alpha(tint, 0.14) })
                     .text_color(rgb(ink))
                     .child(gpui::svg().path(shown.capsule.icon()).flex_none().size(px(11.0)).text_color(rgb(ink)))
-                    .child(div().text_size(px(12.0)).font_weight(FontWeight::MEDIUM).child(SharedString::from(shown.capsule.label())))
+                    .child(div().text_size(crate::ui::tpx(12.0)).font_weight(FontWeight::MEDIUM).child(SharedString::from(shown.capsule.label())))
                     .child(
                         gpui::svg()
                             .path(if open { "icons/chevron-down.svg" } else { "icons/chevron-up.svg" })
@@ -196,9 +196,9 @@ impl super::ChatView {
             .gap_2()
             .px(px(14.0))
             .py(px(10.0))
-            .child(div().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).child("Background work"))
+            .child(div().text_size(crate::ui::tpx(13.0)).font_weight(FontWeight::SEMIBOLD).child("Background work"))
             .when(!shown.summary.is_empty(), |h| {
-                h.child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(shown.summary.clone())))
+                h.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(SharedString::from(shown.summary.clone())))
             })
             .child(div().flex_1());
         if shown.has_finished {
@@ -206,7 +206,7 @@ impl super::ChatView {
                 div()
                     .id("background-clear")
                     .debug_selector(|| "background-clear".into())
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .text_color(rgb(p.accent))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -217,7 +217,7 @@ impl super::ChatView {
             );
         }
         let body = if shown.items.is_empty() {
-            div().p(px(14.0)).text_size(px(12.0)).text_color(rgb(p.muted)).child(work::NOTHING_RAN).into_any_element()
+            div().p(px(14.0)).text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(work::NOTHING_RAN).into_any_element()
         } else {
             div()
                 .id("background-scroll")
@@ -324,18 +324,18 @@ impl super::ChatView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui::tpx(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .child(SharedString::from(item.title.clone())),
                     )
                     .children(item.subtitle().map(|text| {
-                        div().truncate().text_size(px(11.0)).text_color(rgb(subtitle_colour)).child(SharedString::from(text))
+                        div().truncate().text_size(crate::ui::tpx(11.0)).text_color(rgb(subtitle_colour)).child(SharedString::from(text))
                     })),
             )
             .children(item.clock(now).map(|clock| {
                 div()
                     .flex_none()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui::tpx(11.0))
                     .font_family(super::MONO)
                     .text_color(rgb(p.muted))
                     .child(SharedString::from(clock))
@@ -369,7 +369,7 @@ impl super::ChatView {
         let mut details = div().flex().flex_col().gap_2().pl(px(36.0));
         if let Some(waiting) = item.waiting_for.as_deref() {
             details = details.child(
-                div().text_size(px(11.0)).text_color(rgb(p.warn)).child(SharedString::from(format!("Waiting for: {waiting}"))),
+                div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(SharedString::from(format!("Waiting for: {waiting}"))),
             );
         }
         if !lines.is_empty() {
@@ -384,7 +384,7 @@ impl super::ChatView {
                             .when(ix > 0, |l| l.border_t_1().border_color(ui::divider()))
                             .px_2()
                             .py(px(3.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::ui::tpx(11.0))
                             .whitespace_nowrap()
                             .overflow_hidden()
                             .when(mono, |l| l.font_family(super::MONO))
@@ -402,7 +402,7 @@ impl super::ChatView {
             actions = actions.child(
                 div()
                     .id(SharedString::from(format!("background-output-{}", item.id)))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui::tpx(11.0))
                     .text_color(rgb(p.accent))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -427,7 +427,7 @@ impl super::ChatView {
                     .rounded(px(6.0))
                     .border_1()
                     .border_color(alpha(p.bad, 0.5))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui::tpx(11.0))
                     .text_color(rgb(p.bad))
                     .cursor_pointer()
                     .hover(|s| s.bg(alpha(p.bad, 0.1)))
@@ -443,7 +443,7 @@ impl super::ChatView {
                 actions = actions.child(
                     div()
                         .debug_selector(|| format!("background-hint-{}", item.id))
-                        .text_size(px(11.0))
+                        .text_size(crate::ui::tpx(11.0))
                         .text_color(rgb(p.muted))
                         .child(SharedString::from(hint.to_string())),
                 );

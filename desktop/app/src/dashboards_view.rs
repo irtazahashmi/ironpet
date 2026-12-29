@@ -735,7 +735,7 @@ impl DashboardsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().text_size(px(12.0)).whitespace_normal().child(SharedString::from(notice)))
+                    .child(div().flex_1().min_w_0().text_size(crate::ui::tpx(12.0)).whitespace_normal().child(SharedString::from(notice)))
                     .child(ui::button("dismiss-notice", "Dismiss", p.text).on_click(cx.listener(|this, _, _, cx| {
                         if let Some(open) = this.model.current_mut() {
                             open.notice = None;
@@ -754,7 +754,7 @@ impl DashboardsView {
                     .p_2p5()
                     .rounded(px(8.0))
                     .bg(rgba((p.warn << 8) | 0x1f))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui::tpx(12.0))
                     .whitespace_normal()
                     .child(SharedString::from(text.clone())),
             );
@@ -772,8 +772,8 @@ impl DashboardsView {
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.warn)).child("This dashboard's code failed"))
-                            .child(div().text_size(px(12.0)).font_family(MONO).whitespace_normal().child(SharedString::from(error.clone())))
+                            .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.warn)).child("This dashboard's code failed"))
+                            .child(div().text_size(crate::ui::tpx(12.0)).font_family(MONO).whitespace_normal().child(SharedString::from(error.clone())))
                             .child(ui::muted("Ask the pet to fix it, or edit the code.")),
                     );
                 } else if let Some(root) = &view.root {
@@ -818,8 +818,8 @@ impl DashboardsView {
                         .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                 )
             })
-            .child(div().flex_1().min_w_0().text_size(px(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
-            .children(updated.map(|u| div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(u))))
+            .child(div().flex_1().min_w_0().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
+            .children(updated.map(|u| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(SharedString::from(u))))
             .child(self.header_button("dashboard-refresh", "icons/refresh.svg", cx.listener(|this, _, _, cx| this.fetch_view(cx))))
             .child(self.header_button(
                 "dashboard-menu",
@@ -989,7 +989,7 @@ impl DashboardsView {
             .items_center()
             .gap_2()
             .rounded_md()
-            .text_size(px(13.0))
+            .text_size(crate::ui::tpx(13.0))
             .text_color(rgb(colour))
             .cursor_pointer()
             .hover(|s| s.bg(crate::ui::hover_fill()))
@@ -1053,7 +1053,7 @@ impl DashboardsView {
             }
             row
         };
-        let head = |text: &str| div().text_size(px(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.muted)).child(SharedString::from(text.to_uppercase()));
+        let head = |text: &str| div().text_size(crate::ui::tpx(10.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.muted)).child(SharedString::from(text.to_uppercase()));
         let mut scroll = div().id("picker-scroll").h(px(210.0)).overflow_y_scroll().flex().flex_col().gap_2();
         if query.trim().is_empty() {
             scroll = scroll
@@ -1119,7 +1119,7 @@ impl DashboardsView {
             .child(scroll)
             .child(head("Colour"))
             .child(colours)
-            .children(editor.error.as_ref().map(|e| div().text_size(px(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))))
+            .children(editor.error.as_ref().map(|e| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))))
             .child(
                 div()
                     .flex()

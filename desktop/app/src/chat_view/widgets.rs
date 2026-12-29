@@ -214,11 +214,11 @@ impl ChatView {
             .flex_col()
             .gap_2()
             .when_some(title, |c, title| {
-                c.child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(title.to_string())))
+                c.child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(title.to_string())))
             })
             .child(tree)
             .when_some(widget.model.problem.clone(), |c, problem| {
-                c.child(div().text_size(px(10.0)).text_color(rgb(p.warn)).whitespace_normal().child(SharedString::from(problem)))
+                c.child(div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.warn)).whitespace_normal().child(SharedString::from(problem)))
             });
         div()
             .flex_none()

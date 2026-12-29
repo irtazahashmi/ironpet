@@ -13,6 +13,42 @@ pub enum ThemeChoice {
     Dark,
 }
 
+/// The Mac's Text size setting. The stored names are the Mac's raw values, and a name this build does not know reads as Medium.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextSize {
+    Small,
+    Large,
+    ExtraLarge,
+    // serde needs the catch-all variant last.
+    #[default]
+    #[serde(other)]
+    Medium,
+}
+
+impl TextSize {
+    pub const ALL: [TextSize; 4] = [Self::Small, Self::Medium, Self::Large, Self::ExtraLarge];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+            Self::ExtraLarge => "Extra Large",
+        }
+    }
+
+    /// The factor every text size and line height of the main window is multiplied by.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.9,
+            Self::Medium => 1.0,
+            Self::Large => 1.15,
+            Self::ExtraLarge => 1.3,
+        }
+    }
+}
+
 /// The palette that is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -62,6 +98,24 @@ mod tests {
     fn the_choices_are_listed_in_the_macs_order() {
         let labels: Vec<_> = ThemeChoice::ALL.iter().map(|c| c.label()).collect();
         assert_eq!(labels, ["System", "Light", "Dark"]);
+    }
+
+    #[test]
+    fn the_text_sizes_are_listed_in_the_macs_order_with_its_scales() {
+        let steps: Vec<_> = TextSize::ALL.iter().map(|s| (s.label(), s.scale())).collect();
+        assert_eq!(steps, [("Small", 0.9), ("Medium", 1.0), ("Large", 1.15), ("Extra Large", 1.3)]);
+        assert_eq!(TextSize::default(), TextSize::Medium);
+    }
+
+    #[test]
+    fn a_text_size_is_stored_under_the_macs_raw_value_and_an_unknown_one_reads_as_medium() {
+        assert_eq!(serde_json::to_string(&TextSize::ExtraLarge).unwrap(), "\"extraLarge\"");
+        for size in TextSize::ALL {
+            let back: TextSize = serde_json::from_str(&serde_json::to_string(&size).unwrap()).unwrap();
+            assert_eq!(back, size);
+        }
+        let unknown: TextSize = serde_json::from_str("\"huge\"").unwrap();
+        assert_eq!(unknown, TextSize::Medium);
     }
 
     #[test]

@@ -107,7 +107,7 @@ fn row_icon(state: ToolState, key: &str) -> AnyElement {
             .justify_center()
             .rounded_full()
             .bg(rgb(p.warn))
-            .text_size(px(8.0))
+            .text_size(crate::ui::tpx(8.0))
             .text_color(rgb(0xffffff))
             .child("!")
             .into_any_element(),
@@ -145,7 +145,7 @@ impl ChatView {
                 .items_center()
                 .gap_2()
                 .cursor_pointer()
-                .text_size(px(SIZE))
+                .text_size(crate::ui::tpx(SIZE))
                 .text_color(muted())
                 .child(row_icon(state, id))
                 .child(label)
@@ -187,7 +187,7 @@ impl ChatView {
         let expanded = self.open_steps.contains(&step.id);
         let can_expand = multi || cut;
         let key = step.id.clone();
-        let mut row = div().id(SharedString::from(format!("step-{}", step.id))).px(px(10.0)).py(px(6.0)).text_size(px(SIZE)).text_color(muted());
+        let mut row = div().id(SharedString::from(format!("step-{}", step.id))).px(px(10.0)).py(px(6.0)).text_size(crate::ui::tpx(SIZE)).text_color(muted());
         if expanded {
             let toggle = key.clone();
             return row

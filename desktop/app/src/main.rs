@@ -79,7 +79,7 @@ use ironpet_shell_core::pairing::{Pairing, PairingStore};
 use ironpet_shell_core::server::{self, Start, StartLink};
 
 use crate::state::{AppState, Setup};
-use crate::windows::{open_pet, open_target, open_target_for, Windows};
+use crate::windows::{open_target, open_target_for, sync_pet, Windows};
 
 /// How long the main loop sleeps when nothing rings it. Every source of work rings, so this is only a safety net.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -141,7 +141,10 @@ fn main() {
         ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
     }
     let update_notifier = notifier::system_notifier(clicks_tx.clone());
-    let backend = backend::start(pairing, notifier::system_notifier(clicks_tx));
+    // "Show system notifications" gates the bubbles and approvals the backend announces. The update notices and the `notify` tool do not
+    // go through it. The Settings switch changes the flag, and the gate reads it when each announcement arrives.
+    let notifications_off = Arc::new(std::sync::atomic::AtomicBool::new(settings_at_start.system_notifications_off));
+    let backend = backend::start(pairing, notifier::gated(notifier::system_notifier(clicks_tx), notifications_off.clone()));
     let commands_for_state = backend.commands.clone();
     let press_commands = backend.commands.clone();
     let updates = backend.updates;
@@ -159,16 +162,23 @@ fn main() {
             let saved_hotkey = setup.settings.load().hotkey;
             let state = cx.new(|_| {
                 let mut state = AppState::new(commands_for_state);
-                state.theme = setup.settings.load().theme;
+                let saved = setup.settings.load();
+                state.theme = saved.theme;
+                state.load_window_settings(&saved);
+                state.system_notifications_off = notifications_off;
                 state.setup = Some(setup);
                 state.unpaired = !paired;
                 state
             });
             let windows = Rc::new(RefCell::new(Windows::default()));
+            // The pet and the loop below wait for the app to open: before a pairing only the Connect window shows.
+            let app_open = Rc::new(std::cell::Cell::new(false));
             let open_app = {
-                let (state, windows) = (state.clone(), windows.clone());
+                let (state, windows, app_open) = (state.clone(), windows.clone(), app_open.clone());
                 move |cx: &mut App| {
-                    open_pet(cx, &state, &windows);
+                    app_open.set(true);
+                    // A pet the person hid stays hidden after a restart.
+                    sync_pet(cx, &state, &windows);
                     if first_run {
                         // The first start leads the person through choosing an agent and a pet.
                         open_target(cx, &state, &windows, Target::Chat);
@@ -207,7 +217,9 @@ fn main() {
             }
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-            let mut tray = tray::Tray::new(true);
+            let mut tray = tray::Tray::new(state.read(cx).pet_shown);
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let mut tray_pet_shown = state.read(cx).pet_shown;
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let mut hotkey = hotkey::GlobalHotkey::register(
                 hotkey::setting().or(saved_hotkey).as_deref(),
@@ -381,7 +393,19 @@ fn main() {
                     tray.set_waiting(poll_state.read(cx).waiting.count());
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     while let Some(action) = tray.poll() {
-                        run_action(action, cx, &poll_state, &poll_windows, &mut tray);
+                        run_action(action, cx, &poll_state, &poll_windows);
+                    }
+                    // The pet window and the tray entry follow "Show pet on screen", whichever side changed it.
+                    if app_open.get() {
+                        sync_pet(cx, &poll_state, &poll_windows);
+                    }
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                    {
+                        let shown = poll_state.read(cx).pet_shown;
+                        if shown != tray_pet_shown {
+                            tray_pet_shown = shown;
+                            tray.set_pet_visible(shown);
+                        }
                     }
                 });
             })
@@ -398,22 +422,13 @@ fn run_action(
     cx: &mut App,
     state: &gpui::Entity<AppState>,
     windows: &Rc<RefCell<Windows>>,
-    tray: &mut tray::Tray,
 ) {
     match action {
-        MenuAction::TogglePet => {
-            let pet = windows.borrow_mut().pet.take();
-            match pet {
-                Some(handle) => {
-                    let _ = handle.update(cx, |_, window, _| window.remove_window());
-                    tray.set_pet_visible(false);
-                }
-                None => {
-                    open_pet(cx, state, windows);
-                    tray.set_pet_visible(true);
-                }
-            }
-        }
+        // The same value the Settings switch shows. The loop then opens or closes the pet window and relabels the entry.
+        MenuAction::TogglePet => state.update(cx, |state, cx| {
+            let shown = !state.pet_shown;
+            state.set_pet_shown(shown, cx);
+        }),
         MenuAction::CopyVersion => copy_version(cx),
         MenuAction::Quit => cx.quit(),
         MenuAction::QuitAndStop => server_boot::quit_and_stop(cx),
@@ -629,4 +644,33 @@ fn poll_settings_of(state: &gpui::Entity<state::AppState>) -> ironpet_shell_core
     // `read` needs an app context, and the callers hold one only through the entity, so the file is read directly.
     let _ = state;
     SettingsStore::new(SettingsStore::default_path().unwrap_or_else(|| "desktop-settings.json".into())).load()
+}
+
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
+mod tests {
+    use super::*;
+    use crate::state::Setup;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn hide_pet_in_the_tray_flips_the_value_the_settings_switch_reads_and_saves_it(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(dir.path().join("s.json")));
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup { client: Arc::new(Client::new("http://127.0.0.1:9", None)), settings: store.clone(), host_name: String::new() });
+            state
+        });
+        let windows = Rc::new(RefCell::new(Windows::default()));
+        assert!(state.read_with(cx, |s, _| s.pet_shown));
+
+        cx.update(|cx| run_action(MenuAction::TogglePet, cx, &state, &windows));
+        assert!(!state.read_with(cx, |s, _| s.pet_shown), "Hide pet turns the switch off");
+        assert!(store.load().pet_hidden, "and saves it");
+
+        cx.update(|cx| run_action(MenuAction::TogglePet, cx, &state, &windows));
+        assert!(state.read_with(cx, |s, _| s.pet_shown), "Show pet turns it back on");
+        assert!(!store.load().pet_hidden);
+    }
 }

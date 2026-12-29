@@ -117,7 +117,7 @@ fn help_line(label: String, help: String, control: impl IntoElement) -> Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
-        .text_size(px(12.0))
+        .text_size(crate::ui::tpx(12.0))
         .tooltip(ui::tooltip(help))
         .child(label);
     div()
