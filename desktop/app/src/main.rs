@@ -58,7 +58,12 @@ mod text_input;
 mod ui;
 mod updates;
 mod meeting_audio;
+mod meeting_client;
 mod meeting_panel;
+#[cfg(target_os = "macos")]
+mod meeting_tap;
+#[cfg(feature = "e2e-hooks")]
+mod e2e_audio;
 mod speaker_prompt;
 mod transcripts_view;
 mod voice_io;
@@ -419,6 +424,8 @@ fn main() {
         });
     // `run` returns when the app quits. The server and the phone front keep running: only "Quit and stop the server" stops them.
     // The tool channel closes, and every command the server's agents started on this computer stops with the app.
+    // A recording on this computer ends here: its last chunks are written and the next start of the app sends them.
+    meeting_client::quit();
     ironpet_shell_core::device_tools::service::global().shutdown();
 }
 

@@ -34,7 +34,7 @@ version=$(key CFBundleShortVersionString)
 [ -n "$version" ] || fail "no CFBundleShortVersionString"
 if [ -n "$WANT_VERSION" ] && [ "$version" != "$WANT_VERSION" ]; then fail "version is $version, want $WANT_VERSION"; fi
 [ -n "$(key CFBundleVersion)" ] || fail "no CFBundleVersion"
-for usage in NSMicrophoneUsageDescription NSScreenCaptureUsageDescription NSCalendarsFullAccessUsageDescription \
+for usage in NSMicrophoneUsageDescription NSAudioCaptureUsageDescription NSScreenCaptureUsageDescription NSCalendarsFullAccessUsageDescription \
   NSRemindersFullAccessUsageDescription NSCalendarsUsageDescription NSRemindersUsageDescription; do
   text=$(key "$usage")
   [ -n "$text" ] || fail "no $usage"

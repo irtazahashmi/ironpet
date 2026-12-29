@@ -14,6 +14,9 @@
 //! - `tools-switch on|off` sets "Commands and files", and `tools-switch <group id> on|off` sets that group (`commands`, `notifications`, `screen`,
 //!   `connections`, `desktop`), through the handler the Settings toggle calls. `dump-tool-log` writes the log rows, the state of the tool channel
 //!   and the local servers into `tool-log.json`.
+//! - `meeting-switch on|off` flips "Record meetings on this computer" as the Meetings page does. `meeting-start [room]` presses Start (the notice
+//!   already confirmed) and `meeting-stop` presses Stop in the pill. With `IRONPET_E2E_AUDIO=<folder>` the recording reads `mic.wav` and
+//!   `them.wav` from that folder, made-up audio, in place of the microphone and the app's audio.
 //! - `unpair` tells the server to forget this app and deletes the stored pairing and its token item. The answer goes into the next dump.
 //! - `add-local-server <json>` adds a local-command server under Connections, On this computer, through the function the form's Save
 //!   calls (the person's own action, for the check on two computers). The JSON is the form's draft: `name`, `command`, `arguments`,
@@ -66,6 +69,10 @@ pub enum Command {
     WaitUpdateReady(f64),
     RestartToUpdate,
     DumpUpdates,
+    /// `meeting-switch on|off`, `meeting-start [room]`, `meeting-stop`: the switch, the Start button and the pill's Stop button.
+    MeetingSwitch(bool),
+    MeetingStart(bool),
+    MeetingStop,
     Wait(f64),
     WaitFile(PathBuf),
     Snapshot(String),
@@ -170,6 +177,9 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
             }
             "restart-to-update" if rest.is_empty() => Command::RestartToUpdate,
             "dump-updates" if rest.is_empty() => Command::DumpUpdates,
+            "meeting-switch" if matches!(rest, "on" | "off") => Command::MeetingSwitch(rest == "on"),
+            "meeting-start" if matches!(rest, "" | "room") => Command::MeetingStart(rest == "room"),
+            "meeting-stop" if rest.is_empty() => Command::MeetingStop,
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
             "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
@@ -303,6 +313,27 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                     if let Err(e) = ironpet_shell_core::device_tools::service::global().set_switch(group, on) {
                         eprintln!("ironpet e2e: cannot set the switch: {e}");
                     }
+                }
+                Command::MeetingSwitch(on) => {
+                    let handle = windows.borrow().main;
+                    if let Some(handle) = handle {
+                        let _ = cx.update(|cx| handle.update(cx, |view, _, cx| view.e2e_settings().update(cx, |s, cx| s.e2e_meeting_switch(on, cx))));
+                    } else {
+                        eprintln!("ironpet e2e: meeting-switch needs open settings.meetings first");
+                    }
+                }
+                Command::MeetingStart(room) => {
+                    let handle = windows.borrow().main;
+                    if let Some(handle) = handle {
+                        let _ = cx.update(|cx| handle.update(cx, |view, _, cx| view.e2e_settings().update(cx, |s, cx| s.e2e_meeting_start(room, cx))));
+                    } else {
+                        eprintln!("ironpet e2e: meeting-start needs open settings.meetings first");
+                    }
+                    cx.background_executor().timer(Duration::from_millis(1500)).await;
+                }
+                Command::MeetingStop => {
+                    // What the pill's Stop button does for a recording on this computer.
+                    cx.background_executor().spawn(async { crate::meeting_client::stop() }).await;
                 }
                 Command::AddLocalServer(draft) => {
                     // The same function the form's Save calls.
@@ -456,6 +487,9 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         }),
                         "token_keeping": PairingStore::default_path().map(PairingStore::system).map(|s| s.token_keeping().description()),
                         "lists": lists,
+                        "meeting": handle
+                            .and_then(|h| cx.update(|cx| h.update(cx, |view, _, cx| view.e2e_settings().update(cx, |s, cx| s.e2e_meeting_state(cx))).ok()))
+                            .unwrap_or(Value::Null),
                         "calls": std::mem::take(&mut calls),
                     });
                     let path = out.join(format!("{last}.json"));
@@ -506,7 +540,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nmeeting-switch on\nmeeting-start room\nmeeting-start\nmeeting-stop\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -533,6 +567,10 @@ mod tests {
                 Command::WaitUpdateReady(90.0),
                 Command::RestartToUpdate,
                 Command::DumpUpdates,
+                Command::MeetingSwitch(true),
+                Command::MeetingStart(true),
+                Command::MeetingStart(false),
+                Command::MeetingStop,
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
                 Command::Snapshot("s8-down".into()),
@@ -559,6 +597,8 @@ mod tests {
             ("save-prompt first", 1),
             ("fly", 1),
             ("tools-switch maybe", 1),
+            ("meeting-switch maybe", 1),
+            ("meeting-start now", 1),
             ("tools-switch weather on", 1),
             ("add-local-server {oops", 1),
             ("tools-switch notifications maybe", 1),

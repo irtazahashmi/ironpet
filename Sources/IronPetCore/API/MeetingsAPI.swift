@@ -165,6 +165,9 @@ package final class MeetingsAPI {
         self.recorder = recorder
         self.library = library
         audio = MacMeetingAudio(root: library.root)
+        // Chunks of a recording, and the marker of each accepted one, live next to the meetings folder and not in the temporary folder,
+        // so a client that asks `complete` again after a restart or a reboot of the server still gets `accepted`.
+        recordings = MeetingRecordingChunks(folder: library.root.deletingLastPathComponent().appendingPathComponent("meeting-recordings"))
         // Parts of an upload that never finished are of no use after two days.
         uploads.removeStale(olderThan: 2 * 86400)
         recordings.removeStale(olderThan: 2 * 86400)
@@ -660,34 +663,60 @@ package final class MeetingsAPI {
     /// Where chunks of a recording from the phone wait until the recording is complete. The app owner points it at a folder of its own.
     package var recordings = MeetingRecordingChunks(folder: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-recordings"))
 
-    /// Recordings whose import started, so a phone that lost the answer to `complete` can ask again without a second meeting.
+    /// Recordings whose import started, so a phone that lost the answer to `complete` can ask again without a second meeting. After a
+    /// restart of the server `recordings.accepted(id:)` answers the same.
     private var completedRecordings: [String: Task<Void, Never>] = [:]
 
-    /// Keeps one chunk. Returning means the Mac holds it, which is when the phone may delete its copy.
-    package func storeChunk(id: String, index: Int, data: Data) throws {
+    /// Keeps one chunk of `track`. Returning means the Mac holds it, which is when the sender may delete its copy.
+    package func storeChunk(id: String, index: Int, data: Data, track: MeetingTrack = .room) throws {
         if completedRecordings[id.uppercased()] != nil { return }
-        try recordingCall { try recordings.store(id: id, index: index, wav: data) }
+        try recordingCall { try recordings.store(id: id, index: index, wav: data, track: track) }
     }
 
     /// Checks that chunks `0..<count` are all here, then builds the meeting from them in the background, after any import that is
     /// running. The chunks are deleted once the meeting folder holds the audio. Returns the task that ends when the import is done.
     @discardableResult
     package func completeRecording(id: String, count: Int, startedAt: Date) throws -> Task<Void, Never> {
+        try completeRecording(id: id, counts: [.room: count], startedAt: startedAt, app: nil)
+    }
+
+    /// `counts` has one entry per track the recording has. A computer with the desktop app sends `.me` and `.them` and the name of the
+    /// app it recorded. The answer is the same when the recording was accepted before, even before a restart of the server.
+    @discardableResult
+    package func completeRecording(id: String, counts: [MeetingTrack: Int], startedAt: Date, app: String?) throws -> Task<Void, Never> {
         if let done = completedRecordings[id.uppercased()] { return done }
-        let files = try recordingCall { try recordings.files(id: id, count: count) }
+        if recordings.accepted(id: id) != nil { return Task {} }
+        guard !counts.isEmpty else { throw APIError.invalid("count or counts is needed") }
+        guard counts.keys.contains(.room) == (counts.count == 1) else { throw APIError.invalid("a recording has the room track alone, or the me and them tracks") }
+        var tracks: [MeetingTrack: [URL]] = [:]
+        for (track, count) in counts { tracks[track] = try recordingCall { try recordings.files(id: id, count: count, track: track) } }
+        let name = Self.cleanAppName(app)
         let previous = importTask
         let task = Task { @MainActor [weak self] in
             await previous?.value
             guard let self else { return }
-            // The phone deleted its copy when it got the answer to `complete`, so the chunks stay here when the import fails. They are
+            // The sender deleted its copy when it got the answer to `complete`, so the chunks stay here when the import fails. They are
             // removed after 2 days like any recording that did not finish.
-            if (try? await self.library.importer.importRecording(chunks: files, date: startedAt)) != nil {
+            let imported = counts.keys.contains(.room)
+                ? try? await self.library.importer.importRecording(chunks: tracks[.room] ?? [], date: startedAt)
+                : try? await self.library.importer.importRecording(tracks: tracks, date: startedAt, appName: name ?? "unknown app")
+            if imported != nil {
+                // The marker is written once the meeting exists. When the server stops during the import, a repeated `complete` finds the
+                // chunks and imports again.
+                self.recordings.markAccepted(id: id, .init(startedAt: startedAt, counts: Dictionary(uniqueKeysWithValues: counts.map { ($0.key.filePrefix, $0.value) }), app: name))
                 self.recordings.discard(id: id)
             }
         }
         importTask = task
         completedRecordings[id.uppercased()] = task
         return task
+    }
+
+    /// The app's name as the transcript header prints it between parentheses: one line, no parentheses, at most 60 characters.
+    nonisolated static func cleanAppName(_ text: String?) -> String? {
+        let cleaned = (text ?? "").unicodeScalars.filter { !CharacterSet.newlines.contains($0) && $0 != "(" && $0 != ")" }
+        let name = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : String(name.prefix(60))
     }
 
     private func recordingCall<T>(_ body: () throws -> T) throws -> T {

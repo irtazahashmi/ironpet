@@ -7,7 +7,7 @@ order: 13
 
 Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes). On this Mac, **Settings → Meetings** shows the same **Speech to text model** picker as Voice, because dictation, voice notes, voice mode and meetings share one model. Speaker labels have a status line with a **Manage models** link. Downloads and Delete are on **Settings → Models**.
 
-**Systems.** Recording works on macOS only. The server on a Mac records the microphone and one app's audio, reads who is speaking in Zoom, Meet and Teams through Accessibility, recognises speakers with an on-device model, and offers to record when an app holds the microphone. Linux and Windows cannot record, and the desktop app shows no Start or recording pill there. They list meetings, play their audio, show transcripts and speakers, and take an imported audio file, which the server transcribes and summarises with a voice key.
+**Systems.** Recording works on macOS only. The server on a Mac records the microphone and one app's audio, reads who is speaking in Zoom, Meet and Teams through Accessibility, recognises speakers with an on-device model, and offers to record when an app holds the microphone. Linux and Windows servers cannot record for themselves, and the desktop app shows no Start or recording pill for them. A Mac with the desktop app can still record for such a server, and for a Mac server on another computer, as described in "A server on another computer" below. They list meetings, play their audio, show transcripts and speakers, and take an imported audio file, which the server transcribes and summarises with a voice key.
 
 Turn them on under **Settings → Meetings**. The switch turns on only after the voice server passes the same test as **Test connection**.
 
@@ -40,6 +40,20 @@ With **Offer to record calls** on (the default), when another app holds the micr
 The desktop app shows a notice the first time you start a recording, titled "Tell the people on the call". It says that ironpet records your microphone and the audio of the app you pick, sends it to the transcription server from **Settings → Voice**, and writes the transcript to `~/.ironpet/meetings` on the server's computer. It also says that recording other people without their consent is illegal in many places, and asks you to tell everyone first. Choose **I will tell them** to start. The server records with no prompt of its own, so the notice comes from the app. The recording panel stays on screen for as long as ironpet records.
 
 In the desktop app, **Start meeting transcript** and **Record meeting in the room** are on the Meetings page. They appear only when the server can record, transcripts are on and nothing is recording. **Stop recording** ends it, and **Who is this?** in **Settings → Meetings** asks about voices the server could not name.
+
+## A server on another computer
+
+When the desktop app on a Mac is paired with a server on another computer, it records the meeting itself. The microphone and the audio of the app you choose are recorded on the computer in front of you, in two tracks, Me and Them, and sent to the server, which transcribes them and saves the meeting as it does for its own recordings. The server's own recorder is not used.
+
+The switch **Record meetings on this computer** is in **Settings → Meetings**, in the group **On this computer**. It is off by default, and it is off again after you pair with another server. While it is off, the Start buttons say "Recording on this computer is off.", with a button that shows the switch. Nothing is recorded and nothing is sent. With a server on the same computer the group is not shown and the server records as before.
+
+Start meeting transcript picks the first of Zoom, Microsoft Teams, Webex, Slack, FaceTime, WhatsApp, Chrome, Safari, Arc, Firefox and Edge that has an audio process, and records all system audio when none does. Record meeting in the room records the microphone alone. The first time macOS asks for the microphone and for system audio recording, which needs macOS 14.2 or later. On an older macOS the app cannot record one app's audio and says so, and the room recording, which needs no tap, still works. The microphone and the app's audio are open only while a recording runs.
+
+The recording panel says "Recording on this computer, sent to <server name>". Stop recording ends the recording on this computer only. Desktop mode turns off when a recording starts, as it does for the server's own recording.
+
+The app cuts each track into 30 second chunks and keeps them in its own folder until the server has answered 200 for each. If the connection drops, recording goes on and the chunks go out when the server is back, one after the other, with a longer wait after each failure up to one minute. If the app quits or restarts with chunks left, it sends them the next time it starts. The app deletes the last copy after the server accepted the finished recording. A recording is sent only to the server it was made for, never to another one you pair with later. Settings, Meetings says how many recordings wait to be sent.
+
+A server that is too old to take the two tracks makes Start say "The server on <server name> is too old to take recordings from this computer. Update it." Nothing is recorded then. Automatic call detection and the question "Record this call?" still run on the server's computer only, and the speaker names from the Zoom, Teams or Meet window are read there too.
 
 ## Files
 

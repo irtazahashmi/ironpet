@@ -2677,6 +2677,9 @@ enum PagesCase {
     PetImagesBuild,
     /// Windows with the microphone off, for Voice and Permissions.
     MicDenied,
+    /// Settings, Meetings, with the server on another computer: the group "On this computer" with its switch off and Start refused, and on.
+    MeetingsHereOff,
+    MeetingsHereOn,
     /// Permissions on a Mac with the server on this computer: the group "Server on this computer" with the four folder rows.
     ServerFolders,
     /// Permissions with both groups off, reached by a web address, and another connection having taken the channel.
@@ -4315,6 +4318,32 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-meetings-here-off",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Meetings,
+        pages: PagesCase::MeetingsHereOff,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-meetings-here-on",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Meetings,
+        pages: PagesCase::MeetingsHereOn,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-usage",
         item: NavItem::Settings,
         collapsed: false,
@@ -5725,6 +5754,14 @@ fn open_shot(
                         view.preview_commands(commands_snapshot(false, false, false, false));
                         view.preview_server_folders();
                     }
+                    PagesCase::MeetingsHereOff => {
+                        view.preview_meetings_here("Studio", false, Some(("Recording on this computer is off.", true)));
+                        view.preview_scroll(380.0);
+                    }
+                    PagesCase::MeetingsHereOn => {
+                        view.preview_meetings_here("Studio", true, None);
+                        view.preview_scroll(380.0);
+                    }
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);
@@ -5743,7 +5780,7 @@ fn open_shot(
                         snapshot.screen.permission = ironpet_shell_core::device_tools::screen::ScreenPermission::NotAllowed;
                         view.preview_commands(snapshot);
                         if case_pages == PagesCase::ScreenMacBlock {
-                            view.preview_scroll(560.0);
+                            view.preview_scroll(380.0);
                         }
                     }
                     PagesCase::ScreenNoPortal => {
@@ -6149,6 +6186,17 @@ pub fn run(dir: PathBuf) {
                         elapsed: "03:05".into(),
                         speaker: Some("Sam Lee".into()),
                         levels: vec![0.4, 0.9],
+                        place: None,
+                    },
+                ),
+                (
+                    "meeting-panel-recording-here",
+                    ironpet_shell_core::meeting_live::Panel::Recording {
+                        title: "Zoom".into(),
+                        elapsed: "03:05".into(),
+                        speaker: None,
+                        levels: vec![0.4, 0.9],
+                        place: Some(ironpet_shell_core::meeting_recorder::place_text("Studio")),
                     },
                 ),
                 ("meeting-panel-working", ironpet_shell_core::meeting_live::Panel::Working { text: "Summarizing\u{2026}" }),

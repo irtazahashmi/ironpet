@@ -201,6 +201,14 @@ pub struct SettingsView {
     voices_confirm: bool,
     /// A Start button was pressed before the one-time notice was confirmed: the app it will start.
     meeting_consent: Option<Option<&'static str>>,
+    /// What Start said when it did not start (recording on this computer is off, the server is too old, a device failed), and whether
+    /// the button "Show the switch" goes with it.
+    meeting_refusal: Option<(String, bool)>,
+    /// The switch "Record meetings on this computer" is drawn with a border until the next press, after Show the switch.
+    meeting_switch_flash: bool,
+    /// Previews only: the server's name and the switch, in place of the pairing, for the group "On this computer".
+    #[cfg(feature = "previews")]
+    preview_meetings: Option<(String, bool)>,
     /// The speaker of the last meeting whose clip plays or was asked for.
     clip_speaker: Option<i64>,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
@@ -354,6 +362,16 @@ impl SettingsView {
         self.permissions = Permissions::new(Kind::Mac, Box::new(FixedStatus { status: Status::Allowed, screen_recording: Status::Allowed, calendars, reminders }));
     }
 
+    /// Previews only: the Meetings page of an app whose server is on another computer, with the switch on or off, a Start refusal and a
+    /// line about recordings that wait.
+    #[cfg(feature = "previews")]
+    pub fn preview_meetings_here(&mut self, server: &str, on: bool, refusal: Option<(&str, bool)>) {
+        self.preview_meetings = Some((server.to_string(), on));
+        self.meeting_refusal = refusal.map(|(t, b)| (t.to_string(), b));
+        self.pages.live.state.client_recording = true;
+        self.pages.live.state.phase = "idle".into();
+    }
+
     /// Previews only: shows the tool groups from made-up state.
     #[cfg(feature = "previews")]
     pub fn preview_commands(&mut self, snapshot: ironpet_shell_core::device_tools::service::Snapshot) {
@@ -417,6 +435,10 @@ impl SettingsView {
             voice_renaming: None,
             voices_confirm: false,
             meeting_consent: None,
+            meeting_refusal: None,
+            meeting_switch_flash: false,
+            #[cfg(feature = "previews")]
+            preview_meetings: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
@@ -491,6 +513,10 @@ impl SettingsView {
             voice_renaming: None,
             voices_confirm: false,
             meeting_consent: None,
+            meeting_refusal: None,
+            meeting_switch_flash: false,
+            #[cfg(feature = "previews")]
+            preview_meetings: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,

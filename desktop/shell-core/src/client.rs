@@ -816,6 +816,36 @@ impl Client {
         self.post::<serde_json::Value>("/v1/meetings/start", body).map(|_| ())
     }
 
+    /// `PUT /v1/meeting-recordings/:id/chunks/:index?track=`: one 30 second WAV chunk of a recording made on this computer. The server
+    /// keeps a chunk it holds and answers 200 again, so a chunk sent twice is held once.
+    pub fn put_meeting_chunk(&self, id: &str, track: &str, index: u32, wav: &[u8]) -> Result<(), ClientError> {
+        let request = self
+            .request("PUT", &format!("/v1/meeting-recordings/{id}/chunks/{index}?track={track}"))
+            .set("Content-Type", "audio/wav")
+            .timeout(Duration::from_secs(120));
+        self.finish(request.send_bytes(wav)).map(|_| ())
+    }
+
+    /// `POST /v1/meeting-recordings/:id/complete` with the chunk count of each track. The answer `{accepted}` means the server holds
+    /// every chunk and has started the meeting, which is when this computer may delete its copy.
+    pub fn complete_meeting_recording(
+        &self,
+        id: &str,
+        counts: &std::collections::BTreeMap<String, u32>,
+        started_at: i64,
+        app: Option<&str>,
+    ) -> Result<(), ClientError> {
+        let mut body = json!({ "counts": counts, "startedAt": started_at });
+        if let Some(app) = app {
+            body["app"] = json!(app);
+        }
+        let answer: serde_json::Value = self.post(&format!("/v1/meeting-recordings/{id}/complete"), body)?;
+        match answer.get("accepted").and_then(|a| a.as_str()) {
+            Some(accepted) if accepted.eq_ignore_ascii_case(id) => Ok(()),
+            _ => Err(ClientError::Decode("the server did not answer accepted".into())),
+        }
+    }
+
     /// `POST /v1/meetings/stop`.
     pub fn stop_meeting(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/meetings/stop", json!({})).map(|_| ())

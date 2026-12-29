@@ -14,7 +14,7 @@ use crate::state::AppState;
 use crate::ui;
 
 pub const WIDTH: f32 = 300.0;
-pub const HEIGHT: f32 = 92.0;
+pub const HEIGHT: f32 = 112.0;
 const RED: u32 = 0xff453a;
 
 /// The card for one state of the panel. The previews draw it without a window.
@@ -22,7 +22,7 @@ pub fn card(panel: &Panel, error: Option<&str>, on_stop: impl Fn(&mut Window, &m
     let p = ui::palette();
     let mut body = div().w_full().p_3().flex().flex_col().gap_2().rounded_lg().bg(rgb(p.content_bg)).border_1().border_color(rgb(p.field_bg));
     match panel {
-        Panel::Recording { title, elapsed, speaker, levels } => {
+        Panel::Recording { title, elapsed, speaker, levels, place } => {
             let mut meter = div().flex().items_end().gap_0p5().h(px(16.0));
             for level in levels.iter().flat_map(|l| [*l, *l * 0.7]).take(12) {
                 meter = meter.child(div().w(px(3.0)).h(px(3.0 + 13.0 * level)).rounded_full().bg(rgb(p.accent)));
@@ -37,7 +37,11 @@ pub fn card(panel: &Panel, error: Option<&str>, on_stop: impl Fn(&mut Window, &m
                         .child(div().flex_1().min_w(px(0.0)).overflow_hidden().text_ellipsis().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(p.text)).child(title.clone()))
                         .child(meter)
                         .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(elapsed.clone())),
-                )
+                );
+            if let Some(place) = place {
+                body = body.child(div().w_full().overflow_hidden().text_ellipsis().text_size(px(11.0)).text_color(rgb(p.muted)).child(place.clone()));
+            }
+            body = body
                 .child(
                     div()
                         .flex()
@@ -78,10 +82,25 @@ impl Render for PanelView {
         let model = self.model.clone();
         let (panel, error) = {
             let m = self.model.read(cx);
-            (m.live.state.panel(now()), m.live.error.clone())
+            (m.live.panel(now()), m.live.error.clone())
         };
         let Some(panel) = panel else { return div() };
         div().size_full().p_1().child(card(&panel, error.as_deref(), move |_, cx| {
+            // A recording on this computer ends here. Nothing is sent to the server's `stop`, which would end the server's own recording.
+            if crate::meeting_client::recording() {
+                let model = model.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().spawn(async { crate::meeting_client::stop() }).await;
+                    cx.update(|cx| {
+                        model.update(cx, |m, cx| {
+                            m.live.local = None;
+                            cx.notify();
+                        })
+                    });
+                })
+                .detach();
+                return;
+            }
             let Some(client) = client_of(cx) else { return };
             let mut live = model.read(cx).live.clone();
             let task = cx.background_executor().spawn(async move {
@@ -138,11 +157,14 @@ pub fn start(cx: &mut App, state: &Entity<AppState>) {
             let client = setup.client.clone();
             cx.update(|cx| cx.set_global(ClientGlobal(client.clone())));
             let mut live = cx.update(|cx| model.read(cx).live.clone());
+            let resume_client = client.clone();
             let task = cx.background_executor().spawn(async move {
                 let ended = live.refresh(client.as_ref());
+                live.local = crate::meeting_client::status();
                 (live, ended)
             });
             let (fresh, ended) = task.await;
+            crate::meeting_client::resume_once(&resume_client);
             cx.update(|cx| {
                 model.update(cx, |m, cx| {
                     m.live = fresh;
@@ -167,7 +189,7 @@ pub fn start(cx: &mut App, state: &Entity<AppState>) {
                 }
             });
         }
-        let wait = if visible { Duration::from_secs(1) } else { Duration::from_secs(5) };
+        let wait = if visible || crate::meeting_client::recording() { Duration::from_secs(1) } else { Duration::from_secs(5) };
         cx.background_executor().timer(wait).await;
     })
     .detach();

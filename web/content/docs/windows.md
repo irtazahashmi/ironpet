@@ -81,6 +81,8 @@ The app does not have to run on the computer that runs the host. You can keep th
 
 **When the connection never completes.** If Connect says "the host's computer answers the connection but not the secure handshake", a firewall on the server's computer is probably blocking ironpet. On a Mac, open System Settings, Network, Firewall on that computer and allow incoming connections for ironpet and for ironpet-front, the program that takes connections from other computers, or turn the firewall off for a test. Then press Connect again. When a server you paired with earlier stops answering this way, the windows say "Cannot reach" followed by the server's name and that a firewall on its computer may be blocking ironpet, and Settings, Devices shows the full message.
 
+**Meetings.** On a Mac, the app can record meetings on its own computer and send the audio to the server, which transcribes and saves them. The switch **Record meetings on this computer** in Settings, Meetings is off for every server you pair with. See [Meeting transcripts](/docs/meetings/#a-server-on-another-computer).
+
 ## Let the server's agents run commands and change files here
 
 A server on another computer can use this computer through the tool channel, a connection the app keeps open to the server while it runs, also with every window closed. The switch **Commands and files** in Settings, Permissions decides what the server's agents may do through it. It is off for every server you pair with, and you turn it on per server.

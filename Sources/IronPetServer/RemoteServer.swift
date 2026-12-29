@@ -10,6 +10,7 @@ import class IronPetKit.IronPetClient
 import protocol IronPetKit.SecretStore
 import struct IronPetKit.PeerTokenOffer
 import enum IronPetKit.ISO8601Formats
+import enum IronPetKit.MeetingTrack
 import enum IronPetKit.SyncStream
 import enum IronPetKit.TerminalWire
 import enum IronPetKit.WireJSON
@@ -1029,14 +1030,36 @@ package final class RemoteServer {
             guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
             let id = Self.parameter(context, "id")
             guard let index = Int(Self.parameter(context, "index")), index >= 0 else { return Self.errorResponse(RemoteFailure.invalid("the chunk index is needed")) }
+            // `track` is `me`, `them` or `room`, and `room` without it, as the phone sends.
+            let track: MeetingTrack?
+            if let name = Self.query(request)["track"]?.first { track = Self.recordingTrack(name) } else { track = .room }
+            guard let track else {
+                return Self.errorResponse(RemoteFailure.invalid("track must be me, them or room"))
+            }
             let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
             let data = Data(buffer.readableBytesView)
-            return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).storeChunk(id: id, index: index, data: data) }
+            return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).storeChunk(id: id, index: index, data: data, track: track) }
         }
         router.post("/v1/meeting-recordings/:id/complete") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
-            guard let count = (body["count"] as? NSNumber)?.intValue, let started = (body["startedAt"] as? NSNumber)?.doubleValue else {
+            guard let started = (body["startedAt"] as? NSNumber)?.doubleValue else {
+                return Self.errorResponse(RemoteFailure.invalid("count and startedAt are needed"))
+            }
+            if let counts = body["counts"] as? [String: Any] {
+                var tracks: [MeetingTrack: Int] = [:]
+                for (name, value) in counts {
+                    guard let track = Self.recordingTrack(name), let number = (value as? NSNumber)?.intValue else {
+                        return Self.errorResponse(RemoteFailure.invalid("counts has me and them, or room, as numbers"))
+                    }
+                    tracks[track] = number
+                }
+                let app = body["app"] as? String
+                return await self.phoneFour(context) { api, _ in
+                    try RemoteMeetings(api: api).completeRecording(id: id, counts: tracks, startedAt: Date(timeIntervalSince1970: started), app: app)
+                }
+            }
+            guard let count = (body["count"] as? NSNumber)?.intValue else {
                 return Self.errorResponse(RemoteFailure.invalid("count and startedAt are needed"))
             }
             return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).completeRecording(id: id, count: count, startedAt: Date(timeIntervalSince1970: started)) }
@@ -2336,6 +2359,16 @@ package final class RemoteServer {
     nonisolated static func parameter(_ context: RemoteContext, _ name: String) -> String {
         let raw = context.parameters.get(name) ?? ""
         return raw.removingPercentEncoding ?? raw
+    }
+
+    /// `me`, `them` or `room` in a chunk's `track` and in `counts`.
+    nonisolated static func recordingTrack(_ name: String) -> MeetingTrack? {
+        switch name {
+        case "me": return .me
+        case "them": return .them
+        case "room": return .room
+        default: return nil
+        }
     }
 
     nonisolated static func query(_ request: Request) -> [String: [String]] {
