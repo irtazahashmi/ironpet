@@ -7,6 +7,7 @@
 # With a version the bundle must carry it. With "hardened" the signature must have the hardened runtime and exactly the two
 # entitlements of IronPet-Desktop.entitlements, and the server and the front must each have the runtime, their identifier, the app's
 # team and the entitlements of their own files. The app's --version has to match the Info.plist. The server's size and the libraries it loads are checked in every case.
+# The six pet sheets in Contents/Resources/pets have to be there and look like PNGs (check_pets_dir.sh), checked before the signature.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=names.sh
@@ -49,6 +50,8 @@ done
 for adapter in claude codex pi; do
   [ -s "$APP/Contents/Resources/acp/$adapter.mjs" ] || fail "Contents/Resources/acp/$adapter.mjs is missing or empty"
 done
+# The six pet sheets, before the signature is verified: a bundle copied without one fails here, and the message names the pet, not the seal.
+"$here/../check_pets_dir.sh" "$APP/Contents/Resources/pets" || exit 1
 # The update keys and Sparkle.framework (check_updates.sh has its own test).
 "$here/check_updates.sh" "$APP" || exit 1
 framework="$APP/Contents/Frameworks/Sparkle.framework"

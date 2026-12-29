@@ -7,7 +7,9 @@
 # (swift build resolves them). Each program is stripped and signed with its own identifier, then the app is signed, the same inside-out
 # order as sign_mac.sh. ACP_DIR (required) is the folder with the built chat adapters claude.mjs, codex.mjs and pi.mjs
 # (scripts/build_adapters.sh); they go to Contents/Resources/acp, where the server looks (ACPRuntime.adapterFile), and a missing or
-# empty one stops the script before any other work. IRONPET_SCHEMA (set by build_mac.sh) and IRONPET_SPARKLE_PUBLIC_KEY (the Swift app's public key) go into
+# empty one stops the script before any other work. PETS_DIR (required) is the folder with the six bundled pet sheets, ghost.png to cat.png
+# (scripts/draw_pets.sh); they go to Contents/Resources/pets, where HostPetAssets looks, and a missing, empty or non-PNG one stops the
+# script the same way. IRONPET_SCHEMA (set by build_mac.sh) and IRONPET_SPARKLE_PUBLIC_KEY (the Swift app's public key) go into
 # Info.plist when set; without the key the app turns updates off and says so. The display name is in names.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +19,8 @@ root="$(cd "$here/../../.." && pwd)"
 
 ACP_DIR="${ACP_DIR:?set ACP_DIR to the folder with claude.mjs, codex.mjs and pi.mjs (scripts/build_adapters.sh)}"
 "$here/../check_acp_dir.sh" "$ACP_DIR"
+PETS_DIR="${PETS_DIR:?set PETS_DIR to the folder with the six pet sheets (scripts/draw_pets.sh)}"
+"$here/../check_pets_dir.sh" "$PETS_DIR"
 
 BINARY="${1:?usage: package_mac.sh <binary> <server> <front> <version> <build-number> <out-dir>}"
 SERVER="${2:?server (IronPetHost)}"
@@ -54,6 +58,10 @@ cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$APP/Contents/Resources/acp"
 for adapter in claude codex pi; do
   install -m 0644 "$ACP_DIR/$adapter.mjs" "$APP/Contents/Resources/acp/$adapter.mjs"
+done
+mkdir -p "$APP/Contents/Resources/pets"
+for pet in ghost mochi hamster panda bunny cat; do
+  install -m 0644 "$PETS_DIR/$pet.png" "$APP/Contents/Resources/pets/$pet.png"
 done
 mkdir -p "$APP/Contents/Frameworks"
 ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"

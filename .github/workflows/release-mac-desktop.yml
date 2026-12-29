@@ -34,6 +34,11 @@ on:
       - "desktop/release/check_acp.sh"
       - "desktop/release/check_chat.sh"
       - "desktop/release/test_check_acp.sh"
+      - "desktop/release/check_pets_dir.sh"
+      - "desktop/release/check_pets.sh"
+      - "desktop/release/test_check_pets.sh"
+      - "scripts/draw_pets.sh"
+      - "tools/make_pet.swift"
       - "scripts/build_adapters.sh"
       - "sidecar/**"
       - "scripts/make_appcast.sh"
@@ -86,6 +91,8 @@ jobs:
         with:
           bun-version: 1.4.4
 
+      # The six pets (tools/make_pet.swift, drawn by scripts/draw_pets.sh, which needs AppKit and so this runner) go to
+      # Contents/Resources/pets. build_mac.sh draws them into build/pets, package_mac.sh stops when one is missing, empty or not a PNG.
       # The chat adapters (sidecar/*.mjs bundled with Bun for Node) go to Contents/Resources/acp. build_mac.sh builds them first and
       # package_mac.sh stops when one is missing or empty.
       # IronPetHost first (SwiftPM, release mode), then IRONPET_SCHEMA from `IronPetHost --schema-version`, then the front and the app.
@@ -118,6 +125,17 @@ jobs:
           ./desktop/release/check_acp.sh "build/$APP_NAME.app/Contents/Resources/acp"
           ./desktop/release/check_chat.sh "$PWD/build/$APP_NAME.app/Contents/MacOS/$SERVER_EXECUTABLE"
 
+      # Starts the bundled server on a temporary data folder, here and not in the signing job (check_mac.sh only looks at the files
+      # there). The gallery must list Ghost, Mochi, Hamster, Panda, Bunny and Cat from Contents/Resources/pets, and a picked pet must
+      # survive a restart.
+      - name: Check the pets of the bundled server
+        run: |
+          set -euo pipefail
+          . desktop/release/macos/names.sh
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/desktop/release/check_pets.sh" "$GITHUB_WORKSPACE/build/$APP_NAME.app/Contents/MacOS/$SERVER_EXECUTABLE" \
+            --folder "$GITHUB_WORKSPACE/build/$APP_NAME.app/Contents/Resources/pets" --restart
+
       - name: Test the signing script, the release guard and the build script with stubbed tools
         run: |
           set -euo pipefail
@@ -127,6 +145,7 @@ jobs:
           ./desktop/release/macos/test_update_keys.sh
           ./desktop/release/macos/test_test_build_workflow.sh
           ./desktop/release/test_check_acp.sh
+          ./desktop/release/test_check_pets.sh
           # Both feeds, with a key that openssl makes in a temporary folder. The release key is not involved.
           ./scripts/test_make_appcast.sh
 

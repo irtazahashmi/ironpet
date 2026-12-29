@@ -3,20 +3,22 @@ import IronPetCore
 import IronPetKit
 
 /// Pet sprite sheets and chat backgrounds in the host's data folder: `pets/` for the user's own, `backgrounds/` for the chat background,
-/// and a folder of bundled sheets that ships beside the executable (`pets/` next to it, or `IRONPET_PETS_DIR`).
+/// and a folder of bundled sheets that ships with the app. The first of these that exists is the bundled folder: `IRONPET_PETS_DIR`,
+/// `pets/` in the app's resources (`Contents/Resources/pets` of the macOS bundle), then `pets/` beside the executable (Linux and Windows).
 struct HostPetAssets: PetAssets {
     var libraryFolder: URL
     var bundledFolder: URL?
     var backgroundsFolder: URL
 
-    init(root: URL, executableFolder: URL? = nil, environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(root: URL, resources: URL? = Bundle.main.resourceURL, executableFolder: URL? = nil, environment: [String: String] = ProcessInfo.processInfo.environment) {
         libraryFolder = root.appendingPathComponent("pets")
         backgroundsFolder = root.appendingPathComponent("backgrounds")
         if let override = environment["IRONPET_PETS_DIR"], !override.isEmpty {
             bundledFolder = URL(fileURLWithPath: override)
         } else {
-            let beside = executableFolder?.appendingPathComponent("pets")
-            bundledFolder = beside.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+            // Only a folder that exists counts, so a resources folder without `pets/` falls through to the one beside the executable.
+            let candidates = [resources, executableFolder].compactMap { $0?.appendingPathComponent("pets", isDirectory: true) }
+            bundledFolder = candidates.first { var isFolder: ObjCBool = false; return FileManager.default.fileExists(atPath: $0.path, isDirectory: &isFolder) && isFolder.boolValue }
         }
         // The default pet is Ghost, as on the Mac. A folder with no Ghost sheet gets the compiled-in one, so a fresh data folder has a pet.
         let hasGhost = PetLibrary.sheetFiles(in: bundledFolder).contains { $0.deletingPathExtension().lastPathComponent.lowercased() == "ghost" }
