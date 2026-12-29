@@ -40,7 +40,9 @@ A label filter and a search keep applying when you change the grouping.
 
 ## Add and edit a task
 
-**Add task** in the Inbox's top right corner opens a form with a title, a description, a due date and labels. The title is required, so **Add task** stays disabled while it is empty. The due date is optional and can be set, changed and cleared. A label is free text. Type one and press Return, or click a label that is already on another item. Labels keep the case you typed and are compared without it, so "Car" and "car" are one label. An item has up to 10 labels of up to 40 characters.
+On the Mac, the **Add a task** line at the top of the Inbox opens a short form in place: a title, notes, the chips **Today**, **Tomorrow** and **Pick a date** (one of them, and a second click clears it) and **Label**. Nothing is picked when the form opens. The title is required, so **Add task** stays disabled while it is empty and Return adds nothing. Return in the title adds the task, and **Cancel** or Escape closes the form without adding anything. The task lands in its group, for example under Tomorrow. The title and notes can be changed later in the details panel, and the due date and labels in its card.
+
+The iPhone's form has a title, a description, a due date and labels. The title is required, so **Add task** stays disabled while it is empty. The due date is optional and can be set, changed and cleared. A label is free text. Type one and press Return, or click a label that is already on another item. Labels keep the case you typed and are compared without it, so "Car" and "car" are one label. An item has up to 10 labels of up to 40 characters.
 
 An item you add this way is in a group called You. A title that is already in the Inbox is refused, as it is for agents.
 
@@ -50,15 +52,19 @@ A name in an item's title or notes that is the name or an alias of a memory page
 
 A memory page lists the open items that name it under **Inbox**. An item leaves that list when you mark it done, remove it or it is resolved, or when an edit drops the name. A renamed page keeps its links, a merged page's links go to the page it was merged into, and a deleted page's names become plain text.
 
-**Edit** on an item's page opens the same form for any open item, including one a meeting, an automation or an agent added. The item keeps its sources, and its history gets a note by `user` that names the fields you changed, such as "Changed the title and labels." A meeting's due date written as words, such as "Friday", stays until you pick a date or clear it. Items you have marked done or that were resolved can't be edited.
+On the Mac, a click on a row opens the item's details in a panel beside the list. The list stays visible and usable, and its long texts shorten. The panel shows where the item came from and how long ago, the checkbox and the title, the description, a card with **Due**, **Labels** and **Source**, then the Sources list, **Automate this** for an item the weekly review filed, the history and **Remove from Inbox**. Click the title or the description to change it. Return or leaving the field saves it, and a change that leaves the text as it was writes nothing. **Due** offers Today, Tomorrow, Pick a date and No due date, and the row moves to its new group while the panel stays on the item. **Labels** lists the item's labels (click one to remove it) and **Add a label** opens the used labels. Any open item can be changed, including one a meeting, an automation or an agent added. The item keeps its sources, and its history gets a note by `user` that names the fields you changed, such as "Changed the title and labels." A meeting's due date written as words, such as "Friday", stays until you pick a date or clear it. Items you have marked done or that were resolved can't be edited. An item resolved today opens in the same panel with its reason.
 
-The **Labels** menu next to **Add task** shows only the items with one label. It appears once an item has a label.
+On the iPhone, **Edit** on an item's page opens the form for any open item.
 
-By default the list is grouped by due date. With **By source** it has one group for each place items came from (Chat, Screen capture, Meeting and so on), with a count, newest first, one line per item. The grouping control in the Inbox header on the Mac, and the button at the top left of the iPhone's Inbox, change that (see [Grouping](#grouping)). An **Open** button shows only for an item with a link. Click a row to open its page: the title, why the item exists with the chat it came from as a link, Done, Remove and Open, then the notes and the sources.
+The **Labels** menu in the Mac header shows only the items with one label. It appears once an item has a label.
+
+By default the list is grouped by due date. With **By source** it has one group for each place items came from (Chat, Screen capture, Meeting and so on), with a count, newest first, one line per item. The grouping control in the Inbox header on the Mac, and the button at the top left of the iPhone's Inbox, change that (see [Grouping](#grouping)). An **Open** button shows only for an item with a link.
+
+On the Mac, each open item has a round checkbox. Click it and the item is crossed out where it stands, with a green check. The header's "N open" and its group's count drop by one, and the item is not under Resolved today until you open another section or close the window. Click the check again to reopen it in the same place. Each row shows the source (or, under By source, when the item arrived) and the due date on the right: Yesterday and older dates in red, then Today, Tomorrow, the weekday up to the end of the week, and later a day and month. Pointing at a row, or moving the keyboard focus into it, replaces the due date with a calendar button that changes the due date without opening the details, and a remove button. With VoiceOver a row offers the actions Done (Reopen for a crossed-out row), Change date, Remove and Show details, and its checkbox says "Mark done" or "Reopen" and has the value open or done.
 
 Items resolved today are listed at the end with the reason and the time. Their page says "Resolved by <who> at <time>" and shows the reason as evidence. An item resolved before ironpet stored the resolver shows "unknown".
 
-**Done** and **Remove** both take it off the list, on the Mac and on the iPhone, and neither creates anything else. A **Done** can be undone for as long as the app that marked it keeps running: the item comes back with everything it had, under a new id.
+**Done** and **Remove** both take it off the list, on the Mac and on the iPhone, and neither creates anything else. A **Done** can be undone for as long as the app that marked it keeps running: on the Mac a second click on the checkbox puts the item back with everything it had, under a new id.
 
 ## Where items come from
 

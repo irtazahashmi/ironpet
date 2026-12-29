@@ -472,7 +472,7 @@ final class PetController: NSObject {
             syncChat()
             if !visible { refreshMood() }
         }
-        window.onClose = { [weak self] in self?.onWindowClosed?() }
+        window.onClose = { [weak self] in self?.windowModel.closeCount += 1; self?.onWindowClosed?() }
         window.autoHideEnabled = { SettingsAPI.live.config.window.autoHide }
         window.isCapturing = { [weak self] in self?.isCapturing ?? false }
         windowModel.$section

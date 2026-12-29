@@ -23,6 +23,50 @@ enum PreviewRenderer {
         }
     }
 
+    /// The Inbox as a task list, from sample data: the list By date and By source, the short add form, the details panel (also in the
+    /// narrowest window), and an item ticked with the pointer over another row. Each state draws its own sample list, because ticking
+    /// writes to it. `--only inbox` renders just these.
+    static func renderInboxTaskList(to dir: URL) {
+        let groupingSuite = UserDefaults(suiteName: "ironpet-previews-grouping") ?? .standard
+        defer {
+            groupingSuite.removePersistentDomain(forName: "ironpet-previews-grouping")
+            InboxView.groupingDefaults = .standard
+            InboxView.preview = nil
+        }
+        InboxView.groupingDefaults = groupingSuite
+        let needsYou = NeedsYouAPI(sample: [
+            NeedsYouEntry(id: "terminal:t17y", kind: .terminal(address: "t17y"), title: "web-app", detail: "Waiting for a permission"),
+            NeedsYouEntry(id: "pr:acme/api#17", kind: .pullRequestToReview, title: "Add rate limiting to public endpoints", detail: "Review requested, api-server #17",
+                          url: URL(string: "https://github.com/acme/api/pull/17")),
+        ])
+        let sessions = SessionStore()
+        sessions.loadPreview(sampleSessions)
+        let signals = SignalStore()
+        let chat = ChatSession(restore: false)
+        func window(_ width: CGFloat) -> some View {
+            let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
+            model.section = .inbox
+            return IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: sampleTasks(), chat: Self.chatModel(chat),
+                                     needsYou: needsYou, actions: .none)
+                .frame(width: width, height: 780).panel()
+        }
+        let states: [(String, InboxGroupingMode, InboxView.Preview, CGFloat)] = [
+            ("inbox-task-list", .date, InboxView.Preview(), 780),
+            ("inbox-task-list-by-source", .source, InboxView.Preview(), 780),
+            ("inbox-add", .date, InboxView.Preview(adding: true), 780),
+            ("inbox-details", .date, InboxView.Preview(opened: "Reply to Sam about the Q4 budget"), 780),
+            ("inbox-details-narrow", .date, InboxView.Preview(opened: "Reply to Sam about the Q4 budget"), 720),
+            ("inbox-done", .date, InboxView.Preview(hovered: "Decide whether to install the new build", ticked: ["Reply to Sam about the Q4 budget"]), 780),
+        ]
+        for (name, mode, state, width) in states {
+            InboxView.preview = state
+            InboxGroupingStore(defaults: groupingSuite, key: InboxGroupingStore.macKey).mode = mode
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(window(width), to: dir, name + suffix, scheme: scheme)
+            }
+        }
+    }
+
     static func run(arguments: [String]) {
         guard let index = arguments.firstIndex(of: "--render-previews"), arguments.count > index + 1 else { return }
         let dir = URL(fileURLWithPath: arguments[index + 1])
@@ -57,6 +101,10 @@ enum PreviewRenderer {
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1,
            arguments[onlyIndex + 1] == "tool-steps" {
             renderToolStepRows(to: dir)
+            return
+        }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "inbox" {
+            renderInboxTaskList(to: dir)
             return
         }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "connections" {
@@ -399,14 +447,7 @@ enum PreviewRenderer {
         }
         groupingSuite.removePersistentDomain(forName: "ironpet-previews-grouping")
         InboxView.groupingDefaults = .standard
-        // The add form, and the edit form of an item with labels.
-        let usedLabels = TaskSuggestion.labelsInUse(tasks.suggestions)
-        render(InboxEditPage(editor: .add, form: InboxEditForm(), usedLabels: usedLabels, onSave: { _ in nil }, onCancel: {})
-            .frame(width: 780, height: 560).panel(), to: dir, "inbox-add")
-        if let item = tasks.suggestions.first(where: { $0.title == "Register the car" }) {
-            render(InboxEditPage(editor: .edit(item.id), form: InboxEditForm(item: item), usedLabels: usedLabels, onSave: { _ in nil }, onCancel: {})
-                .frame(width: 780, height: 560).panel(), to: dir, "inbox-edit")
-        }
+        renderInboxTaskList(to: dir)
         let noTasks = TasksAPI(store: TaskStore(database: Database.open(path: nil, migrations: TaskStore.migrations).database))
         render(list(sessions, tasks: noTasks, on: .inbox), to: dir, "inbox-empty")
         // The live Needs you list: a Herdr terminal, an agent at a prompt and two pull requests.
@@ -2351,7 +2392,7 @@ enum PreviewRenderer {
                        TaskSuggestion.Draft(key: "routine:agent-polling", title: "Checking on coding agents: 4 h 30 m",
                                             notes: "Seen: the agent list opened 62 times, 41 with nothing changed.\n\nTry: an automation that tells you when an agent needs you.")],
                       automation: ReviewAPI.automationID, name: "Weekly review")
-        store.suggest([TaskSuggestion.Draft(key: "msg-1", title: "Reply to Sam about the Q4 budget")], automation: "gmail-watch", name: "Gmail watcher")
+        store.suggest([TaskSuggestion.Draft(key: "msg-1", title: "Reply to Sam about the Q4 budget")], automation: "gmail-watch", name: "Gmail")
         let tasks = TasksAPI(store: store)
 
         let sessions = SessionStore()
@@ -2723,7 +2764,7 @@ enum PreviewRenderer {
         clock = Date().addingTimeInterval(-300)
         store.suggest([TaskSuggestion.Draft(key: "msg-1", title: "Reply to Sam about the Q4 budget", due: nil,
                                             url: URL(string: "https://mail.google.com/mail/u/0/#inbox/1"))],
-                      automation: "gmail-watch", name: "Gmail watcher")
+                      automation: "gmail-watch", name: "Gmail")
         // Items the inbox scan found in a chat and on the screen, one with a link, and one it resolved.
         clock = Date().addingTimeInterval(-360)
         let chatRef = TaskStore.refText(["ref": "chat:sample-thread", "reason": "Found by the inbox scan in a chat between the user and Ghost"]) ?? ""

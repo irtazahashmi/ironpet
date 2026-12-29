@@ -442,7 +442,7 @@ package final class TaskStore {
             case .meeting(let folder):
                 reference = ["ref": folder.path, "reason": "Action item from the meeting summary", "meeting": folder.path]
             case .automation(let automation, let name):
-                reference = ["ref": automation, "reason": "Suggested by the \(name) watcher", "automation": automation,
+                reference = ["ref": automation, "reason": Self.suggestedByReason(name), "automation": automation,
                              "at": ISO8601DateFormatter().string(from: time)]
             }
             let item = TaskSuggestion(id: id, title: title, due: draft.due, notes: draft.notes, url: draft.url, origin: origin, created: time,
@@ -616,6 +616,12 @@ package final class TaskStore {
 
     /// Items marked done in this run, by their old id.
     private var reopenable: [String: TaskReopen.Snapshot] = [:]
+
+    /// "Suggested by the Gmail watcher" for an automation named "Gmail". A name that already ends in "watcher" is not given a second one.
+    package static func suggestedByReason(_ name: String) -> String {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.lowercased().hasSuffix("watcher") ? "Suggested by the \(clean)" : "Suggested by the \(clean) watcher"
+    }
 
     /// Puts an item marked done in this run back in the inbox, under `InboxReopen.id(after:)`. A delete is final in sync, so it is a
     /// new record with the old one's title, description, due date, labels, sources, created time, url, origin and notes. It adds no
