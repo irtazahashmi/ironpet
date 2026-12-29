@@ -1,0 +1,174 @@
+name: Test build of the macOS desktop app
+
+# Builds `IronPet Desktop.app` from main, signs it with the Developer ID, notarizes and staples the DMG, and uploads the DMG and its
+# .sha256 as the workflow artifact `desktop-mac-test-build`, kept for 14 days. The version is the VERSION file plus `-test.<run number>`
+# (for example 0.1.15-test.3). The rows of docs/release-checks/1289.md are checked on this build.
+#
+# It holds the signing secrets, so it has the protection of release.yml: it starts only from the Actions tab, fails unless it runs on
+# main, and the signing job is the only one in the `release` environment (which admits main and v* tags). The build job is
+# release-mac-desktop.yml, which holds no secret.
+#
+# It cannot publish. Every job has contents: read, so it cannot create a release or a tag or push. It makes no appcast, and sign_mac.sh
+# makes no Sparkle archive for a test build. release.yml refuses a version with `-test.`, so this build is never released by mistake.
+# sign_mac.sh signs a bundle with the server despite open checks only with IRONPET_TEST_BUILD=1, and prints each open row as a warning.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build-mac-desktop
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Work out the version
+        id: version
+        run: |
+          set -euo pipefail
+          # A run from another branch would put that branch's code into a signed build.
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "error: run this workflow from main (it was started on $GITHUB_REF)" >&2
+            exit 1
+          fi
+          base=$(tr -d '[:space:]' < VERSION)
+          if ! [[ $base =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: the VERSION file holds '$base', not a version like 0.1.0" >&2
+            exit 1
+          fi
+          echo "version=$base-test.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-mac-desktop.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  sign:
+    needs: [version, build]
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      # For the scripts in desktop/release/macos only.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: desktop-mac-app
+          path: desktop-app
+
+      - name: Import the Developer ID certificate
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # A test build without a certificate is useless: the checks need the release signature.
+          if [ -z "$CERT_P12" ]; then
+            echo "error: no MACOS_CERT_P12 secret, so the test build cannot be signed" >&2
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password=$(uuidgen)
+          echo "::add-mask::$keychain_password"
+          ( umask 077; printf '%s' "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12" )
+          security create-keychain -p "$keychain_password" "$keychain"
+          # Recorded at once, so the cleanup step removes the keychain even if a later command here fails.
+          echo "KEYCHAIN_PATH=$keychain" >> "$GITHUB_ENV"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          # Only codesign may use the key without a prompt.
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          # Put the new keychain first on the search list, keeping the runner's own.
+          existing=$(security list-keychains -d user | tr -d '"')
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$keychain" $existing
+          security find-identity -p codesigning -v "$keychain" | sed 's/^ *[0-9]*) [0-9A-F]* //'
+
+      - name: Sign, notarize and make the DMG
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          NOTARY_KEY_B64: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          # The Swift app's public key, the variable its build reads. It is not a secret.
+          IRONPET_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$NOTARY_KEY_B64" ]; then
+            export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
+            ( umask 077; printf '%s' "$NOTARY_KEY_B64" | base64 --decode > "$NOTARY_KEY_FILE" )
+          fi
+          unset NOTARY_KEY_B64
+          export IRONPET_TEST_BUILD=1
+          export IRONPET_REQUIRE_NOTARIZED=1
+          . desktop/release/macos/names.sh
+          ditto -x -k desktop-app/desktop-mac-app.zip desktop-app/unpacked
+          ./desktop/release/macos/sign_mac.sh "desktop-app/unpacked/$APP_NAME.app" "$VERSION" dist-desktop
+
+      # Straight after signing, so the key files and the keychain are gone before the upload.
+      - name: Remove the temporary keychain and key
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/cert.p12"
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
+
+      - name: Check the app inside the DMG
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          # When the variable is set, check_mac.sh requires it to be the key in Info.plist.
+          IRONPET_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+        run: |
+          set -euo pipefail
+          . desktop/release/macos/names.sh
+          (cd dist-desktop && shasum -a 256 -c "$APP_FILE_PREFIX"-*.dmg.sha256)
+          mount="$RUNNER_TEMP/dmg"
+          mkdir -p "$mount"
+          hdiutil attach dist-desktop/"$APP_FILE_PREFIX"-*.dmg -nobrowse -readonly -mountpoint "$mount" >/dev/null
+          trap 'hdiutil detach "$mount" -quiet || true' EXIT
+          test -L "$mount/Applications"
+          ./desktop/release/macos/check_mac.sh "$mount/$APP_NAME.app" "$VERSION" hardened
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-mac-test-build
+          path: |
+            dist-desktop/*.dmg
+            dist-desktop/*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summary
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          . desktop/release/macos/names.sh
+          {
+            echo "Test build $VERSION"
+            echo
+            echo "- DMG: \`$APP_FILE_PREFIX-$VERSION-macos-arm64.dmg\`, in the artifact \`desktop-mac-test-build\` for 14 days"
+            echo "- No release, tag or feed was made."
+          } >> "$GITHUB_STEP_SUMMARY"
