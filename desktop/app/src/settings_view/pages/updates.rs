@@ -9,6 +9,7 @@ use crate::ui;
 use crate::updates::View;
 
 const NOTICE_NOTE: &str = "ironpet looks at the latest release once a day and tells you when a newer version exists. It downloads and installs nothing: you open the page and install it yourself.";
+const SELF_UPDATE_NOTE: &str = "ironpet checks the release list once a day and when you choose Check for Updates. A new version downloads in the background and its signature is checked. Restart to update asks for your password to install the package, then opens the new version. It waits while a meeting or voice recording or an agent turn runs.";
 const SPARKLE_NOTE: &str = "ironpet asks the update feed once a day. A new version downloads in the background and installs when you quit, or when you choose Check for Updates.";
 
 impl SettingsView {
@@ -45,7 +46,39 @@ impl SettingsView {
                 };
                 group(Some("Updates"), rows, Some(note))
             }
-            View::Notice { version, available } => {
+            View::SelfUpdate { version, line: state_line, button: restart, page } => {
+                let switch = ui::switch("switch-updates-check", !saved.updates_off, true)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(false, cx)));
+                let mut rows = vec![
+                    line("Version", None, muted_value(version)),
+                    line("Check for updates automatically", None, switch),
+                ];
+                if !saved.updates_off && !state_line.is_empty() {
+                    rows.push(muted(state_line).py_2());
+                }
+                let mut buttons = div().py_2().flex().items_center().gap_2();
+                let mut any = false;
+                if let (Some((text, enabled)), false) = (restart, saved.updates_off) {
+                    any = true;
+                    let id = "restart-to-update";
+                    buttons = buttons.child(if enabled {
+                        button(id, text, p.text).on_click(cx.listener(|_, _, _, _| crate::updates::install_now()))
+                    } else {
+                        button(id, text, p.muted)
+                    });
+                }
+                if let (Some(url), false) = (page, saved.updates_off) {
+                    any = true;
+                    buttons = buttons.child(
+                        button("open-release-page", "Open the download page", p.text).on_click(cx.listener(move |_, _, _, _| crate::tasks_view::open_in_browser(&url))),
+                    );
+                }
+                if any {
+                    rows.push(buttons);
+                }
+                group(Some("Updates"), rows, Some(SELF_UPDATE_NOTE.to_string()))
+            }
+            View::Notice { version, available, reason } => {
                 let switch = ui::switch("switch-updates-check", !saved.updates_off, version.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(false, cx)));
                 let mut rows = vec![
@@ -68,6 +101,9 @@ impl SettingsView {
                     );
                 } else if version.is_none() {
                     rows.push(muted("This build has no release version, so it does not look for newer ones.").py_2());
+                }
+                if let (Some(reason), Some(_)) = (reason, &version) {
+                    rows.push(muted(reason).py_2());
                 }
                 group(Some("Updates"), rows, Some(NOTICE_NOTE.to_string()))
             }

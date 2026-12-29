@@ -33,7 +33,7 @@ if [ "${1:-}" = "--inside" ]; then
   dpkg-deb --contents "$deb"
 
   note "files"
-  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front \
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front /usr/lib/ironpet/install-update \
     /usr/lib/ironpet/acp/claude.mjs /usr/lib/ironpet/acp/codex.mjs /usr/lib/ironpet/acp/pi.mjs /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
     /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
     if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
@@ -45,6 +45,15 @@ if [ "${1:-}" = "--inside" ]; then
   for f in /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png; do
     if [ -f "$f" ] && [ ! -s "$f" ]; then bad "$f is empty"; fi
   done
+
+  # The update helper runs as root through pkexec, so it must be root's and nobody else's to write.
+  note "update helper"
+  helper_stat="$(stat -c '%U:%G %a' /usr/lib/ironpet/install-update)"
+  if [ "$helper_stat" = "root:root 755" ]; then echo "ok install-update is $helper_stat"; else bad "install-update is '$helper_stat', not 'root:root 755'"; fi
+  if [ "$(head -1 /usr/lib/ironpet/install-update)" = "#!/bin/sh" ]; then echo "ok install-update starts with #!/bin/sh"; else bad "install-update does not start with #!/bin/sh"; fi
+  # Wrong arguments exit 2 without installing anything.
+  set +e; /usr/lib/ironpet/install-update > /dev/null 2>&1; helper_code=$?; set -e
+  if [ "$helper_code" = 2 ]; then echo "ok install-update with no arguments exits 2"; else bad "install-update with no arguments exited $helper_code, not 2"; fi
 
   # The app and the server report one release version: the one in the package, which IronPetHost.version holds.
   note "version"

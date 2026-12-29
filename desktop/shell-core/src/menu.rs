@@ -13,6 +13,8 @@ pub enum MenuAction {
     TogglePet,
     /// Puts the version text on the clipboard.
     CopyVersion,
+    /// Checks for an update at once. Only the Linux tray offers it, when the app updates itself.
+    CheckForUpdates,
     Quit,
     /// Quits the app, the server it started and the phone front.
     QuitAndStop,
@@ -34,7 +36,12 @@ pub const WAITING_LABEL: &str = "Waiting for you";
 
 /// What the tray menu shows. "Show pet" and "Hide pet" are one entry whose label follows the pet window.
 pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
-    vec![
+    tray_menu_with(pet_visible, false)
+}
+
+/// The tray menu, with "Check for Updates..." after "Copy version" when the app updates itself.
+pub fn tray_menu_with(pet_visible: bool, check_for_updates: bool) -> Vec<MenuEntry> {
+    let mut menu = vec![
         MenuEntry::Item {
             action: MenuAction::Chat,
             label: "Chat",
@@ -70,8 +77,15 @@ pub fn tray_menu(pet_visible: bool) -> Vec<MenuEntry> {
             action: MenuAction::QuitAndStop,
             label: "Quit and stop the server",
         },
-    ]
+    ];
+    if check_for_updates {
+        let at = menu.iter().position(|e| matches!(e, MenuEntry::Item { action: MenuAction::CopyVersion, .. })).map_or(menu.len(), |i| i + 1);
+        menu.insert(at, MenuEntry::Item { action: MenuAction::CheckForUpdates, label: CHECK_FOR_UPDATES_LABEL });
+    }
+    menu
 }
+
+pub const CHECK_FOR_UPDATES_LABEL: &str = "Check for Updates\u{2026}";
 
 impl MenuAction {
     /// The window this action opens, for the actions that open one.
@@ -81,16 +95,16 @@ impl MenuAction {
             Self::Tasks => Some(Target::Tasks),
             Self::Automations => Some(Target::Automations),
             Self::Waiting => Some(Target::Notifications),
-            Self::TogglePet | Self::CopyVersion | Self::Quit | Self::QuitAndStop => None,
+            Self::TogglePet | Self::CopyVersion | Self::CheckForUpdates | Self::Quit | Self::QuitAndStop => None,
         }
     }
 }
 
 /// The action behind a menu label, for a toolkit that reports the label it was clicked on.
 pub fn action_for_label(label: &str) -> Option<MenuAction> {
-    tray_menu(true)
+    tray_menu_with(true, true)
         .into_iter()
-        .chain(tray_menu(false))
+        .chain(tray_menu_with(false, true))
         .find_map(|entry| match entry {
             MenuEntry::Item { action, label: l } if l == label => Some(action),
             _ => None,
@@ -163,6 +177,17 @@ mod tests {
         assert_eq!(action_for_label("Quit"), Some(MenuAction::Quit));
         assert_eq!(action_for_label("Quit and stop the server"), Some(MenuAction::QuitAndStop));
         assert_eq!(action_for_label("Nope"), None);
+    }
+
+    #[test]
+    fn check_for_updates_is_offered_only_when_asked_and_follows_copy_version() {
+        assert!(!tray_menu(true).iter().any(|e| matches!(e, MenuEntry::Item { action: MenuAction::CheckForUpdates, .. })));
+        let menu = tray_menu_with(true, true);
+        let copy = menu.iter().position(|e| matches!(e, MenuEntry::Item { action: MenuAction::CopyVersion, .. })).unwrap();
+        assert_eq!(menu[copy + 1], MenuEntry::Item { action: MenuAction::CheckForUpdates, label: "Check for Updates\u{2026}" });
+        assert_eq!(menu.len(), tray_menu(true).len() + 1);
+        assert_eq!(action_for_label("Check for Updates\u{2026}"), Some(MenuAction::CheckForUpdates));
+        assert_eq!(MenuAction::CheckForUpdates.target(), None);
     }
 
     #[test]

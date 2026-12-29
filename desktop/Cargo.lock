@@ -3444,6 +3444,7 @@ dependencies = [
  "pulldown-cmark",
  "qrcode",
  "regex",
+ "ring",
  "rustls",
  "security-framework",
  "serde",

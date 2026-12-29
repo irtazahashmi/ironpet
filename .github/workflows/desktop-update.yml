@@ -1,0 +1,146 @@
+name: Desktop update
+
+# Runs the app's own update on Linux end to end, with nothing published. It builds two test versions of the desktop app (0.0.1 and
+# 0.0.2, both with the e2e-hooks feature and the public half of a key pair that this job makes and throws away), packs each as a .deb,
+# signs the second with the private half, and serves a fake release list and that deb on 127.0.0.1. Then desktop/release/linux/check_update.sh
+# installs 0.0.1 in a fresh ubuntu:24.04 container, starts it under Xvfb and drives it through its script driver: check, download,
+# "Restart to update". The check wants dpkg at 0.0.2, a new app process, IronPetHost at 0.0.2, and the pairing file and
+# desktop-settings.json as they were. The Windows job comes with the Windows installer.
+#
+# The key pair is made in the job and never leaves it. No secret, no environment, contents: read. It never touches a release.
+# The packages carry the e2e-hooks build, which package_deb.sh refuses unless ALLOW_E2E_HOOKS=1, so they stay in this job.
+
+on:
+  pull_request:
+    paths:
+      - 'desktop/shell-core/src/updates.rs'
+      - 'desktop/shell-core/src/updates/**'
+      - 'desktop/app/src/updates.rs'
+      - 'desktop/app/src/updates/**'
+      - 'desktop/app/src/e2e.rs'
+      - 'desktop/app/src/main.rs'
+      - 'desktop/app/src/sni.rs'
+      - 'desktop/shell-core/src/menu.rs'
+      - 'desktop/shell-core/Cargo.toml'
+      - 'desktop/app/Cargo.toml'
+      - 'desktop/app/src/settings_view/pages/updates.rs'
+      - 'desktop/release/linux/**'
+      - 'desktop/release/sign_updates.sh'
+      - 'desktop/release/check_schema.sh'
+      - 'desktop/release/check_version.sh'
+      - '.github/workflows/desktop-update.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-update-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLD_VERSION: 0.0.1
+  NEW_VERSION: 0.0.2
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The packages of release-linux.yml.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libvulkan-dev libssl-dev libdbus-1-dev libzstd-dev \
+            dpkg-dev desktop-file-utils
+
+      - name: Cache the release build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-linux-update-${{ hashFiles('desktop/Cargo.lock') }}
+
+      # A throwaway key pair. The app takes the public half as base64 of 32 bytes, as Sparkle prints it, and a signature is base64 of 64 bytes.
+      - name: Make a throwaway key
+        run: |
+          set -euo pipefail
+          mkdir -p e2e
+          openssl genpkey -algorithm ed25519 -out e2e/key.pem
+          openssl pkey -in e2e/key.pem -pubout -outform DER | tail -c 32 | base64 -w0 > e2e/public.b64
+          echo "public key: $(cat e2e/public.b64)"
+
+      - name: Test the signing script
+        run: bash desktop/release/test_sign_updates.sh
+
+      # The same server build as release-linux.yml. Both versions of the app use this one binary.
+      - name: Build the server
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD":/src -w /src swift:6.1-noble bash -c '
+            set -euo pipefail
+            apt-get update -qq && apt-get install -y -qq libsqlite3-dev pkg-config
+            swift build -c release --product IronPetHost --static-swift-stdlib
+            cp "$(swift build -c release --show-bin-path)/IronPetHost" /src/IronPetHost.linux
+          '
+          sudo chown -R "$USER" .build IronPetHost.linux
+          chmod +x IronPetHost.linux
+          ./desktop/release/check_schema.sh ./IronPetHost.linux
+
+      # package_deb.sh wants the chat adapters and the six pet sheets. The server of this check never chats, so stand-ins do.
+      - name: Make stand-ins for the adapters and the pet sheets
+        run: |
+          set -euo pipefail
+          mkdir -p e2e/acp e2e/pets
+          for adapter in claude codex pi; do echo "// stand-in" > "e2e/acp/$adapter.mjs"; done
+          for pet in ghost mochi hamster panda bunny cat; do
+            echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg== | base64 -d > "e2e/pets/$pet.png"
+          done
+
+      # The app is built twice: the second build only recompiles what reads the version.
+      - name: Build and pack both versions
+        env:
+          GGML_NATIVE: 'OFF'
+          EXTRA_CARGO_ARGS: --features ironpet-desktop/e2e-hooks
+          ACP_DIR: e2e/acp
+          PETS_DIR: e2e/pets
+          HOST_BINARY: IronPetHost.linux
+          FRONT_BINARY: desktop/target/release/ironpet-front
+          ALLOW_E2E_HOOKS: '1'
+        run: |
+          set -euo pipefail
+          IRONPET_UPDATE_PUBLIC_KEY="$(cat e2e/public.b64)"
+          export IRONPET_UPDATE_PUBLIC_KEY
+          for version in "$OLD_VERSION" "$NEW_VERSION"; do
+            IRONPET_VERSION="$version" ./desktop/release/linux/build_app.sh ./IronPetHost.linux
+            cp desktop/target/release/ironpet "e2e/ironpet-$version"
+            ./desktop/release/linux/package_deb.sh "e2e/ironpet-$version" "$version" e2e/dist
+          done
+          ls -l e2e/dist
+
+      - name: Sign the new package
+        run: |
+          set -euo pipefail
+          deb="e2e/dist/IronPet-$NEW_VERSION-linux-amd64.deb"
+          openssl pkeyutl -sign -inkey e2e/key.pem -rawin -in "$deb" -out e2e/sig.bin
+          base64 -w0 e2e/sig.bin > "$deb.sig"
+          test "$(base64 -d < "$deb.sig" | wc -c)" = 64
+
+      - name: Update from the old version to the new one in a fresh ubuntu:24.04 container
+        run: |
+          set -euo pipefail
+          ./desktop/release/linux/check_update.sh \
+            "e2e/dist/IronPet-$OLD_VERSION-linux-amd64.deb" \
+            "e2e/dist/IronPet-$NEW_VERSION-linux-amd64.deb" \
+            "e2e/dist/IronPet-$NEW_VERSION-linux-amd64.deb.sig"

@@ -53,7 +53,7 @@ pub fn start(notifier: Notifier) {
 }
 
 pub fn view() -> View {
-    View::Notice { version: RELEASE_VERSION.map(str::to_string), available: notices(|n| n.available().cloned()) }
+    View::Notice { version: RELEASE_VERSION.map(str::to_string), available: notices(|n| n.available().cloned()), reason: None }
 }
 
 /// The setting is read again on the next turn of the thread. A newer release found earlier stays shown until the check says otherwise,

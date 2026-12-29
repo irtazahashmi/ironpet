@@ -274,6 +274,7 @@ fn main() {
                 }
                 cx.update(|cx| {
                     server_boot::poll_events(cx, &poll_state);
+                    updates::tick(cx, &poll_state, &poll_windows);
                     while let Ok(update) = updates.try_recv() {
                         poll_state.update(cx, |state, cx| state.apply(update, cx));
                     }
@@ -435,6 +436,7 @@ fn run_action(
             state.set_pet_shown(shown, cx);
         }),
         MenuAction::CopyVersion => copy_version(cx),
+        MenuAction::CheckForUpdates => updates::check_now(),
         MenuAction::Quit => cx.quit(),
         MenuAction::QuitAndStop => server_boot::quit_and_stop(cx),
         window => {

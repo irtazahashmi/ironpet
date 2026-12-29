@@ -38,6 +38,11 @@ name: Release macOS
 #   linux            calls release-linux.yml, which builds the package and checks it in a fresh ubuntu:24.04 container.
 #   publish-linux    adds the package and its checksum to the draft release. Only this job waits for linux, so a failed Linux build
 #                    leaves the Mac and Windows files as they are.
+# One more job signs those two files for the desktop apps' own update (see desktop/release/sign_updates.sh):
+#   sign-desktop-updates  holds the same SPARKLE_ED_PRIVATE_KEY secret in the same `release` environment, in a step of its own. It writes
+#                         <deb>.sig and <zip>.sig (the zip only when the Windows build ran), checks each against SPARKLE_PUBLIC_ED_KEY and
+#                         uploads them. publish-linux and publish-windows attach them. Without the secret it prints a notice and writes
+#                         none, and the apps show the notice with the link, as before.
 # It never runs for pull requests, so a fork cannot reach the secrets. The actions are pinned to commits, because these jobs
 # hold the secrets and the write token; ci.yml, which holds neither, uses tags.
 #
@@ -84,6 +89,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       skip: ${{ steps.version.outputs.skip }}
+      # The public half of the Sparkle key. The Windows and Linux builds record it, and the desktop apps on those systems check the
+      # .sig of an update against it. It is public, so a job output is fine.
+      update_key: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -392,11 +400,75 @@ jobs:
     uses: ./.github/workflows/release-windows.yml
     with:
       version: ${{ needs.mac.outputs.version }}
+      update_key: ${{ needs.mac.outputs.update_key }}
+
+  # Signs the Linux .deb and the Windows zip for the desktop apps' own update. It holds the Sparkle private key in the `release`
+  # environment and runs only this repository's scripts and Apple's sign_update: no cargo, npm or other third-party build. The key is
+  # passed to the script on standard input of sign_update and is never printed. With no key the job succeeds and writes no .sig.
+  sign-desktop-updates:
+    needs: [mac, windows, linux]
+    if: ${{ !cancelled() && needs.mac.outputs.skip != 'true' && (needs.linux.result == 'success' || needs.windows.result == 'success') }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.linux.result == 'success'
+        with:
+          name: linux-dist
+          path: dist
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.windows.result == 'success'
+        with:
+          name: windows-dist
+          path: dist
+
+      # The same toolchain as the mac job, which resolves the same package.
+      - name: Select Xcode 16.4
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Fetch sign_update
+        run: swift package resolve
+
+      - name: Sign the update files
+        id: sign
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+          VERSION: ${{ needs.mac.outputs.version }}
+        run: |
+          set -euo pipefail
+          files=()
+          for f in "dist/IronPet-$VERSION-linux-amd64.deb" "dist/IronPet-$VERSION-windows-x64-unsigned.zip"; do
+            if [ -f "$f" ]; then files+=("$f"); else echo "::notice::No $f in this release, so it gets no .sig"; fi
+          done
+          ./desktop/release/sign_updates.sh "${files[@]}"
+          mkdir -p sigs
+          cp dist/*.sig sigs/ 2>/dev/null || true
+          if ls sigs/*.sig > /dev/null 2>&1; then echo "signed=true" >> "$GITHUB_OUTPUT"; else echo "signed=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: desktop-update-sigs
+          path: sigs
+          if-no-files-found: error
+          retention-days: 7
 
   # Adds the zip to the draft that publish made, so it runs after publish. It checks out nothing and runs none of the repository's code.
   publish-windows:
-    needs: [mac, publish, windows]
-    if: needs.publish.result == 'success' && needs.windows.result == 'success'
+    needs: [mac, publish, windows, sign-desktop-updates]
+    # A failed signing job must not keep the zip from the draft, so this runs after it whatever it did. Its .sig is attached only when it wrote one.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -406,6 +478,12 @@ jobs:
         with:
           name: windows-dist
           path: dist
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.sign-desktop-updates.outputs.signed == 'true'
+        with:
+          name: desktop-update-sigs
+          path: sigs
 
       - name: Attach the Windows zip to the draft
         env:
@@ -423,7 +501,9 @@ jobs:
             echo "error: release $TAG was published while the Windows build ran; bump the version" >&2
             exit 1
           fi
-          gh release upload "$TAG" "$zip" --clobber
+          files=("$zip")
+          if [ -f "sigs/$(basename "$zip").sig" ]; then files+=("sigs/$(basename "$zip").sig"); fi
+          gh release upload "$TAG" "${files[@]}" --clobber
           echo "Windows zip attached to $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The macOS desktop app (IronPet Desktop.app, the windows only; it needs an ironpet server on this or another computer). Three more
@@ -652,12 +732,14 @@ jobs:
     uses: ./.github/workflows/release-linux.yml
     with:
       version: ${{ needs.mac.outputs.version }}
+      update_key: ${{ needs.mac.outputs.update_key }}
 
   # Adds the package and its checksum to the draft that publish made, so it runs after publish. It checks out nothing and runs none
   # of the repository's code.
   publish-linux:
-    needs: [mac, publish, linux]
-    if: needs.publish.result == 'success' && needs.linux.result == 'success'
+    needs: [mac, publish, linux, sign-desktop-updates]
+    # A failed signing job must not keep the package from the draft, so this runs after it whatever it did. Its .sig is attached only when it wrote one.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -667,6 +749,12 @@ jobs:
         with:
           name: linux-dist
           path: dist
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.sign-desktop-updates.outputs.signed == 'true'
+        with:
+          name: desktop-update-sigs
+          path: sigs
 
       - name: Attach the Linux package to the draft
         env:
@@ -685,5 +773,7 @@ jobs:
             echo "error: release $TAG was published while the Linux build ran; bump the version" >&2
             exit 1
           fi
-          gh release upload "$TAG" "$deb" "$deb.sha256" --clobber
+          files=("$deb" "$deb.sha256")
+          if [ -f "sigs/$(basename "$deb").sig" ]; then files+=("sigs/$(basename "$deb").sig"); fi
+          gh release upload "$TAG" "${files[@]}" --clobber
           echo "Linux package attached to $(gh release view "$TAG" --json url -q .url)" | tee -a "$GITHUB_STEP_SUMMARY"

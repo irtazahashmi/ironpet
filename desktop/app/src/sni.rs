@@ -3,7 +3,7 @@
 //! functions, so tests run them on any system. Only `linux` touches D-Bus.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
+use ironpet_shell_core::menu::{tray_menu, tray_menu_with, MenuAction, MenuEntry};
 use std::fmt::Display;
 
 /// One row of the menu, free of any D-Bus type.
@@ -20,7 +20,12 @@ pub enum SniItem {
 
 /// The rows the tray shows, in the order of `tray_menu`.
 pub fn sni_items(pet_visible: bool) -> Vec<SniItem> {
-    tray_menu(pet_visible)
+    sni_items_with(pet_visible, false)
+}
+
+/// The rows with "Check for Updates..." when the app updates itself.
+pub fn sni_items_with(pet_visible: bool, check_for_updates: bool) -> Vec<SniItem> {
+    tray_menu_with(pet_visible, check_for_updates)
         .into_iter()
         .map(|entry| match entry {
             MenuEntry::Item { action, label } => SniItem::Item { action, label },
@@ -104,7 +109,7 @@ mod linux {
             }]
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-            sni_items(self.pet_visible)
+            sni_items_with(self.pet_visible, crate::updates::can_check_now())
                 .into_iter()
                 .map(|item| match item {
                     SniItem::Item { action, label } => ksni::menu::StandardItem {

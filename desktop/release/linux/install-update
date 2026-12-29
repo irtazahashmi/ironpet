@@ -1,0 +1,73 @@
+#!/bin/sh
+# Installs an IronPet update that the desktop app has already checked. Usage: install-update <deb> <sha256>
+#
+# The app runs this through pkexec, so it runs as root, with a file that sits in the user's own folder. Any process of that user could
+# replace the file between the app's check and this run, so this script does not trust the path: it copies the file to a folder that
+# only root can write, checks the SHA-256 of the copy against the one the app computed from the bytes it verified, and only then runs
+# apt-get on the copy. A copy with another hash installs nothing.
+#
+# Exit codes: 0 installed. 2 the arguments are wrong. 3 the file is not the one that was checked (nothing was installed). Anything
+# apt-get exits with otherwise, except that 126 and 127 become 1, because the app reads 126 and 127 from pkexec as "the password prompt
+# was dismissed". The same rule covers a missing tool, so the exit trap below turns any 126 or 127 into 1. This is POSIX sh, not bash,
+# to keep the code that runs as root small. A test copies this file and replaces /usr/bin/apt-get and /var/cache with stand-ins.
+set -eu
+umask 022
+# apt-get and dpkg run maintainer scripts that look programs up, so give them a fixed PATH. This script itself calls programs by absolute path.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND
+
+if [ "$#" -ne 2 ]; then
+  echo "usage: install-update <deb> <sha256>" >&2
+  exit 2
+fi
+deb=$1
+want=$2
+case $want in
+  *[!0-9a-f]*) echo "install-update: the hash is not 64 lowercase hex digits" >&2; exit 2 ;;
+esac
+if [ "${#want}" -ne 64 ]; then
+  echo "install-update: the hash is not 64 lowercase hex digits" >&2
+  exit 2
+fi
+case $deb in
+  /*.deb) ;;
+  *) echo "install-update: the file must be an absolute path ending in .deb" >&2; exit 2 ;;
+esac
+if [ ! -f "$deb" ]; then
+  echo "install-update: $deb is not a file" >&2
+  exit 2
+fi
+
+dir=
+# shellcheck disable=SC2329 # runs from the EXIT trap
+finish() {
+  code=$?
+  if [ -n "$dir" ]; then
+    /usr/bin/rm -rf "$dir" || :
+  fi
+  case $code in
+    126|127) code=1 ;;
+  esac
+  exit "$code"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+dir=$(/usr/bin/mktemp -d /var/cache/ironpet-update.XXXXXX) || exit 1
+# apt-get reads the file as the _apt user, which needs to enter the folder.
+/usr/bin/chmod 0755 "$dir" || exit 1
+copy=$dir/update.deb
+/usr/bin/cp -- "$deb" "$copy" || exit 1
+/usr/bin/chmod 0644 "$copy" || exit 1
+# Read through stdin so the output is only the hash, and so a failing sha256sum is not mistaken for a changed file.
+got=$(/usr/bin/sha256sum < "$copy") || exit 1
+got=${got%% *}
+if [ "$got" != "$want" ]; then
+  echo "install-update: the file changed after its check, so nothing was installed" >&2
+  exit 3
+fi
+
+code=0
+/usr/bin/apt-get install -y "$copy" || code=$?
+exit "$code"
