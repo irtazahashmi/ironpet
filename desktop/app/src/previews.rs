@@ -1875,7 +1875,35 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras() }
+    }, telegram: Default::default(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills() }
+}
+
+/// The Skills group of General: one skill installed for two agents, one with an update, one not installed, and one whose last install
+/// skipped an agent.
+fn sample_skills() -> ironpet_shell_core::skills::SkillsModel {
+    use ironpet_shell_core::skills::{SkillRow, SkillsList, SkillsModel};
+    let row = |name: &str, summary: &str, state: &str, installed_for: &[&str]| SkillRow {
+        name: name.into(),
+        summary: summary.into(),
+        state: state.into(),
+        installed_for: installed_for.iter().map(|s| s.to_string()).collect(),
+    };
+    SkillsModel {
+        list: Some(Ok(Some(SkillsList {
+            skills: vec![
+                row("ironpet-automations", "Create and change automations", "installed", &["Claude Code", "Cursor", "Codex and others"]),
+                row("ironpet-pets", "Draw a new pet", "outdated", &["Claude Code"]),
+                row("ironpet-tasks", "Keep the task list", "not_installed", &[]),
+                row("ironpet-desktop", "Operate other apps", "installed", &["Claude Code"]),
+            ],
+            auto_update: true,
+            problems: Default::default(),
+        }))),
+        problems: [("ironpet-desktop".to_string(), "Cursor: /Users/me/.cursor/skills/ironpet-desktop is a different skill with the same name".to_string())]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }
 }
 
 /// Last skipped and the desktop actions the Screen page lists.
@@ -2239,6 +2267,8 @@ enum PagesCase {
     ScreenOff,
     /// Screen with capture on, scrolled to the Status, Never capture and Data sections.
     ScreenBottom,
+    /// General scrolled to the Skills group: one installed, one with an update, one not installed, one with a problem line.
+    SkillsGroup,
     /// Usage for 30 days, charted as requests.
     UsageMonth,
     /// Usage for Today by the hour, charted as cost. Every other case opens Usage like this too.
@@ -2271,7 +2301,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 170] = [
+const SHOTS: [Shot; 171] = [
     Shot {
         name: "main-waiting-one",
         item: NavItem::Chat,
@@ -3466,6 +3496,19 @@ const SHOTS: [Shot; 170] = [
         open_tools: &[],
         settings_tab: SettingsTab::Screen,
         pages: PagesCase::ScreenOff,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-skills",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::SkillsGroup,
         panel: PanelCase::None,
     },
     Shot {
@@ -4675,6 +4718,7 @@ fn open_shot(
                     PagesCase::WritingSlack => view.preview_writing(Some("app:com.tinyspeck.slackmacgap"), false),
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
+                    PagesCase::SkillsGroup => view.preview_scroll(4000.0),
                     PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
                         use ironpet_shell_core::secret::{FileReason, TokenKeeping};
                         use ironpet_shell_core::server::{DeviceMe, ServerStatus};

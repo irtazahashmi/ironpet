@@ -281,6 +281,7 @@ Manage them in Settings → General → **Skills**: **Install**, **Update**, **R
 - **Automatic updates on.** Skills that are missing or out of date are installed or updated at launch for the agents found on your Mac, and your pet says so in one bubble.
 - **Automatic updates off.** When an agent is installed and a skill is missing or old, your pet shows one bubble for all of them with an **Install** (or **Update**) button.
 - **Not now.** A skill you decline with **Not now** stays out, and quiet, until its text changes.
+- **Desktop app.** The desktop app has the same group in Settings → General. It works on the computer your server runs on, also when that is another computer, where the footer says so. The server installs and updates skills at its own launch when the switch is on. An older server without this shows a note to update ironpet on that computer.
 
 From the terminal:
 

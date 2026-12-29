@@ -717,6 +717,30 @@ impl Client {
         self.put("/v1/settings/job-host", json!({ "node": node }))
     }
 
+    /// `GET /v1/settings/skills`. A server without the route answers 404, which is `None`.
+    pub fn skills(&self) -> Result<Option<crate::skills::SkillsList>, ClientError> {
+        match self.get("/v1/settings/skills") {
+            Ok(list) => Ok(Some(list)),
+            Err(ClientError::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `POST /v1/settings/skills/:name/install`: installs or updates one skill for the agents on the server's computer.
+    pub fn install_skill(&self, name: &str) -> Result<crate::skills::SkillAnswer, ClientError> {
+        self.post(&format!("/v1/settings/skills/{}/install", path_segment(name)), json!({}))
+    }
+
+    /// `DELETE /v1/settings/skills/:name`.
+    pub fn remove_skill(&self, name: &str) -> Result<crate::skills::SkillAnswer, ClientError> {
+        self.delete(&format!("/v1/settings/skills/{}", path_segment(name)))
+    }
+
+    /// `PUT /v1/settings/skills/auto-update`: the switch. Turning it on installs the missing skills.
+    pub fn set_skills_auto_update(&self, on: bool) -> Result<crate::skills::SkillsList, ClientError> {
+        self.put("/v1/settings/skills/auto-update", json!({ "on": on }))
+    }
+
     /// `GET /v1/settings/meetings`: the speakers to name, the stored voices and Keep recordings.
     pub fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, ClientError> {
         self.get("/v1/settings/meetings")
@@ -2144,6 +2168,29 @@ mod tests {
         assert_eq!(seen[1].body, "abcdef");
         assert_eq!(seen[2].line, "POST /v1/meeting-uploads/u1/complete HTTP/1.1");
         assert_eq!(seen[5].line, "POST /v1/meetings/m/regenerate?mode=summary HTTP/1.1");
+    }
+
+    #[test]
+    fn the_skills_routes_send_their_requests_and_a_404_is_a_server_without_them() {
+        let fake = serve(vec![
+            (200, r#"{"skills":[{"name":"a","summary":"S","state":"outdated","installed_for":[]}],"auto_update":true}"#),
+            (200, r#"{"skill":{"name":"a","state":"installed","installed_for":["Claude Code"]},"problems":[]}"#),
+            (200, r#"{"skill":{"name":"a","state":"not_installed"},"problems":[]}"#),
+            (200, r#"{"skills":[],"auto_update":false,"problems":{}}"#),
+            (404, r#"{"error":{"code":"not_found","message":"not found"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.skills().unwrap().unwrap().skills[0].state, "outdated");
+        assert_eq!(client.install_skill("a").unwrap().skill.installed_for, vec!["Claude Code"]);
+        assert_eq!(client.remove_skill("a").unwrap().skill.state, "not_installed");
+        assert!(!client.set_skills_auto_update(false).unwrap().auto_update);
+        assert_eq!(client.skills().unwrap(), None);
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/settings/skills HTTP/1.1");
+        assert_eq!(seen[1].line, "POST /v1/settings/skills/a/install HTTP/1.1");
+        assert_eq!(seen[2].line, "DELETE /v1/settings/skills/a HTTP/1.1");
+        assert_eq!(seen[3].line, "PUT /v1/settings/skills/auto-update HTTP/1.1");
+        assert_eq!(seen[3].body, r#"{"on":false}"#);
     }
 
     #[test]
