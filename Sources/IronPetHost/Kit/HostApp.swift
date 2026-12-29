@@ -539,7 +539,14 @@ package final class HostApp {
         if MeetingStore.database === database { MeetingStore.database = nil }
     }
 
+    /// Ends the polls of the automations file and the dashboard folders, which the host's stores start when they open.
+    package func stopFileWatching() {
+        automationService.store.stopWatching()
+        api.dashboards.store.stopWatching()
+    }
+
     package func stop() async {
+        stopFileWatching()
         hostJobs.stop()
         skillsPass?.cancel()
         for id in api.chats.runningAgents { api.chats.session(for: id)?.persistForRelaunch() }
