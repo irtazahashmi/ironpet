@@ -86,6 +86,76 @@ final class PowerStateTests: XCTestCase {
     }
 }
 
+/// #1353: the battery read can take seconds, so it runs on its own queue and the main thread reads a cache.
+@MainActor
+final class ProcessInfoPowerSourceTests: XCTestCase {
+    private final class Gate: @unchecked Sendable { // the semaphores synchronise themselves, the rest is guarded by `lock`
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var reads = 0
+        private var value = false
+        var count: Int { lock.lock(); defer { lock.unlock() }; return reads }
+        func set(_ on: Bool) { lock.lock(); value = on; lock.unlock() }
+        func read() -> Bool {
+            lock.lock(); reads += 1; let current = value; lock.unlock()
+            started.signal()
+            _ = release.wait(timeout: .now() + 10) // a failed assertion must not leave the read queue blocked
+            return current
+        }
+    }
+
+    private func waitForMain(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func testASlowBatteryReadDoesNotHoldTheIntervalAndTheValueLandsLater() async throws {
+        let gate = Gate()
+        gate.set(true)
+        let source = ProcessInfoPowerSource(battery: { gate.read() })
+        let state = PowerState(source: source)
+        var changes = 0
+        source.onChange = { changes += 1 }
+        let job = RepeatingJob(every: 10, power: state, clock: FakeJobClock()) {}
+
+        let begin = Date()
+        let interval = job.interval
+        let onBattery = source.onBattery
+        XCTAssertLessThan(Date().timeIntervalSince(begin), 0.05)
+        XCTAssertEqual(interval, 10, "AC until the read lands")
+        XCTAssertFalse(onBattery)
+        XCTAssertEqual(changes, 0)
+
+        gate.release.signal() // the read lands
+        await waitForMain { changes > 0 }
+        XCTAssertTrue(source.onBattery)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(job.interval, 20)
+    }
+
+    func testRefreshTellsObserversAtOnceAndSlowReadsDoNotPileUp() async throws {
+        let gate = Gate()
+        let source = ProcessInfoPowerSource(battery: { gate.read() })
+        var changes = 0
+        source.onChange = { changes += 1 }
+        await waitForMain { gate.count == 1 }
+        XCTAssertEqual(gate.count, 1, "the first read starts with the source")
+        for _ in 0..<5 { source.refresh() }
+        XCTAssertEqual(changes, 5, "refresh calls onChange at once")
+        XCTAssertEqual(gate.count, 1, "no second read while one is in flight")
+
+        gate.set(true)
+        gate.release.signal() // first read finishes with false: no change
+        await waitForMain { gate.count == 2 } // exactly one more read follows the five requests
+        XCTAssertEqual(gate.count, 2)
+        gate.release.signal() // second read finishes with true
+        await waitForMain { source.onBattery }
+        XCTAssertTrue(source.onBattery)
+        XCTAssertEqual(changes, 6, "one more call for the changed value")
+        XCTAssertEqual(gate.count, 2)
+    }
+}
+
 @MainActor
 final class RepeatingJobTests: XCTestCase {
     func testIntervalFollowsPowerWithoutARestart() async {

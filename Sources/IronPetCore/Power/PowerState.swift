@@ -31,14 +31,23 @@ package protocol PowerSource: AnyObject {
 
 /// Low Power Mode, thermal state and notifications from Foundation on Apple platforms. The battery read is injected, because it
 /// needs IOKit. Elsewhere Foundation has none of these, so the source reports AC power, no Low Power Mode and a nominal thermal state.
+///
+/// The battery read can take seconds when the power daemon is slow, so it never runs on the main thread. `onBattery` returns the last
+/// value read (AC until the first read lands), and `refresh()` starts a new read on `readQueue`.
 @MainActor
 package final class ProcessInfoPowerSource: PowerSource {
     package var onChange: (@MainActor () -> Void)?
-    private let battery: () -> Bool
+    private let battery: @Sendable () -> Bool
+    private let readQueue: DispatchQueue
     private var observers: [NSObjectProtocol] = []
+    private var cached = false
+    private var reading = false
+    private var readAgain = false
 
-    package init(battery: @escaping () -> Bool = { false }) {
+    package init(battery: @escaping @Sendable () -> Bool = { false },
+                 readQueue: DispatchQueue = DispatchQueue(label: "ironpet.power", qos: .utility)) {
         self.battery = battery
+        self.readQueue = readQueue
         #if canImport(Darwin)
         let center = NotificationCenter.default
         for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
@@ -47,11 +56,13 @@ package final class ProcessInfoPowerSource: PowerSource {
             })
         }
         #endif
+        startRead()
     }
 
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
-    package var onBattery: Bool { battery() }
+    /// The last battery state read. It starts false.
+    package var onBattery: Bool { cached }
 
     #if canImport(Darwin)
     package var lowPowerMode: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
@@ -61,8 +72,34 @@ package final class ProcessInfoPowerSource: PowerSource {
     package var thermal: ThermalLevel { .nominal }
     #endif
 
-    /// The adapter calls this when the battery state changed.
-    package func refresh() { onChange?() }
+    /// The adapter calls this when the battery state may have changed. Observers hear it at once, since Low Power Mode and the thermal state
+    /// are read directly, and again when the read finds a new battery state.
+    package func refresh() {
+        onChange?()
+        startRead()
+    }
+
+    /// Starts one read. While one is in flight, a request only marks that one more follows, so a slow daemon does not pile up reads.
+    private func startRead() {
+        guard !reading else { readAgain = true; return }
+        reading = true
+        let battery = battery
+        readQueue.async { [weak self] in
+            let value = battery()
+            Task { @MainActor in self?.readFinished(value) }
+        }
+    }
+
+    private func readFinished(_ value: Bool) {
+        reading = false
+        let changed = value != cached
+        cached = value
+        if changed { onChange?() }
+        if readAgain {
+            readAgain = false
+            startRead()
+        }
+    }
 }
 
 /// The power facts and the one number background polling multiplies its interval by:

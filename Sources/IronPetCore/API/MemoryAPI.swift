@@ -34,6 +34,20 @@ package final class MemoryAPI {
         return MemoryMCP.call(name, args, services: services, caller: caller, agent: agent)
     }
 
+    /// `memory_search`, with the arguments checked on the main actor and the SQLite reads on a background thread, so a slow search does not hold
+    /// the main thread or the calls queued behind it. The answer equals `callTool("memory_search", args)`.
+    package func searchTool(_ args: [String: Any]) async -> Result<Any, MemoryMCP.Failure> {
+        guard let services = services() else {
+            return .failure(MemoryMCP.Failure(message: PetName.memoryUnavailable))
+        }
+        switch MemoryMCP.searchRequest(args, services: services) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let request):
+            // A detached task does not inherit cancellation, so a search that timed out still finishes and its result is dropped.
+            return .success(await Task.detached(priority: .userInitiated) { MemoryMCP.run(request) }.value)
+        }
+    }
+
     // MARK: Pages, for Settings → Memory
 
     package func entities() -> [MemoryEntity] { pages().entities() }
