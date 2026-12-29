@@ -21,6 +21,8 @@ use ironpet_shell_core::writing_style::website_scope;
 
 mod connect_apps;
 pub(super) use connect_apps::ConnectInputs;
+mod pet_gallery;
+pub(super) use pet_gallery::GalleryUi;
 mod server;
 pub(super) use server::ServerPanel;
 mod updates;
@@ -2234,27 +2236,6 @@ impl SettingsView {
             cx,
             move |this, value, cx| this.set_pet_field(harness_id.clone(), serde_json::json!({ "agentCli": value }), cx),
         );
-        let sprites: Vec<(String, String)> = self.model.pets().iter().map(|s| (s.id.clone(), s.name.clone())).collect();
-        let current_sprite = if record.is_first() {
-            self.model.pets().iter().find(|s| s.selected).map(|s| s.id.clone()).unwrap_or_default()
-        } else {
-            record.pet.clone().unwrap_or_default()
-        };
-        let (image_id, first) = (record.id.clone(), record.is_first());
-        let image = self.select(
-            SharedString::from("select-pet-image"),
-            &current_sprite,
-            sprites,
-            true,
-            cx,
-            move |this, value, cx| {
-                if first {
-                    this.run(cx, move |model, client| model.choose_pet(client, &value));
-                } else {
-                    this.set_pet_field(image_id.clone(), serde_json::json!({ "pet": value }), cx);
-                }
-            },
-        );
         let back = div()
             .id("pet-back")
             .flex()
@@ -2271,10 +2252,10 @@ impl SettingsView {
             .flex_col()
             .gap_2()
             .child(back)
+            .child(self.pet_image_group(&record, cx))
             .child(group(
                 None,
                 vec![
-                    line("Image", None, image),
                     line("Name", None, div().w(px(280.0)).child(framed(self.inputs.pet_name.clone()))),
                     line("Harness", None, harness),
                     line("Model", None, div().w(px(280.0)).child(framed(self.inputs.pet_model.clone()))),
@@ -2650,6 +2631,7 @@ impl SettingsView {
         self.pet_open = Some(id);
         self.pet_confirm = None;
         self.local_error = None;
+        self.load_gallery(&record, cx);
         cx.notify();
     }
 

@@ -40,6 +40,8 @@ The gallery lists the six bundled pets, every valid PNG or WebP sprite sheet in 
 
 Any sprite sheet in the Codex pet v2 layout works: 1536 px wide, 8 columns of 192×208 cells.
 
+The desktop app for Windows and Linux has the same gallery under Settings, General, Pets, in a pet's details: pictures of the images with the current one marked, **Build a new pet**, **Add from file…** and **Reset**. **Add from file…** sends the bytes of the file to the computer the server runs on, so the sheet is in that computer's `~/.ironpet/pets/` and on every connected device. It accepts a PNG or WebP where the server reads both and a PNG only where the server reads PNG, and names the accepted formats when a file is something else. **Reset** puts the pet back on its default image.
+
 ## Build a new pet
 
 **Build a new pet** asks for a one-line description, then sends it to your current chat as, for example, `/ironpet-pets red fox with a scarf`. The chat's session and folder stay as they are.

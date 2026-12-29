@@ -97,11 +97,12 @@ package final class RemoteServer {
     nonisolated static let maxHeaders = 64 << 10
     nonisolated static let uploadRoute = "/v1/uploads"
     nonisolated static let backgroundRoute = "/v1/settings/background"
+    nonisolated static let petSheetRoute = "/v1/settings/pets"
     /// The routes that take a body past 1 MiB.
     nonisolated static let meetingUploadRoute = "/v1/meeting-uploads/:id"
     nonisolated static let meetingChunkRoute = "/v1/meeting-recordings/:id/chunks/:index"
     nonisolated static let desktopAgentStartRoute = "/v1/desktop-agent/start"
-    nonisolated static let largeBodyRoutes: Set<String> = [uploadRoute, backgroundRoute, meetingUploadRoute, meetingChunkRoute, desktopAgentStartRoute]
+    nonisolated static let largeBodyRoutes: Set<String> = [uploadRoute, backgroundRoute, petSheetRoute, meetingUploadRoute, meetingChunkRoute, desktopAgentStartRoute]
     /// The longest message the event socket reads from a device.
     nonisolated static let maxSocketMessage = 16 << 10
 
@@ -1078,7 +1079,24 @@ package final class RemoteServer {
                 return ServerPermissions.list(probe: self.permissionProbe)
             }
         }
-        router.get("/v1/settings/pets") { [self] _, context in await self.phoneFour(context) { api, _ in await RemotePhoneSettings(api: api).pets() } }
+        router.get("/v1/settings/pets") { [self] request, context in
+            let agent = Self.query(request)["agent"]?.first
+            return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).pets(agent: agent) }
+        }
+        // A sheet as the raw body (`X-File-Name` is its name, percent encoded). It joins the pets folder and becomes the pet's image.
+        router.post("/v1/settings/pets") { [self] request, context in
+            guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
+            let agent = Self.query(request)["agent"]?.first
+            let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
+            let data = Data(buffer.readableBytesView)
+            let raw = request.headers[.init("X-File-Name")!] ?? ""
+            let name = raw.removingPercentEncoding ?? raw
+            return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).uploadPet(data, fileName: name, agent: agent) }
+        }
+        router.post("/v1/settings/pets/build") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).buildPrompt(body) }
+        }
         router.post("/v1/settings/pet") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).selectPet(body) }

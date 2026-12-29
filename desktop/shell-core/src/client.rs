@@ -323,6 +323,42 @@ impl Client {
         Ok(self.get::<PetChoiceList>("/v1/settings/pets")?.pets)
     }
 
+    /// `GET /v1/settings/pets?agent=`: the gallery as one pet sees it. `agent` is `None` for the first pet.
+    pub fn pets_for(&self, agent: Option<&str>) -> Result<crate::models::PetChoiceList, ClientError> {
+        self.get(&with_pet_agent("/v1/settings/pets".to_string(), agent))
+    }
+
+    /// `POST /v1/settings/pet {"id","agent"}`: makes the sheet the image of that pet.
+    pub fn select_pet_for(&self, id: &str, agent: Option<&str>) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/settings/pet", pet_body(json!({ "id": id }), agent)).map(|_| ())
+    }
+
+    /// `POST /v1/settings/pet {"reset":true,"agent"}`: puts the pet back on its default image.
+    pub fn reset_pet(&self, agent: Option<&str>) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/settings/pet", pet_body(json!({ "reset": true }), agent)).map(|_| ())
+    }
+
+    /// `POST /v1/settings/pets?agent=`: one PNG or WebP sheet as the raw body. The host copies it into its pets folder and makes it
+    /// the pet's image. Only the bytes and the file's name go, never a path.
+    pub fn upload_pet(&self, name: &str, bytes: &[u8], agent: Option<&str>) -> Result<(), ClientError> {
+        let request = self
+            .request("POST", &with_pet_agent("/v1/settings/pets".to_string(), agent))
+            .set("Content-Type", "application/octet-stream")
+            .set("X-File-Name", &crate::chat::upload_header_name(name.rsplit(['/', '\\']).next().unwrap_or(name)))
+            .timeout(Duration::from_secs(120));
+        Self::decode::<serde_json::Value>(self.finish(request.send_bytes(bytes))?).map(|_| ())
+    }
+
+    /// `POST /v1/settings/pets/build`: the message that asks the chat to draw a pet, with the skill installed on the host.
+    pub fn pet_build_prompt(&self, description: &str) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.post("/v1/settings/pets/build", json!({ "description": description }))?;
+        answer
+            .get("prompt")
+            .and_then(|p| p.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the answer has no prompt".into()))
+    }
+
     /// `POST /v1/settings/pet`: makes the pet of this id the host's pet.
     pub fn select_pet(&self, id: &str) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/settings/pet", json!({ "id": id }))
@@ -1468,6 +1504,22 @@ pub fn host_message(error: &ClientError) -> String {
         } if *status != 429 && !message.is_empty() => message.clone(),
         other => other.to_string(),
     }
+}
+
+/// Adds `agent` to a path's query when a pet other than the first is meant.
+/// The pet routes name the pet in `?agent=`, the chat routes in `?agentId=`. `None` is the first pet.
+fn with_pet_agent(path: String, agent: Option<&str>) -> String {
+    match agent {
+        Some(id) => format!("{path}?agent={}", path_segment(id)),
+        None => path,
+    }
+}
+
+fn pet_body(mut body: serde_json::Value, agent: Option<&str>) -> serde_json::Value {
+    if let (Some(id), Some(map)) = (agent, body.as_object_mut()) {
+        map.insert("agent".into(), json!(id));
+    }
+    body
 }
 
 /// Adds `agentId` to a path's query when a pet's chat is meant.

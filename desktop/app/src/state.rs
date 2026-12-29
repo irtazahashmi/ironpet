@@ -70,6 +70,10 @@ pub struct AppState {
     pub desktop_agent: ironpet_shell_core::desktop_agent::AgentModel,
     /// What waits for the person on this computer: bubbles with buttons and automations waiting for Approve.
     pub waiting: Waiting,
+    /// Counts the pet images that changed without Settings doing it (a built sheet given to its pet), so Settings draws them again.
+    pub images_epoch: u64,
+    /// The wait for a sheet that "Build a new pet" asked the chat to draw. A new request replaces it.
+    pet_build: Option<gpui::Task<()>>,
     commands: Sender<Command>,
 }
 
@@ -97,8 +101,45 @@ impl AppState {
             counts: Badges::default(),
             desktop_agent: Default::default(),
             waiting: Waiting::default(),
+            images_epoch: 0,
+            pet_build: None,
             commands,
         }
+    }
+
+    /// Waits for the sheet a "Build a new pet" request draws and gives it to the pet it was for. This lives here and not in Settings,
+    /// because sending the request moves the window to the chat. It looks every 3 seconds, reads the cached manifest, and stops when
+    /// the sheet is assigned or after 30 minutes.
+    pub fn watch_pet_build(&mut self, build: ironpet_shell_core::pet_gallery::PendingBuild, cx: &mut Context<Self>) {
+        use ironpet_shell_core::pet_gallery::{BuildStep, BuildWatch};
+        let Some(setup) = self.setup.clone() else { return };
+        self.pet_build = Some(cx.spawn(async move |this, cx| {
+            let mut watch = BuildWatch::new(build);
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+                let client = setup.client.clone();
+                let (looked, step) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let step = watch.step(&client, std::time::Instant::now());
+                        (watch, step)
+                    })
+                    .await;
+                watch = looked;
+                match step {
+                    BuildStep::Waiting => {}
+                    BuildStep::Assigned => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.images_epoch += 1;
+                            this.refresh_pets();
+                            cx.notify();
+                        });
+                        break;
+                    }
+                    BuildStep::Done => break,
+                }
+            }
+        }));
     }
 
     /// Opens or reveals a path the server sent. A server on this computer gets the system opener. A server elsewhere never does: the

@@ -159,6 +159,7 @@ pub struct MainView {
     _transcripts_ask: Option<Subscription>,
     _screen_settings: Subscription,
     _open_memory: Subscription,
+    _open_pet_chat: Subscription,
     _open_screen: Subscription,
     _notification_links: Subscription,
     _dashboards: Vec<Subscription>,
@@ -341,6 +342,13 @@ impl MainView {
         let open_memory = cx.subscribe_in(&screens.settings, window, |this, _, _: &crate::settings_view::OpenMemory, window, cx| {
             this.select(NavItem::Memory, window, cx);
         });
+        // "Build a new pet" sent its request: show that pet's chat.
+        let open_pet_chat = cx.subscribe_in(&screens.settings, window, |this, _, event: &crate::settings_view::OpenPetChat, window, cx| {
+            let pets = this.state.read(cx).pets.pets().to_vec();
+            this.nav.open_chat_for(Some(&event.0), &pets);
+            this.push_pet(cx);
+            this.select(NavItem::Chat, window, cx);
+        });
         let open_screen = cx.subscribe_in(&screens.settings, window, |this, _, _: &crate::settings_view::OpenScreen, window, cx| {
             this.select(NavItem::Screen, window, cx);
         });
@@ -369,6 +377,7 @@ impl MainView {
             _transcripts_ask: transcripts_ask,
             _screen_settings: screen_settings,
             _open_memory: open_memory,
+            _open_pet_chat: open_pet_chat,
             _open_screen: open_screen,
             _notification_links: notification_links,
             _dashboards: dashboards_watch,
