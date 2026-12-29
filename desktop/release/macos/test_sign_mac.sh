@@ -69,14 +69,16 @@ make_tree passed_tree passed
 make_tree open_tree real
 sdir="$work/passed_tree/desktop/release/macos"
 
-# run <name> <env assignments...>: runs sign_mac.sh with the stubs first on PATH. Sets $out and $log.
+# run <name> <env assignments...>: runs sign_mac.sh with the stubs first on PATH. Sets $out and $log. $version is the version, 1.2.3
+# unless a case sets it first.
+version=1.2.3
 run() {
   name=$1; shift
   out="$work/$name"; log="$work/$name.log"
   : > "$log"
   set +e
   env -i PATH="$stubs:/usr/bin:/bin" HOME="$work" TMPDIR="$work" STUB_LOG="$log" IRONPET_RETRY_SLEEP=0 "$@" \
-    bash "$sdir/sign_mac.sh" "$app_src" 1.2.3 "$out" > "$work/$name.out" 2>&1
+    bash "$sdir/sign_mac.sh" "$app_src" "$version" "$out" > "$work/$name.out" 2>&1
   status=$?
   set -e
 }
@@ -141,6 +143,39 @@ ok "with open rows and an identity, a bundle with the server is refused before a
 run guard_adhoc
 [ "$status" = 0 ] || fail "guard_adhoc: an ad hoc local build was refused"
 ok "without an identity, the ad hoc build is not held back"
+
+# A test build gets past the open rows, with a warning for each, and makes no update archive.
+version=1.2.3-test.4
+run test_build "${signed[@]}" IRONPET_TEST_BUILD=1
+[ "$status" = 0 ] || { cat "$work/test_build.out"; fail "test_build: exit $status, want 0"; }
+[ "$(grep -c '^warning: test build: signing with open checks: open: ' "$work/test_build.out")" = 8 ] || { cat "$work/test_build.out"; fail "test_build: each open row is not printed as a warning"; }
+have "codesign --force --sign Developer ID Application: Test (TEAM123456) --options runtime --timestamp --entitlements"
+have "xcrun notarytool submit"
+have "xcrun stapler staple"
+have "xcrun stapler validate"
+tdmg="$APP_FILE_PREFIX-1.2.3-test.4-macos-arm64.dmg"
+[ -f "$work/test_build/$tdmg" ] && [ -f "$work/test_build/$tdmg.sha256" ] || fail "test_build: want $tdmg and its .sha256, got: $(ls "$work/test_build")"
+[ ! -e "$work/test_build/$APP_FILE_PREFIX-1.2.3-test.4.zip" ] || fail "test_build: a test build got an update archive"
+[ "$(find "$work/test_build" -name '*.zip' | wc -l | tr -d ' ')" = 0 ] || fail "test_build: a zip exists"
+ok "a test build with open rows is signed, notarized and stapled as $tdmg with its .sha256, warns for each open row and makes no zip"
+
+# Anything else still meets the guard, before any codesign call.
+for case in "release:1.2.3:IRONPET_TEST_BUILD=1" "plain:1.2.3:X=1" "unflagged:1.2.3-test.4:X=1"; do
+  IFS=: read -r cname cversion cenv <<< "$case"
+  version=$cversion
+  run "test_$cname" "${signed[@]}" "$cenv"
+  [ "$status" = 1 ] || { cat "$work/test_$cname.out"; fail "test_$cname: exit $status, want 1"; }
+  lacks "codesign"
+done
+ok "a test build needs the flag and a -test.N version: 1.2.3 with the flag, and 1.2.3-test.4 without it, fail before any codesign call"
+version=1.2.3-test.4
+run test_no_identity IRONPET_TEST_BUILD=1 NOTARY_KEY_FILE=/k.p8 NOTARY_KEY_ID=K NOTARY_ISSUER_ID=I
+{ [ "$status" != 0 ] && grep -q "Developer ID Application" "$work/test_no_identity.out"; } || fail "test_no_identity: a test build without an identity did not fail with the reason"
+run test_no_notary IRONPET_TEST_BUILD=1 IRONPET_DEVELOPER_ID="Developer ID Application: Test (TEAM123456)"
+{ [ "$status" != 0 ] && grep -q "notary credentials are missing" "$work/test_no_notary.out"; } || fail "test_no_notary: a test build without notary credentials did not fail with the reason"
+lacks "hdiutil create"
+ok "a test build without an identity or without notary credentials fails and says what is missing"
+version=1.2.3
 sdir="$work/passed_tree/desktop/release/macos"
 
 run unsigned

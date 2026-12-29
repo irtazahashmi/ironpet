@@ -37,6 +37,7 @@ on:
       - "Sources/IronPetCore/**"
       - "docs/release-checks/**"
       - ".github/workflows/release-mac-desktop.yml"
+      - ".github/workflows/test-build-mac-desktop.yml"
 
 permissions:
   contents: read
@@ -98,6 +99,7 @@ jobs:
           ./desktop/release/macos/test_release_checks.sh
           ./desktop/release/macos/test_build_mac.sh
           ./desktop/release/macos/test_update_keys.sh
+          ./desktop/release/macos/test_test_build_workflow.sh
           # Both feeds, with a key that openssl makes in a temporary folder. The release key is not involved.
           ./scripts/test_make_appcast.sh
 

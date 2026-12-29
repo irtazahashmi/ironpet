@@ -117,6 +117,10 @@ jobs:
             echo "error: the version is not like 0.1.0 or 0.1.0-beta.1" >&2
             exit 1
           fi
+          if [[ $version == *-test.* ]]; then
+            echo "error: $version is a test build version; test builds come from test-build-mac-desktop.yml and are never released" >&2
+            exit 1
+          fi
           tag="v$version"
 
           # A tag that already points somewhere else would make the release's source differ from its binary.

@@ -8,7 +8,9 @@
 # stapled. The credentials are NOTARY_KEY_FILE (a .p8), NOTARY_KEY_ID and NOTARY_ISSUER_ID, or NOTARY_PROFILE.
 # Without an identity the app keeps its ad hoc signature and the file is <prefix>-<version>-macos-arm64-unsigned.dmg.
 # A bundle that holds IronPetHost is signed with a Developer ID only when every row of docs/release-checks/1289.md is `passed`
-# (release_checks.sh). There is no variable to skip that. An ad hoc local build is not a release and is not held back.
+# (release_checks.sh). The only way past that guard is a test build (IRONPET_TEST_BUILD=1, a version like 1.2.3-test.4): it requires
+# the identity and the notary credentials, prints each open row as a warning, and makes no Sparkle archive, so it cannot be published as
+# an update. release.yml refuses a test version. An ad hoc local build is not a release and is not held back.
 # Sparkle: the app carries Sparkle.framework, signed here from the inside out with the app's identity. IRONPET_SPARKLE_PUBLIC_KEY (the
 # Swift app's public key, a repository variable, not a secret) is written into Info.plist when the bundle has none. With a Developer ID
 # identity the script also writes <prefix>-<version>.zip, the archive Sparkle downloads; scripts/make_appcast.sh signs it in the release
@@ -26,6 +28,14 @@ ENTITLEMENTS="${IRONPET_ENTITLEMENTS:-$here/IronPet-Desktop.entitlements}"
 root="$(cd "$here/../../.." && pwd)"
 fail() { echo "error: $*" >&2; exit 1; }
 [ -d "$SRC" ] || fail "no app at $SRC"
+
+# A test build is signed and notarized like a release, and is never published: no update archive is made for it.
+TEST_BUILD=0
+if [ "${IRONPET_TEST_BUILD:-}" = "1" ]; then
+  TEST_BUILD=1
+  [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]] || fail "a test build needs a version like 0.1.0-test.1, not $VERSION"
+  export IRONPET_REQUIRE_NOTARIZED=1
+fi
 
 IDENTITY="${IRONPET_DEVELOPER_ID:-}"
 if [ -z "$IDENTITY" ]; then
@@ -54,7 +64,14 @@ fi
 
 # The release guard comes before anything is signed.
 if [ -n "$IDENTITY" ] && [ -e "$SRC/Contents/MacOS/$SERVER_EXECUTABLE" ]; then
-  "$here/release_checks.sh" "$root/docs/release-checks/1289.md" || fail "the signed-build checks for the server are open, so $SRC is not signed"
+  if [ "$TEST_BUILD" = 1 ]; then
+    # Any non-zero result is a warning here. The format of the file is covered by test_release_checks.sh.
+    problems=$("$here/release_checks.sh" "$root/docs/release-checks/1289.md" 2>&1) || {
+      while IFS= read -r line; do echo "warning: test build: signing with open checks: $line" >&2; done <<< "$problems"
+    }
+  else
+    "$here/release_checks.sh" "$root/docs/release-checks/1289.md" || fail "the signed-build checks for the server are open, so $SRC is not signed"
+  fi
 fi
 
 NAME="$APP_FILE_PREFIX-$VERSION-macos-arm64"
@@ -168,7 +185,9 @@ hdiutil verify "$DMG" >/dev/null
 # The archive Sparkle downloads. Only a Developer ID build gets one: an ad hoc build cannot replace a signed one. The app inside the DMG
 # is covered by the DMG's notarization ticket, so staple it here before it is zipped, to open without a network check.
 ZIP=""
-if [ -n "$IDENTITY" ]; then
+if [ "$TEST_BUILD" = 1 ]; then
+  echo "Test build: no update archive is made"
+elif [ -n "$IDENTITY" ]; then
   if [ "$NOTARIZED" = yes ]; then
     xcrun stapler staple "$APP" || echo "warning: could not staple the app; the zip still works, Gatekeeper checks online" >&2
   fi
