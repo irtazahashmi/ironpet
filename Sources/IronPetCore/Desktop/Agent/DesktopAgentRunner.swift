@@ -41,7 +41,15 @@ package struct DesktopAgentView: Equatable {
         package var showTime: Bool
     }
 
+    /// A line the desktop app reads aloud with the saved voice. `id` grows with every line, also across a restart of the server, so a client
+    /// that read a line already knows it by its id. The audio comes from `POST /v1/desktop-agent/speech/:id`.
+    package struct Speak: Equatable {
+        package var id: Int
+        package var text: String
+    }
+
     package var revision = 0
+    package var speak: Speak?
     package var ink: Ink?
     package var chip: Chip?
     package var mode = Mode.idle
@@ -68,6 +76,7 @@ package struct DesktopAgentView: Equatable {
         var object: [String: Any] = ["revision": revision, "mode": mode.rawValue, "look": look.rawValue, "title": title, "detail": detail,
                                      "thinking": thinking, "can_resume": canResume, "mode_on": modeOn, "companion": companion.rawValue]
         if let label { object["label"] = label }
+        if let speak { object["speak"] = ["id": speak.id, "text": speak.text] }
         if let card {
             var wire: [String: Any] = ["kind": card.kind, "text": card.text, "buttons": card.buttons]
             if let hint = card.hint { wire["hint"] = hint }
@@ -149,6 +158,19 @@ package final class DesktopAgentRunner {
     /// The mode went off while a recorded request waited for its words, so the request does not start.
     private var offWhileTranscribing = false
 
+    /// How a sentence heard while a task runs ended. The wire value is `outcome` of `POST /v1/desktop-agent/heard`.
+    package enum Heard: String, Equatable {
+        case stopped, paused, ignored
+        case ownVoice = "own_voice"
+    }
+
+    /// How long a line may play before the server marks it as ended without the client's word, so a client that never says so cannot
+    /// leave the echo guard open for good.
+    package static let speechLimit: TimeInterval = 90
+    /// The lines the client may still ask the audio of, by id.
+    private var lines: [Int: (text: String, echo: UUID)] = [:]
+    private var lastLine = Int(Date().timeIntervalSince1970 * 1000)
+
     package init(agent: DesktopAgent, config: @escaping () -> Config) {
         self.agent = agent
         self.config = config
@@ -180,6 +202,7 @@ package final class DesktopAgentRunner {
     package func turnModeOff(_ reason: DesktopModeOffReason) {
         guard mode.isOn, DesktopModeOffPolicy.allows(reason) else { return }
         mode.turnOff()
+        endSpeech()
         writeLog(reason.logLine())
         settleTask?.cancel()
         let running = agent.isRunning || pending != nil
@@ -413,6 +436,7 @@ package final class DesktopAgentRunner {
         agent.onCostNotice = { [weak self] text in
             guard let self, view.card?.kind != "approval" else { return }
             view.card = Self.card(.notice(text))
+            if DesktopEndNotice.speaks(DesktopEndNotice(text: text, spoken: text, kind: .notice, closable: true), context: speakContext(startedByChat: false)) { speak(text) }
             publish()
         }
         agent.taskLimit = { [weak self] in self?.config().desktopControl.taskLimit ?? DesktopTaskLimit() }
@@ -473,6 +497,10 @@ package final class DesktopAgentRunner {
             view.title = question
             view.detail = "Click Yes."
             view.card = Self.card(.approval(question))
+            // The question is said aloud too, under the rules of every helper line.
+            if DesktopEndNotice.speaks(DesktopEndNotice(text: question, spoken: question, kind: .approval, closable: true), context: speakContext(startedByChat: false)) {
+                speak(question)
+            }
             publish()
             pendingTimeout = Task { [weak self] in
                 guard let self else { return }
@@ -493,6 +521,86 @@ package final class DesktopAgentRunner {
         continuation.resume(returning: yes)
     }
 
+    // MARK: Talking while a task runs
+
+    /// The sentence the desktop app heard while a task runs, asks or waits paused. It is read like the Mac reads it: the app's own
+    /// voice is dropped, a stop word stops the task, a wait word pauses it, and any other sentence is dropped and logged. The mode must
+    /// be on, because the microphone is open during a task only then.
+    package func heard(clip: Data, mime: String) async -> Heard {
+        guard mode.isOn, agent.isRunning else { return .ignored }
+        let received = now()
+        let words: String
+        do {
+            words = try await transcribe(clip, mime)
+        } catch {
+            writeLog("A sentence heard while the task ran could not be read.")
+            return .ignored
+        }
+        // The task may have ended while the clip was read.
+        guard mode.isOn, agent.isRunning else { return .ignored }
+        let arrived = now()
+        let said = received.addingTimeInterval(-Self.clipSeconds(clip))
+        switch agent.speechScreen.screen(words, from: said.addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: "heard") {
+        case .keep: break
+        case .drop(.echo): return .ownVoice
+        case .drop(let reason):
+            agent.dropped(words, reason: reason.rawValue)
+            return .ignored
+        }
+        switch DesktopInterrupt.classify(words) {
+        case .stop:
+            stop(reason: "you said stop", by: .voice)
+            return .stopped
+        case .wait:
+            guard agent.state != .confirming else { break }
+            agent.pause()
+            if agent.state == .paused { return .paused }
+        case .none, .retry:
+            break
+        }
+        agent.dropped(words, reason: "not a stop or wait word")
+        return .ignored
+    }
+
+    /// Seconds of a 16 kHz mono 16-bit WAV with a 44 byte header. Zero for anything shorter.
+    private static func clipSeconds(_ clip: Data) -> TimeInterval {
+        clip.count > 44 ? TimeInterval(clip.count - 44) / 32_000 : 0
+    }
+
+    private func speakContext(startedByChat: Bool) -> DesktopEndNotice.SpeakContext {
+        let config = config()
+        return DesktopEndNotice.SpeakContext(speechOn: config.speech.canSpeak, quiet: false, voiceModeActive: false, chatReading: false,
+                                             startedByChat: startedByChat, speakReplies: config.desktopControl.speakReplies)
+    }
+
+    /// Puts a line in the view for the desktop app to read aloud, and marks it as playing in the echo guard so the microphone does not
+    /// take it for a command. The line ends when the app says so, or after `speechLimit`.
+    private func speak(_ text: String) {
+        lastLine += 1
+        let id = lastLine
+        lines[id] = (text, agent.echo.began(text, at: now()))
+        for old in lines.keys.sorted().dropLast(4) { speechEnded(id: old); lines[old] = nil }
+        view.speak = DesktopAgentView.Speak(id: id, text: text)
+        Task { [weak self] in
+            guard let self else { return }
+            await sleeper(Self.speechLimit)
+            speechEnded(id: id)
+        }
+    }
+
+    /// The text of a line the client may still play, or nil for a line it never had.
+    package func speechText(id: Int) -> String? { lines[id]?.text }
+
+    /// The desktop app finished playing the line, or could not.
+    package func speechEnded(id: Int) {
+        guard let line = lines[id] else { return }
+        agent.echo.ended([line.echo], at: now())
+    }
+
+    private func endSpeech() {
+        for id in lines.keys { speechEnded(id: id) }
+    }
+
     // MARK: The end
 
     private func begin(title: String, detail: String) {
@@ -509,6 +617,7 @@ package final class DesktopAgentRunner {
         view.flame = nil
         flameSide = nil
         view.canResume = false
+        view.speak = nil
         publish()
     }
 
@@ -551,7 +660,9 @@ package final class DesktopAgentRunner {
         endResult = silent ? nil : ended
         var hold: TimeInterval = 0
         if let outcome, !silent, let notice = DesktopEndNotice.notice(for: outcome) {
-            hold = notice.hold(spokenSeconds: 0)
+            let speaks = DesktopEndNotice.speaks(notice, context: speakContext(startedByChat: result.startedByChat))
+            hold = notice.hold(spokenSeconds: speaks ? DesktopEndNotice.estimatedSeconds(of: notice.spoken) : 0)
+            if speaks, let line = notice.spoken { speak(line) }
             if view.card?.kind != "approval" {
                 switch notice.kind {
                 case .failure: view.card = Self.card(.failure(notice.text, offersSettings: DesktopCard.needsSettings(notice.text, missingKey: agent.missingKey)))

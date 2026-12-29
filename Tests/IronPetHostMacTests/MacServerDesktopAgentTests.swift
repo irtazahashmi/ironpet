@@ -16,23 +16,41 @@ final class MacServerDesktopAgentTests: XCTestCase {
     }()
 
     private var host: HostApp?
+    /// The lines the host wrote to its log.
+    private var logged: [String] = []
 
     override func setUp() async throws {
         _ = Self.root
+        logged = []
+        DesktopInterruptWords.current = DesktopInterruptWords.defaults
         ConfigStore.shared.update { $0.desktopControl = Config.DesktopControl(enabled: true) }
     }
 
     override func tearDown() async throws {
+        DesktopInterruptWords.current = DesktopInterruptWords.defaults
         await host?.stop()
         host = nil
         AgentRegistry.live = nil
         ConfigStore.shared.update { $0.desktopControl = Config.DesktopControl() }
     }
 
-    private func start() async throws -> HostApp {
+    /// A model that thinks until the task is stopped, so a task is running while the test talks to it.
+    private final class WaitingProvider: DesktopModelProvider, @unchecked Sendable {
+        var name = "Waiting model"
+        func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
+                  run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
+            for _ in 0..<3000 {
+                try Task.checkCancellation()
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return DesktopTurn(text: "Nothing to do.", calls: [], stopReason: "end_turn", headers: 0.01, firstCall: nil, total: 0.03)
+        }
+    }
+
+    private func start(provider: DesktopModelProvider? = nil) async throws -> HostApp {
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Agent host", autoAllowPairing: true))
         var deps = MacServerDesktopAgent.Dependencies()
-        deps.ax = IdleDesktopAX()
+        deps.ax = IdleDesktopAX(granted: provider != nil)
         deps.opener = IdleDesktopOpener()
         deps.capturer = IdleDesktopCapturer()
         deps.clipboard = IdleDesktopClipboard()
@@ -41,6 +59,8 @@ final class MacServerDesktopAgentTests: XCTestCase {
         deps.watchInput = false
         deps.locked = { false }
         deps.transcribe = { clip, _ in String(decoding: clip, as: UTF8.self) }
+        deps.log = { [weak self] line in self?.logged.append(line) }
+        if let provider { deps.provider = { provider } }
         app.add(MacServerDesktopAgent.hostExtension(capture: MacServerCapture(), dependencies: deps))
         try await app.start()
         host = app
@@ -327,5 +347,124 @@ final class MacServerDesktopAgentTests: XCTestCase {
         let text = ((result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
         XCTAssertEqual(result["isError"] as? Bool, false, text)
         XCTAssertTrue(text.contains("has not run a request"), text)
+    }
+
+    // MARK: Talking while a task runs (feat 1325)
+
+    private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+        for _ in 0..<300 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(condition(), what)
+    }
+
+    private func clip(_ words: String) -> Data { Data(words.utf8) }
+
+    /// S1: a stop word the user added stops a running task, and a wait word pauses it. Both come through the heard route.
+    func testASentenceHeardDuringATaskStopsOrPausesItByItsFirstWords() async throws {
+        let app = try await start(provider: WaitingProvider())
+        let desktop = try await token(app)
+        let agent = try XCTUnwrap(app.api.desktopAgent)
+        let patch = try await call(app, desktop, "PATCH", "/v1/settings",
+                                   body: try json(["desktopControl": ["stopWords": ["stop", "halt"], "waitWords": ["hold on"]]]), type: "application/json")
+        XCTAssertEqual(patch.status, 200, "\(patch.json)")
+        try await waitUntil("the host applied the words") { DesktopInterruptWords.current.stop.contains("halt") }
+        let on = try await call(app, desktop, "POST", "/v1/desktop-agent/mode", body: try json(["on": true]), type: "application/json")
+        XCTAssertEqual(on.status, 200)
+        let started = try await call(app, desktop, "POST", "/v1/desktop-agent/start", body: try json(["transcript": "tidy the desktop"]), type: "application/json")
+        XCTAssertEqual(started.status, 202, "\(started.json)")
+        try await waitUntil("the task runs (state \(agent.runner.agent.state), view \(agent.runner.view.mode), \(agent.runner.view.title), \(agent.runner.view.card?.text ?? ""))") { agent.runner.agent.state == .thinking }
+
+        let other = try await call(app, desktop, "POST", "/v1/desktop-agent/heard", body: clip("what a nice day"), type: "audio/wav")
+        XCTAssertEqual(other.json["outcome"] as? String, "ignored", "\(other.json)")
+        XCTAssertTrue(agent.runner.agent.isRunning)
+        let paused = try await call(app, desktop, "POST", "/v1/desktop-agent/heard", body: clip("hold on"), type: "audio/wav")
+        XCTAssertEqual(paused.json["outcome"] as? String, "paused", "\(paused.json)")
+        XCTAssertEqual(agent.runner.agent.state, .paused)
+        let stopped = try await call(app, desktop, "POST", "/v1/desktop-agent/heard", body: clip("halt, that's enough"), type: "audio/wav")
+        XCTAssertEqual(stopped.json["outcome"] as? String, "stopped", "\(stopped.json)")
+        try await waitUntil("the task ended") { !agent.runner.agent.isRunning }
+        await agent.currentRun?.value
+    }
+
+    /// S4: the line the helper reads aloud is not a command when the microphone hears it back.
+    func testTheHelpersOwnVoiceHeardDuringATaskIsDroppedAndTheTaskKeepsRunning() async throws {
+        let app = try await start(provider: WaitingProvider())
+        let desktop = try await token(app)
+        let agent = try XCTUnwrap(app.api.desktopAgent)
+        _ = try await call(app, desktop, "POST", "/v1/desktop-agent/mode", body: try json(["on": true]), type: "application/json")
+        _ = try await call(app, desktop, "POST", "/v1/desktop-agent/start", body: try json(["transcript": "tidy the desktop"]), type: "application/json")
+        try await waitUntil("the task runs") { agent.runner.agent.state == .thinking }
+        let line = "Stop the music when the song ends"
+        agent.runner.agent.echo.began(line)
+        let heard = try await call(app, desktop, "POST", "/v1/desktop-agent/heard", body: clip(line), type: "audio/wav")
+        XCTAssertEqual(heard.json["outcome"] as? String, "own_voice", "\(heard.json)")
+        XCTAssertTrue(agent.runner.agent.isRunning)
+        _ = try await call(app, desktop, "POST", "/v1/desktop-agent/stop")
+        await agent.currentRun?.value
+    }
+
+    func testTheHeardAndSpeechRoutesAreForTheDesktopAppOnThisComputerOnly() async throws {
+        let app = try await start()
+        let phone = try await token(app, kind: .phone)
+        let desktop = try await token(app)
+        for path in ["/v1/desktop-agent/heard", "/v1/desktop-agent/speech/1", "/v1/desktop-agent/speech/1/ended"] {
+            let none = try await call(app, nil, "POST", path)
+            XCTAssertEqual(none.status, 401, path)
+            let refused = try await call(app, phone, "POST", path, body: clip("stop"), type: "audio/wav")
+            XCTAssertEqual(refused.status, 403, path)
+        }
+        let idle = try await call(app, desktop, "POST", "/v1/desktop-agent/heard", body: clip("stop"), type: "audio/wav")
+        XCTAssertEqual(idle.status, 200)
+        XCTAssertEqual(idle.json["outcome"] as? String, "ignored", "with no task there is nothing to stop")
+        let unknown = try await call(app, desktop, "POST", "/v1/desktop-agent/speech/7")
+        XCTAssertEqual(unknown.status, 404, "a line the view never had")
+        let bad = try await call(app, desktop, "POST", "/v1/desktop-agent/speech/seven")
+        XCTAssertEqual(bad.status, 400)
+        let ended = try await call(app, desktop, "POST", "/v1/desktop-agent/speech/7/ended")
+        XCTAssertEqual(ended.status, 200)
+    }
+
+    /// A line of the view is spoken with the saved voice and the speech route answers its audio. With no speech engine the route says so.
+    func testTheViewsLineToSpeakHasAnAudioRouteAndTheEndedRouteClosesItsEchoWindow() async throws {
+        ConfigStore.shared.update { $0.desktopControl.speakReplies = true; $0.speech.model = "mlx-community/Kokoro-82M-bf16" }
+        defer { ConfigStore.shared.update { $0.speech = Config.Speech() } }
+        let app = try await start()
+        let desktop = try await token(app)
+        let agent = try XCTUnwrap(app.api.desktopAgent)
+        _ = try await call(app, desktop, "POST", "/v1/desktop-agent/start", body: try json(["transcript": "tidy the desktop"]), type: "application/json")
+        await agent.currentRun?.value
+        let view = try await call(app, desktop, "GET", "/v1/desktop-agent")
+        let speak = try XCTUnwrap(view.json["speak"] as? [String: Any], "\(view.json)")
+        let id = try XCTUnwrap(speak["id"] as? Int)
+        XCTAssertFalse((speak["text"] as? String ?? "").isEmpty)
+        XCTAssertTrue(agent.runner.agent.echo.isSpeaking, "the line counts as playing from the moment the view carries it")
+        let audio = try await call(app, desktop, "POST", "/v1/desktop-agent/speech/\(id)")
+        XCTAssertEqual(audio.status, 200, "\(audio.json)")
+        XCTAssertNotNil(audio.json["chunks"] as? [String])
+        let ended = try await call(app, desktop, "POST", "/v1/desktop-agent/speech/\(id)/ended")
+        XCTAssertEqual(ended.status, 200)
+        XCTAssertFalse(agent.runner.agent.echo.isSpeaking)
+    }
+
+    /// S1: a patch of the words reaches `DesktopInterruptWords.current` on the host and writes its change line, counts only.
+    func testAPatchOfTheWordListsSetsTheHostsWordsAndWritesTheChangeLine() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let published = try await call(app, desktop, "GET", "/v1/settings")
+        let section = try XCTUnwrap(published.json["desktopControl"] as? [String: Any])
+        XCTAssertEqual(section["talkDuringTask"] as? Bool, true, "a client tells a server that has the heard route by this flag")
+        XCTAssertEqual(section["stopWords"] as? [String], DesktopInterruptWords.defaults.stop)
+        let patch = try await call(app, desktop, "PATCH", "/v1/settings",
+                                   body: try json(["desktopControl": ["stopWords": ["Halt!", "stop"], "waitWords": ["hold on", "one sec"], "speakReplies": true]]),
+                                   type: "application/json")
+        XCTAssertEqual(patch.status, 200, "\(patch.json)")
+        try await waitUntil("the host applied the words") { DesktopInterruptWords.current.stop.contains("halt") }
+        XCTAssertEqual(DesktopInterruptWords.current, DesktopInterruptWords.Lists(stop: ["halt", "stop"], wait: ["hold on", "one sec"]))
+        XCTAssertEqual(logged, ["Interrupt words changed: stop words 2, wait words 2."])
+        XCTAssertTrue(ConfigStore.shared.config.desktopControl.speakReplies)
+        for bad in [["stopWords": "stop"], ["waitWords": Array(repeating: "x", count: 21)], ["speakReplies": "yes"]] as [[String: Any]] {
+            let refused = try await call(app, desktop, "PATCH", "/v1/settings", body: try json(["desktopControl": bad]), type: "application/json")
+            XCTAssertEqual(refused.status, 400, "\(bad)")
+        }
+        ConfigStore.shared.update { $0.desktopControl.speakReplies = false }
     }
 }

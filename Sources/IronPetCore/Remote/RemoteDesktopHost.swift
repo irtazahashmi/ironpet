@@ -436,7 +436,8 @@ package struct RemoteDesktopHost {
     ].merging(desktopAgentKeys) { a, _ in a }
 
     /// Settings, Desktop agent: the keys the desktop app's page writes, with the Mac's ranges. An empty model name or folder is allowed
-    /// (the provider's default, and off), so these are `.freeText`, not `.text`. The words that stop and pause a task are not here yet.
+    /// (the provider's default, and off), so these are `.freeText`, not `.text`. The two word lists are lists of texts, at most
+    /// `DesktopInterruptWords.maxEntries` each, and the host cleans them the way the Mac's field does.
     private static let desktopAgentKeys: [String: Rule] = [
         "desktopControl.agentProvider": .choice(DesktopAgentProvider.allCases.map(\.rawValue)),
         "desktopControl.agentModel": .freeText(max: 128),
@@ -448,6 +449,9 @@ package struct RemoteDesktopHost {
         "desktopControl.taskLimit.dollars": .double(0.01...DesktopTaskLimit.maxDollars),
         "desktopControl.agentEndPauseSeconds": .double(Config.DesktopControl.agentEndPauseRange),
         "desktopControl.saveFramesFolder": .freeText(max: 1024),
+        "desktopControl.stopWords": .textList(max: DesktopInterruptWords.maxEntries),
+        "desktopControl.waitWords": .textList(max: DesktopInterruptWords.maxEntries),
+        "desktopControl.speakReplies": .bool,
     ]
 
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {

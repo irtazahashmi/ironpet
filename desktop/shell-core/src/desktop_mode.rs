@@ -18,6 +18,8 @@ pub const MIC_SILENCE: f64 = 2.1;
 pub const DEFAULT_END_PAUSE: f64 = 1.1;
 /// A request shorter than this has no words in it: 0.3 s of 16 kHz samples.
 pub const MIN_SAMPLES: usize = 4_800;
+/// How long after a line the app read aloud the room still returns it, so nothing is sent for this long. The Mac's `DesktopEchoGuard.tail`.
+pub const ECHO_TAIL: f64 = 2.0;
 /// The sound kept from just before a task ends, so a request that starts as it ends keeps its first syllable.
 pub const PRE_ROLL: f64 = 0.5;
 
@@ -64,6 +66,11 @@ pub enum Action {
     TurnOff(OffReason),
     /// `POST /v1/desktop-agent/start` with this sentence as a WAV.
     Send(Vec<i16>),
+    /// `POST /v1/desktop-agent/heard` with this sentence as a WAV: it was said while a task runs, asks or waits paused. The server stops
+    /// the task on a stop word, pauses it on a wait word and drops anything else.
+    SendHeard(Vec<i16>),
+    /// Read the line of this id aloud: fetch `POST /v1/desktop-agent/speech/:id`, play it, then tell the machine with `line_ended`.
+    Play(i64),
     /// `POST /v1/desktop-agent/stop` with `by: esc`.
     StopByEsc,
     /// Fade the drawing out.
@@ -82,6 +89,8 @@ pub struct ModeView {
     pub paused_resumable: bool,
     /// Marks of the `draw` tool show.
     pub ink: bool,
+    /// The id of the line the server asks the app to read aloud.
+    pub speak: Option<i64>,
 }
 
 /// Notices a microphone that is open but delivers no sound. An engine that lost its input after a route change keeps running, so
@@ -143,6 +152,15 @@ pub struct DesktopMode {
     watchdog: MicWatchdog,
     opened_at: Option<f64>,
     last_sample: Option<f64>,
+    /// The server takes sentences heard while a task runs (`POST /v1/desktop-agent/heard`).
+    heard_supported: bool,
+    /// A line is being read aloud, so the microphone hears the app itself.
+    playing: bool,
+    /// When the last line ended, plus `ECHO_TAIL`.
+    quiet_until: Option<f64>,
+    /// The id of the newest line the view carried. The first view of a run only records it, because it is a line from before this run.
+    last_line: Option<i64>,
+    viewed: bool,
 }
 
 impl Default for DesktopMode {
@@ -165,6 +183,11 @@ impl DesktopMode {
             watchdog: MicWatchdog::default(),
             opened_at: None,
             last_sample: None,
+            heard_supported: false,
+            playing: false,
+            quiet_until: None,
+            last_line: None,
+            viewed: false,
         }
     }
 
@@ -175,6 +198,23 @@ impl DesktopMode {
     /// The setting changed. It applies to the next sentence.
     pub fn set_end_pause(&mut self, end_pause: f64) {
         self.cutter.activity.tuning = Self::tuning(end_pause);
+    }
+
+    /// Whether the server takes sentences heard while a task runs. Without it they are dropped, as before.
+    pub fn set_heard_supported(&mut self, supported: bool) {
+        self.heard_supported = supported;
+    }
+
+    /// A line was read aloud to its end (`played`), or could not be played. The microphone stays closed to sound for `ECHO_TAIL` after
+    /// a line that played, because the room returns it.
+    pub fn line_ended(&mut self, now: f64, played: bool) {
+        self.playing = false;
+        self.quiet_until = played.then_some(now + ECHO_TAIL);
+    }
+
+    /// The app's own voice is on, or was a moment ago: nothing heard now is the user's.
+    fn hears_itself(&self, now: f64) -> bool {
+        self.playing || self.quiet_until.is_some_and(|until| now < until)
     }
 
     /// The microphone is open for the mode.
@@ -216,6 +256,8 @@ impl DesktopMode {
         self.watchdog = MicWatchdog::default();
         self.opened_at = None;
         self.last_sample = None;
+        self.playing = false;
+        self.quiet_until = None;
     }
 
     fn off(&mut self, reason: OffReason) -> Vec<Action> {
@@ -265,6 +307,18 @@ impl DesktopMode {
     /// The server's view changed.
     pub fn view_changed(&mut self, view: &ModeView) -> Vec<Action> {
         let mut actions = Vec::new();
+        if let Some(id) = view.speak {
+            // A line the app has not read yet. The first view of a run carries a line from before it, which is not read.
+            if self.viewed && self.last_line != Some(id) {
+                self.playing = true;
+                self.quiet_until = None;
+                self.cutter.reset();
+                self.pre_roll.clear();
+                actions.push(Action::Play(id));
+            }
+            self.last_line = Some(id);
+        }
+        self.viewed = true;
         if view.mode_on {
             if self.on {
                 self.confirmed = true;
@@ -344,18 +398,31 @@ impl DesktopMode {
         self.off(if by_user { OffReason::VoiceShortcut } else { OffReason::VoiceMode })
     }
 
-    /// Sound from the microphone. A sentence that ends while no task runs becomes a request. Sound heard while a task runs, asks or is
-    /// paused is dropped.
+    /// Sound from the microphone. A sentence that ends while no task runs becomes a request. A sentence that ends while a task runs,
+    /// asks or is paused goes to the server as heard (`SendHeard`) when it takes them, and is dropped when it does not. Nothing is sent
+    /// while a line the app reads aloud plays, or for `ECHO_TAIL` after it: that sound is the app's own voice.
     pub fn audio(&mut self, samples: &[i16], now: f64) -> Vec<Action> {
         if !self.on {
             return vec![];
         }
         self.last_sample = Some(now);
+        if self.hears_itself(now) {
+            self.cutter.reset();
+            self.pre_roll.clear();
+            return vec![];
+        }
         if self.busy {
             self.pre_roll.extend_from_slice(samples);
             let keep = (PRE_ROLL * f64::from(SAMPLE_RATE)) as usize;
             if self.pre_roll.len() > keep {
                 self.pre_roll.drain(..self.pre_roll.len() - keep);
+            }
+            if self.heard_supported {
+                if let Some(Cut::Finished(sentence)) = self.cutter.feed(samples, level(samples)) {
+                    if sentence.len() >= MIN_SAMPLES {
+                        return vec![Action::SendHeard(sentence)];
+                    }
+                }
             }
             return vec![];
         }
@@ -416,6 +483,24 @@ mod tests {
         actions.iter().filter(|a| matches!(a, Action::Send(_))).count()
     }
 
+    fn heards(actions: &[Action]) -> usize {
+        actions.iter().filter(|a| matches!(a, Action::SendHeard(_))).count()
+    }
+
+    fn plays(actions: &[Action]) -> Vec<i64> {
+        actions.iter().filter_map(|a| if let Action::Play(id) = a { Some(*id) } else { None }).collect()
+    }
+
+    fn speaking(id: i64, busy: bool) -> ModeView {
+        ModeView { mode_on: true, busy, speak: Some(id), ..Default::default() }
+    }
+
+    fn talking() -> DesktopMode {
+        let mut mode = on();
+        mode.set_heard_supported(true);
+        mode
+    }
+
     #[test]
     fn the_shortcut_turns_the_mode_on_and_opens_the_microphone() {
         let mut mode = DesktopMode::default();
@@ -437,13 +522,120 @@ mod tests {
     }
 
     #[test]
-    fn a_sentence_heard_while_a_task_runs_is_dropped() {
+    fn a_sentence_heard_while_a_task_runs_is_dropped_by_a_server_that_does_not_take_it() {
         let mut mode = on();
         let mut now = 0.0;
         mode.view_changed(&busy());
-        assert_eq!(sends(&say(&mut mode, &mut now)), 0);
+        let heard = say(&mut mode, &mut now);
+        assert_eq!((sends(&heard), heards(&heard)), (0, 0));
         mode.view_changed(&idle());
         assert_eq!(sends(&say(&mut mode, &mut now)), 1, "the next one runs");
+    }
+
+    #[test]
+    fn a_sentence_heard_while_a_task_runs_asks_or_waits_paused_is_sent_as_heard() {
+        let mut mode = talking();
+        let mut now = 0.0;
+        mode.view_changed(&busy());
+        let heard = say(&mut mode, &mut now);
+        assert_eq!((sends(&heard), heards(&heard)), (0, 1), "a heard sentence is not a request");
+        mode.view_changed(&idle());
+        let request = say(&mut mode, &mut now);
+        assert_eq!((sends(&request), heards(&request)), (1, 0), "while the view is idle it is still a request");
+        assert!(mode.is_on());
+    }
+
+    #[test]
+    fn a_heard_sentence_shorter_than_a_third_of_a_second_is_not_sent() {
+        let mut mode = talking();
+        mode.view_changed(&busy());
+        let (mut now, mut sent) = (0.0, 0);
+        for (frame, frames) in [(vec![1i16; 160], 50), (vec![12000i16; 160], 14), (vec![1i16; 160], 200)] {
+            for _ in 0..frames {
+                now += 0.01;
+                sent += heards(&mode.audio(&frame, now));
+            }
+        }
+        assert_eq!(sent, 0);
+    }
+
+    #[test]
+    fn with_the_mode_off_nothing_is_sent_while_a_task_runs() {
+        let mut mode = DesktopMode::default();
+        mode.set_heard_supported(true);
+        let mut now = 0.0;
+        mode.view_changed(&busy());
+        let heard = say(&mut mode, &mut now);
+        assert!(heard.is_empty(), "the microphone belongs to the mode, and the mode is off: {heard:?}");
+        assert!(!mode.is_on());
+    }
+
+    #[test]
+    fn a_new_line_in_the_view_gives_one_play_and_the_same_line_twice_gives_one() {
+        let mut mode = talking();
+        assert_eq!(plays(&mode.view_changed(&speaking(7, false))), vec![7]);
+        assert!(plays(&mode.view_changed(&speaking(7, false))).is_empty(), "the next view still carries the line");
+        assert!(plays(&mode.view_changed(&speaking(7, true))).is_empty());
+        assert!(plays(&mode.view_changed(&idle())).is_empty(), "the line leaves the view");
+        assert_eq!(plays(&mode.view_changed(&speaking(8, false))), vec![8]);
+    }
+
+    #[test]
+    fn a_line_from_before_this_run_is_not_read() {
+        let mut mode = DesktopMode::default();
+        assert!(plays(&mode.view_changed(&speaking(3, false))).is_empty());
+        assert_eq!(plays(&mode.view_changed(&speaking(4, false))), vec![4]);
+    }
+
+    #[test]
+    fn a_line_is_read_with_the_mode_off_too() {
+        let mut mode = DesktopMode::default();
+        mode.view_changed(&ModeView::default());
+        let view = ModeView { speak: Some(1), ..Default::default() };
+        assert_eq!(plays(&mode.view_changed(&view)), vec![1]);
+    }
+
+    #[test]
+    fn nothing_is_sent_while_a_line_plays_and_for_two_seconds_after_it() {
+        for busy_view in [false, true] {
+            let mut mode = talking();
+            let mut now = 0.0;
+            let view = |id| ModeView { mode_on: true, busy: busy_view, speak: id, ..Default::default() };
+            mode.view_changed(&view(None));
+            mode.view_changed(&view(Some(1)));
+            let during = say(&mut mode, &mut now);
+            assert!(during.is_empty(), "the app hears its own voice (busy {busy_view}): {during:?}");
+            mode.line_ended(now, true);
+            // The sentence that follows starts inside the tail, and what the room still returns is dropped with it.
+            let tail = say(&mut mode, &mut now);
+            assert!(tail.is_empty(), "the tail of the line (busy {busy_view}): {tail:?}");
+            now += ECHO_TAIL;
+            let after = say(&mut mode, &mut now);
+            assert_eq!(sends(&after) + heards(&after), 1, "the user's own sentence goes after the tail (busy {busy_view})");
+        }
+    }
+
+    #[test]
+    fn a_line_that_could_not_be_played_leaves_no_tail() {
+        let mut mode = talking();
+        let mut now = 0.0;
+        mode.view_changed(&idle());
+        mode.view_changed(&speaking(1, false));
+        mode.line_ended(now, false);
+        assert_eq!(sends(&say(&mut mode, &mut now)), 1);
+    }
+
+    #[test]
+    fn turning_the_mode_off_forgets_a_line_that_still_plays() {
+        let mut mode = talking();
+        mode.view_changed(&idle());
+        mode.view_changed(&speaking(1, false));
+        mode.close_button();
+        mode.press(0.0, &ModeView::default());
+        mode.post_on_done(true);
+        mode.view_changed(&idle());
+        let mut now = 0.0;
+        assert_eq!(sends(&say(&mut mode, &mut now)), 1, "a new run does not wait for a line of the old one");
     }
 
     #[test]

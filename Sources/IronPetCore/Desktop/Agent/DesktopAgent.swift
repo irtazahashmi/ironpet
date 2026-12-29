@@ -810,7 +810,7 @@ package final class DesktopAgent {
     }
 
     /// A sentence dropped before the voice gate, so the Helper log lists it with the reason. The model is not asked.
-    private func dropped(_ text: String, reason: String) {
+    package func dropped(_ text: String, reason: String) {
         gateLog?.record(VoiceGateDecision(at: now(), source: .helper, text: text, verdict: nil, outcome: .dropped, reason: reason))
     }
 

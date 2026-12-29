@@ -4,6 +4,7 @@ import ImageIO
 import IronPetCore
 import IronPetHostKit
 import IronPetKit
+import os
 
 /// The voice agent that controls the Mac, on the Mac server. The engine is the Swift app's: `DesktopAgent` with the Live adapters
 /// (Accessibility, the screen feed, the recorder, the clipboard). `DesktopAgentRunner` carries one request from a recording the desktop
@@ -33,6 +34,8 @@ package final class MacServerDesktopAgent {
         /// Watches the user's own keys and mouse while a request runs.
         package var watchInput = true
         package var locked: () -> Bool = MacServerDesktopAgent.screenLocked
+        /// Where a line for the helper log goes: ironpet's log, as the Mac app writes it. A test replaces it.
+        package var log: (String) -> Void = { line in Logger(subsystem: "com.ironpet", category: "desktop-agent").notice("\(line, privacy: .public)") }
 
         package init() {}
     }
@@ -52,6 +55,7 @@ package final class MacServerDesktopAgent {
     private var monitor: MacInputMonitor?
     private var quiet: DesktopModeQuiet?
     private var cachedSaver: (key: String, saver: DesktopFrameSaver?)?
+    private var configToken: ChangeToken?
 
     package init(capture: MacServerCapture, dependencies: Dependencies? = nil) {
         self.capture = capture
@@ -128,6 +132,12 @@ package final class MacServerDesktopAgent {
 
         let runner = DesktopAgentRunner(agent: agent, config: { config.config })
         holder.runner = runner
+        // The words that stop and pause a task are read from the config at launch and after every change, as the Mac app does.
+        applyInterruptWords(config.config, log: false)
+        configToken = config.changes.observe { [weak self] in
+            // `ConfigStore` publishes before it stores, so the new value is read on the next main-actor turn.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyInterruptWords(config.config, log: true) } }
+        }
         // The `draw` tool's marks go to the runner, which publishes them for the desktop app to draw. They keep out of the app's card.
         screen.drawSink = { [weak runner] shapes, message, window, app in
             MainActor.assumeIsolated { runner?.drawing(shapes, message: message, window: window, app: app) }
@@ -168,7 +178,16 @@ package final class MacServerDesktopAgent {
         api.desktop?.triggerStore = agent.triggers
     }
 
+    /// Sets `DesktopInterruptWords.current` from the config's two lists, cleaned the way the Mac's field cleans them. A change writes its
+    /// counts to the Helper log, never the words.
+    package func applyInterruptWords(_ config: Config, log: Bool) {
+        let words = DesktopInterruptWords.resolve(stopEntries: config.desktopControl.stopWords, waitEntries: config.desktopControl.waitWords).lists
+        if log, let line = DesktopInterruptWords.changeLine(from: DesktopInterruptWords.current, to: words) { dependencies.log(line) }
+        DesktopInterruptWords.current = words
+    }
+
     package func stop() {
+        configToken = nil
         runner?.closeHelper()
         quiet?.stop()
         monitor?.stop()

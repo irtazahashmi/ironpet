@@ -49,6 +49,8 @@ const NOTE_FOR: Duration = Duration::from_secs(6);
 enum Post {
     Mode(bool, Option<&'static str>),
     Clip(Vec<i16>),
+    /// A sentence said while a task runs. The server stops or pauses the task by its first words.
+    Heard(Vec<i16>),
     StopByEsc,
     ClearInk,
     Resume,
@@ -59,6 +61,8 @@ enum Posted {
     /// The answer to the mode's `on`.
     ModeOn(Result<(), String>),
     Failed(String),
+    /// The server has no route for sentences heard during a task (404): they are dropped here, as before.
+    HeardUnsupported,
 }
 
 enum Slot<V> {
@@ -89,6 +93,9 @@ pub struct Agent {
     began: Instant,
     posts: Option<std::sync::mpsc::Sender<Post>>,
     posted: Option<std::sync::mpsc::Receiver<Posted>>,
+    /// The thread that reads the server's lines aloud, one after the other, and what it finished: the id and whether it played.
+    speech: Option<std::sync::mpsc::Sender<i64>>,
+    lines_done: Option<std::sync::mpsc::Receiver<(i64, bool)>>,
     samples: Vec<i16>,
     /// The server showed the avatar listening since this recording began.
     heard_listening: bool,
@@ -161,6 +168,8 @@ pub fn make(state: &Entity<AppState>, windows: Rc<RefCell<Windows>>, open_settin
             began: Instant::now(),
             posts: None,
             posted: None,
+            speech: None,
+            lines_done: None,
             samples: Vec::new(),
             heard_listening: false,
             pumping: false,
@@ -269,6 +278,9 @@ impl Agent {
                     if let Ok(settings) = setup.client.settings() {
                         let pause = settings.get("desktopControl").and_then(|c| c.get("agentEndPauseSeconds")).and_then(|v| v.as_f64()).unwrap_or(DEFAULT_END_PAUSE);
                         self.mode.set_end_pause(pause);
+                        // Only a server that has the heard route takes sentences during a task.
+                        let talks = settings.get("desktopControl").and_then(|c| c.get("talkDuringTask")).and_then(|v| v.as_bool()).unwrap_or(false);
+                        self.mode.set_heard_supported(talks);
                     }
                     match Mic::start() {
                         Ok(mic) => {
@@ -314,6 +326,8 @@ impl Agent {
                 ModeAction::PostOn => self.post(Post::Mode(true, None)),
                 ModeAction::TurnOff(reason) => self.post(Post::Mode(false, Some(reason.tag()))),
                 ModeAction::Send(samples) => self.post(Post::Clip(samples)),
+                ModeAction::SendHeard(samples) => self.post(Post::Heard(samples)),
+                ModeAction::Play(id) => self.play_line(id, cx),
                 ModeAction::StopByEsc => self.post(Post::StopByEsc),
                 ModeAction::ClearInk => self.post(Post::ClearInk),
                 ModeAction::Resume => self.post(Post::Resume),
@@ -333,6 +347,19 @@ impl Agent {
         std::thread::spawn(move || {
             let client = setup.client;
             while let Ok(post) = post_rx.recv() {
+                // A sentence heard during a task waits for its transcription on the server. It goes on its own thread, so an Esc or an
+                // off that follows is not held behind it.
+                if let Post::Heard(samples) = post {
+                    let (client, done_tx) = (client.clone(), done_tx.clone());
+                    std::thread::spawn(move || {
+                        // The answer says what the server did. The task's own view follows as an event, so nothing is drawn here. A 404 is
+                        // a server without the route. Any other failure is a sentence that came after the task ended.
+                        if let Err(ClientError::Api { status: 404, .. }) = client.desktop_agent_heard(&wav_bytes(&samples)) {
+                            let _ = done_tx.send(Posted::HeardUnsupported);
+                        }
+                    });
+                    continue;
+                }
                 match post {
                     Post::Mode(on, reason) => {
                         let result = client.desktop_agent_mode(on, reason).map_err(|e| Self::failure_text(&e));
@@ -348,6 +375,7 @@ impl Agent {
                             }
                         }
                     }
+                    Post::Heard(_) => {}
                     Post::StopByEsc => {
                         let _ = client.desktop_agent_stop_by_esc();
                     }
@@ -362,6 +390,52 @@ impl Agent {
         });
         self.posts = Some(post_tx);
         self.posted = Some(done_rx);
+    }
+
+    /// Reads a line of the server's view aloud with the voice the server holds: fetches its audio, plays it to the end, then tells the
+    /// server, so its echo guard counts the tail from the real end, and tells the mode, which keeps the microphone's sound out for the tail.
+    fn play_line(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else {
+            self.mode.line_ended(self.clock(), false);
+            return;
+        };
+        if self.speech.is_none() {
+            let (line_tx, line_rx) = std::sync::mpsc::channel::<i64>();
+            let (done_tx, done_rx) = std::sync::mpsc::channel::<(i64, bool)>();
+            std::thread::spawn(move || {
+                let client = setup.client;
+                while let Ok(id) = line_rx.recv() {
+                    let played = match client.desktop_agent_speech(id) {
+                        Ok(wavs) if !wavs.is_empty() => Self::play_to_the_end(&wavs),
+                        _ => false,
+                    };
+                    let _ = client.desktop_agent_speech_ended(id);
+                    let _ = done_tx.send((id, played));
+                }
+            });
+            self.speech = Some(line_tx);
+            self.lines_done = Some(done_rx);
+        }
+        if let Some(speech) = &self.speech {
+            let _ = speech.send(id);
+        }
+    }
+
+    /// Plays the chunks in order and waits until the speaker is quiet. False when the speaker could not be opened.
+    fn play_to_the_end(wavs: &[Vec<u8>]) -> bool {
+        let Ok(speaker) = crate::voice_io::Speaker::open() else { return false };
+        for wav in wavs {
+            if speaker.play(wav).is_err() {
+                return false;
+            }
+        }
+        let limit = Instant::now() + Duration::from_secs(180);
+        while speaker.playing() && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        // The device still holds a little sound after its queue is empty.
+        std::thread::sleep(Duration::from_millis(150));
+        true
     }
 
     fn post(&self, post: Post) {
@@ -514,7 +588,13 @@ impl Agent {
                         notes.push(text);
                     }
                     Posted::Failed(text) => notes.push(text),
+                    Posted::HeardUnsupported => self.mode.set_heard_supported(false),
                 }
+            }
+        }
+        if let Some(done) = &self.lines_done {
+            while let Ok((_, played)) = done.try_recv() {
+                self.mode.line_ended(now, played);
             }
         }
         if refused {

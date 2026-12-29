@@ -637,6 +637,7 @@ package final class RemoteServer {
         addSessionSettingsRoutes(to: router)
         addDesktopAgentRoutes(to: router)
         addDesktopAgentLogRoutes(to: router)
+        addDesktopAgentTalkRoutes(to: router)
         addMeetingStartRoutes(to: router)
     }
 

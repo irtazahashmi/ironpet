@@ -13,11 +13,15 @@ use crate::settings_view::{Effect, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
 
-/// The three fields of the page.
+/// The fields of the page.
 pub(in crate::settings_view) struct DesktopAgentInputs {
     model: Synced,
     folder: Synced,
     dollars: Synced,
+    stop_words: Synced,
+    wait_words: Synced,
+    /// What the last commit of the two word fields refused or moved, shown under them.
+    word_notes: Vec<String>,
 }
 
 impl DesktopAgentInputs {
@@ -28,6 +32,11 @@ impl DesktopAgentInputs {
         let model = plain("", cx);
         let folder = plain(da::SUGGESTED_FOLDER, cx);
         let dollars = plain("10.00", cx);
+        let stop_words = plain(STOP_PLACEHOLDER.as_str(), cx);
+        let wait_words = plain(WAIT_PLACEHOLDER.as_str(), cx);
+        for field in [&stop_words, &wait_words] {
+            cx.subscribe(field, |this, _, _: &InputEvent, cx| this.commit_agent_words(cx)).detach();
+        }
         cx.subscribe(&model, |this, _, _: &InputEvent, cx| {
             this.commit_agent_model(cx)
         })
@@ -44,9 +53,16 @@ impl DesktopAgentInputs {
             model: Synced::new(model),
             folder: Synced::new(folder),
             dollars: Synced::new(dollars),
+            stop_words: Synced::new(stop_words),
+            wait_words: Synced::new(wait_words),
+            word_notes: Vec::new(),
         }
     }
 }
+
+/// The Mac's placeholders of the two fields: the default words.
+static STOP_PLACEHOLDER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| da::words_text(&da::default_stop_words()));
+static WAIT_PLACEHOLDER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| da::words_text(&da::default_wait_words()));
 
 impl SettingsView {
     /// Puts the host's values into the page's fields, and the provider's default model as the placeholder of the model name.
@@ -65,6 +81,8 @@ impl SettingsView {
             form.float("desktopControl.taskLimit.dollars")
                 .unwrap_or(da::DEFAULT_DOLLARS),
         );
+        let stop = da::words_text(&form.list("desktopControl.stopWords"));
+        let wait = da::words_text(&form.list("desktopControl.waitWords"));
         let placeholder = form
             .text("desktopControl.defaultModel")
             .unwrap_or("")
@@ -73,6 +91,8 @@ impl SettingsView {
         inputs.model.sync(&model, force, cx);
         inputs.folder.sync(&folder, force, cx);
         inputs.dollars.sync(&dollars, force, cx);
+        inputs.stop_words.sync(&stop, force, cx);
+        inputs.wait_words.sync(&wait, force, cx);
         inputs
             .model
             .input
@@ -135,6 +155,50 @@ impl SettingsView {
             da::commit_dollars(&mut pages.form, client, &text);
             Effect::None
         });
+    }
+
+    /// Saves the two word fields on Return or when one loses focus. They show again as the Mac cleans them, with what it refused.
+    fn commit_agent_words(&mut self, cx: &mut Context<Self>) {
+        let inputs = &self.inputs.desktop_agent;
+        let (stop, wait) = (inputs.stop_words.input.read(cx).text().to_string(), inputs.wait_words.input.read(cx).text().to_string());
+        let resolved = da::resolve_words(&stop, &wait);
+        self.show_words(
+            &da::Committed {
+                stop_text: da::words_text(&resolved.stop),
+                wait_text: da::words_text(&resolved.wait),
+                notes: resolved.notes,
+            },
+            cx,
+        );
+        self.run_pages(cx, move |pages, client| {
+            da::commit_words(&mut pages.form, client, &stop, &wait);
+            Effect::None
+        });
+    }
+
+    fn reset_agent_words(&mut self, cx: &mut Context<Self>) {
+        self.show_words(
+            &da::Committed {
+                stop_text: da::words_text(&da::default_stop_words()),
+                wait_text: da::words_text(&da::default_wait_words()),
+                notes: Vec::new(),
+            },
+            cx,
+        );
+        self.run_pages(cx, |pages, client| {
+            da::reset_words(&mut pages.form, client);
+            Effect::None
+        });
+    }
+
+    fn show_words(&mut self, shown: &da::Committed, cx: &mut Context<Self>) {
+        let inputs = &mut self.inputs.desktop_agent;
+        inputs.stop_words.last = shown.stop_text.clone();
+        inputs.wait_words.last = shown.wait_text.clone();
+        inputs.stop_words.input.update(cx, |input, cx| input.set_text(&shown.stop_text, cx));
+        inputs.wait_words.input.update(cx, |input, cx| input.set_text(&shown.wait_text, cx));
+        inputs.word_notes = shown.notes.clone();
+        cx.notify();
     }
 
     fn set_frame_saving(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -313,6 +377,20 @@ impl SettingsView {
             Row::TaskTime { on } => {
                 self.agent_switch("desktopControl.showTaskTime", label, *on, cx)
             }
+            Row::SpeakReplies { on, supported } => {
+                if *supported {
+                    self.agent_switch("desktopControl.speakReplies", label, *on, cx)
+                } else {
+                    self.too_old_row(label)
+                }
+            }
+            Row::Words { stop, wait, supported } => {
+                if *supported {
+                    self.words_rows(stop, wait, cx)
+                } else {
+                    self.too_old_row(label)
+                }
+            }
             Row::FrameSaving { folder } => {
                 let on = !folder.is_empty();
                 let switch = ui::switch("switch-agent-frames", on, true)
@@ -393,6 +471,37 @@ impl SettingsView {
         };
         let _ = form;
         Some(Self::captioned(row, body))
+    }
+
+    /// A row of a server that cannot take the talking settings: its name and the short line, with no control.
+    fn too_old_row(&self, label: &'static str) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .pb_2()
+            .child(line(label, None, div()))
+            .child(muted(self.pages.desktop_agent.talk_too_old_line()))
+    }
+
+    /// "Talking to the helper": the two fields, what the last commit refused, and the reset button.
+    fn words_rows(&self, stop: &[String], wait: &[String], cx: &mut Context<Self>) -> Div {
+        let inputs = &self.inputs.desktop_agent;
+        let field = |label: &'static str, input: &Synced| {
+            line(label, None, div().w(px(280.0)).child(framed(input.input.clone())))
+        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .child(line(da::TALKING_TITLE, None, div()))
+            .child(field(da::STOP_WORDS_LABEL, &inputs.stop_words))
+            .child(field(da::WAIT_WORDS_LABEL, &inputs.wait_words));
+        for note in &inputs.word_notes {
+            body = body.child(div().text_size(ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(note.clone()));
+        }
+        let has_work = !da::words_are_default(stop, wait);
+        let reset = button("agent-words-reset", da::RESET_WORDS, ui::palette().text).opacity(if has_work { 1.0 } else { 0.4 });
+        let reset = if has_work { reset.on_click(cx.listener(|this, _, _, cx| this.reset_agent_words(cx))) } else { reset };
+        body.child(line("", None, reset))
     }
 
     fn agent_switch(
