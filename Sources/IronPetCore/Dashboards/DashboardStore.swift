@@ -88,6 +88,12 @@ package final class DashboardStore {
     /// The delay before the next file poll, nil when the store does not watch the files.
     package var pollInterval: TimeInterval? { poll?.interval }
 
+    /// Ends the file poll, as `AutomationStore.stopWatching`.
+    package func stopWatching() {
+        poll?.stop()
+        poll = nil
+    }
+
     package init(paths: DashboardPaths = .standard, watch: Bool = true, power: PowerState? = nil, clock: JobClock? = nil) {
         self.paths = paths
         disk = DashboardDisk(paths: paths)

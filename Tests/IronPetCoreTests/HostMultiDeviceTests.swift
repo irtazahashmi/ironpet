@@ -64,14 +64,19 @@ final class HostMultiDeviceTests: XCTestCase {
         for (mac, other) in [(a!, b!), (b!, a!)] {
             let peer = SyncPeerRecord(nodeID: other.node, name: other.name, kind: .mac, direction: .outbound, lastSuccess: clock)
             let node = mac.node, name = mac.name
-            mac.service.devices = {
-                SessionDevices(thisNode: node, thisName: name, devices: [], peers: [peer], tokens: [], named: [], now: Date())
+            // The peers' last contact is the test clock, so "now" is too: with the real date a peer is reachable or not by the day the test runs.
+            mac.service.devices = { [unowned self] in
+                SessionDevices(thisNode: node, thisName: name, devices: [], peers: [peer], tokens: [], named: [], now: clock)
             }
         }
         on(a)
     }
 
     override func tearDown() async throws {
+        // The Macs go with the test, so the next test starts from nothing of this one.
+        a = nil
+        b = nil
+        phone = nil
         SyncFiles.shared = nil
         ThreadStore.directory = threadsBefore
         try? FileManager.default.removeItem(at: dir)

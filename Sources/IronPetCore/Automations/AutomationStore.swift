@@ -64,6 +64,13 @@ package final class AutomationStore {
     /// The delay before the next file poll, nil when the store does not watch the file.
     package var pollInterval: TimeInterval? { poll?.interval }
 
+    /// Ends the file poll. A host that shuts down calls it, so a store nobody uses any more does not read its file and log it into the
+    /// change log of whatever `SyncFiles.shared` is later.
+    package func stopWatching() {
+        poll?.stop()
+        poll = nil
+    }
+
     /// A new file starts with `defaults()`, which is empty in the app. ironpet adds no automation to an existing file.
     /// An existing file loses the shipped copies of automations that earlier builds added (`RetiredBuiltIns`) when the user
     /// never switched them on or edited them. One that was turned on or changed stays as the user's own.

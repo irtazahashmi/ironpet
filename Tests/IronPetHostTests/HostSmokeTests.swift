@@ -56,6 +56,18 @@ final class HostSmokeTests: XCTestCase {
         return app
     }
 
+    /// The host's stores poll their files every two seconds. A host that stopped must not keep reading the automations file and logging
+    /// it into the change log that `SyncFiles.shared` holds later, as a leftover host of an earlier test did (#1340).
+    func testStoppingTheHostEndsThePollsOfItsFileStores() async throws {
+        let app = try await startHost(bind: "none")
+        XCTAssertNotNil(app.automationService.store.pollInterval, "the host watches the automations file while it runs")
+        XCTAssertNotNil(app.api.dashboards.store.pollInterval, "and the dashboard folders")
+        host = nil
+        await app.stop()
+        XCTAssertNil(app.automationService.store.pollInterval)
+        XCTAssertNil(app.api.dashboards.store.pollInterval)
+    }
+
     private func pair(_ app: HostApp) async throws -> PairedDevice {
         let link = try XCTUnwrap(app.pairingLink())
         return try await PairingFlow(link: link, deviceName: "Smoke client", nodeID: nil, kind: .windows, pollInterval: .milliseconds(50)).run()
@@ -90,6 +102,7 @@ final class HostSmokeTests: XCTestCase {
 
     func testAutoAllowIsRefusedForANetworkAddress() async throws {
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "192.0.2.5", autoAllowPairing: true))
+        defer { app.stopFileWatching() }
         do {
             try await app.start()
             XCTFail("the host started with auto-allow on a network address")
@@ -101,6 +114,7 @@ final class HostSmokeTests: XCTestCase {
 
     func testTheHostRefusesANetworkAddressWithoutAutoAllowToo() async throws {
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "192.0.2.5"))
+        defer { app.stopFileWatching() }
         do {
             try await app.start()
             XCTFail("the host started on a network address")

@@ -22,7 +22,10 @@ final class MacServerSpeechTests: XCTestCase {
         guard Paths.root.standardizedFileURL.path != realRoot else { throw XCTSkip("Paths.root is the real \(realRoot).") }
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Speech host", autoAllowPairing: true))
         MacHostExtras.install(on: app)
-        defer { AgentRegistry.live = nil }
+        defer {
+            AgentRegistry.live = nil
+            app.stopFileWatching()
+        }
         XCTAssertNotNil(app.api.speechModels)
         XCTAssertTrue(app.api.voice.transcoder is MacAudioTranscoder)
         XCTAssertEqual(app.api.speechModels?.supported, OnDeviceVoiceModels.isSupported)

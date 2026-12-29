@@ -78,7 +78,10 @@ final class MacServerReplyDraftTests: XCTestCase {
 
     func testAPressDraftsWithTheAgentAndWritesIntoTheField() async throws {
         let host = try makeHost()
-        defer { AgentRegistry.live = nil }
+        defer {
+            AgentRegistry.live = nil
+            host.stopFileWatching()
+        }
         let spy = Spy()
         let engine = engine(spy, host: host)
         XCTAssertNotNil(host.server.replyDraft)
@@ -95,7 +98,10 @@ final class MacServerReplyDraftTests: XCTestCase {
 
     func testAnAppOnTheExcludedListIsNotReadAndTheOverlayGetsTheReason() async throws {
         let host = try makeHost()
-        defer { AgentRegistry.live = nil }
+        defer {
+            AgentRegistry.live = nil
+            host.stopFileWatching()
+        }
         let spy = Spy()
         let bank = CaptureApp(bundleId: "com.1password.1password", name: "1Password", pid: 12)
         let engine = engine(spy, host: host, app: bank)
@@ -114,7 +120,10 @@ final class MacServerReplyDraftTests: XCTestCase {
 
     func testTheWorkingStateCarriesTheFieldFrameFromTheTopLeftOfTheScreen() async throws {
         let host = try makeHost()
-        defer { AgentRegistry.live = nil }
+        defer {
+            AgentRegistry.live = nil
+            host.stopFileWatching()
+        }
         let spy = Spy()
         let engine = engine(spy, host: host)
         engine.controller?.loadPreview(.working, anchor: CGRect(x: 100, y: 100, width: 300, height: 40))
