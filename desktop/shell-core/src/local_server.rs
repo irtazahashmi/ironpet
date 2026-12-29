@@ -236,7 +236,10 @@ impl Local {
         };
         let tls = self.tls_folder.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| paths.data_folder.join("tls"));
         let detected = crate::local_server::lan_address();
-        let front_port = std::env::var("IRONPET_FRONT_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(port.saturating_add(2));
+        let settings_store = SettingsStore::new(paths.config_dir.join("desktop-settings.json"));
+        let remembered = settings_store.load().front_port;
+        let front_port = pick_front_port(std::env::var("IRONPET_FRONT_PORT").ok().as_deref(), remembered, port);
+        let from_phone = bs::plan_is_from_phone(phone.as_ref());
         let plan = bs::front_plan(phone.as_ref(), switch, cfg!(target_os = "macos"), detected, port, front_port, tls);
         let Some(mut plan) = plan else {
             front.stop();
@@ -251,6 +254,10 @@ impl Local {
             return FrontStatus::Failed(format!("Cannot start the phone front: {e}"));
         }
         if wait_listening(plan.listen) {
+            let keep = bs::remembered_front_port(from_phone, plan.listen.port(), remembered);
+            if keep != remembered {
+                settings_store.update(|s| s.front_port = keep);
+            }
             let address = if plan.listen.ip().is_unspecified() { detected.map(|i| i.to_string()).unwrap_or_else(|| "127.0.0.1".into()) } else { plan.listen.ip().to_string() };
             FrontStatus::Listening { address, port: plan.listen.port() }
         } else {
@@ -292,6 +299,12 @@ impl Local {
     }
 }
 
+/// The port of the front's own switch: `IRONPET_FRONT_PORT` first, then the port remembered from the server's phone answer, else two
+/// after the API port.
+pub fn pick_front_port(env: Option<&str>, remembered: Option<u16>, api_port: u16) -> u16 {
+    env.and_then(|v| v.parse().ok()).or(remembered).unwrap_or(api_port.saturating_add(2))
+}
+
 /// The address found on this computer, as `ironpet-front` finds it.
 pub fn lan_address() -> Option<std::net::IpAddr> {
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
@@ -315,6 +328,14 @@ fn wait_listening(addr: SocketAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_front_port_is_the_environment_then_the_remembered_one_then_two_after_the_api_port() {
+        assert_eq!(pick_front_port(Some("5000"), Some(47380), 7733), 5000);
+        assert_eq!(pick_front_port(None, Some(47380), 7733), 47380);
+        assert_eq!(pick_front_port(Some("x"), Some(47380), 7733), 47380, "a bad value is ignored");
+        assert_eq!(pick_front_port(None, None, 7733), 7735);
+    }
 
     #[test]
     fn work_that_ends_within_the_patience_gives_its_result() {

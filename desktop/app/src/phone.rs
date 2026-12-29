@@ -87,6 +87,20 @@ pub fn apply(enabled: bool) -> Status {
     state.status.clone()
 }
 
+/// After a start gave this app a pairing with the server on this computer (the take-over, a pending start, Try again): remembers
+/// the host and applies the front again, because the first apply at launch ran before the server answered. Call it off the main
+/// thread, since `apply` makes an HTTP call and waits for the front's port.
+pub fn after_start(pairing: &ironpet_shell_core::pairing::Pairing) {
+    if !pairing.is_same_computer() {
+        return;
+    }
+    remember_host(&pairing.base_url);
+    let enabled = ironpet_shell_core::desktop_settings::SettingsStore::default_path()
+        .map(|p| ironpet_shell_core::desktop_settings::SettingsStore::new(p).load().remote_enabled)
+        .unwrap_or(false);
+    apply(enabled);
+}
+
 /// The link a phone scans: the host's pairing link with the address phones use, the front's port and its certificate.
 pub fn phone_link_for(loopback_link: &str, address: Option<&str>) -> Result<String, String> {
     let host = address
