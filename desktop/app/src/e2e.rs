@@ -2,7 +2,7 @@
 //! normal or release build turns on. With `IRONPET_E2E_SCRIPT=<file>` the app runs one command per line on its main thread. Pages open
 //! through the same view methods a click on the sidebar calls. A change or a message goes through the app's own `Client`, the one built
 //! from the stored pairing with its pinned transport, and the same calls the views make. The driver moves no pointer and sends no
-//! key, so the paste keystroke itself is not exercised. It never prints the token.
+//! key to the system, so the paste keystroke itself is not exercised. `keys` hands keystrokes to GPUI's own dispatch. It never prints the token.
 //!
 //! Commands, one per line:
 //! - `open main|<page>|settings.<tab>` shows a page. Pages: chat, agents, alerts, notifications, tasks, transcripts, memory, screen,
@@ -26,6 +26,9 @@
 //!   restart. `dump-updates` writes `updates.json`: the version, the state line, the button and the release link.
 //! - `screen-history on|off` sets the "On this computer" switch of Settings, Screen, and `dump-screen-history [name]` writes its state into
 //!   `<name>.json`. `show-screen <json>` writes the made-up window (`app_id`, `app_name`, `title`, `url`, `lines`, `secure_lines`). With `IRONPET_E2E_SCREEN=<file>` the app reads that file as the window in front, in place of Accessibility.
+//! - `keys <keystroke>...` sends keystrokes (a single character is typed text; `space` is the space bar) to the main window through GPUI's own dispatch, for example `keys tab tab enter`. It
+//!   sends nothing to the system. The Inbox page is the one the steps are written for: Tab walks its controls and Enter or Space
+//!   presses the one that has the focus. The dump's `inbox` object shows what the page holds afterwards.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`, `quit-and-stop`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -78,6 +81,8 @@ pub enum Command {
     MeetingSwitch(bool),
     MeetingStart(bool),
     MeetingStop,
+    /// Keystrokes for the main window, such as `tab` or `enter`.
+    Keys(Vec<gpui::Keystroke>),
     Wait(f64),
     WaitFile(PathBuf),
     Snapshot(String),
@@ -188,6 +193,27 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
             "meeting-switch" if matches!(rest, "on" | "off") => Command::MeetingSwitch(rest == "on"),
             "meeting-start" if matches!(rest, "" | "room") => Command::MeetingStart(rest == "room"),
             "meeting-stop" if rest.is_empty() => Command::MeetingStop,
+            "keys" if !rest.is_empty() => {
+                // Test-only: the few words of a script live as long as the run, and the parser wants them for good.
+                let mut keys = Vec::new();
+                for word in rest.split_whitespace() {
+                    let word: &'static str = Box::leak(word.to_string().into_boxed_str());
+                    // A modifier with no key after it ("ctrl-") is a mistake in the script, not the minus key.
+                    if word.len() > 1 && word.ends_with('-') {
+                        return Err(at(&format!("the keystroke {word:?} has no key after the modifier")));
+                    }
+                    let mut stroke = gpui::Keystroke::parse(word).map_err(|_| at(&format!("cannot read the keystroke {word:?}")))?;
+                    // A single character with no modifier is typed text, so a text field receives it.
+                    if stroke.key.chars().count() == 1 && !stroke.modifiers.modified() {
+                        stroke.key_char = Some(stroke.key.clone());
+                    }
+                    if stroke.key == "space" && !stroke.modifiers.modified() {
+                        stroke.key_char = Some(" ".into());
+                    }
+                    keys.push(stroke);
+                }
+                Command::Keys(keys)
+            }
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
             "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
@@ -453,6 +479,15 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
                     }
                 }
+                Command::Keys(keys) => {
+                    let handle = windows.borrow().main;
+                    for stroke in keys {
+                        if let Some(handle) = handle {
+                            let _ = cx.update(|cx| gpui::AnyWindowHandle::from(handle).update(cx, |_, window, cx| window.dispatch_keystroke(stroke, cx)));
+                        }
+                        cx.background_executor().timer(Duration::from_millis(300)).await;
+                    }
+                }
                 Command::Wait(seconds) => cx.background_executor().timer(Duration::from_secs_f64(seconds)).await,
                 Command::WaitFile(path) => {
                     while !path.exists() {
@@ -533,6 +568,28 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         "meeting": handle
                             .and_then(|h| cx.update(|cx| h.update(cx, |view, _, cx| view.e2e_settings().update(cx, |s, cx| s.e2e_meeting_state(cx))).ok()))
                             .unwrap_or(Value::Null),
+                        // The control that has the keyboard focus, as the accessibility tree names it, so a script can check where Tab went.
+                        "focused": handle
+                            .and_then(|h| cx.update(|cx| h.update(cx, |_, window, _| window.debug_a11y_tree_json()).ok().flatten()))
+                            .map(|text| match serde_json::from_str::<Value>(&text) {
+                                Ok(tree) => {
+                                    let node = tree["gpui_focus"].as_str().map(|id| tree["nodes"][id].clone()).unwrap_or(Value::Null);
+                                    json!({"role": node["role"], "label": node["label"], "node": node})
+                                }
+                                Err(e) => json!({"error": e.to_string()}),
+                            })
+                            .unwrap_or_else(|| json!({"error": "the window has no accessibility tree yet"})),
+                        "inbox": cx.update(|cx| {
+                            let model = &state.read(cx).tasks;
+                            json!({
+                                "grouping": state.read(cx).inbox_grouping().key(),
+                                "open": model.open_count(),
+                                "shown": model.shown().iter().map(|t| json!({"title": t.title, "ticked": model.is_ticked(&t.id), "due": t.due})).collect::<Vec<_>>(),
+                                "needs_you": model.needs_you().map(|rows| rows.iter().map(|r| r.title.clone()).collect::<Vec<_>>()),
+                                "resolved_today": model.resolved_today().map(|rows| rows.iter().map(|r| r.title.clone()).collect::<Vec<_>>()),
+                                "error": model.error(),
+                            })
+                        }),
                         "calls": std::mem::take(&mut calls),
                     });
                     let path = out.join(format!("{last}.json"));
@@ -583,7 +640,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nscreen-history on\nshow-screen {\"app_id\": \"a\"}\ndump-screen-history named\ndump-screen-history\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nmeeting-switch on\nmeeting-start room\nmeeting-start\nmeeting-stop\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nscreen-history on\nshow-screen {\"app_id\": \"a\"}\ndump-screen-history named\ndump-screen-history\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nmeeting-switch on\nmeeting-start room\nmeeting-start\nmeeting-stop\nkeys tab enter shift-tab\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -618,6 +675,7 @@ mod tests {
                 Command::MeetingStart(true),
                 Command::MeetingStart(false),
                 Command::MeetingStop,
+                Command::Keys(["tab", "enter", "shift-tab"].map(|k| gpui::Keystroke::parse(k).unwrap()).to_vec()),
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
                 Command::Snapshot("s8-down".into()),
@@ -654,6 +712,8 @@ mod tests {
             ("wait-update-ready", 1),
             ("wait-update-ready 0", 1),
             ("restart-to-update now", 1),
+            ("keys", 1),
+            ("keys ctrl-", 1),
             ("dump now now", 1),
             ("dump ../x", 1),
         ] {

@@ -133,6 +133,9 @@ pub struct DesktopSettings {
     pub front_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub front_node_id: Option<String>,
+    /// The Inbox's grouping the person picked: `source`, `date` or `none`. None until they pick, which shows By date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_grouping: Option<String>,
 }
 
 impl DesktopSettings {
@@ -251,6 +254,18 @@ mod tests {
         let front = crate::bundled_server::RememberedFront { address: "100.64.0.9".into(), port: 47380, name: Some("Test".into()), node_id: Some("n1".into()) };
         SettingsStore::new(&path).update(|s| s.remember_front(&front));
         assert_eq!(SettingsStore::new(&path).load().remembered_front(), Some(front));
+    }
+
+    #[test]
+    fn the_inbox_grouping_is_by_date_until_picked_and_then_kept_after_a_restart() {
+        use crate::inbox::GroupBy;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        assert_eq!(GroupBy::from_saved(SettingsStore::new(&path).load().inbox_grouping.as_deref()), GroupBy::Date);
+        assert!(!std::fs::read_to_string(&path).unwrap_or_default().contains("inbox_grouping"));
+        SettingsStore::new(&path).update(|s| s.inbox_grouping = Some(GroupBy::Source.key().into()));
+        let again = SettingsStore::new(&path).load();
+        assert_eq!(GroupBy::from_saved(again.inbox_grouping.as_deref()), GroupBy::Source);
     }
 
     #[test]

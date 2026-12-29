@@ -368,6 +368,7 @@ impl MainView {
         // "Build a new pet" sent its request: show that pet's chat.
         let open_pet_chat = cx.subscribe_in(&screens.settings, window, |this, _, event: &crate::settings_view::OpenPetChat, window, cx| {
             let pets = this.state.read(cx).pets.pets().to_vec();
+            this.leave_inbox(cx);
             this.nav.open_chat_for(Some(&event.0), &pets);
             this.push_pet(cx);
             this.select(NavItem::Chat, window, cx);
@@ -437,6 +438,8 @@ impl MainView {
                 if this.reported_chat.take().is_some() {
                     this.state.read(cx).chat_on_screen(None);
                 }
+                // Closing the window leaves the Inbox: what was ticked there joins Resolved today.
+                this.state.update(cx, |state, _| state.end_inbox_visit());
             }),
         };
         // Each screen takes the focus when it is built. The one on show must have it.
@@ -534,6 +537,7 @@ impl MainView {
     pub fn open_for(&mut self, target: Target, pet: &PetChoice, window: &mut Window, cx: &mut Context<Self>) {
         if let (Target::Chat, PetChoice::Of(id)) = (target, pet) {
             let pets = self.state.read(cx).pets.pets().to_vec();
+            self.leave_inbox(cx);
             self.nav.open_chat_for(id.as_deref(), &pets);
             self.push_pet(cx);
         }
@@ -551,10 +555,20 @@ impl MainView {
         }
     }
 
+    /// Leaving the Inbox ends its visit: what the person ticked there joins Resolved today.
+    fn leave_inbox(&mut self, cx: &mut Context<Self>) {
+        if self.nav.selected() == NavItem::Tasks {
+            self.state.update(cx, |state, _| state.end_inbox_visit());
+        }
+    }
+
     fn select(&mut self, item: NavItem, window: &mut Window, cx: &mut Context<Self>) {
         // An open dashboard runs only while it is on screen. Leaving it tells the host to stop its instance.
         if item != NavItem::Dashboards && self.nav.selected() == NavItem::Dashboards {
             self.screens.dashboards.update(cx, |v, cx| v.leave(cx));
+        }
+        if item != NavItem::Tasks {
+            self.leave_inbox(cx);
         }
         self.nav.select(item);
         if item == NavItem::Settings {
