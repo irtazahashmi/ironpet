@@ -81,7 +81,7 @@ const PAGES: [(&str, NavItem); 13] = [
     ("automations", NavItem::Automations),
 ];
 
-const TABS: [(&str, SettingsTab); 15] = [
+const TABS: [(&str, SettingsTab); 16] = [
     ("general", SettingsTab::General),
     ("shortcuts", SettingsTab::Shortcuts),
     ("permissions", SettingsTab::Permissions),
@@ -92,6 +92,7 @@ const TABS: [(&str, SettingsTab); 15] = [
     ("automations", SettingsTab::Automations),
     ("integrations", SettingsTab::Integrations),
     ("connections", SettingsTab::Connections),
+    ("api-keys", SettingsTab::ApiKeys),
     ("voice", SettingsTab::Voice),
     ("meetings", SettingsTab::Meetings),
     ("usage", SettingsTab::Usage),

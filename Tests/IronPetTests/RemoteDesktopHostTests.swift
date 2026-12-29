@@ -763,12 +763,16 @@ final class RemoteComposioRouteTests: XCTestCase {
         config = ConfigStore(memory: Config())
         h = RemoteServerHarness(config: config)
         secrets = InMemorySecretStore()
+        h.api.apiKeys = APIKeys(secrets: secrets, config: config)
         h.controller.server!.secrets = secrets
         h.controller.server!.composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { [unowned self] request in
             await MainActor.run { requests.append(request) }
             return (Data("{}".utf8), 200)
         })
         try await h.start()
+        // Saving a key writes the config, and the controller reconciles the server with `remote` on every write.
+        config.update { $0.remote.enabled = true; $0.remote.port = h.port }
+        await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
         phone = try await h.pairDevice(name: "Phone").token
     }
@@ -992,6 +996,7 @@ final class RemoteDesktopActionTests: XCTestCase {
         memory = EntityMemoryStore(database: APITestSupport.memoryDatabase())
         EntityMemoryStore.shared = memory
         h.api.attach(memory: { [memory] in MemoryMCP.Services(store: memory!, index: memory!.index) })
+        h.api.apiKeys = APIKeys(secrets: secrets, config: config)
         h.controller.server!.secrets = secrets
         h.controller.server!.reviewInbox = { [unowned self] in reviews += 1 }
         EntityMemoryStore.exportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-export-\(UUID().uuidString)")

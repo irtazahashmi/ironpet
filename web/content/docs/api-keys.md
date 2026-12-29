@@ -33,3 +33,13 @@ The first time a newer version starts, it moves each key an older version saved 
 ## Keychain access needed
 
 ironpet reads its Keychain item once per run, without a dialog at launch. After an update macOS can ask for your permission before it hands the item over. Then Settings shows "Keychain access needed" with one button, Allow Keychain access. Press it once, and answer the macOS dialog. Telegram, sync with your other Macs and the key list start by themselves afterwards. If you refuse, ironpet does not ask again until you press the button.
+
+## In the desktop app
+
+The desktop app has the same **Settings → API keys** page, between Connect apps and Voice. The keys live in the secret store of the server's computer, never on the computer that shows the page, and no key's value goes back to the app after you save it. The footer of the page and the question before a removal name that computer, or say "this computer" when the server runs on the same one. A row shows no masked key, because the app never receives one.
+
+Add key…, Replace… and Rename… open a card in the page instead of a sheet. A key field is cleared once the server has saved the key.
+
+These desktop fields have the drop-down: the voice server's API key (Settings → Voice, Server), the Composio API key (Settings → Connect apps, when Composio is signed in with a key) and the Telegram bot token (Settings → Integrations). **Add new key…** opens the same card under the drop-down and selects the new key there.
+
+A server that is too old for the list, or the Mac app's own server, gets a one-line reason on the page and no buttons. The Voice, Connect apps and Integrations fields keep their paste-and-save controls then.

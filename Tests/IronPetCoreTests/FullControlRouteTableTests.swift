@@ -8,7 +8,7 @@ final class FullControlRouteTableTests: XCTestCase {
 
     /// What a route handler in `RemoteServer.swift` contains when it passes through one of the desktop gates.
     private static let gates = ["desktopHost(", "composioCall(", "connectionsCall(", "isLocalDesktop(", "isSameMachineDesktop(", "host.desktop",
-                                "requireSameMachine(", "meetingAudio(", "journalIcon(", "journalCall(", "screenCall(", "desktopOnly"]
+                                "requireSameMachine(", "meetingAudio(", "journalIcon(", "journalCall(", "screenCall(", "desktopOnly", "apiKeysCall("]
 
     private func read(_ path: String) throws -> String { try String(contentsOf: Self.root.appendingPathComponent(path), encoding: .utf8) }
 
@@ -46,7 +46,8 @@ final class FullControlRouteTableTests: XCTestCase {
     }
 
     func testEveryGatedRouteIsInTheRouteTable() throws {
-        let routes = try gatedRoutes(try read("Sources/IronPetServer/RemoteServer.swift"))
+        // The API keys routes live in their own file, which `RemoteServer.swift` registers.
+        let routes = try gatedRoutes(try read("Sources/IronPetServer/RemoteServer.swift")) + gatedRoutes(try read("Sources/IronPetServer/RemoteAPIKeyRoutes.swift"))
         XCTAssertGreaterThan(routes.count, 100, "the scan found the routes")
         let rows = try decisionSection().filter { $0.hasPrefix("| `") }
         let missing = routes.filter { route in !rows.contains { $0.hasPrefix("| `\(route)` |") } }

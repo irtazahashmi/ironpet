@@ -1137,6 +1137,40 @@ impl Client {
             .unwrap_or(false))
     }
 
+    /// `GET /v1/api-keys`: the saved keys (ids and titles, never a value) and each feature's choice. Desktop only.
+    pub fn api_keys(&self) -> Result<crate::api_keys::KeyList, ClientError> {
+        self.get("/v1/api-keys")
+    }
+
+    /// `POST /v1/api-keys`: saves a key in the server's secret store and, with `feature`, selects it for that feature.
+    pub fn add_api_key(&self, title: &str, value: &str, feature: Option<&str>) -> Result<crate::api_keys::KeyList, ClientError> {
+        let mut body = json!({ "title": title, "value": value });
+        if let Some(feature) = feature {
+            body["use"] = json!(feature);
+        }
+        self.post("/v1/api-keys", body)
+    }
+
+    /// `PATCH /v1/api-keys/:id`.
+    pub fn rename_api_key(&self, id: &str, title: &str) -> Result<crate::api_keys::KeyList, ClientError> {
+        self.patch(&format!("/v1/api-keys/{}", path_segment(id)), json!({ "title": title }))
+    }
+
+    /// `PUT /v1/api-keys/:id/value`: every feature that uses the key takes the new value at its next request.
+    pub fn replace_api_key(&self, id: &str, value: &str) -> Result<crate::api_keys::KeyList, ClientError> {
+        self.put(&format!("/v1/api-keys/{}/value", path_segment(id)), json!({ "value": value }))
+    }
+
+    /// `DELETE /v1/api-keys/:id`: the answer lists the features that lost the key in `affected`.
+    pub fn remove_api_key(&self, id: &str) -> Result<crate::api_keys::KeyList, ClientError> {
+        self.delete(&format!("/v1/api-keys/{}", path_segment(id)))
+    }
+
+    /// `PUT /v1/api-keys/selected/:use`: picks the key for a feature, or none.
+    pub fn select_api_key(&self, feature: &str, id: Option<&str>) -> Result<crate::api_keys::KeyList, ClientError> {
+        self.put(&format!("/v1/api-keys/selected/{}", path_segment(feature)), json!({ "id": id }))
+    }
+
     /// `GET /v1/devices`: the paired devices and the state of each one's Screen text switch. Desktop only.
     pub fn devices(&self) -> Result<Vec<crate::devices::Device>, ClientError> {
         Ok(self.get::<crate::devices::DeviceList>("/v1/devices")?.devices)
@@ -2224,6 +2258,41 @@ mod tests {
         assert_eq!(seen[2].line, "DELETE /v1/settings/skills/a HTTP/1.1");
         assert_eq!(seen[3].line, "PUT /v1/settings/skills/auto-update HTTP/1.1");
         assert_eq!(seen[3].body, r#"{"on":false}"#);
+    }
+
+    #[test]
+    fn the_api_keys_routes_send_each_action_to_its_route_and_never_a_value_back() {
+        let list = r#"{"keys":[{"id":"k1","title":"Work","used_by":[{"use":"voice","name":"Voice transcription and spoken replies"}]}],"features":[{"use":"voice","name":"Voice transcription and spoken replies","selected":"k1","choices":["k1"]}]}"#;
+        let fake = serve(vec![
+            (200, list),
+            (200, list),
+            (200, list),
+            (200, list),
+            (200, r#"{"keys":[],"features":[],"affected":["Voice transcription and spoken replies"]}"#),
+            (200, list),
+            (404, r#"{"error":{"code":"not_found","message":"Not Found"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let got = client.api_keys().unwrap();
+        assert_eq!(got.keys[0].title, "Work");
+        assert_eq!(got.features[0].selected.as_deref(), Some("k1"));
+        client.add_api_key("Work", "sk-secret", Some("voice")).unwrap();
+        client.rename_api_key("k1", "Personal").unwrap();
+        client.replace_api_key("k1", "sk-new").unwrap();
+        let removed = client.remove_api_key("k1").unwrap();
+        assert_eq!(removed.affected, vec!["Voice transcription and spoken replies"]);
+        client.select_api_key("voice", None).unwrap();
+        let older = client.api_keys().unwrap_err();
+        assert!(matches!(older, ClientError::Api { status: 404, .. }));
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/api-keys HTTP/1.1");
+        assert_eq!(seen[1].line, "POST /v1/api-keys HTTP/1.1");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(), json!({"title":"Work","value":"sk-secret","use":"voice"}));
+        assert_eq!(seen[2].line, "PATCH /v1/api-keys/k1 HTTP/1.1");
+        assert_eq!(seen[3].line, "PUT /v1/api-keys/k1/value HTTP/1.1");
+        assert_eq!(seen[4].line, "DELETE /v1/api-keys/k1 HTTP/1.1");
+        assert_eq!(seen[5].line, "PUT /v1/api-keys/selected/voice HTTP/1.1");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&seen[5].body).unwrap(), json!({"id":null}));
     }
 
     #[test]

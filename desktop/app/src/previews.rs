@@ -1884,7 +1884,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default() }
+    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default(), api_keys: sample_api_keys(case) }
 }
 
 /// The Skills group of General: one skill installed for two agents, one with an update, one not installed, and one whose last install
@@ -1945,6 +1945,54 @@ fn sample_sessions() -> ironpet_shell_core::watch_sessions::SessionsModel {
         }))),
         busy: false,
         error: None,
+    }
+}
+
+
+/// The saved API keys of the API keys page and of the drop-downs. Sample names only: no value exists.
+fn sample_api_keys(case: PagesCase) -> ironpet_shell_core::api_keys::ApiKeysModel {
+    use ironpet_shell_core::api_keys::{ApiKeysModel, Computer, Feature, Form, KeyList, KeyRow, KeyUse};
+    let computer = Computer { machine: Some("Studio PC".into()), paired: "Studio PC".into(), same_machine: false };
+    let features = [("voice", "Voice transcription and spoken replies"), ("composio", "Composio"), ("telegram", "Telegram")];
+    let feature = |use_: &str, name: &str, selected: Option<&str>, choices: &[&str]| Feature {
+        feature: use_.into(),
+        name: name.into(),
+        selected: selected.map(str::to_string),
+        choices: choices.iter().map(|c| c.to_string()).collect(),
+    };
+    let use_of = |use_: &str, name: &str| KeyUse { feature: use_.into(), name: name.into() };
+    match case {
+        PagesCase::ApiKeysOld => ApiKeysModel::with_unsupported(404, computer),
+        PagesCase::ApiKeysEmpty => ApiKeysModel::with_list(
+            KeyList { features: features.iter().map(|(u, n)| feature(u, n, None, &[])).collect(), ..Default::default() },
+            computer,
+        ),
+        PagesCase::ApiKeysTwo | PagesCase::ApiKeysAdd | PagesCase::ApiKeysRemove | PagesCase::VoicePicker | PagesCase::VoicePickerAdd => {
+            let list = KeyList {
+                keys: vec![
+                    KeyRow {
+                        id: "k1".into(),
+                        title: "OpenAI work".into(),
+                        used_by: vec![use_of("voice", "Voice transcription and spoken replies"), use_of("composio", "Composio")],
+                    },
+                    KeyRow { id: "k2".into(), title: "OpenAI personal".into(), used_by: Vec::new() },
+                ],
+                features: vec![
+                    feature("voice", features[0].1, Some("k1"), &["k1", "k2"]),
+                    feature("composio", features[1].1, Some("k1"), &["k1", "k2"]),
+                    feature("telegram", features[2].1, None, &["k1", "k2"]),
+                ],
+                affected: Vec::new(),
+            };
+            let model = ApiKeysModel::with_list(list, computer);
+            match case {
+                PagesCase::ApiKeysAdd => model.with_form(Form::Add { feature: None }),
+                PagesCase::ApiKeysRemove => model.with_form(Form::ConfirmRemove { id: "k1".into() }),
+                PagesCase::VoicePickerAdd => model.with_form(Form::Add { feature: Some("voice".into()) }),
+                _ => model,
+            }
+        }
+        _ => ApiKeysModel::default(),
     }
 }
 
@@ -2326,6 +2374,15 @@ enum PagesCase {
     UsageMonth,
     /// Usage for Today by the hour, charted as cost. Every other case opens Usage like this too.
     UsageToday,
+    /// Settings, API keys: no keys yet, two keys (one used by two features), the Add form, the removal question, and an older server.
+    ApiKeysEmpty,
+    ApiKeysTwo,
+    ApiKeysAdd,
+    ApiKeysRemove,
+    ApiKeysOld,
+    /// Voice with the key drop-down, and with its Add new key form open.
+    VoicePicker,
+    VoicePickerAdd,
     /// Usage for 7 days, charted as cost.
     UsageWeek,
     /// The same with the pointer over the first column.
@@ -3292,6 +3349,97 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::Voice,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-api-keys-empty",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::ApiKeys,
+        pages: PagesCase::ApiKeysEmpty,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-api-keys",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::ApiKeys,
+        pages: PagesCase::ApiKeysTwo,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-api-keys-add",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::ApiKeys,
+        pages: PagesCase::ApiKeysAdd,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-api-keys-remove",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::ApiKeys,
+        pages: PagesCase::ApiKeysRemove,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-api-keys-old-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::ApiKeys,
+        pages: PagesCase::ApiKeysOld,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-voice-key-picker",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Voice,
+        pages: PagesCase::VoicePicker,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-voice-key-picker-add",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Voice,
+        pages: PagesCase::VoicePickerAdd,
         panel: PanelCase::None,
     },
     Shot {
@@ -4944,6 +5092,8 @@ fn open_shot(
                     PagesCase::ConnectCategory => view.preview_scroll(120.0),
                     PagesCase::MeetingsBottom => view.preview_scroll(900.0),
                     PagesCase::GeneralShortcuts => view.preview_scroll(700.0),
+                    PagesCase::VoicePicker => view.preview_scroll(1300.0),
+                    PagesCase::VoicePickerAdd => view.preview_scroll(2000.0),
                     PagesCase::WritingDraft => {
                         view.preview_draft(1);
                         view.preview_scroll(300.0);

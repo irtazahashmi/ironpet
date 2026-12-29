@@ -9,7 +9,7 @@ extension HostApp {
     func wireMeetings() {
         let regenerator = api.meetings.regenerator
         regenerator.spawner = spawner
-        regenerator.keyCache = MeetingKeyCache(voiceKey: VoiceKey(store: secretStore))
+        regenerator.keyCache = MeetingKeyCache(voiceKey: VoiceKey(store: secretStore, keys: apiKeys))
         let keys = VoiceKeyProvider(key: VoiceStoreKey(store: secretStore))
         let voices = VoiceStore(database: database, key: { keys.current() })
         voices.keyReady = { keys.isLoaded }

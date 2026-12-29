@@ -632,6 +632,12 @@ impl SettingsView {
                         cx.notify();
                     }))),
             );
+            if account.uses_api_key {
+                // The key it signs in with is one of the saved keys, as on the Mac.
+                if let Some(picker) = self.api_key_picker("composio", "API key", cx) {
+                    row = row.child(picker);
+                }
+            }
             if model.confirming_sign_out() {
                 row = row.child(
                     div()
