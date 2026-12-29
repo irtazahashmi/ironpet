@@ -13,6 +13,7 @@ use ironpet_shell_core::meeting_live;
 use ironpet_shell_core::meeting_page::{self, MeetingAction};
 use ironpet_shell_core::pages::PagesHost;
 use ironpet_shell_core::prompts::PromptState;
+use ironpet_shell_core::reply_draft_settings;
 use ironpet_shell_core::settings_form::{self, stepper_label};
 use ironpet_shell_core::setup::SettingsTab;
 use ironpet_shell_core::theme::ThemeChoice;
@@ -71,6 +72,8 @@ const QR_NOTE: &str = "Scan this with the ironpet app on your phone. The code wo
 const CUSTOM_ADDRESS_NOTE: &str = "An IPv4 address of this computer makes phones connect to it over HTTPS. Use the address your phone can reach, such as a Tailscale one.";
 const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
 const PASTE_NOTE: &str = "Pasting more than either limit adds the text to the chat as a pasted-text.txt attachment. The pet still reads all of it. Characters: 500 to 100,000. Lines: 10 to 2,000.";
+const REPLY_DRAFT_OLD_HOST: &str = "Reply draft settings need a newer ironpet on the host.";
+const REPLY_DRAFT_NOTE: &str = "Without an agent, the active chat's agent writes the draft. Cheapest is Haiku for Claude Code and the agent's default for the others. Names in chat apps are how you appear in Slack, Teams and other chats, separated by commas. Reply drafts are always written as you. Your Mac account name is always included.";
 const BACKGROUND_NOTE: &str = "Shown behind the messages. A custom image is copied into ~/.ironpet/backgrounds on the host and scaled to fill the panel.";
 const USAGE_TABLE_NOTE: &str = "A dash means the harness or provider did not report it. Time is the turn length for pets and the audio length the provider reported for transcription.";
 
@@ -234,6 +237,7 @@ impl SettingsView {
         let voice_key = cx.new(|cx| TextInput::masked("Optional", cx));
         let reflect_model = plain("Default", cx);
         let summary_model = plain("Default", cx);
+        let my_names = plain("Sam, Sam R.", cx);
         let exclude_app = plain("Bundle id or app name", cx);
         let ignore_app = cx.new(|cx| TextInput::new("Bundle id or app name", cx));
         cx.observe(&ignore_app, |_, _, cx| cx.notify()).detach();
@@ -282,6 +286,7 @@ impl SettingsView {
         on_enter(cx, &voice_key, |t, cx| t.save_voice_key(cx));
         on_enter(cx, &reflect_model, |t, cx| t.save_text("memory.reflectModel", cx));
         on_enter(cx, &summary_model, |t, cx| t.save_text("meetings.summaryModel", cx));
+        on_enter(cx, &my_names, |t, cx| t.save_names(cx));
         on_enter(cx, &exclude_app, |t, cx| t.exclude_app(cx));
         on_enter(cx, &ignore_app, |t, cx| t.ignore_app(cx));
         on_enter(cx, &composio_key, |t, cx| t.use_step_key(cx));
@@ -329,6 +334,7 @@ impl SettingsView {
             voice_key,
             reflect_model: Synced::new(reflect_model),
             summary_model: Synced::new(summary_model),
+            my_names: Synced::new(my_names),
             exclude_app,
             ignore_app,
             composio_key,
@@ -393,6 +399,8 @@ impl SettingsView {
         self.inputs.machine_name.sync(&machine_name, force, cx);
         self.inputs.reflect_model.sync(&reflect, force, cx);
         self.inputs.summary_model.sync(&summary, force, cx);
+        let names = form.names_text();
+        self.inputs.my_names.sync(&names, force, cx);
         let number = |key: &str| form.int(key).map(|n| n.to_string()).unwrap_or_default();
         let (chars, lines) = (number("chat.pasteAttachmentChars"), number("chat.pasteAttachmentLines"));
         self.inputs.paste_chars.sync(&chars, force, cx);
@@ -2115,12 +2123,18 @@ impl SettingsView {
             }
         });
         // Open chat, then the two screen pictures where this system offers them, then Copy version, as the Mac's General page.
-        let shortcut_rows: Vec<Div> = [Shortcut::OpenChat, Shortcut::CaptureWindow, Shortcut::CaptureRegion, Shortcut::CopyVersion]
+        let mut shortcut_rows: Vec<Div> = [Shortcut::OpenChat, Shortcut::CaptureWindow, Shortcut::CaptureRegion, Shortcut::CopyVersion]
             .into_iter()
             .filter(|s| s.offered())
             .map(|s| self.shortcut_link_row(s, cx))
             .collect();
-        sections.push(group(Some("Shortcuts"), shortcut_rows, None));
+        let mut shortcut_note = None;
+        if reply_draft_settings::offered() {
+            shortcut_rows.push(self.shortcut_link_row(Shortcut::ReplyDraft, cx));
+            shortcut_rows.extend(self.reply_draft_rows(cx));
+            shortcut_note = Some(REPLY_DRAFT_NOTE.to_string());
+        }
+        sections.push(group(Some("Shortcuts"), shortcut_rows, shortcut_note));
         sections.push(group(
             Some("App"),
             vec![
@@ -2396,7 +2410,8 @@ impl SettingsView {
         let current = self.pages.form.text(key).map(str::to_string);
         let mut options: Vec<(String, String)> = Vec::new();
         if same_as_chat {
-            options.push((String::new(), "Same as the chat (recommended)".into()));
+            let label = if key == "replyDraft.agent" { "Same as the chat" } else { "Same as the chat (recommended)" };
+            options.push((String::new(), label.into()));
         }
         let mut agents: Vec<(String, String)> =
             self.model.agents().iter().map(|a| (a.id.clone(), a.name.clone())).collect();
@@ -2414,7 +2429,14 @@ impl SettingsView {
             options,
             enabled,
             cx,
-            move |this, value, cx| this.choose_agent(key, (!value.is_empty()).then_some(value), cx),
+            move |this, value, cx| {
+                let agent = (!value.is_empty()).then_some(value);
+                if key == "replyDraft.agent" {
+                    this.choose_reply_agent(agent, cx);
+                } else {
+                    this.choose_agent(key, agent, cx);
+                }
+            },
         );
         line(field.label, None, control)
     }
@@ -2626,6 +2648,62 @@ impl SettingsView {
             pages.form.set_text(client, key, &text);
             Effect::None
         });
+    }
+
+    /// The names typed for the reply drafts. Saves on Enter and when the field loses focus, and only when the list changed.
+    fn save_names(&mut self, cx: &mut Context<Self>) {
+        let text = self.inputs.my_names.input.read(cx).text().to_string();
+        self.run_pages(cx, move |pages, client| {
+            pages.form.set_names(client, &text);
+            Effect::None
+        });
+    }
+
+    /// The chat's agent: the one marked in use, or Claude Code when the host lists none.
+    pub(super) fn chat_agent(&self) -> String {
+        self.model.agents().iter().find(|a| a.current).map_or_else(|| "claude".to_string(), |a| a.id.clone())
+    }
+
+    /// Who writes reply drafts: the agent chosen, else the chat's. The model menu lists this agent's models.
+    fn reply_agent(&self) -> String {
+        self.pages.form.text("replyDraft.agent").map_or_else(|| self.chat_agent(), str::to_string)
+    }
+
+    /// Chooses the reply draft agent and reads its models. The chat keeps its own agent.
+    fn choose_reply_agent(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
+        let chat_agent = self.chat_agent();
+        self.run_pages(cx, move |pages, client| {
+            pages.set_reply_agent(client, agent.as_deref(), &chat_agent);
+            Effect::None
+        });
+    }
+
+    /// The agent and model rows and the names field of the reply draft, or the line that says the host is too old.
+    fn reply_draft_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        if !self.pages.form.has_reply_draft() {
+            return vec![muted(REPLY_DRAFT_OLD_HOST).py_2()];
+        }
+        let agent = self.reply_agent();
+        let fetched = self.pages.reply_models.get(&agent).map(Vec::as_slice).unwrap_or_default();
+        let saved = self.pages.form.text("replyDraft.model");
+        let options = reply_draft_settings::model_options(&agent, fetched, saved);
+        let model_field = settings_form::find("replyDraft.model").expect("a key of the table");
+        let model = line(
+            model_field.label,
+            None,
+            self.select(id("select", "replyDraft.model"), saved.unwrap_or(""), options, true, cx, |this, value, cx| {
+                this.run_pages(cx, move |pages, client| {
+                    pages.form.set_text(client, "replyDraft.model", &value);
+                    Effect::None
+                });
+            }),
+        );
+        vec![self.agent_row("replyDraft.agent", true, cx), model, self.names_row()]
+    }
+
+    fn names_row(&self) -> Div {
+        let field = settings_form::find("replyDraft.myNames").expect("a key of the table");
+        line(field.label, None, div().w(px(200.0)).child(framed(self.inputs.my_names.input.clone())))
     }
 
     /// A number typed into a field: the paste limits. It saves on Enter and when the field loses focus.

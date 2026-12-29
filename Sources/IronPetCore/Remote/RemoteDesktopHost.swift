@@ -429,6 +429,7 @@ package struct RemoteDesktopHost {
         "automations.logRetentionDays": .int(1...365),
         "remote.machineName": .optionalText(max: 80), "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
         "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
+        "replyDraft.agent": .optionalText(max: 64), "replyDraft.model": .optionalText(max: 128), "replyDraft.myNames": .textList(max: 50),
     ]
 
     /// The settings a desktop app with Full control may not change, because they weaken a decision the user makes at the server's computer:
@@ -534,6 +535,8 @@ package struct RemoteDesktopHost {
             "shortcuts": c.shortcuts,
             "chat": ["pasteAttachmentChars": c.chat.pasteAttachmentChars, "pasteAttachmentLines": c.chat.pasteAttachmentLines],
             "remote": ["machineName": c.remote.machineName],
+            "replyDraft": ["agent": c.replyDraft.agent as Any? ?? NSNull(), "model": c.replyDraft.model as Any? ?? NSNull(),
+                           "myNames": c.replyDraft.myNames] as [String: Any],
             "integrations": ["shareMCPSignIns": c.integrations.shareMCPSignIns],
             "telegram": ["enabled": c.telegram.enabled],
             "automations": ["autoApprove": c.automations.autoApprove, "autoApproveBubbles": c.automations.autoApproveBubbles,

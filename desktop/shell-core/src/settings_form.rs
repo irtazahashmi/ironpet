@@ -190,6 +190,9 @@ pub const FIELDS: &[Field] = &[
     field("chat.background", "Chat background", "", Rule::Text { max: 64 }),
     field("welcomeBack.enabled", "Welcome back summary", "", Rule::Bool),
     field("remote.machineName", "Name", "", Rule::OptionalText { max: 80 }),
+    field("replyDraft.agent", "Reply draft agent", "", Rule::OptionalText { max: 64 }),
+    field("replyDraft.model", "Reply draft model", "", Rule::OptionalText { max: 128 }),
+    field("replyDraft.myNames", "Names in chat apps", "", Rule::TextList { max: 50 }),
     // Integrations
     field("integrations.shareMCPSignIns", "MCP sign-ins", "", Rule::Bool),
     field("telegram.enabled", "Telegram", "", Rule::Bool),
@@ -547,13 +550,32 @@ impl SettingsForm {
         self.set(host, key, value)
     }
 
+    /// Saves the names typed as "Al, Aleks, A. M.". Blank entries are dropped. Sends nothing when the list is the saved one.
+    pub fn set_names(&mut self, host: &dyn PagesHost, text: &str) -> bool {
+        let names: Vec<String> = text.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).collect();
+        if names == self.list("replyDraft.myNames") {
+            return false;
+        }
+        self.set(host, "replyDraft.myNames", json!(names))
+    }
+
+    /// The saved names as the field shows them.
+    pub fn names_text(&self) -> String {
+        self.list("replyDraft.myNames").join(", ")
+    }
+
+    /// Whether the host's answer has the reply draft settings. An older server's answer has none, and refuses their keys.
+    pub fn has_reply_draft(&self) -> bool {
+        self.value("replyDraft").is_some_and(Value::is_object)
+    }
+
     /// Chooses the harness of Memory (`memory.reflectAgent`) or Meetings (`meetings.summaryAgent`). A model id of one harness means
     /// nothing to another, so a change clears the model in the same patch.
     pub fn set_agent(&mut self, host: &dyn PagesHost, key: &str, agent: Option<&str>) -> bool {
-        let model_key = if key == "memory.reflectAgent" {
-            "memory.reflectModel"
-        } else {
-            "meetings.summaryModel"
+        let model_key = match key {
+            "memory.reflectAgent" => "memory.reflectModel",
+            "replyDraft.agent" => "replyDraft.model",
+            _ => "meetings.summaryModel",
         };
         let agent = agent.map_or(Value::Null, |a| json!(a));
         if self.value(key).unwrap_or(&Value::Null) == &agent {
@@ -672,6 +694,7 @@ mod tests {
             "welcomeBack": {"enabled": true},
             "pet": {"name": "Ghost"},
             "reminders": {"idleResetMinutes": 5, "snoozeMinutes": 10},
+            "replyDraft": {"agent": null, "model": null, "myNames": []},
             "remote": {"machineName": "Studio PC"}, "integrations": {"shareMCPSignIns": false}, "telegram": {"enabled": false},
             "automations": {"autoApprove": false, "autoApproveBubbles": true, "autoFix": true, "logRetentionDays": 14},
             "nudges": {"mode": "quiet", "workHours": {"enabled": false, "start": "09:00", "end": "17:00",
@@ -921,6 +944,56 @@ mod tests {
         assert_eq!(host.patches.borrow().len(), 1);
         assert!(form.set_agent(&host, "memory.reflectAgent", None));
         assert_eq!(form.text("memory.reflectAgent"), None);
+    }
+
+    #[test]
+    fn a_reply_draft_agent_clears_only_the_reply_draft_model() {
+        let (mut form, host) = form();
+        assert!(form.set_agent(&host, "replyDraft.agent", Some("codex")));
+        assert_eq!(*host.patches.borrow(), [json!({"replyDraft": {"agent": "codex", "model": null}})]);
+        assert_eq!(form.text("meetings.summaryModel"), None);
+        assert!(!form.set_agent(&host, "replyDraft.agent", Some("codex")));
+        assert!(form.set_agent(&host, "replyDraft.agent", None));
+        assert_eq!(host.patches.borrow()[1], json!({"replyDraft": {"agent": null, "model": null}}));
+    }
+
+    #[test]
+    fn the_reply_draft_model_sends_null_default_or_the_id() {
+        let (mut form, host) = form();
+        assert!(form.set_text(&host, "replyDraft.model", "sonnet"));
+        assert!(form.set_text(&host, "replyDraft.model", ""));
+        assert!(form.set_text(&host, "replyDraft.model", "default"));
+        assert_eq!(
+            *host.patches.borrow(),
+            [
+                json!({"replyDraft": {"model": "sonnet"}}),
+                json!({"replyDraft": {"model": null}}),
+                json!({"replyDraft": {"model": "default"}}),
+            ]
+        );
+    }
+
+    #[test]
+    fn names_are_split_trimmed_and_shown_joined() {
+        let (mut form, host) = form();
+        assert!(form.set_names(&host, "Al,  Aleks , ,A. M."));
+        assert_eq!(*host.patches.borrow(), [json!({"replyDraft": {"myNames": ["Al", "Aleks", "A. M."]}})]);
+        assert_eq!(form.names_text(), "Al, Aleks, A. M.");
+        // The same list again, however it is typed, sends nothing.
+        assert!(!form.set_names(&host, "Al,Aleks, A. M.,"));
+        assert_eq!(host.patches.borrow().len(), 1);
+        assert!(form.set_names(&host, " "));
+        assert_eq!(host.patches.borrow()[1], json!({"replyDraft": {"myNames": []}}));
+        assert_eq!(form.names_text(), "");
+    }
+
+    #[test]
+    fn an_answer_without_a_reply_draft_object_is_an_older_server() {
+        let (form, _) = form();
+        assert!(form.has_reply_draft());
+        let mut older = sample();
+        older.as_object_mut().unwrap().remove("replyDraft");
+        assert!(!SettingsForm::with_values(older).has_reply_draft());
     }
 
     #[test]
