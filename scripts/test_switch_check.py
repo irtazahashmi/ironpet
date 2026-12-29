@@ -53,6 +53,17 @@ class RefusalTests(unittest.TestCase):
                 os.environ["IRONPET_ROOT"] = old
 
 
+class FrontPidTests(unittest.TestCase):
+    def test_the_listen_value_comes_from_the_argument_line(self):
+        text = "123\nserve --tls /d/tls --listen 192.168.1.20:47380 --upstream 47381\n"
+        self.assertEqual(sc.front_listen_of(text), "192.168.1.20:47380")
+
+    def test_a_file_without_the_argument_gives_none(self):
+        self.assertIsNone(sc.front_listen_of("123\nserve --tls /d\n"))
+        self.assertIsNone(sc.front_listen_of("123\n"))
+        self.assertIsNone(sc.front_listen_of(""))
+
+
 class DiffTests(unittest.TestCase):
     def test_equal(self):
         self.assertEqual(sc.diff({"a": [1, {"b": 2}]}, {"a": [1, {"b": 2}]}), [])

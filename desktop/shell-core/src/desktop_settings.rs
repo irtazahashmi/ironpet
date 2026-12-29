@@ -108,6 +108,10 @@ pub struct DesktopSettings {
     /// macOS only: "Download and install updates automatically" is off, so Sparkle asks before it downloads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub updates_install_off: bool,
+    /// The port the server's phone answer named the last time the front started from it. The next start uses it when the answer is
+    /// missing (the server is still starting), so phones keep finding the same port. None until a front started from an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_port: Option<u16>,
 }
 
 fn is_medium(size: &TextSize) -> bool {
@@ -171,6 +175,17 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_remembered_front_port_round_trips_and_an_old_file_without_it_loads() {
+        let with = DesktopSettings { front_port: Some(47380), ..Default::default() };
+        let text = serde_json::to_string(&with).unwrap();
+        assert!(text.contains("\"front_port\":47380"));
+        assert_eq!(serde_json::from_str::<DesktopSettings>(&text).unwrap().front_port, Some(47380));
+        let without = serde_json::to_string(&DesktopSettings::default()).unwrap();
+        assert!(!without.contains("front_port"), "no field when there is no port");
+        assert_eq!(serde_json::from_str::<DesktopSettings>("{\"sidebar_collapsed\":true}").unwrap().front_port, None);
+    }
 
     #[test]
     fn a_missing_file_gives_the_defaults() {

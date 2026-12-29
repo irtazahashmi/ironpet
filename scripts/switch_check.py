@@ -178,6 +178,24 @@ def http(method, base, path, body=None, token=None, headers=None, timeout=10):
             return e.code, {}
 
 
+def lan_address():
+    """This computer's non-loopback address, found as the desktop app's `lan_address()` finds it, or None."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 9))
+            ip = sock.getsockname()[0]
+    except OSError:
+        return None
+    return None if ip.startswith("127.") or ip == "0.0.0.0" else ip
+
+
+def front_listen_of(front_pid_text):
+    """The `--listen` value in the second line of a front.pid file (the pid, then the arguments), or None."""
+    lines = front_pid_text.splitlines()
+    args = lines[1].split() if len(lines) > 1 else []
+    return args[args.index("--listen") + 1] if "--listen" in args and args.index("--listen") + 1 < len(args) else None
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -265,6 +283,10 @@ class Check:
         os.makedirs(self.desktop_config, exist_ok=True)
         self.port = port
         self.front_port = free_port()
+        # The address the Swift app's remote API names. The server's phone answer carries it, so the desktop app's front must listen
+        # there. With the loopback address the front would collide with the host's own API on the same port.
+        self.lan = lan_address()
+        self.front_listen = None
         self.procs = []
         self.phone = {}  # base_url, pin, token of the fake phone
         self.exe = {
@@ -282,7 +304,8 @@ class Check:
                 "IRONPET_SWIFT_KEYCHAIN": self.keychain, "IRONPET_SERVER_KEYCHAIN": self.keychain, "IRONPET_DESKTOP_KEYCHAIN": self.keychain,
                 "IRONPET_SWIFT_SERVICE": SWIFT_SERVICE, "IRONPET_SERVER_SERVICE": SERVER_SERVICE,
                 "IRONPET_DESKTOP_CONFIG": self.desktop_config, "IRONPET_PORT": str(self.port),
-                "IRONPET_FRONT_PORT": str(self.front_port), **extra}
+                # With a LAN address the front must take its port from the phone answer or the remembered port, so none is forced.
+                **({} if self.lan else {"IRONPET_FRONT_PORT": str(self.front_port)}), **extra}
 
     def spawn(self, name, argv, **extra):
         proc = Proc(name, argv, self.env(**extra), self.art)
@@ -311,7 +334,7 @@ class Check:
 
     def write_config(self, extra=None):
         os.makedirs(self.root, exist_ok=True)
-        config = {"remote": {"enabled": True, "port": self.port, "address": "127.0.0.1"}, **(extra or {})}
+        config = {"remote": {"enabled": True, "port": self.port, "address": self.lan or "127.0.0.1"}, **(extra or {})}
         json.dump(config, open(f"{self.root}/config.json", "w"))
 
     def start_swift(self, name):
@@ -500,6 +523,50 @@ class Check:
         expect(self.api("POST", "/v1/automations/stretch/run-now", {})[0] == 200, "the automation did not run")
         return f"backup {backups[0]}"
 
+    def read_front_listen(self):
+        try:
+            return front_listen_of(open(os.path.join(self.desktop_config, "front.pid")).read())
+        except OSError:
+            return None
+
+    def expect_front_on_swift_port(self, when):
+        want = f"{self.lan}:{self.port}"
+        expect(wait(lambda: self.read_front_listen() == want, 60), f"{when}: front.pid names --listen {self.read_front_listen()}, not {want}")
+        def connects():
+            try:
+                with socket.create_connection((self.lan, self.port), timeout=5):
+                    return True
+            except OSError:
+                return False
+        expect(wait(connects, 30), f"{when}: nothing accepts a connection on {want}")
+        return want
+
+    def step_front_after_take_over(self):
+        if not self.lan:
+            return "SKIP: this computer has no non-loopback address"
+        self.front_listen = self.expect_front_on_swift_port("after the take-over")
+        path = os.path.join(self.desktop_config, "desktop-settings.json")
+        saved = json.load(open(path)) if os.path.exists(path) else {}
+        expect(not saved.get("remote_enabled", False), "the Remote API switch is on after the take-over, it should stay off")
+        return f"front listens on {self.front_listen}"
+
+    def step_front_after_restart(self):
+        if not self.lan:
+            return "SKIP: this computer has no non-loopback address"
+        # The restart at login: the server starts while the app applies the front, and the switch is on.
+        path = os.path.join(self.desktop_config, "desktop-settings.json")
+        settings = json.load(open(path)) if os.path.exists(path) else {}
+        settings["remote_enabled"] = True
+        json.dump(settings, open(path, "w"))
+        again, flag = self.start_desktop("desktop-3", "quit-and-stop")
+        want = self.expect_front_on_swift_port("after the restart")
+        expect(want == self.front_listen, f"the front listens on {want} after the restart, it did on {self.front_listen} before")
+        time.sleep(3)  # the script is waiting for its flag by now
+        open(flag, "w").close()
+        expect(wait(lambda: not again.alive(), 30), "the desktop app did not quit after Quit and stop the server")
+        expect(wait(lambda: not self.leftover(), 30), f"processes left: {self.leftover()}")
+        return f"front listens on {want} again"
+
     def step_quit_two_ways(self):
         # Plain Quit (the e2e script's `quit`): the app goes, the server stays, an automation still runs.
         open(self.desktop_flag, "w").close()
@@ -532,7 +599,9 @@ class Check:
             ("3 old app closed", self.step_close_old_app),
             ("4 lock rule", self.step_lock_rule),
             ("5 take-over", self.step_take_over),
+            ("5b front on the Swift app's port", self.step_front_after_take_over),
             ("6 quit two ways", self.step_quit_two_ways),
+            ("6b front after a restart", self.step_front_after_restart),
             ("7 back to the Swift app", self.step_back_to_swift),
         ]
         code, failed = 1, None

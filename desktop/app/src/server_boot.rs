@@ -200,6 +200,8 @@ impl ScreenView {
             let result = task.await;
             if let Ok((pairing, _, _)) = &result {
                 let _ = state.update(cx, |s, cx| s.use_server(pairing, cx));
+                let pairing = pairing.clone();
+                cx.background_executor().spawn(async move { crate::phone::after_start(&pairing) }).detach();
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.model.busy = false;

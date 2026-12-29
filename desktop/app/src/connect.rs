@@ -46,6 +46,8 @@ pub fn connect<V: 'static>(
         if switched.pairing.is_same_computer() {
             let _ = local.resume_after_switch();
             crate::server_boot::supervise();
+            // The front was stopped for the switch: apply it again with the server's answer.
+            crate::phone::after_start(&switched.pairing);
         }
         Ok(switched.pairing)
     });
@@ -115,6 +117,8 @@ impl ConnectView {
             let started = task.await;
             if let Start::Paired(pairing) = &started {
                 let _ = state.update(cx, |state, cx| state.use_server(pairing, cx));
+                let pairing = pairing.clone();
+                cx.background_executor().spawn(async move { crate::phone::after_start(&pairing) }).detach();
             }
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;

@@ -729,6 +729,18 @@ pub fn front_plan(
     Some(FrontPlan { tls_folder, listen: SocketAddr::new(ip, front_port), upstream, name: None, node_id: None })
 }
 
+/// The port to remember after the front started: the phone answer's port when the plan came from the answer, else the old value
+/// stays. A plan from the app's own switch never changes it.
+pub fn remembered_front_port(plan_from_phone: bool, listen_port: u16, old: Option<u16>) -> Option<u16> {
+    if plan_from_phone { Some(listen_port) } else { old }
+}
+
+/// Whether `front_plan` takes its listen address from the server's phone answer.
+pub fn plan_is_from_phone(phone: Option<&PhoneInfo>) -> bool {
+    matches!(phone, Some(PhoneInfo { enabled: true, address: Some(a), port: Some(_) })
+        if a.parse::<std::net::IpAddr>().is_ok_and(|ip| !ip.is_unspecified()))
+}
+
 /// `ironpet-front serve --tls <folder> --listen <addr:port> --upstream <port>`
 pub fn front_args(plan: &FrontPlan) -> Vec<String> {
     let mut args = vec![
@@ -999,10 +1011,15 @@ pub fn launch_detached(spec: &LaunchSpec) -> std::io::Result<std::process::Child
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // SAFETY: `setsid` is async-signal-safe and runs in the child between fork and exec.
+        // SAFETY: `setsid`, `sigemptyset` and `sigprocmask` are async-signal-safe and run in the child between fork and exec.
         unsafe {
             command.pre_exec(|| {
                 libc::setsid();
+                // The app's threads block signals, and a child inherits the mask through exec. A front that inherited a blocked
+                // SIGTERM never sees "Quit and stop the server" and stays until its server has been gone for a minute.
+                let mut none: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut none);
+                libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
                 Ok(())
             });
         }
@@ -1858,7 +1875,27 @@ mod tests {
         assert_eq!(linux.listen, "0.0.0.0:47382".parse().unwrap());
         let mac = front_plan(None, true, true, Some("10.0.0.2".parse().unwrap()), 47380, 47382, tls.clone()).unwrap();
         assert_eq!(mac.listen, "10.0.0.2:47382".parse().unwrap());
-        assert_eq!(front_plan(None, true, true, None, 47380, 47382, tls), None);
+        assert_eq!(front_plan(None, true, true, None, 47380, 47382, tls.clone()), None);
+        // No usable answer, a detected address and a remembered port: the front keeps that port. Without one it is the default.
+        let remembered = front_plan(Some(&off), true, true, Some("10.0.0.2".parse().unwrap()), 47380, 47380, tls.clone()).unwrap();
+        assert_eq!(remembered.listen, "10.0.0.2:47380".parse().unwrap());
+        let none = front_plan(None, true, true, Some("10.0.0.2".parse().unwrap()), 47370, 47372, tls).unwrap();
+        assert_eq!(none.listen, "10.0.0.2:47372".parse().unwrap());
+    }
+
+    #[test]
+    fn the_front_port_is_remembered_only_from_the_servers_answer() {
+        let phone = PhoneInfo { enabled: true, address: Some("192.168.1.20".into()), port: Some(47380) };
+        let off = PhoneInfo { enabled: false, address: Some("192.168.1.20".into()), port: Some(47380) };
+        let all = PhoneInfo { enabled: true, address: Some("0.0.0.0".into()), port: Some(47380) };
+        assert!(plan_is_from_phone(Some(&phone)));
+        assert!(!plan_is_from_phone(Some(&off)));
+        assert!(!plan_is_from_phone(Some(&all)));
+        assert!(!plan_is_from_phone(None));
+        assert_eq!(remembered_front_port(true, 47380, None), Some(47380));
+        assert_eq!(remembered_front_port(true, 47380, Some(47382)), Some(47380));
+        assert_eq!(remembered_front_port(false, 47372, Some(47380)), Some(47380), "the switch branch keeps the old port");
+        assert_eq!(remembered_front_port(false, 47372, None), None);
     }
 
     #[test]
