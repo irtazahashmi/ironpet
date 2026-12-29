@@ -1,5 +1,6 @@
 import AppKit
 import IronPetCore
+import IronPetMacServer
 import SwiftUI
 
 /// Where the avatar sits in its window and how it moves in each look. Pure functions of the look and the time, so the view only draws.

@@ -7,6 +7,8 @@ order: 8.7
 
 Once a week, by default on Friday at 16:00, your pet reads where your active working time went and posts one report to the chat. It names the routines that cost the most, shows what it saw with dates, and proposes one concrete change for each: an automation, a skill, a dashboard or a change in habit. Each suggestion also lands in the [Inbox](/docs/inbox/) with an **Automate this** button.
 
+**Systems.** macOS only. The review reads the time ledger that screen capture keeps, and Linux and Windows have no screen capture, so the review does not run there.
+
 The review needs [screen capture](/docs/screen/#screen-capture). Without it there is no record of your time, so the review does not run and Settings says so.
 
 ## What counts as active time

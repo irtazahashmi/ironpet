@@ -247,6 +247,12 @@ impl Client {
         Self::decode(self.finish(self.request("POST", path).send_json(body))?)
     }
 
+    /// A `POST` whose body is raw bytes, such as a recording.
+    pub(crate) fn post_bytes<T: DeserializeOwned>(&self, path: &str, content_type: &str, bytes: &[u8]) -> Result<T, ClientError> {
+        let request = self.request("POST", path).set("Content-Type", content_type).timeout(Duration::from_secs(60));
+        Self::decode(self.finish(request.send_bytes(bytes))?)
+    }
+
     pub(crate) fn patch<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -404,6 +410,36 @@ impl Client {
     /// `POST /v1/agents/:id/acknowledge`: takes a finished session off the list.
     pub fn acknowledge_agent(&self, id: &str) -> Result<(), ClientError> {
         self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `GET /v1/reply-draft`: what the overlay of a reply draft shows.
+    pub fn reply_draft(&self) -> Result<crate::reply_draft::Status, ClientError> {
+        self.get("/v1/reply-draft")
+    }
+
+    /// `POST /v1/reply-draft/press`: the shortcut went down. The server starts a draft, or cancels the one that runs.
+    pub fn reply_draft_press(&self) -> Result<crate::reply_draft::Status, ClientError> {
+        self.post("/v1/reply-draft/press", json!({}))
+    }
+
+    /// `POST /v1/reply-draft/cancel`: Esc while the draft is made.
+    pub fn reply_draft_cancel(&self) -> Result<crate::reply_draft::Status, ClientError> {
+        self.post("/v1/reply-draft/cancel", json!({}))
+    }
+
+    /// `GET /v1/wispr`: the dictations Wispr Flow addressed to `app` since `after`. Without `after` the answer is the newest row and no text.
+    pub fn wispr(&self, app: &str, after: Option<i64>) -> Result<crate::wispr::Answer, ClientError> {
+        let mut path = format!("/v1/wispr?app={app}");
+        if let Some(after) = after {
+            path.push_str(&format!("&after={after}"));
+        }
+        self.get(&path)
+    }
+
+    /// `POST /v1/agents/:id/focus`: the server brings the session's terminal or editor to the front. Only the app on the server's own
+    /// computer may ask, and a server that cannot open windows (Linux) answers 503.
+    pub fn focus_agent(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/agents/{}/focus", path_segment(id)), json!({})).map(|_| ())
     }
 
     pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
@@ -680,6 +716,20 @@ impl Client {
         Ok(state.get("phase").and_then(|p| p.as_str()) == Some("recording"))
     }
 
+    /// `GET /v1/meetings/state` as the recording pill reads it.
+    pub fn meeting_live(&self) -> Result<crate::meeting_live::LiveState, ClientError> {
+        self.get("/v1/meetings/state")
+    }
+
+    /// `POST /v1/meetings/start`: starts a recording, of one app's audio when `app` names it.
+    pub fn start_meeting(&self, app: Option<&str>) -> Result<(), ClientError> {
+        let body = match app {
+            Some(app) => json!({ "app": app }),
+            None => json!({}),
+        };
+        self.post::<serde_json::Value>("/v1/meetings/start", body).map(|_| ())
+    }
+
     /// `POST /v1/meetings/stop`.
     pub fn stop_meeting(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/meetings/stop", json!({})).map(|_| ())
@@ -813,7 +863,32 @@ impl Client {
         self.get("/v1/automations")
     }
 
+    /// `POST /v1/automations/:id/approve`. Only the app on the server's own computer may call it.
+    pub fn approve_automation(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/automations/{}/approve", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `POST /v1/automations/:id/reject`. Only the app on the server's own computer may call it.
+    pub fn reject_automation(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/automations/{}/reject", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `GET /v1/settings/permissions`: the server process's own folder permissions. Only the app on the server's own computer may call it.
+    /// A server that has none (Linux, Windows) answers an empty list.
+    pub fn server_permissions(&self) -> Result<Vec<crate::models::ServerPermission>, ClientError> {
+        Ok(self.get::<crate::models::ServerPermissionList>("/v1/settings/permissions")?.permissions)
+    }
+
     // Bubbles
+
+    /// `POST /v1/bubbles/:id/actions/:action`: presses one button of a bubble. The host runs it once.
+    pub fn press_bubble(&self, bubble: &str, action: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/bubbles/{}/actions/{}", path_segment(bubble), path_segment(action)),
+            json!({}),
+        )
+        .map(|_| ())
+    }
 
     pub fn bubbles(&self) -> Result<Vec<Bubble>, ClientError> {
         Ok(self.get::<BubbleList>("/v1/bubbles")?.bubbles)
@@ -877,13 +952,19 @@ impl Client {
         agent: Option<&str>,
         reply: Option<&crate::chat::ReplyTo>,
     ) -> Result<SendResult, ClientError> {
-        let mut body = crate::chat::Outgoing {
+        let outgoing = crate::chat::Outgoing {
             client_id: client_id.to_string(),
             text: text.to_string(),
             upload_ids: upload_ids.to_vec(),
             reply: reply.cloned(),
-        }
-        .body();
+            spoken: false,
+        };
+        self.send_outgoing(&outgoing, agent)
+    }
+
+    /// `POST /v1/chat/current/messages` with what `ChatModel` made, including `spoken` for a message said aloud.
+    pub fn send_outgoing(&self, outgoing: &crate::chat::Outgoing, agent: Option<&str>) -> Result<SendResult, ClientError> {
+        let mut body = outgoing.body();
         if let Some(agent) = agent {
             body["agentId"] = json!(agent);
         }
@@ -1493,6 +1574,43 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::fake::serve;
+
+    #[test]
+    fn the_server_computer_calls_go_to_their_routes() {
+        let fake = serve(vec![
+            (200, "{}"),
+            (200, "{}"),
+            (200, "{}"),
+            (200, r#"{"permissions":[{"id":"documents","name":"Documents folder","state":"denied","detail":"d"}]}"#),
+            (403, r#"{"error":{"code":"desktop_only","message":"no"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.press_bubble("remote-pairing:p 1", "allow").unwrap();
+        client.approve_automation("a1").unwrap();
+        client.reject_automation("a1").unwrap();
+        let rows = client.server_permissions().unwrap();
+        assert_eq!((rows[0].id.as_str(), rows[0].state.as_str()), ("documents", "denied"));
+        assert!(client.approve_automation("a1").is_err());
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/bubbles/remote-pairing%3Ap%201/actions/allow HTTP/1.1",
+                "POST /v1/automations/a1/approve HTTP/1.1",
+                "POST /v1/automations/a1/reject HTTP/1.1",
+                "GET /v1/settings/permissions HTTP/1.1",
+                "POST /v1/automations/a1/approve HTTP/1.1",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bubble_reads_its_actions() {
+        let fake = serve(vec![(200, r#"{"bubbles":[{"id":"b","title":"t","actions":[{"id":"x","title":"Allow","style":"primary"},{"id":"y","title":"Deny"}],"mac_only":true}]}"#)]);
+        let bubbles = Client::new(&fake.url, Some("t".into())).bubbles().unwrap();
+        assert_eq!(bubbles[0].actions.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Allow", "Deny"]);
+    }
     use super::*;
 
     #[test]
@@ -1827,6 +1945,31 @@ mod tests {
     }
 
     #[test]
+    fn the_reply_draft_routes_are_asked_in_order() {
+        let ok = r#"{"seq":1,"state":"working","anchor":null}"#;
+        let fake = serve(vec![(200, ok), (200, ok), (200, r#"{"seq":2,"state":"idle","anchor":null}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.reply_draft_press().unwrap().state, "working");
+        assert_eq!(client.reply_draft().unwrap().state, "working");
+        assert_eq!(client.reply_draft_cancel().unwrap().state, "idle");
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/reply-draft/press HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/reply-draft HTTP/1.1");
+        assert_eq!(seen[2].line, "POST /v1/reply-draft/cancel HTTP/1.1");
+    }
+
+    #[test]
+    fn the_wispr_route_is_asked_for_the_app_and_the_cursor() {
+        let fake = serve(vec![(200, r#"{"available":true,"cursor":3,"items":[]}"#), (200, r#"{"available":true,"cursor":5,"items":[{"text":"hi"}]}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.wispr("ai.ironpet.desktop", None).unwrap().cursor, 3);
+        assert_eq!(client.wispr("ai.ironpet.desktop", Some(3)).unwrap().items[0].text, "hi");
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/wispr?app=ai.ironpet.desktop HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/wispr?app=ai.ironpet.desktop&after=3 HTTP/1.1");
+    }
+
+    #[test]
     fn a_reply_goes_to_the_chat_route_with_the_message_id_and_the_selected_text() {
         let fake = serve(vec![(200, r#"{"outcome":"started"}"#), (200, r#"{"outcome":"started"}"#)]);
         let client = Client::new(&fake.url, Some("t".into()));
@@ -2086,6 +2229,44 @@ mod tests {
         assert_eq!(seen[0].body, r#"{"value":"7"}"#);
         assert_eq!(seen[2].body, r#"{"dismiss":true,"mixed":true}"#);
         assert_eq!(seen[6].body, r#"{"confirm":true}"#);
+    }
+
+    #[test]
+    fn the_recording_pill_routes_read_the_state_start_and_stop() {
+        let fake = serve(vec![
+            (200, r#"{"phase":"recording","app_name":"Zoom","elapsed_seconds":12.0,"current_speaker":"Sam","recording_supported":true}"#),
+            (200, "{}"),
+            (200, "{}"),
+            (200, "{}"),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let live = client.meeting_live().unwrap();
+        assert_eq!((live.app_name.as_str(), live.current_speaker.as_deref(), live.recording_supported), ("Zoom", Some("Sam"), true));
+        client.start_meeting(Some("us.zoom.xos")).unwrap();
+        client.start_meeting(None).unwrap();
+        client.stop_meeting().unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            ["GET /v1/meetings/state HTTP/1.1", "POST /v1/meetings/start HTTP/1.1", "POST /v1/meetings/start HTTP/1.1", "POST /v1/meetings/stop HTTP/1.1"]
+        );
+        assert_eq!(seen[1].body, r#"{"app":"us.zoom.xos"}"#);
+        assert_eq!(seen[2].body, "{}");
+    }
+
+    #[test]
+    fn renaming_a_speaker_on_the_transcript_page_sends_the_label_and_the_name() {
+        let fake = serve(vec![(200, "{}"), (200, "{}")]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.meeting_suggestion("m 1", "speaker", json!({ "label": "Speaker 2", "name": "Sam Lee" })).unwrap();
+        // The Swift app merges two voices by naming the second one with the first one's name, so that is a plain Name action.
+        client.meeting_action(&crate::meeting_page::MeetingAction::Name { speaker: 3, name: "Sam Lee".into() }).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/meetings/m%201/speaker HTTP/1.1");
+        assert_eq!(seen[0].body, r#"{"label":"Speaker 2","name":"Sam Lee"}"#);
+        assert_eq!(seen[1].line, "POST /v1/settings/meetings/speakers/3 HTTP/1.1");
+        assert_eq!(seen[1].body, r#"{"name":"Sam Lee"}"#);
     }
 
     #[test]

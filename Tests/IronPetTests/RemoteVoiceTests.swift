@@ -424,6 +424,28 @@ final class RemoteVoiceTests: XCTestCase {
         XCTAssertFalse(api.voice.status.speaking, "nothing played on this Mac")
     }
 
+    /// S2 on the server side, with no microphone and no speaker: an utterance (a fake audio frame) becomes a message in the primary chat, the
+    /// turn runs with a fake agent, and the reply is read to the device through `tts.*`, chunk by chunk, for the desktop app to play.
+    func testASpokenTurnGoesFromAnUtteranceToTheChatAndTheReplyIsReadThroughTTS() async throws {
+        var prompts: [String] = []
+        session.turnRunner = { turn, _ in prompts.append(turn.prompt) }
+        api.voice.transcribeAudio = { _, _, _ in "how are the builds" }
+        api.voice.synthesize = { _ in Data([1, 2]) }
+        start(mode: .send)
+        voice.receive(binary: VoiceWire.audioFrame(seq: 0, pcm: Data(count: VoiceWire.frameBytes)))
+        end()
+        await wait("the turn") { !prompts.isEmpty }
+        XCTAssertTrue(prompts[0].contains("how are the builds"))
+        // The fake agent answers. The desktop app then asks for that reply to be read.
+        let answer = ChatItem(kind: .assistant(reply))
+        session.items.append(answer)
+        voice.receive(text: VoiceClientMessage.ttsSpeak(item: answer.id.uuidString).json)
+        await wait("tts.end") { messages.contains { if case .ttsEnd = $0 { return true } else { return false } } }
+        XCTAssertEqual(Set(chunks().map(\.reply)), [answer.id.uuidString])
+        XCTAssertFalse(chunks().isEmpty)
+        XCTAssertEqual(messages.last, .ttsEnd(reply: answer.id.uuidString))
+    }
+
     func testASpeakRequestForAMessageThatIsNotAReplyIsRefused() async throws {
         api.voice.synthesize = { _ in Data([1]) }
         let user = ChatItem(kind: .user("question"))

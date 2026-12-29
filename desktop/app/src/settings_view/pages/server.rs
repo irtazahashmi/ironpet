@@ -20,6 +20,8 @@ pub(in crate::settings_view) struct ServerPanel {
     pub note: Option<(bool, String)>,
     /// How the pairing token is kept, read with the server's answer.
     pub keeping: Option<ironpet_shell_core::secret::TokenKeeping>,
+    /// The server process's folder permissions, read when the server is on this computer and this is a Mac.
+    pub permissions: Vec<ironpet_shell_core::models::ServerPermission>,
 }
 
 impl SettingsView {
@@ -30,13 +32,21 @@ impl SettingsView {
         };
         let task = cx.background_spawn(async move {
             let keeping = ironpet_shell_core::pairing::PairingStore::default_path().map(|p| ironpet_shell_core::pairing::PairingStore::system(p).token_keeping());
-            (ServerStatus::load(Some(&setup.host_name), &setup.client), keeping)
+            let status = ServerStatus::load(Some(&setup.host_name), &setup.client);
+            // The server's own folder permissions are listed for the app on its computer only, and only a Mac shows them.
+            let permissions = if status.same_machine == Some(true) && ironpet_shell_core::permissions::Kind::current() == ironpet_shell_core::permissions::Kind::Mac {
+                setup.client.server_permissions().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            (status, keeping, permissions)
         });
         cx.spawn(async move |this, cx| {
-            let (status, keeping) = task.await;
+            let (status, keeping, permissions) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.server.status = Some(status);
                 this.server.keeping = keeping;
+                this.server.permissions = permissions;
                 cx.notify();
             });
         })

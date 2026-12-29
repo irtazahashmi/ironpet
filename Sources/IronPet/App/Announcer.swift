@@ -85,19 +85,11 @@ final class Announcer {
     /// The Allow and Deny bubble of a chat tool request. Only the Mac answers it.
     static func approvalBubble(id: UUID, heading: String, detail: String, decide: @escaping (Bool) -> Void, openChat: @escaping () -> Void,
                                open: (() -> Void)?, agentID: String? = nil) -> BubbleDraft {
-        BubbleDraft(id: approvalID(id), symbol: SharedSymbols.approval, tint: .orange, title: heading, body: String(detail.prefix(240)),
-               actions: [
-                   .init("allow", "Allow", style: .primary) { decide(true) },
-                   .init("deny", "Deny", style: .destructive) { decide(false) },
-                   .init("open-chat", "Open chat", run: openChat),
-               ], onTap: open, macOnly: true, agentID: agentID)
+        BubbleBuilders.approvalBubble(id: id, heading: heading, detail: detail, decide: decide, openChat: openChat, open: open, agentID: agentID)
     }
 
     /// The id a bubble carries for the pet that raised it. Agent 1 and no pet carry none.
-    nonisolated static func bubbleAgent(_ id: String?) -> String? {
-        guard let id, !id.isEmpty, id != AgentOwner.defaultID else { return nil }
-        return id
-    }
+    nonisolated static func bubbleAgent(_ id: String?) -> String? { BubbleBuilders.bubbleAgent(id) }
 
     /// What opens the chat of the pet a bubble names: that pet's chat, or agent 1's when it names none.
     private func opener(for agent: String?) -> () -> Void {
@@ -115,13 +107,7 @@ final class Announcer {
 
     static func backgroundPermissionBubble(_ request: BackgroundPermissions.Request, answer: @escaping (String) -> Void,
                                            openChat: @escaping () -> Void) -> BubbleDraft {
-        let actions = request.options.map { option in
-            BubbleDraft.Button("option:\(option.id)", option.name, style: option.allows ? .primary : option.kind.hasPrefix("reject") ? .destructive : .normal) {
-                answer(option.id)
-            }
-        }
-        return BubbleDraft(id: approvalID(request.id), symbol: SharedSymbols.approval, tint: .orange, title: request.heading,
-                           body: String(request.detail.prefix(240)), actions: actions, macOnly: true)
+        BubbleBuilders.backgroundPermissionBubble(request, answer: answer, openChat: openChat)
     }
 
     /// An unknown Telegram user sent /start. Allow adds them; nothing else about them reaches the chat.
@@ -134,34 +120,14 @@ final class Announcer {
         TelegramBridge.pairingBubble(request, petName: ConfigStore.shared.config.pet.name, allow: allow, deny: deny)
     }
 
-    /// The bubble for a phone that sent a valid pairing code. Allow gives it a token that reads and changes tasks on this Mac, so the
-    /// bubble says so and expires with the code.
     static func remotePairingBubble(_ request: RemotePairingRequest, machine: String, allow: @escaping () -> Void, deny: @escaping () -> Void) -> BubbleDraft {
-        let mac = request.kind == .mac
-        let lifetime = request.comparison == nil ? RemoteService.codeLifetime : RemoteService.askLifetime
-        // A phone that asked from its own screen shows the same six digits. Without them matching, Allow would trust whoever asked first.
-        let body: String
-        if let digits = request.comparison {
-            body = "Code \(digits). Allow only if this phone shows the same six digits and you just asked to pair it yourself. Allow gives it a token that reads and changes tasks on this Mac."
-        } else if mac {
-            body = "This Mac asked to pair and sync with this one. It gets the same access as a paired phone. Only allow it if you just pasted the pairing link into it yourself."
-        } else {
-            body = "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself."
-        }
-        return BubbleDraft(id: remotePairingID(request.id), symbol: request.kind == .windows ? SharedSymbols.sourceComputer : mac ? "laptopcomputer" : SharedSymbols.sourceIPhone, tint: .blue,
-               title: "Allow \(request.deviceName) to connect to \(machine)?", body: body,
-               actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)],
-               expires: request.created.addingTimeInterval(lifetime), macOnly: true)
+        BubbleBuilders.remotePairingBubble(request, machine: machine, allow: allow, deny: deny)
     }
 
     /// Too many requests without a valid token. One bubble per lockout, replaced if it comes again.
-    static func remoteBlockedBubble() -> BubbleDraft {
-        BubbleDraft(id: "remote:blocked", symbol: "exclamationmark.shield", tint: .orange, title: "Remote API: blocked requests",
-               body: "Several requests without a valid device token arrived. The remote API ignores unauthenticated requests for five minutes.",
-               expires: Date().addingTimeInterval(60))
-    }
+    static func remoteBlockedBubble() -> BubbleDraft { BubbleBuilders.remoteBlockedBubble() }
 
-    static func remotePairingID(_ id: String) -> String { "remote-pairing:\(id)" }
+    static func remotePairingID(_ id: String) -> String { BubbleBuilders.remotePairingID(id) }
 
     func clearTelegramPairing(id: Int64) {
         bubbles.dismiss(Self.telegramID(id))
@@ -201,24 +167,7 @@ final class Announcer {
 
     static func automationBubble(_ notice: AutomationNotice, dismiss: @escaping () -> Void, open: (() -> Void)?,
                                  opener: URLOpener = UnsupportedURLOpener()) -> BubbleDraft {
-        let tint: BubbleTint
-        switch notice.tint {
-        case .info: tint = .cyan
-        case .good: tint = .green
-        case .bad: tint = .red
-        case .warn: tint = .orange
-        }
-        let actions = notice.buttons.enumerated().map { index, button in
-            BubbleDraft.Button(button.openURL == nil ? "button:\(index)" : Bubble.Action.openURLID, button.title,
-                               style: button.primary ? .primary : button.destructive ? .destructive : .normal) {
-                dismiss()
-                if let url = button.openURL { try? opener.open(url) }
-                button.run()
-            }
-        }
-        return BubbleDraft(id: notice.id, symbol: notice.symbol, tint: tint, title: notice.title, subtitle: notice.subtitle, body: notice.body,
-                      actions: actions, onTap: open, expires: notice.expires.map { Date().addingTimeInterval($0) }, macOnly: notice.macOnly,
-                      notificationID: notice.notificationID)
+        BubbleBuilders.automationBubble(notice, dismiss: dismiss, open: open, opener: opener)
     }
 
     /// `agent` is the pet whose chat raised it. The bubble id is shared, so every show sets the agent and a replaced bubble never keeps
@@ -239,42 +188,23 @@ final class Announcer {
     /// A meeting summary was written. Clicking opens it.
     func meetingSummary(_ url: URL) {
         let open: () -> Void = { NSWorkspace.shared.open(url) }
-        bubbles.show(BubbleDraft(id: "meeting-summary", symbol: "doc.text.fill", tint: .green, title: "Meeting summary ready",
-                            body: url.deletingLastPathComponent().lastPathComponent,
-                            actions: [.init("open-summary", "Open summary", style: .primary) { open() }], onTap: open,
-                            expires: Date().addingTimeInterval(60)))
+        bubbles.show(BubbleBuilders.meetingSummaryBubble(url, open: open))
         chime()
         if alsoSystemNotifications { notifier.announceMeetingSummary(url) }
     }
 
-    static let taskSuggestionsID = "task-suggestions"
+    static let taskSuggestionsID = JobBubbles.taskSuggestionsID
 
     /// One info bubble for suggestions that just arrived from a meeting summary or a watcher: the count and the
     /// first title, no buttons. They stay pending until resolved in the Inbox or over MCP. Nil when there are none.
     static func taskSuggestionsBubble(_ added: [TaskSuggestion], review: @escaping () -> Void = {}, now: Date = Date()) -> BubbleDraft? {
-        guard let first = added.first else { return nil }
-        let title: String
-        switch first.origin {
-        case .meeting: title = "From your meeting"
-        // The inbox scan files a meeting's items as an agent of kind meeting.
-        case .automation(_, let name): title = first.originKind == .meeting ? "From your meeting" : name
-        }
-        let count = added.count
-        return BubbleDraft(id: taskSuggestionsID, symbol: first.source.symbol, tint: .blue, title: title,
-                      body: "\(count) \(count == 1 ? "item" : "items") in your inbox\n\(first.title)",
-                      onTap: review, expires: now.addingTimeInterval(20))
+        JobBubbles.taskSuggestionsBubble(added, review: review, now: now)
     }
 
     /// Replaces the previous one, so a run shows one bubble however many suggestions it stored.
     /// With `bubble` false the notification is still stored and only the popup and chime are skipped.
     func taskSuggestions(_ added: [TaskSuggestion], review: @escaping () -> Void = {}, bubble showBubble: Bool = true) {
-        guard var bubble = Self.taskSuggestionsBubble(added, review: review), let first = added.first else { return }
-        var source = NotificationItem.systemSource
-        if case .automation(let id, _) = first.origin { source = id }
-        let lines = added.map { "- " + $0.title }.joined(separator: "\n")
-        let draft = NotificationDraft(source: source, type: .other, title: bubble.title,
-                                      summary: "\(added.count) \(added.count == 1 ? "item" : "items") in your inbox",
-                                      description: lines + "\n\nAdd or skip them in the Tasks section.")
+        guard var bubble = Self.taskSuggestionsBubble(added, review: review), let draft = JobBubbles.taskSuggestionsDraft(added) else { return }
         if let show = store(draft) { bubble.onTap = show }
         guard showBubble else { return }
         bubbles.show(bubble)
@@ -297,89 +227,28 @@ final class Announcer {
         if digest.items.contains(where: \.isUrgent) { chime() }
     }
 
-    static let digestLineLimit = 5
+    static let digestLineLimit = JobBubbles.digestLineLimit
 
     /// A summary bubble for any digest: up to five lines, the last one "and N more" when it does not fit.
     static func digestBubble(_ digest: ActivityDigest, id: String, title: String, subtitle: String?, petName: String,
                              open: @escaping (ActivityDigest.Target) -> Void, showAll: @escaping () -> Void,
                              expires: TimeInterval = 180, now: Date = Date()) -> BubbleDraft {
-        let fits = digest.items.count <= digestLineLimit
-        let shown = fits ? digest.items : Array(digest.items.prefix(digestLineLimit - 1))
-        var lines = shown.enumerated().map { index, item in
-            let line = digestLine(item, petName: petName)
-            let target = item.target
-            return BubbleDraft.Row(id: "line:\(index)", symbol: line.symbol, tint: line.tint, text: line.text) { if let target { open(target) } else { showAll() } }
-        }
-        if !fits {
-            let rest = digest.items.dropFirst(shown.count).reduce(0) { $0 + $1.count }
-            lines.append(BubbleDraft.Row(id: "line:more", symbol: SharedSymbols.more, tint: .secondary, text: "and \(rest) more", run: showAll))
-        }
-        let urgent = digest.items.contains(where: \.isUrgent)
-        return BubbleDraft(id: id, symbol: urgent ? "exclamationmark.bubble.fill" : "sun.max.fill", tint: urgent ? .orange : .accent,
-                      title: title, subtitle: subtitle, lines: lines, actions: [.init("show-all", "Show all", run: showAll)],
-                      expires: now.addingTimeInterval(expires))
+        JobBubbles.digestBubble(digest, id: id, title: title, subtitle: subtitle, petName: petName, open: open, showAll: showAll,
+                                expires: expires, now: now)
     }
 
     /// "While you were away (42 min)", or "(1 h 5 min)".
-    static func awayText(_ seconds: TimeInterval) -> String {
-        let minutes = max(1, Int((seconds / 60).rounded()))
-        let span = minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
-        return "While you were away (\(span))"
-    }
+    static func awayText(_ seconds: TimeInterval) -> String { JobBubbles.awayText(seconds) }
 
     /// One line of a summary: the thing itself when there is one, a count when there are several.
     static func digestLine(_ item: ActivityDigest.Item, petName: String) -> (symbol: String, tint: BubbleTint, text: String) {
-        let n = item.count
-        let first = item.events.first
-        let name = first?.title ?? ""
-        switch item.kind {
-        case .sessionNeedsInput:
-            return (SharedSymbols.approval, .orange, n == 1 ? "\(name) is waiting for you" : "\(n) agents are waiting for you")
-        case .sessionFailed:
-            return ("xmark.octagon.fill", .red, n == 1 ? "\(name) failed" : "\(n) agents failed")
-        case .sessionDone:
-            return (SharedSymbols.done, .green, n == 1 ? "\(name) finished" : "\(n) agents finished")
-        case .alertOpened:
-            let failing = item.isUrgent
-            let symbol = n == 1 ? (first?.extra[ActivityEvent.AlertKey.symbol] ?? "bell.fill") : "bell.badge.fill"
-            return (symbol, failing ? .red : .orange, n == 1 ? alertText(first) : "\(n) new alerts")
-        case .alertResolved:
-            return ("checkmark.seal.fill", .green, n == 1 ? "Cleared: " + alertText(first) : "\(n) alerts cleared")
-        case .taskSuggested:
-            return (SharedSymbols.tasks, .accent, n == 1 ? "New in your inbox: \(name)" : "\(n) new inbox items")
-        case .meetingSummary:
-            return ("doc.text.fill", .green, n == 1 ? "Meeting summary ready: \(name)" : "\(n) meeting summaries ready")
-        case .chatFinished:
-            return ("bubble.left.fill", .accent, name.isEmpty ? "\(petName) finished your task" : name)
-        case .automationBubble:
-            let tint: BubbleTint
-            switch first?.extra[ActivityEvent.AutomationKey.tint] {
-            case "good": tint = .green
-            case "bad": tint = .red
-            case "warn": tint = .orange
-            default: tint = .cyan
-            }
-            guard n == 1, let first else { return ("bell.fill", .cyan, "\(n) updates from automations") }
-            let detail = first.detail.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-            return ("bell.fill", tint, detail.isEmpty || detail == first.title ? first.title : "\(first.title): \(detail)")
-        default:
-            return ("sparkle", .secondary, n == 1 ? name : "\(n) more updates")
-        }
-    }
-
-    /// "CI failed: irtaza/ironpet #84", from the alert's label and what it is about.
-    private static func alertText(_ event: ActivityEvent?) -> String {
-        guard let event else { return "" }
-        let about = event.detail.isEmpty ? event.title : event.detail
-        return event.extra[ActivityEvent.AlertKey.label].map { "\($0): \(about)" } ?? about
+        JobBubbles.digestLine(item, petName: petName)
     }
 
     /// The morning brief or the day's recap from a `digest` automation. Open shows its entry in Notifications.
     func brief(_ brief: Brief, automation: Automation) {
         let id = Self.briefID(brief.kind)
-        let draft = NotificationDraft(source: automation.id, type: .digest, title: automation.action.title ?? brief.kind.title,
-                                      summary: brief.isEmpty ? "Nothing to report" : brief.lines.first.map { NotificationDraft.summary(of: $0) } ?? "",
-                                      description: brief.isEmpty ? "Nothing to report" : brief.lines.joined(separator: "\n"))
+        let draft = JobBubbles.briefDraft(brief, automation: automation)
         let show = store(draft) ?? { [weak self] in self?.showNotifications() }
         let bubble = Self.briefBubble(brief, automation: automation, now: Date(), open: { [weak self] in
             self?.bubbles.dismiss(id)
@@ -394,27 +263,12 @@ final class Announcer {
         }
     }
 
-    static func briefID(_ kind: Brief.Kind) -> String { "digest:\(kind.rawValue)" }
+    static func briefID(_ kind: Brief.Kind) -> String { JobBubbles.briefID(kind) }
 
     /// Open and a tap run `open`, which shows the brief in Notifications. Stays until the end of the day, since it comes once a day. An empty one, which only Run now shows, goes in 15 seconds.
     static func briefBubble(_ brief: Brief, automation: Automation, now: Date, calendar: Calendar = .current,
                             open: @escaping () -> Void) -> BubbleDraft {
-        var day = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)
-        day.calendar = calendar
-        day.timeZone = calendar.timeZone
-        let expires: Date?
-        if let seconds = automation.presentation.expiresSeconds {
-            expires = now.addingTimeInterval(seconds)
-        } else if brief.isEmpty {
-            expires = now.addingTimeInterval(15)
-        } else {
-            expires = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
-        }
-        return BubbleDraft(id: briefID(brief.kind), symbol: automation.presentation.symbol ?? brief.kind.symbol,
-                      tint: brief.kind == .brief ? .orange : .indigo,
-                      title: automation.action.title ?? brief.kind.title, subtitle: (brief.kind == .recap ? brief.window.start : now).formatted(day),
-                      body: brief.isEmpty ? "Nothing to report" : brief.lines.prefix(4).joined(separator: "\n"),
-                      actions: [.init("open", "Open", style: .primary, run: open)], onTap: open, expires: expires)
+        JobBubbles.briefBubble(brief, automation: automation, now: now, calendar: calendar, open: open)
     }
 
     /// Small talk from the Actions menu.
@@ -428,5 +282,5 @@ final class Announcer {
         NSSound(named: "Pop")?.play()
     }
 
-    static func approvalID(_ id: UUID) -> String { "approval:\(id.uuidString)" }
+    static func approvalID(_ id: UUID) -> String { BubbleBuilders.approvalID(id) }
 }

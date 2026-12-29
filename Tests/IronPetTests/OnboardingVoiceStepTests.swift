@@ -2,6 +2,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetMacServer
 
 /// The Voice step's model: picking on-device starts both downloads, the user can leave while they run, and the ready screen
 /// follows them. Models and settings are fakes, so nothing downloads and no config file is written.

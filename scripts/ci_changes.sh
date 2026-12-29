@@ -13,8 +13,11 @@ while IFS= read -r line; do
 done
 
 # The files only the Windows app builds. Shared code the Windows app also compiles (Sources/IronPetCore, Package.swift, ...) is not here.
+# The Mac server code sits under Sources/IronPetHost/Mac and Tests/IronPetHostMacTests. Linux and Windows never build it, so it
+# belongs to the Mac job.
 is_windows_only() {
   case "$1" in
+    Sources/IronPetHost/Mac/*|Tests/IronPetHostMacTests/*) return 1 ;;
     Sources/IronPetHost/*|Tests/IronPetHostTests/*|desktop/*|.github/workflows/windows.yml|.github/workflows/linux-desktop.yml) return 0 ;;
     *) return 1 ;;
   esac

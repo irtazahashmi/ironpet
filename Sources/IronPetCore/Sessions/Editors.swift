@@ -1,0 +1,206 @@
+import Foundation
+
+/// An app the "Open" button can take the user to.
+package struct OpenTarget: Equatable {
+    package var name: String
+    package var bundleID: String
+    /// `{cwd}` is replaced with the percent-encoded session folder. Nil: open the folder with the app.
+    /// Session placeholders (`{session}`, `{cmux_workspace}`, `{cmux_surface}`, `{t3_env}`, `{t3_thread}`) are
+    /// percent-encoded too. A template whose placeholder has no value is skipped and the app is only activated.
+    package var urlTemplate: String?
+    /// When no URL handler is registered, open the folder with the app. Off: only activate the app.
+    package var folderFallback = true
+    /// `{session}` only fills for sessions of this agent. Nil: any agent.
+    package var source: AgentSource?
+    /// Runs before the app is activated, to focus the session inside it. Wins over `urlTemplate`.
+    package var command: OpenCommand?
+    /// Runs after `command` and the app activation, when its own arguments have values. A failure only gets logged.
+    package var followUp: OpenCommand?
+
+    package init(name: String, bundleID: String, urlTemplate: String? = nil, folderFallback: Bool = true, source: AgentSource? = nil,
+                 command: OpenCommand? = nil, followUp: OpenCommand? = nil) {
+        self.name = name
+        self.bundleID = bundleID
+        self.urlTemplate = urlTemplate
+        self.folderFallback = folderFallback
+        self.source = source
+        self.command = command
+        self.followUp = followUp
+    }
+}
+
+/// A program and its argument list, run without a shell. `{herdr_terminal}` and `{orca_terminal}` in an argument
+/// are replaced as a whole, and `{cwd}` inside an argument is replaced by the raw session folder, so a value with
+/// spaces or `;` stays one argument. The executable is a bare name found on `PATH`, in the usual
+/// install folders or inside the app bundle, never a value taken from a session.
+package struct OpenCommand: Equatable {
+    package var executable: String
+    package var arguments: [String]
+
+    package init(executable: String, arguments: [String]) {
+        self.executable = executable
+        self.arguments = arguments
+    }
+}
+
+package enum Editors {
+    package static let itermID = "com.googlecode.iterm2"
+    package static let finderID = "com.apple.finder"
+    package static let cursorID = SourceJumper.cursorBundleID
+    package static let auto = "auto"
+
+    package static let cmuxID = "com.cmuxterm.app"
+    package static let t3CodeID = "com.t3tools.t3code"
+    package static let orcaID = "com.stablyai.orca"
+    package static let herdrID = "dev.herdr.app"
+    /// The headless daemon a herdr agent's process tree reaches first. The desktop app is `herdrID`.
+    package static let herdrCoreID = "dev.herdr.core"
+    package static let claudeDesktopID = "com.anthropic.claudefordesktop"
+    /// The Codex app ships inside ChatGPT.app and uses this bundle id.
+    package static let codexID = "com.openai.codex"
+
+    package static let builtIn: [OpenTarget] = [
+        OpenTarget(name: "Cursor", bundleID: cursorID),
+        OpenTarget(name: "VS Code", bundleID: "com.microsoft.VSCode", urlTemplate: "vscode://file/{cwd}"),
+        OpenTarget(name: "Zed", bundleID: "dev.zed.Zed", urlTemplate: "zed://file/{cwd}"),
+        OpenTarget(name: "Band", bundleID: "app.getband.agent", urlTemplate: "band://file/{cwd}", folderFallback: false),
+        OpenTarget(name: "Windsurf", bundleID: "com.exafunction.windsurf", urlTemplate: "windsurf://file/{cwd}"),
+        OpenTarget(name: "Xcode", bundleID: "com.apple.dt.Xcode"),
+        OpenTarget(name: "Finder", bundleID: finderID),
+        // Orca registers `orca://`, but no URL format for a session is known. Its CLI opens a worktree by path and
+        // switches to a terminal tab by handle. A folder that is no worktree only activates the app.
+        OpenTarget(name: "Orca", bundleID: orcaID, folderFallback: false,
+                   command: OpenCommand(executable: "orca", arguments: ["worktree", "activate", "--worktree", "path:{cwd}"]),
+                   followUp: OpenCommand(executable: "orca", arguments: ["terminal", "switch", "--terminal", "{orca_terminal}"])),
+        // Deep links for these come from each app's source or bundle, not from documentation.
+        OpenTarget(name: "cmux", bundleID: cmuxID,
+                   urlTemplate: "cmux://workspace/{cmux_workspace}/surface/{cmux_surface}", folderFallback: false),
+        OpenTarget(name: "T3 Code", bundleID: t3CodeID,
+                   urlTemplate: "t3code://threads/{t3_env}/{t3_thread}", folderFallback: false),
+        OpenTarget(name: "herdr", bundleID: herdrID, folderFallback: false,
+                   command: OpenCommand(executable: "herdr-app",
+                                        arguments: ["do", "agent.focus", "--terminal", "{herdr_terminal}"])),
+        OpenTarget(name: "Claude", bundleID: claudeDesktopID,
+                   urlTemplate: "claude://code/needs-input?session={session}", folderFallback: false, source: .claude),
+        OpenTarget(name: "Codex", bundleID: codexID,
+                   urlTemplate: "codex://threads/{session}", folderFallback: false, source: .codex),
+    ]
+
+    package static let iterm = OpenTarget(name: "iTerm", bundleID: itermID, folderFallback: false)
+
+    package static func custom(_ editors: [Config.Editor]) -> [OpenTarget] {
+        editors.map { OpenTarget(name: $0.name, bundleID: $0.bundleId, urlTemplate: $0.urlTemplate) }
+    }
+
+    /// What the picker offers: installed built-ins, then every custom entry. A custom entry replaces the
+    /// built-in with the same bundle id.
+    package static func available(custom editors: [Config.Editor], isInstalled: (String) -> Bool) -> [OpenTarget] {
+        let customs = custom(editors)
+        let ids = Set(customs.map(\.bundleID))
+        return builtIn.filter { !ids.contains($0.bundleID) && isInstalled($0.bundleID) } + customs
+    }
+
+    /// The app a session's button opens. `openIn` is `auto` or a bundle id.
+    package static func resolve(
+        session: AgentSession, openIn: String, custom editors: [Config.Editor],
+        isInstalled: (String) -> Bool, appName: (String) -> String?
+    ) -> OpenTarget {
+        let all = available(custom: editors, isInstalled: isInstalled)
+        if openIn != auto, let fixed = all.first(where: { $0.bundleID == openIn }) { return fixed }
+        if session.isInIterm { return iterm }
+        if let raw = session.origin.ownerBundleID, !raw.isEmpty {
+            let owner = canonicalOwner(raw)
+            if let known = (custom(editors) + builtIn).first(where: { $0.bundleID == owner }) { return known }
+            return OpenTarget(name: appName(owner) ?? owner, bundleID: owner, folderFallback: false)
+        }
+        return builtIn.first { $0.bundleID == cursorID && isInstalled(cursorID) }
+            ?? builtIn.first { $0.bundleID == finderID }!
+    }
+
+    /// herdr's agents run under the headless `dev.herdr.core`; the app to bring forward is `dev.herdr.app`.
+    package static func canonicalOwner(_ bundleID: String) -> String {
+        bundleID == herdrCoreID ? herdrID : bundleID
+    }
+
+    /// The URL that opens `session` in `target`, or nil when the template needs a value the session does not
+    /// have. Every session value is percent-encoded down to unreserved characters.
+    package static func link(
+        _ template: String, target: OpenTarget, session: AgentSession?, folder: String?,
+        t3EnvironmentID: () -> String?
+    ) -> String? {
+        var text = template
+        if text.contains("{cwd}") {
+            guard let folder else { return nil }
+            text = expand(text, cwd: folder)
+        }
+        for (name, value) in values(for: target, session: session, t3EnvironmentID: t3EnvironmentID, only: text) {
+            text = text.replacingOccurrences(of: "{\(name)}", with: encode(value))
+        }
+        return placeholder.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil ? text : nil
+    }
+
+    /// The command's arguments with placeholders filled, or nil when one has no value. `{cwd}` comes from `folder`.
+    package static func arguments(
+        _ command: OpenCommand, target: OpenTarget, session: AgentSession?, folder: String? = nil
+    ) -> [String]? {
+        let known = values(for: target, session: session, t3EnvironmentID: { nil }, only: command.arguments.joined())
+        var result: [String] = []
+        for argument in command.arguments {
+            let whole = NSRange(argument.startIndex..., in: argument)
+            if !argument.contains("{cwd}"), argument.hasPrefix("{"), argument.hasSuffix("}"), placeholder.firstMatch(in: argument, range: whole)?.range == whole {
+                guard let value = known[String(argument.dropFirst().dropLast())] else { return nil }
+                result.append(value)
+            } else if argument.contains("{cwd}") {
+                guard let folder, !folder.isEmpty else { return nil }
+                result.append(argument.replacingOccurrences(of: "{cwd}", with: folder))
+            } else {
+                result.append(argument)
+            }
+        }
+        return result
+    }
+
+    private static let placeholder = try! NSRegularExpression(pattern: #"\{[a-z0-9_]+\}"#)
+
+    /// Values for the placeholders that appear in `only`. The `t3_env` file is read only when needed.
+    private static func values(
+        for target: OpenTarget, session: AgentSession?, t3EnvironmentID: () -> String?, only text: String
+    ) -> [String: String] {
+        guard let session else { return [:] }
+        var result: [String: String] = [:]
+        if target.source == nil || target.source == session.source, let id = session.agentSessionID { result["session"] = id }
+        let origin = session.origin
+        for (name, value) in [("cmux_workspace", origin.cmuxWorkspaceID), ("cmux_surface", origin.cmuxSurfaceID),
+                              ("t3_thread", origin.t3ThreadID), ("herdr_terminal", origin.herdrTerminalID),
+                              ("orca_terminal", origin.orcaTerminalHandle)] {
+            if let value { result[name] = value }
+        }
+        if text.contains("{t3_env}"), let env = AppIDs.clean(t3EnvironmentID()) { result["t3_env"] = env }
+        return result
+    }
+
+    private static func encode(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")) ?? ""
+    }
+
+    /// T3 Code keeps its environment id in this file.
+    package static func t3EnvironmentID(home: String = NSHomeDirectory()) -> String? {
+        let url = URL(fileURLWithPath: home).appendingPathComponent(".t3/userdata/environment-id")
+        return (try? String(contentsOf: url, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Replaces `{cwd}` with the folder as a percent-encoded path. After a `/` the path's own leading slash is
+    /// dropped, so `zed://file/{cwd}` gives `zed://file/Users/me/x`, not `zed://file//Users/me/x`.
+    package static func expand(_ template: String, cwd: String) -> String {
+        let encoded = cwd.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cwd
+        var result = ""
+        var rest = Substring(template)
+        while let range = rest.range(of: "{cwd}") {
+            result += rest[..<range.lowerBound]
+            result += result.hasSuffix("/") && encoded.hasPrefix("/") ? String(encoded.dropFirst()) : encoded
+            rest = rest[range.upperBound...]
+        }
+        return result + rest
+    }
+}

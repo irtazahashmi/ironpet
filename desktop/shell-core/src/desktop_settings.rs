@@ -56,9 +56,31 @@ pub struct DesktopSettings {
     pub dictation_hotkey: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken_hotkey: Option<String>,
+    /// The reply draft shortcut (macOS). None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_draft_hotkey: Option<String>,
+    /// The take-over screen's answer to "Stop the old IronPet app from opening at login". None until the person answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_old_login_item: Option<bool>,
+    /// The old app's `--uninstall` ran once. It never runs again.
+    #[serde(default)]
+    pub old_app_uninstall_ran: bool,
     /// The Meetings page's Start or stop. None and an empty text are both off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting_hotkey: Option<String>,
+    /// The Keyboard shortcuts page's Desktop agent, on a Mac. None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_agent_hotkey: Option<String>,
+    /// The one-time "Tell the people on the call" notice was confirmed on this computer, as the Mac's `meetingConsentShown`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub meeting_consent_shown: bool,
+    /// "Check for updates automatically" is off. On macOS Sparkle then asks the feed only when the person chooses Check for Updates. On
+    /// Windows and Linux the app does not look for a newer release. Stored as "off" so the default, on, needs no field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updates_off: bool,
+    /// macOS only: "Download and install updates automatically" is off, so Sparkle asks before it downloads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updates_install_off: bool,
 }
 
 /// `IRONPET_DESKTOP_CONFIG`, a folder that holds the pairing and settings files instead of the user's app-data folder. Tests and
@@ -141,6 +163,20 @@ mod tests {
         assert!(!again.onboarding_done);
         assert_eq!(again.hotkey.as_deref(), Some("Ctrl+Shift+P"));
         assert_eq!(again.theme, ThemeChoice::Light);
+    }
+
+    #[test]
+    fn updates_are_on_unless_the_person_turned_them_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        assert!(!SettingsStore::new(&path).load().updates_off);
+        std::fs::write(&path, r#"{"sidebar_collapsed": true}"#).unwrap();
+        let old = SettingsStore::new(&path).load();
+        assert!(!old.updates_off && !old.updates_install_off, "a file from before the setting keeps updates on");
+        SettingsStore::new(&path).update(|s| s.updates_off = true);
+        assert!(SettingsStore::new(&path).load().updates_off);
+        SettingsStore::new(&path).update(|s| s.updates_off = false);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("updates_off"));
     }
 
     #[test]

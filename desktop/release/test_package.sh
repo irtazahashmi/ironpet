@@ -7,7 +7,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir swift vcpkg sys pets acp
-echo host > IronPetHost.exe; echo app > ironpet.exe
+printf '#!/usr/bin/env bash\necho 7\n' > IronPetHost.exe; chmod +x IronPetHost.exe
+echo app > ironpet.exe; echo front > ironpet-front.exe
 for f in swift/swiftCore.dll swift/Foundation.dll swift/BlocksRuntime.dll vcpkg/sqlite3.dll sys/KERNEL32.dll sys/VCRUNTIME140.dll sys/msvcp140.dll sys/ucrtbase.dll; do echo x > "$f"; done
 echo png > pets/ghost.png
 for a in claude codex pi; do echo "export {}" > "acp/$a.mjs"; done
@@ -17,6 +18,7 @@ cat > objdump <<'SH'
 #!/usr/bin/env bash
 case "$(basename "$2")" in
   IronPetHost.exe) printf '\tDLL Name: Foundation.dll\r\n\tDLL Name: sqlite3.dll\r\n\tDLL Name: KERNEL32.dll\r\n\tDLL Name: api-ms-win-crt-runtime-l1-1-0.dll\r\n' ;;
+  ironpet-front.exe) printf '\tDLL Name: KERNEL32.dll\n' ;;
   ironpet.exe) printf '\tDLL Name: VCRUNTIME140.dll\n\tDLL Name: ucrtbase.dll\n\tDLL Name: KERNEL32.dll\n' ;;
   Foundation.dll) printf '\tDLL Name: swiftCore.dll\n\tDLL Name: BlocksRuntime.dll\n\tDLL Name: msvcp140.dll\n' ;;
   swiftCore.dll) printf '\tDLL Name: VCRUNTIME140.dll\n\tDLL Name: Foundation.dll\n' ;;
@@ -25,9 +27,9 @@ esac
 SH
 chmod +x objdump
 
-run() { HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe PETS_DIR=pets ACP_DIR="${ACP_DIR_FOR_TEST:-acp}" DLL_DIRS="$work/swift:$work/vcpkg" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage; }
+run() { IRONPET_SCHEMA="${IRONPET_SCHEMA-7}" HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe FRONT_EXE="${FRONT_EXE-ironpet-front.exe}" PETS_DIR=pets ACP_DIR="${ACP_DIR_FOR_TEST:-acp}" DLL_DIRS="$work/swift:$work/vcpkg" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage; }
 run 2> log
-want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe README.txt VCRUNTIME140.dll acp/claude.mjs acp/codex.mjs acp/pi.mjs ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
+want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe README.txt VCRUNTIME140.dll acp/claude.mjs acp/codex.mjs acp/pi.mjs ironpet-front.exe ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
 got=$(cd stage && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 if [ "$got" != "$want" ]; then echo "FAIL: staged [$got], want [$want]" >&2; exit 1; fi
 echo "ok   stages the executables, their DLL tree, the C++ runtime, the pets and the launcher"
@@ -59,3 +61,37 @@ grep -q 'e2e-hooks' log
 echo app > ironpet.exe
 run 2> log
 echo "ok   refuses a build with the e2e-hooks feature"
+
+# The schema rule: the zip is not staged when IRONPET_SCHEMA is set and is not a number or not what the host prints, or when the host
+# prints no number. An unset IRONPET_SCHEMA is the host's number.
+for bad in abc 0 6; do
+  if IRONPET_SCHEMA="$bad" run 2> log; then echo "FAIL: IRONPET_SCHEMA='$bad' did not fail" >&2; exit 1; fi
+  grep -q 'IRONPET_SCHEMA' log
+done
+printf '#!/usr/bin/env bash\necho dev\n' > IronPetHost.exe
+if IRONPET_SCHEMA= run 2> log; then echo "FAIL: a host with no schema number did not fail" >&2; exit 1; fi
+grep -q 'not a positive integer' log
+printf '#!/usr/bin/env bash\necho 7\n' > IronPetHost.exe
+IRONPET_SCHEMA= run 2> log
+echo "ok   fails when IRONPET_SCHEMA is non-numeric or not the host's, or the host has no number; unset is the host's"
+
+# The phone front is part of the zip, so a run without it stops. The launcher only starts the app.
+if (FRONT_EXE= run) 2> log; then echo "FAIL: a zip without ironpet-front.exe was staged" >&2; exit 1; fi
+run 2> log
+test -f stage/ironpet-front.exe
+echo "ok   stages ironpet-front.exe and needs it"
+if grep -v '^#' stage/IronPet.ps1 | grep -q 'IronPetHost\|Get-Process'; then echo "FAIL: the launcher starts the host" >&2; exit 1; fi
+echo "ok   the launcher only starts the app"
+
+# The release version: the zip carries IronPetHost.version, and ironpet.exe has to have been built with that version.
+printf '#!/usr/bin/env bash\n[ "$1" = --version ] && echo "${FAKE_APP_VERSION-dev}"\n' > ironpet.exe; chmod +x ironpet.exe
+FAKE_APP_VERSION=0.1.16 IRONPET_VERSION=0.1.16 run 2> log || { cat log >&2; exit 1; }
+[ "$(cat stage/IronPetHost.version)" = 0.1.16 ] || { echo "FAIL: IronPetHost.version is '$(cat stage/IronPetHost.version)'" >&2; exit 1; }
+echo "ok   writes the release version to IronPetHost.version"
+if FAKE_APP_VERSION=0.1.15 IRONPET_VERSION=0.1.16 run 2> log; then echo "FAIL: an app of another version was staged" >&2; exit 1; fi
+grep -q "built as '0.1.15' but the package is '0.1.16'" log
+if FAKE_APP_VERSION=dev IRONPET_VERSION=0.1.16 run 2> log; then echo "FAIL: a dev app was staged for a release" >&2; exit 1; fi
+echo "ok   fails when ironpet.exe --version is not the package version"
+FAKE_APP_VERSION=dev run 2> log
+[ ! -e stage/IronPetHost.version ] || { echo "FAIL: a build with no IRONPET_VERSION has a version file" >&2; exit 1; }
+echo "ok   a build with no IRONPET_VERSION has no version file"

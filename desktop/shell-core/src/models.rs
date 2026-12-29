@@ -55,6 +55,19 @@ pub struct Pet {
     pub sprite: Option<String>,
 }
 
+impl Pet {
+    /// The count the pet's badge shows: how many coding-agent sessions and alerts share the pet's mood, `9+` above nine. None when
+    /// nothing needs the user, so a pet that is only working or idle shows no badge.
+    pub fn badge_label(&self) -> Option<String> {
+        let counts = matches!(self.mood.as_str(), "needsInput" | "waiting" | "attention" | "failed" | "done");
+        match self.badge {
+            n if n <= 0 || !counts => None,
+            n if n > 9 => Some("9+".into()),
+            n => Some(n.to_string()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct PetChoice {
     pub id: String,
@@ -354,6 +367,34 @@ pub struct Bubble {
     /// The pet whose chat raised the bubble. Absent for the first pet's chat, for a bubble that belongs to no chat, and on an older host.
     #[serde(default)]
     pub agent_id: Option<String>,
+    /// The buttons the host lists for this app. A bubble with a decision only the server's computer may answer has them only for the
+    /// app on that computer, so a list that is not empty means this app may press them.
+    #[serde(default)]
+    pub actions: Vec<BubbleAction>,
+}
+
+/// One button of a bubble. `style` is `primary`, `destructive` or absent.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct BubbleAction {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub style: Option<String>,
+}
+
+/// One folder permission of the server process, from `GET /v1/settings/permissions`. `state` is `granted`, `denied`, `not_asked` or `unknown`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct ServerPermission {
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct ServerPermissionList {
+    pub permissions: Vec<ServerPermission>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -420,5 +461,28 @@ impl AgentOptions {
                         .any(|i| i.get("kind").and_then(|k| k.as_str()) == Some("assistant"))
                 }),
         }
+    }
+}
+
+#[cfg(test)]
+mod pet_badge_tests {
+    use super::Pet;
+
+    fn pet(mood: &str, badge: i64) -> Pet {
+        serde_json::from_str(&format!(r#"{{"name":"Ghost","mood":"{mood}","badge":{badge}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn a_session_that_needs_input_shows_its_count_on_the_badge() {
+        assert_eq!(pet("needsInput", 1).badge_label().as_deref(), Some("1"));
+        assert_eq!(pet("needsInput", 3).badge_label().as_deref(), Some("3"));
+        assert_eq!(pet("needsInput", 12).badge_label().as_deref(), Some("9+"));
+    }
+
+    #[test]
+    fn a_running_or_idle_pet_has_no_badge() {
+        assert_eq!(pet("working", 2).badge_label(), None);
+        assert_eq!(pet("idle", 0).badge_label(), None);
+        assert_eq!(pet("needsInput", 0).badge_label(), None);
     }
 }

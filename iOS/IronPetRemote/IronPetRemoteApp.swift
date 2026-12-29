@@ -93,9 +93,10 @@ struct RootView: View {
             switch Self.tabs(for: model.phase) {
             case .app:
                 // The same tabs paired or not. The Mac's live screens join them while a Mac is paired. A new token means a new Mac
-                // connection, so the identity follows the token.
+                // connection, so the identity follows the token. A Mac found at a new address (`MacRediscoverer`) also gets a new
+                // connection, because the live screens hold the client they were built with.
                 AppTabs(model: model, phone: phone, pairing: model.device)
-                    .id(model.device?.token ?? "")
+                    .id("\(model.device?.token ?? "")|\(model.device?.endpoint.baseURL.absoluteString ?? "")")
                     .sheet(item: Binding(get: { model.problem }, set: { model.problem = $0 })) { problem in
                         ProblemSheet(problem: problem) { model.problem = nil }
                     }

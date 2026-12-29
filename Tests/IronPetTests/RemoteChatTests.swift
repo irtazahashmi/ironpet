@@ -67,6 +67,16 @@ final class RemoteChatTests: XCTestCase {
         XCTAssertEqual(turns.item(1)?.prompt.contains(WordListAgent.spokenMarker), false)
     }
 
+    /// The desktop app's spoken conversation sends each utterance as `spoken: true`: the host marks the turn, so the agent answers briefly.
+    func testASpokenMessageFromTheDesktopAppCarriesTheSpokenMarker() async throws {
+        let sent = try await post("/v1/chat/current/messages", ["text": "what is running", "spoken": true])
+        XCTAssertEqual(sent.status, 200)
+        await settle()
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertTrue(turns.first?.prompt.contains("what is running") == true)
+        XCTAssertTrue(turns.first?.prompt.contains(WordListAgent.spokenMarker) == true, turns.first?.prompt ?? "no turn")
+    }
+
     // ETag: the same chat answers 304 to the ETag the phone saved, and a changed chat answers 200 with a new one.
     func testEachNewItemGetsALaterOrderAndJSONCarriesIt() {
         let first = ChatItem(kind: .user("a")), second = ChatItem(kind: .assistant("b"), date: first.date)

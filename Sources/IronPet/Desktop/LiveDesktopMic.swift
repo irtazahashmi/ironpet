@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import IronPetCore
+import IronPetMacServer
 
 /// The microphone for a live desktop request: 16 kHz mono samples, handed to the main actor as they arrive. Voice processing only when
 /// the agent speaks its replies, and no utterance cutting, since the live session measures the silence itself. Engine setup, restarts

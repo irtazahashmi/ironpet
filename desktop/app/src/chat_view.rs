@@ -327,6 +327,7 @@ impl ChatView {
         view.sync_pet(cx);
         view.load_voice_settings(cx);
         view.take_voice_presses(cx);
+        view.start_wispr(cx);
         view
     }
 
@@ -729,6 +730,11 @@ impl ChatView {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
+        self.submit_as(false, cx);
+    }
+
+    /// Sends the composer. `spoken` marks a message of a spoken conversation, which the host answers as a spoken turn.
+    fn submit_as(&mut self, spoken: bool, cx: &mut Context<Self>) {
         if let Err(e) = self.attachments.can_send() {
             self.attach_error = Some(e);
             cx.notify();
@@ -737,7 +743,7 @@ impl ChatView {
         let text = self.input.update(cx, |input, cx| input.take_text(cx));
         let files = self.attachments.ready();
         let reply = self.reply.as_ref().map(|r| ReplyTo { item_id: r.item_id.clone(), selection_text: r.selection.clone() });
-        let sent = self.state.update(cx, |state, cx| state.send(&text, files, reply, cx));
+        let sent = self.state.update(cx, |state, cx| state.send_with(&text, files, reply, spoken, cx));
         if sent {
             self.reply = None;
             self.voice_sent(&text, cx);

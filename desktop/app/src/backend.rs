@@ -17,7 +17,7 @@ use ironpet_shell_core::client::{clamp_retry_after, Client, ClientError};
 use ironpet_shell_core::events::{Event, EventError, EventStream};
 use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
 use ironpet_shell_core::notify::{
-    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement,
+    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement, Press,
 };
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::pet_chats::{sidebar_pets, ChatKey, ChatRouting};
@@ -25,6 +25,7 @@ use ironpet_shell_core::pet_records::{sheet_asset, PetRecord};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand, TasksOutcome};
 
 use crate::notifier::Notifier;
+use crate::signal::Tx;
 
 pub enum Command {
     Send {
@@ -35,6 +36,8 @@ pub enum Command {
         upload_ids: Vec<String>,
         /// The message this one answers.
         reply: Option<ironpet_shell_core::chat::ReplyTo>,
+        /// Said aloud in a spoken conversation.
+        spoken: bool,
     },
     Stop {
         agent: ChatKey,
@@ -73,6 +76,24 @@ pub enum Command {
     UsePairing(Box<Pairing>),
     /// The host announced a bubble or an automation that needs approval. Look it up and show a notification.
     Announce(Announcement),
+    /// The person pressed a button of a notification: send the press, then read the lists the press changes.
+    Press(Press),
+    /// A `desktop_agent.changed` event arrived: read the voice agent's view. Only a Mac server has one.
+    RefreshDesktopAgent,
+    /// The person pressed Yes, No, Stop or Resume of the voice agent. The view that follows arrives as an event.
+    DesktopAgentAct(ironpet_shell_core::desktop_agent::Action),
+    /// A `desktop_agent.changed` event named a part: read that part alone (`state`, `ink` or `chip`).
+    RefreshDesktopAgentPart(&'static str),
+    /// The x on the big message of the drawing. With `message_only` the marks stay.
+    DesktopAgentClearInk { message_only: bool },
+    /// The x on the task chip.
+    DesktopAgentStopTask,
+    /// The flame was dropped at a new spot, or the spot was reset (`None`).
+    DesktopAgentFlameHome(Option<ironpet_shell_core::desktop_agent::FlameHome>),
+    /// "Hey <companion>" with a first request: the server decides whether the agent takes it.
+    DesktopAgentWake(String),
+    /// Read what waits for the person (`waiting::read`).
+    RefreshWaiting,
 }
 
 impl Command {
@@ -84,6 +105,11 @@ impl Command {
             Command::Tasks(TaskCommand::Refresh) => Some(2),
             Command::Automations(AutomationCommand::Refresh) => Some(3),
             Command::RefreshPets => Some(4),
+            Command::RefreshDesktopAgent => Some(5),
+            Command::RefreshWaiting => Some(6),
+            Command::RefreshDesktopAgentPart("ink") => Some(7),
+            Command::RefreshDesktopAgentPart("chip") => Some(8),
+            Command::RefreshDesktopAgentPart(_) => Some(9),
             _ => None,
         }
     }
@@ -97,7 +123,7 @@ impl Command {
 /// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
 /// dozens of identical requests, enough to pass the host's limit of 5 requests a second per device.
 pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
-    let mut seen = [false; 5];
+    let mut seen = [false; 10];
     // A read of every chat covers the read of one pet's.
     let all = commands.iter().any(|c| matches!(c, Command::RefreshChat));
     let mut of: Vec<Option<String>> = Vec::new();
@@ -182,6 +208,11 @@ pub enum Update {
     Unpaired,
     Tasks(TasksOutcome),
     Automations(AutomationsOutcome),
+    /// The voice agent's view, as the Mac server published it.
+    /// With the part it was read as: `ink`, `chip`, `state` or none for all of it.
+    DesktopAgent(Option<&'static str>, ironpet_shell_core::desktop_agent::View),
+    /// What waits for the person, read again.
+    Waiting(ironpet_shell_core::waiting::Waiting),
 }
 
 /// The frames of every animation row of the sheet, ready to draw.
@@ -250,7 +281,7 @@ pub struct Backend {
 /// Starts the threads. With no pairing the worker waits for `Command::UsePairing` and asks nobody.
 pub fn start(pairing: Option<Pairing>, notifier: Notifier) -> Backend {
     let (command_tx, command_rx) = channel::<Command>();
-    let (update_tx, update_rx) = channel::<Update>();
+    let (update_tx, update_rx) = crate::signal::wake_channel::<Update>();
 
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(tools_pairing) = &pairing {
@@ -273,6 +304,7 @@ pub fn start(pairing: Option<Pairing>, notifier: Notifier) -> Backend {
     let _ = command_tx.send(Command::RefreshChat);
     let _ = command_tx.send(Command::Tasks(TaskCommand::Refresh));
     let _ = command_tx.send(Command::Automations(AutomationCommand::Refresh));
+    let _ = command_tx.send(Command::RefreshWaiting);
     Backend {
         commands: command_tx,
         updates: update_rx,
@@ -285,12 +317,12 @@ pub(crate) const UNPAIRED_ADDRESS: &str = "http://127.0.0.1:1";
 /// What the worker needs to replace the event thread when the person connects to another server.
 struct Restart {
     commands: Sender<Command>,
-    updates: Sender<Update>,
+    updates: Tx<Update>,
     /// Set to end the event thread that runs now.
     stop: Arc<AtomicBool>,
 }
 
-fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Update>, stop: Arc<AtomicBool>) {
+fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, stop: Arc<AtomicBool>) {
     let mut backoff = Duration::from_secs(1);
     let mut last: Option<(i64, String)> = None;
     loop {
@@ -321,6 +353,8 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                 let _ = commands.send(Command::RefreshPets);
                 let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                 let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
+                let _ = commands.send(Command::RefreshWaiting);
+                let _ = commands.send(Command::RefreshDesktopAgent);
                 loop {
                     // A stream of a server the app has left must not feed the new one's commands.
                     if stop.load(Ordering::SeqCst) {
@@ -336,8 +370,10 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                             let _ = commands.send(Command::RefreshPets);
                             let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                             let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
+                            let _ = commands.send(Command::RefreshWaiting);
+                            let _ = commands.send(Command::RefreshDesktopAgent);
                         }
-                        Ok(Some(Event::Changed { seq, kind, id, agent_id })) => {
+                        Ok(Some(Event::Changed { seq, kind, id, agent_id, part })) => {
                             if let Some(epoch) = &epoch {
                                 last = Some((seq, epoch.clone()));
                             }
@@ -350,6 +386,19 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                             } else if kind == "automations.changed" {
                                 let _ =
                                     commands.send(Command::Automations(AutomationCommand::Refresh));
+                            } else if kind == "desktop_agent.changed" {
+                                let _ = commands.send(match part.as_deref() {
+                                    Some("ink") => Command::RefreshDesktopAgentPart("ink"),
+                                    Some("chip") => Command::RefreshDesktopAgentPart("chip"),
+                                    Some("state") => Command::RefreshDesktopAgentPart("state"),
+                                    _ => Command::RefreshDesktopAgent,
+                                });
+                            } else if kind == "settings.changed" {
+                                // The flame's saved spot and the wake phrase are settings the view carries.
+                                let _ = commands.send(Command::RefreshDesktopAgentPart("state"));
+                            }
+                            if ironpet_shell_core::waiting::event_refreshes(&kind) {
+                                let _ = commands.send(Command::RefreshWaiting);
                             }
                             if let Some(announcement) = announcement_for_event(&kind, id.as_deref())
                             {
@@ -370,7 +419,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
 fn run_worker(
     pairing: Option<Pairing>,
     commands: Receiver<Command>,
-    updates: Sender<Update>,
+    updates: Tx<Update>,
     notifier: Notifier,
     mut restart: Restart,
 ) {
@@ -387,7 +436,7 @@ fn run_worker(
     let mut blocked_until: Option<Instant> = None;
     let mut last_refresh = Instant::now().checked_sub(REFRESH_EVERY).unwrap_or_else(Instant::now);
 
-    let mut report = |result: &Result<(), String>, updates: &Sender<Update>| {
+    let mut report = |result: &Result<(), String>, updates: &Tx<Update>| {
         let now = result.is_ok();
         if online.get() != Some(now) {
             online.set(Some(now));
@@ -427,6 +476,7 @@ fn run_worker(
         if polled {
             // A poll reads the pets too, in case one was turned on or off elsewhere.
             batch.push(Command::RefreshPets);
+            batch.push(Command::RefreshWaiting);
         }
         for command in coalesce(batch) {
             if unpaired && !matches!(command, Command::UsePairing(_)) {
@@ -452,6 +502,7 @@ fn run_worker(
                     restart.commands.send(Command::RefreshPet).ok();
                     restart.commands.send(Command::Tasks(TaskCommand::Refresh)).ok();
                     restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                    restart.commands.send(Command::RefreshWaiting).ok();
                 }
                 Command::Send {
                     agent,
@@ -459,10 +510,10 @@ fn run_worker(
                     client_id,
                     upload_ids,
                     reply,
+                    spoken,
                 } => {
-                    let result = client
-                        .send_reply(&text, &client_id, &upload_ids, agent.as_deref(), reply.as_ref())
-                        .map_err(|e| e.to_string());
+                    let outgoing = ironpet_shell_core::chat::Outgoing { client_id: client_id.clone(), text, upload_ids, reply, spoken };
+                    let result = client.send_outgoing(&outgoing, agent.as_deref()).map_err(|e| e.to_string());
                     let _ = updates.send(Update::SendDone {
                         agent: agent.clone(),
                         client_id,
@@ -508,6 +559,23 @@ fn run_worker(
                 Command::Announce(announcement) => {
                     announce(&client, &announcement, &mut announced, &notifier)
                 }
+                Command::Press(press) => {
+                    // The press, then the list again, which no longer holds what the press answered.
+                    let (sent, waiting) = ironpet_shell_core::waiting::press_and_read(&client, &press);
+                    if let Err(e) = sent {
+                        eprintln!("ironpet: the button did not work: {e}");
+                    }
+                    if let Ok(waiting) = waiting {
+                        let _ = updates.send(Update::Waiting(waiting));
+                    }
+                    // A press changes the automations and what the pet shows, so read both again.
+                    restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                }
+                Command::RefreshWaiting => {
+                    if let Ok(waiting) = ironpet_shell_core::waiting::read(&client) {
+                        let _ = updates.send(Update::Waiting(waiting));
+                    }
+                }
                 Command::RefreshChat => {
                     chats.refresh_all(&client, &updates, &mut report, &mut blocked_until)
                 }
@@ -520,6 +588,37 @@ fn run_worker(
                 Command::ResyncChat => {
                     chats.cursors.clear();
                     chats.refresh_all(&client, &updates, &mut report, &mut blocked_until);
+                }
+                Command::RefreshDesktopAgent => {
+                    // A server that is not a Mac, or has the agent off, answers 503 or 403. That shows nothing.
+                    if cfg!(target_os = "macos") {
+                        if let Ok(view) = client.desktop_agent() {
+                            let _ = updates.send(Update::DesktopAgent(None, view));
+                        }
+                    }
+                }
+                Command::RefreshDesktopAgentPart(part) => {
+                    if cfg!(target_os = "macos") {
+                        if let Ok(view) = client.desktop_agent_part(part) {
+                            let _ = updates.send(Update::DesktopAgent(Some(part), view));
+                        }
+                    }
+                }
+                Command::DesktopAgentClearInk { message_only } => {
+                    let _ = client.desktop_agent_clear_ink(message_only);
+                }
+                Command::DesktopAgentStopTask => {
+                    let _ = client.desktop_agent_stop_task();
+                }
+                Command::DesktopAgentFlameHome(home) => {
+                    let _ = client.desktop_agent_set_flame_home(home.as_ref());
+                }
+                Command::DesktopAgentWake(text) => {
+                    // False keeps nothing for the chat: the phrase is listened for again, as on the Mac.
+                    let _ = client.desktop_agent_wake(&text);
+                }
+                Command::DesktopAgentAct(action) => {
+                    let _ = client.desktop_agent_act(action);
                 }
                 Command::RefreshPets => {
                     chats.refresh_pets(&client, &updates, &mut report, &mut blocked_until)
@@ -562,8 +661,8 @@ impl ChatReader {
     fn refresh_all(
         &mut self,
         client: &Client,
-        updates: &Sender<Update>,
-        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        updates: &Tx<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Tx<Update>),
         blocked_until: &mut Option<Instant>,
     ) {
         for key in self.routing.keys() {
@@ -575,8 +674,8 @@ impl ChatReader {
         &mut self,
         client: &Client,
         key: &ChatKey,
-        updates: &Sender<Update>,
-        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        updates: &Tx<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Tx<Update>),
         blocked_until: &mut Option<Instant>,
     ) {
         let after = self.cursors.get(key).map(|(seq, epoch)| (*seq, epoch.as_str()));
@@ -610,8 +709,8 @@ impl ChatReader {
     fn refresh_pets(
         &mut self,
         client: &Client,
-        updates: &Sender<Update>,
-        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        updates: &Tx<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Tx<Update>),
         blocked_until: &mut Option<Instant>,
     ) {
         match client.pet_records() {
@@ -636,7 +735,7 @@ impl ChatReader {
     }
 
     /// Sends the pets that have a chat. True when the chats to read are not the ones read before.
-    fn publish(&mut self, client: &Client, updates: &Sender<Update>) -> bool {
+    fn publish(&mut self, client: &Client, updates: &Tx<Update>) -> bool {
         let mut pets = sidebar_pets(&self.records);
         pets.retain(|p| !self.unavailable.contains(&p.id));
         let routing = ChatRouting::new(&pets);
@@ -674,7 +773,7 @@ impl ChatReader {
 }
 
 /// Tells the windows the host asked for quiet, and holds back the next request for that long.
-fn limit(e: &ClientError, updates: &Sender<Update>, blocked_until: &mut Option<Instant>) {
+fn limit(e: &ClientError, updates: &Tx<Update>, blocked_until: &mut Option<Instant>) {
     let wait = e.retry_after().unwrap_or(Duration::from_secs(5));
     let _ = updates.send(Update::Throttled {
         seconds: wait.as_secs(),
@@ -706,9 +805,11 @@ fn announce(
             let Ok(automation) = client.automation(id) else {
                 return;
             };
+            // Approve and Reject go on the notification only for the app on the server's own computer.
+            let here = client.device_me().map(|me| me.same_machine).unwrap_or(false);
             announced
                 .first_time("approval", id)
-                .then(|| request_for_approval(&automation))
+                .then(|| request_for_approval(&automation, here))
         }
     };
     if let Some(request) = request {
@@ -831,7 +932,7 @@ mod tests {
         assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-1"), "{:?}", seen.lock().unwrap());
         backend
             .commands
-            .send(Command::Send { agent: Some("agent-2".into()), text: "hi bunny".into(), client_id: "c1".into(), upload_ids: vec![], reply: None })
+            .send(Command::Send { agent: Some("agent-2".into()), text: "hi bunny".into(), client_id: "c1".into(), upload_ids: vec![], reply: None, spoken: false })
             .unwrap();
         assert!(wait_for(&seen, "POST /v1/chat/current/messages?agentId=agent-2"), "{:?}", seen.lock().unwrap());
         let lines = seen.lock().unwrap().clone();
@@ -880,7 +981,7 @@ mod tests {
         assert!(wait_for(&seen, "GET /v1/agent-records"));
         backend
             .commands
-            .send(Command::Send { agent: None, text: "hi".into(), client_id: "c1".into(), upload_ids: vec![], reply: None })
+            .send(Command::Send { agent: None, text: "hi".into(), client_id: "c1".into(), upload_ids: vec![], reply: None, spoken: false })
             .unwrap();
         assert!(wait_for(&seen, "POST /v1/chat/current/messages"));
         thread::sleep(Duration::from_millis(300));
@@ -901,6 +1002,13 @@ mod tests {
         assert_eq!(kept.len(), 2);
         let kept = coalesce(vec![Command::RefreshChatOf(Some("agent-2".into())), Command::RefreshChat, Command::RefreshPets, Command::RefreshPets]);
         assert!(matches!(kept.as_slice(), [Command::RefreshChat, Command::RefreshPets]));
+        // A burst of the voice agent's events is one read of its view, and an action is never dropped.
+        let kept = coalesce(vec![
+            Command::RefreshDesktopAgent,
+            Command::DesktopAgentAct(ironpet_shell_core::desktop_agent::Action::Approve),
+            Command::RefreshDesktopAgent,
+        ]);
+        assert!(matches!(kept.as_slice(), [Command::RefreshDesktopAgent, Command::DesktopAgentAct(_)]));
     }
 
     #[test]
@@ -924,5 +1032,18 @@ mod tests {
         let batch = gather(Command::RefreshChat, &rx, start + Duration::from_secs(20));
         assert!(start.elapsed() < Duration::from_secs(5), "a command of the person goes out at once");
         assert_eq!(batch.len(), 2);
+    }
+
+    #[test]
+    fn with_no_command_the_worker_does_not_wake() {
+        // An idle worker sleeps in `recv_timeout` until a command arrives or its 20 s poll passes. It does not look more often.
+        let (tx, rx) = channel::<Command>();
+        let started = Instant::now();
+        assert!(matches!(rx.recv_timeout(Duration::from_millis(300)), Err(RecvTimeoutError::Timeout)));
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        // A command that is not a refresh is handed over without waiting for the next round.
+        let batch = gather(Command::Stop { agent: None }, &rx, Instant::now() + Duration::from_secs(20));
+        assert_eq!(batch.len(), 1);
+        drop(tx);
     }
 }

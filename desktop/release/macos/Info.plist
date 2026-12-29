@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: package_mac.sh replaces @NAME@, @VERSION@ and @BUILD@. No CFBundleURLTypes (the Mac app owns the ironpet:// scheme)
+     and its own Sparkle feed. package_mac.sh and sign_mac.sh replace @SPARKLE_KEY@ with the SUPublicEDKey entry, and @SCHEMA@ with the
+     schema of the bundled server (IronPetSchemaVersion), which the update check compares with an offered update's. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>ironpet</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>ai.ironpet.desktop</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>@NAME@</string>
+	<key>CFBundleDisplayName</key>
+	<string>@NAME@</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD@</string>
+	@SCHEMA@
+	<key>SUFeedURL</key>
+	<string>@FEED_URL@</string>
+	@SPARKLE_KEY@
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>@NAME@ listens through the microphone for voice in the chat, for "Hey" followed by your pet's name, and for meeting transcripts, only when you turn those on in Settings.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>@NAME@ takes a picture of a screen or window for the agents of the server you paired with, only when you turn on the screen tool in Settings, Permissions.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>@NAME@ reads and adds events in Calendar for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>@NAME@ reads, adds and finishes reminders for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>@NAME@ reads and adds events in Calendar for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>@NAME@ reads, adds and finishes reminders for the agents of the server you paired with, only when you turn on Calendar and Reminders in Settings, Permissions.</string>
+</dict>
+</plist>

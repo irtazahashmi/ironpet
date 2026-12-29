@@ -2,6 +2,7 @@ import AppKit
 import IronPetCore
 import Combine
 import SwiftUI
+import IronPetMacServer
 
 /// Shows the reply hotkey's progress on the message field itself: an animated border while the agent works, and a short line near
 /// the field when nothing was written. The panel never takes focus from the app being written to and ignores the mouse. Esc

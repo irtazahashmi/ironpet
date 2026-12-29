@@ -9,6 +9,7 @@ use gpui::{div, prelude::*, px, relative, rgb, Context, Div, Entity, SharedStrin
 use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
 use ironpet_shell_core::devices::{NO_DEVICES, SCREEN_TEXT_HELP};
 use ironpet_shell_core::host_parts::Control;
+use ironpet_shell_core::meeting_live;
 use ironpet_shell_core::meeting_page::{self, MeetingAction};
 use ironpet_shell_core::pages::PagesHost;
 use ironpet_shell_core::prompts::PromptState;
@@ -22,6 +23,7 @@ mod connect_apps;
 pub(super) use connect_apps::ConnectInputs;
 mod server;
 pub(super) use server::ServerPanel;
+mod updates;
 
 use super::{AddScope, Effect, Field, OpenMemory, OpenScreen, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
@@ -245,8 +247,8 @@ impl SettingsView {
         let machine_name = plain("This PC", cx);
         let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
         let shortcut_input = |cx: &mut Context<Self>| cx.new(|cx| TextInput::new("Off", cx));
-        let (sc_chat, sc_voice, sc_dictation, sc_spoken, sc_meeting) =
-            (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
+        let (sc_chat, sc_voice, sc_dictation, sc_spoken, sc_meeting, sc_reply, sc_desktop_agent) =
+            (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let voice_rename = cx.new(|cx| TextInput::new("Name", cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
@@ -285,6 +287,8 @@ impl SettingsView {
         on_enter(cx, &sc_dictation, |t, cx| t.save_shortcut(Shortcut::Dictation, cx));
         on_enter(cx, &sc_spoken, |t, cx| t.save_shortcut(Shortcut::Spoken, cx));
         on_enter(cx, &sc_meeting, |t, cx| t.save_shortcut(Shortcut::Meeting, cx));
+        on_enter(cx, &sc_reply, |t, cx| t.save_shortcut(Shortcut::ReplyDraft, cx));
+        on_enter(cx, &sc_desktop_agent, |t, cx| t.save_shortcut(Shortcut::DesktopAgent, cx));
         on_enter(cx, &voice_rename, |t, cx| t.commit_voice_rename(cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
@@ -342,6 +346,8 @@ impl SettingsView {
             shortcut_dictation: Synced::new(sc_dictation),
             shortcut_spoken: Synced::new(sc_spoken),
             shortcut_meeting: Synced::new(sc_meeting),
+            shortcut_reply_draft: Synced::new(sc_reply),
+            shortcut_desktop_agent: Synced::new(sc_desktop_agent),
             speaker_names: Default::default(),
             voice_rename,
             rule_project,
@@ -623,6 +629,8 @@ impl SettingsView {
             Shortcut::Dictation => &self.inputs.shortcut_dictation,
             Shortcut::Spoken => &self.inputs.shortcut_spoken,
             Shortcut::Meeting => &self.inputs.shortcut_meeting,
+            Shortcut::ReplyDraft => &self.inputs.shortcut_reply_draft,
+            Shortcut::DesktopAgent => &self.inputs.shortcut_desktop_agent,
         }
     }
 
@@ -633,10 +641,12 @@ impl SettingsView {
             Shortcut::Dictation => &mut self.inputs.shortcut_dictation,
             Shortcut::Spoken => &mut self.inputs.shortcut_spoken,
             Shortcut::Meeting => &mut self.inputs.shortcut_meeting,
+            Shortcut::ReplyDraft => &mut self.inputs.shortcut_reply_draft,
+            Shortcut::DesktopAgent => &mut self.inputs.shortcut_desktop_agent,
         }
     }
 
-    /// Puts the saved combinations into the five fields.
+    /// Puts the saved combinations into the shortcut fields.
     pub(super) fn sync_shortcut_inputs(&mut self, cx: &mut Context<Self>) {
         let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load()).unwrap_or_default();
         for shortcut in Shortcut::ALL {
@@ -691,7 +701,11 @@ impl SettingsView {
     /// Shows what was saved and asks the loop that owns the OS registrations to register the shortcuts again.
     fn shortcuts_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_shortcut_inputs(cx);
-        self.state.update(cx, |s, _| s.shortcuts_changed = true);
+        // The notify wakes the main loop, which would otherwise sleep until its timeout.
+        self.state.update(cx, |s, cx| {
+            s.shortcuts_changed = true;
+            cx.notify();
+        });
     }
 
     /// Closes the open field without saving and shows the saved combination again.
@@ -1919,6 +1933,28 @@ impl SettingsView {
         for note in page.notes {
             sections.push(muted(note));
         }
+        // The server's own folder permissions, for a server on this Mac. Nothing shows for a server on another computer.
+        let on_this_computer = self.server.status.as_ref().and_then(|s| s.same_machine) == Some(true);
+        if let Some(server) = ironpet_shell_core::permissions::server_group(self.permissions.kind(), on_this_computer, &self.server.permissions) {
+            let mut rows = Vec::new();
+            for (ix, row) in server.rows.iter().enumerate() {
+                let colour = match row.status {
+                    Status::Allowed => p.good,
+                    Status::NotAllowed => p.bad,
+                    Status::Unknown => p.muted,
+                };
+                let url = row.button.url;
+                let control = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(pill(row.status.text(), colour))
+                    .child(button(("open-server-permission", ix), row.button.label, p.text).on_click(cx.listener(move |_, _, _, _| crate::paste::open_system_settings(url))));
+                rows.push(line(row.label.clone(), None, control));
+            }
+            sections.push(group(Some(server.title), rows, None));
+            sections.push(muted(server.note));
+        }
         sections.extend(self.commands_sections(cx));
         sections
     }
@@ -2050,6 +2086,7 @@ impl SettingsView {
             ],
             Some(self.welcome_back_note()),
         ));
+        sections.push(self.updates_group(cx));
         sections.push(
             div().flex().justify_end().child(
                 button("open-config", "Open config.json", p.text)
@@ -3796,6 +3833,33 @@ impl SettingsView {
     }
 
     /// Names a speaker of the last meeting with what was typed in its field.
+    /// A Start button. The first one on this computer shows the notice and sends nothing.
+    fn press_start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        let shown = self.state.read(cx).setup.as_ref().is_some_and(|s| s.settings.load().meeting_consent_shown);
+        if shown {
+            self.start_meeting(app, cx);
+        } else {
+            self.meeting_consent = Some(app);
+            cx.notify();
+        }
+    }
+
+    fn confirm_meeting_consent(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        if let Some(setup) = self.state.read(cx).setup.clone() {
+            setup.settings.update(|s| s.meeting_consent_shown = true);
+        }
+        self.meeting_consent = None;
+        self.start_meeting(app, cx);
+    }
+
+    fn start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            pages.live.start(client, app);
+            pages.live.refresh(client);
+            Effect::None
+        });
+    }
+
     fn name_speaker(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(input) = self.inputs.speaker_names.get(&id) else { return };
         let name = input.read(cx).text().trim().to_string();
@@ -4092,6 +4156,47 @@ impl SettingsView {
         ignore_rows.push(
             div().py_2().flex().items_center().gap_2().child(framed(self.inputs.ignore_app.clone())).child(add),
         );
+        let mut start_rows = Vec::new();
+        for (ix, entry) in self.pages.live.state.start_entries(self.pages.form.bool("meetings.enabled")).into_iter().enumerate() {
+            let app = entry.app;
+            start_rows.push(
+                div().py_2().flex().items_center().child(
+                    button(SharedString::from(format!("start-meeting-{ix}")), entry.label, ui::palette().text).on_click(cx.listener(move |this, _, _, cx| {
+                        this.press_start_meeting(app, cx);
+                    })),
+                ),
+            );
+        }
+        if let Some(app) = self.meeting_consent {
+            let p = ui::palette();
+            start_rows.push(
+                div()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_live::CONSENT_TITLE))
+                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(meeting_live::CONSENT_BODY))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("meeting-consent-yes", meeting_live::CONSENT_CONFIRM, p.text).on_click(cx.listener(move |this, _, _, cx| {
+                                this.confirm_meeting_consent(app, cx);
+                            })))
+                            .child(button("meeting-consent-no", meeting_live::CONSENT_CANCEL, p.muted).on_click(cx.listener(|this, _, _, cx| {
+                                this.meeting_consent = None;
+                                cx.notify();
+                            }))),
+                    ),
+            );
+        }
+        if let Some(error) = &self.pages.live.error {
+            start_rows.push(div().py_1().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(error.clone()));
+        }
+        if !start_rows.is_empty() {
+            sections.push(group(None, start_rows, None));
+        }
         sections.extend(vec![
             group(None, vec![self.toggle_row("meetings.enabled", cx)], Some(MEETINGS_NOTE.to_string())),
             group(

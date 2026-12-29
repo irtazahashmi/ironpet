@@ -1,6 +1,7 @@
 import IronPetCore
 import IronPetKit
 import SwiftUI
+import IronPetMacServer
 
 /// Settings → Models: every model ironpet downloads, grouped by what it is for. The rows come from `ModelsPage.groups`, which holds the
 /// states, the in-use lines and the delete confirmation, so they are tested without a window. Nothing downloads until a button is pressed.

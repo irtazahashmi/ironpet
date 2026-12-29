@@ -7,6 +7,8 @@ order: 10.5
 
 A dashboard is a small app inside ironpet. Ask your pet for one in the chat, such as "a board of my agents grouped by state" or "my inbox count", and your pet writes it, plus the automation that feeds it when it needs fresh data. It appears as a row in the sidebar of the ironpet window. ironpet ships no example dashboards.
 
+**Systems.** Dashboards work on macOS, Linux and Windows. The terminal component runs on macOS and Linux, where the server starts the process in a pseudo-terminal. On Windows the server has no terminal yet, so the component says "Not available on Windows".
+
 ## What a dashboard can show
 
 Dashboards are drawn with native components, not web pages: columns and rows, cards, text, stats, lists, tables, charts and buttons. A button can open a link, a file or the chat, change the dashboard's data, run what the dashboard is allowed to run, or send your pet a message.
@@ -136,6 +138,7 @@ A terminal needs the `terminal` capability, which is separate from `run`. It lis
 - Each open card has its own process. Two cards, or the same dashboard open twice, start two processes.
 - The terminal follows the size of the card: the process sees the new rows and columns.
 - Closing the card or the dashboard sends SIGHUP to the process, its process group and every process that still has the terminal as its controlling terminal, such as a background job of a shell. After about 2 seconds, SIGKILL ends whatever ignored it. A process that left the terminal with `setsid`, such as a tmux server, keeps running. For `hc attach` that detaches the client and the agent keeps running.
+- The desktop app draws the terminal too, on macOS and Linux servers. It opens its own connection to the server, which starts the process on the server's computer. Keys, paste (Cmd+V on a Mac, Ctrl+Shift+V elsewhere), scrolling back through the last 5,000 lines, colours and the size of the card work as on the Mac. The Windows desktop app and a Windows server have no terminal yet, so the card says "Not available on Windows" and starts nothing.
 - The iPhone draws the terminal too. The process still runs on the Mac, and the phone sends keystrokes and its size over the connection it already has to the Mac. Each open card on the phone starts its own process, separate from any card open on the Mac. The Mac checks the command against the approved prefixes before it starts anything, so a phone cannot open a command the dashboard did not get approval for. The card then says "This dashboard needs approval to open a terminal". Closing the card or the dashboard on the phone, or losing the connection, ends the process the same way as on the Mac. A phone with an older app shows "Open this dashboard on the Mac to use the terminal".
 
 ### Text input

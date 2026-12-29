@@ -3,7 +3,6 @@
 2 Sources/IronPet/App/BenchDesktopRoutes.swift
 2 Sources/IronPet/App/BenchEndPause.swift
 1 Sources/IronPet/App/BenchSeed.swift
-1 Sources/IronPet/App/Editors.swift
 33 Sources/IronPet/App/PreviewRenderer.swift
 6 Sources/IronPet/App/PreviewVideos.swift
 1 Sources/IronPet/App/SettingsWindow.swift
@@ -11,15 +10,10 @@
 7 Sources/IronPet/Chat/ChatBackground.swift
 1 Sources/IronPet/Chat/MarkdownView.swift
 1 Sources/IronPet/Desktop/DesktopAgentController.swift
-1 Sources/IronPet/Desktop/LiveDesktopAppLauncher.swift
-9 Sources/IronPet/Meeting/MeetingController.swift
 1 Sources/IronPet/Pet/IronPetPanel.swift
 1 Sources/IronPet/Pet/MemorySection.swift
-1 Sources/IronPet/Platform/Mac/FluidDiarizer.swift
 1 Sources/IronPet/Platform/Mac/MacAppInfo.swift
 2 Sources/IronPet/Voice/DictationController.swift
-1 Sources/IronPet/Voice/DictationInsertion.swift
-1 Sources/IronPet/Voice/OnDeviceVoiceModels.swift
 4 Sources/IronPetCore/API/AutomationsAPI.swift
 6 Sources/IronPetCore/API/DashboardsAPI.swift
 2 Sources/IronPetCore/API/JobHostAPI.swift

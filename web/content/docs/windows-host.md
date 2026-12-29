@@ -1,22 +1,43 @@
 ---
-title: Windows host
-description: Run ironpet's core on Windows without a Mac, and pair the desktop app, an iPhone or the command line with it.
+title: The ironpet server
+description: The program that keeps your data and runs your agents on macOS, Linux and Windows. The desktop app starts it, and this page lists its folders, ports, lock and commands.
 section: Features
 order: 30
 ---
 
-`IronPetHost` is a program that runs ironpet's core on Windows. It has no window. It keeps your chats, Inbox, tasks and automations, reopens the chat that was open when it last stopped, starts your agent CLIs, and serves the same local API as the Mac app. The desktop app for Windows, an iPhone and the command line all pair with it the way they pair with a Mac.
+`IronPetHost` is the ironpet server. It has no window. It keeps your chats, Inbox, tasks and automations, reopens the chat that was open when it last stopped, starts your agent CLIs, and serves the same local API as the Mac app. The desktop app, an iPhone and the command line pair with it.
 
-The host runs on macOS and Linux as well, which is how it is tested. Voice, meetings, screen capture, desktop control and the terminal card of a dashboard are not part of it.
+The desktop app for macOS, Linux and Windows carries the server in its download and starts it for you, so you rarely start it by hand. This page is for the times you do, for a server without a display, and for finding what the server keeps on disk. The URL of this page is still `/docs/windows-host/`.
+
+Which features each system has is on the page of each feature, in its Systems line. The server runs the same code on all three systems. What differs is the part that needs the system itself: on a Mac the server also holds the engines for on-device speech, screen history, meeting recording, desktop control and the voice agent. [Switch from the Mac app](/docs/switch-from-the-mac-app/) covers moving an existing Mac setup over.
 
 ## Where it keeps data
 
-| System | Folder |
-|---|---|
-| Windows | `%LOCALAPPDATA%\IronPet` |
-| macOS and Linux | `~/.ironpet` |
+| System | Data folder | API port (this computer only) | Phone port |
+|---|---|---|---|
+| macOS | `~/.ironpet` | 47380 | 47380, on the address the Mac app would use |
+| Linux | `~/.ironpet` | 47380 | 47382, on every address |
+| Windows | `%LOCALAPPDATA%\IronPet` | 47380 | 47382, on every address |
 
-Set the environment variable `IRONPET_ROOT` to use another folder. The host creates it on the first start.
+Set the environment variable `IRONPET_ROOT` to use another folder. The server creates it on the first start. The API port is `remote.port` in `config.json`. The phone front, `ironpet-front`, forwards to the server on the API port plus one (47381), and the phone port is the API port plus two unless the server reports an address and port of its own. On a Mac the phone port is the one the Mac app used, so a phone paired with the Mac app keeps its address and certificate. The phone front runs only while **Settings, Devices, Remote API** is on in the desktop app. Set `IRONPET_FRONT_PORT` to change the phone port on Linux and Windows.
+
+The desktop app keeps its own files, the pairing and its settings, elsewhere: `~/Library/Application Support/ai.ironpet.desktop` on a Mac, `%APPDATA%\IronPet` on Windows and `~/.config/IronPet` on Linux.
+
+## How the desktop app starts it
+
+The app starts the server when it has no pairing yet or when its pairing names this computer. It looks for `IronPetHost` next to itself (`IronPet Desktop.app/Contents/MacOS` on a Mac, `/usr/lib/ironpet` for the Linux package, the folder of the Windows zip), or at `IRONPET_SERVER_EXE`. A pairing with another computer starts nothing here.
+
+- The server starts as its own process with its log in the data folder (`host.log`). The first start passes `--auto-allow` and pairs the app on the loopback address, so there is no link to paste.
+- The server keeps running when you quit the app. Choose **Quit and stop the server** in the tray or app menu to stop the server, the phone front and the agent processes together.
+- While the app runs it starts a crashed server again. After five starts in five minutes that each stop, a window says so and names the log.
+- A server of another version than the app is asked to quit and replaced. The app and the server of one release report the same version, so an app restart does not stop a running server of its own version. A development build never replaces a running server.
+- Windows: `IronPet.cmd` only starts the app. The app starts the server.
+
+## Commands you can run
+
+`IronPetHost --schema-version` prints the database schema this build writes and exits. The release scripts use it to tell the app which schema to expect, and it opens nothing.
+
+While a server runs, the desktop app on the same computer can ask it two things with its device token. `GET /v1/server` answers `version`, `build`, `schema`, `pid`, the phone address and port, the machine name and the node id. `POST /v1/server/quit` makes the server stop its agents and exit. A desktop app on another computer gets `server_computer_only` from both.
 
 ## Starting it
 
@@ -36,24 +57,24 @@ pairing loopback ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=...
 tls folder C:\Users\you\AppData\Local\IronPet\tls
 ```
 
-`front=none` means the host has no front port. When it tried to bind one and failed, the line before it names the port and the system error.
+`kind` is `windows`, `mac` or `cli` for Linux. `front=none` means the host has no front port. When it tried to bind one and failed, the line before it names the port and the system error.
 
 A code works once.
 
 ## Pairing an iPhone
 
-An iPhone pairs over HTTPS and pins the host's certificate. The desktop app does the TLS part. While it runs, it listens on port 47382 on every network interface, ends TLS with the host's certificate and forwards the traffic to the host on `127.0.0.1`. The host never listens on the network. Set `IRONPET_FRONT_PORT` to use another port.
+An iPhone pairs over HTTPS and pins the server's certificate. The phone front, `ironpet-front`, does the TLS part. The desktop app starts it while **Settings, Devices, Remote API** is on, ends TLS with the server's certificate and forwards the traffic to the server on `127.0.0.1`. The server never listens on the network. The phone port is in the table above.
 
-Phone pairing on Windows needs the desktop app running. When you quit the app, nothing listens on port 47382 and a phone cannot pair or reach the host. Start the host once before the app, because the app reads the certificate the host wrote.
+The front keeps running when you quit the app, so a phone still reaches the server. **Quit and stop the server** stops it too. The front announces itself on the local network as `_ironpet._tcp`, with the computer's name, so the iPhone lists this computer under **Pair a computer** and finds it again after its address changes. The announcement holds the name, the port and the server's node id, and nothing secret. The iPhone still needs your approval on the server. On a Mac, macOS asks once whether the app may use the local network.
 
-To pair a phone, give the app the pairing link the host printed. It prints the link for the phone, with this PC's address, port 47382 and the certificate's fingerprint:
+To pair a phone, give the app the pairing link the host printed. It prints the link for the phone, with this computer's address, the phone port and the certificate's fingerprint:
 
 ```
 ironpet --phone-link "ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=..."
 ironpet://pair?u=https%3A%2F%2F192.168.1.20%3A47382&c=...&f=...
 ```
 
-Open that link on the iPhone, or turn it into a QR code. `IRONPET_LAN_HOST` replaces the address when the PC has several. Windows Defender Firewall asks once whether to allow the app on private networks. Allow it, or the phone times out.
+Open that link on the iPhone, or turn it into a QR code. `IRONPET_LAN_HOST` replaces the address when the PC has several. Windows Defender Firewall asks once whether to allow the app on private networks, and a Mac with its firewall on asks once for `ironpet-front`. Allow it, or the phone times out.
 
 Without a display, run `ironpet-front` instead of the app. It is the same front: `ironpet-front [--tls-folder DIR] [--host-port N] [--listen ADDR:PORT]` prints `front listening addr=... fingerprint=...` and runs until you stop it, and `ironpet-front link <link>` prints the phone link.
 
@@ -78,3 +99,13 @@ While you are signed in to Composio, the host gives its agents Composio's tools 
 A Windows machine has no `sh`. A shell source or shell action in an automation runs with `cmd.exe /d /s /c`, so write it in cmd syntax. PowerShell is not used. Poll and stream automations run the same way.
 
 On Windows, stopping a stream ends the shell process but not a program it started, because the host has no process groups.
+
+## Port, lock and agent processes
+
+The port is `--port`, else the `IRONPET_PORT` environment variable, else `remote.port` from `config.json`. The host retries a busy port for 10 seconds, then exits with the reason. When the host starts without `--name`, it names itself from `remote.machineName`, or from the computer name, and makes no network lookup of its own.
+
+On macOS and Linux the host takes `instance.lock` in the data folder before it opens anything, and exits with status 3 when another ironpet holds it. The Mac app takes the same lock, so the server and the Mac app never run on one data folder at once. On Windows the lock does nothing yet, and there is no Mac app there.
+
+Two more exit statuses mean the data folder is not safe to open. Status 4 means the backup the server makes before it first opens a Mac folder failed, and the folder is unchanged. Status 5 means the data is newer than this build knows, so update the app. The desktop app shows a window for each. [Switch from the Mac app](/docs/switch-from-the-mac-app/) describes the backup.
+
+The host records each agent process group in `agent-groups.json` and stops them on quit or SIGTERM. After a crash the next start stops the groups the dead host left. Windows has no process groups here, so on Windows this does nothing.

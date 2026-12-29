@@ -3,6 +3,7 @@ import IronPetKit
 import IronPetCore
 import SwiftUI
 import UniformTypeIdentifiers
+import IronPetMacServer
 
 /// What the settings window needs from the rest of the app, beyond `ConfigStore`.
 @MainActor

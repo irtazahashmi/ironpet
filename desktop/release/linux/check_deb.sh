@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Checks the Linux package the way a user's machine meets it. Usage: check_deb.sh <deb>
+#
+# It starts a fresh ubuntu:24.04 container (docker is needed on the machine that runs this), so no package of the build machine can
+# hide a library that the package's Depends line lacks. In the container it:
+#   1. installs the .deb with apt-get install -y ./<deb>, and checks the files, `ldd` (no "not found"), the desktop entry and the icons
+#   2. on x86_64, checks that the binary has no zmm register (an AVX-512 build crashes on a CPU without it)
+#   3. starts the app under Xvfb with the lavapipe Vulkan driver and checks that it still runs 15 seconds later with no "panicked"
+#      and that a window with WM_CLASS ai.ironpet.desktop exists (an app with no display backend runs on with no window)
+#      the same start must also run the server: IronPetHost is a running process and the app wrote its pairing file
+#   4. does the same under weston --backend=headless (the window is the app_id in the Wayland trace), when weston can start there. If it cannot, the script says why and goes on.
+# The app has no pairing in the container, so it starts the server it bundles, pairs with it and opens its window.
+# The package check also covers /usr/lib/ironpet/IronPetHost and ironpet-front: both run (--help), `ldd` lists only libraries of a
+# clean ubuntu:24.04 or of the Depends line, the package is at most 80 MB, Installed-Size at most 250 MB and IronPetHost at most 130 MB (all sizes are printed).
+set -euo pipefail
+
+if [ "${1:-}" = "--inside" ]; then
+  shift
+  deb="${1:?}"
+  fail=0
+  note() { printf '\n== %s\n' "$*"; }
+  bad() { echo "FAIL: $*" >&2; fail=1; }
+
+  export DEBIAN_FRONTEND=noninteractive
+  note "install the package"
+  apt-get update -qq
+  apt-get install -y ./"$deb" || { bad "apt-get install failed"; exit 1; }
+  dpkg-deb --info "$deb"
+  dpkg-deb --contents "$deb"
+
+  note "files"
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
+    /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
+    if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
+  done
+
+  # The app and the server report one release version: the one in the package, which IronPetHost.version holds.
+  note "version"
+  pkg_version="$(dpkg-query -W -f='${Version}' ironpet | sed 's/~/-/g')"
+  file_version="$(cat /usr/lib/ironpet/IronPetHost.version)"
+  app_version="$(/usr/bin/ironpet --version)"
+  echo "package $pkg_version, IronPetHost.version $file_version, ironpet --version $app_version"
+  if [ "$file_version" != "$pkg_version" ]; then bad "IronPetHost.version is '$file_version', the package is '$pkg_version'"; fi
+  if [ "$app_version" != "$file_version" ]; then bad "ironpet --version is '$app_version', IronPetHost.version is '$file_version'"; fi
+
+  note "ldd /usr/bin/ironpet"
+  ldd /usr/bin/ironpet
+  if grep -q "not found" <<< "$(ldd /usr/bin/ironpet)"; then bad "ldd reports a library that is not found"; fi
+
+  # The limits are on the download and on the disk. The size of the server alone only guards against a sudden jump.
+  note "sizes"
+  deb_bytes="$(stat -c %s "$deb")"
+  installed_kib="$(dpkg-query -W -f='${Installed-Size}' ironpet)"
+  echo "package: $deb_bytes bytes"
+  echo "Installed-Size: $installed_kib KiB"
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do echo "$f: $(stat -c %s "$f") bytes"; done
+  if [ "$deb_bytes" -gt 83886080 ]; then bad "the package is over 80 MB"; fi
+  if [ "$installed_kib" -gt 256000 ]; then bad "Installed-Size is over 250 MB"; fi
+  if [ "$(stat -c %s /usr/lib/ironpet/IronPetHost)" -gt 136314880 ]; then bad "IronPetHost is over 130 MB"; fi
+
+  # A library of ldd is fine when its package is on a clean ubuntu:24.04 (libc6, libgcc-s1, libstdc++6, zlib1g) or in the Depends line.
+  note "ldd of the server and the front"
+  # Depends and what those packages need in turn (libcurl4t64 brings libnghttp2, libssl and more). apt installs all of them.
+  declared="$(dpkg-query -W -f='${Depends}' ironpet | sed 's/([^)]*)//g; s/|/,/g' | tr ',' '\n' | awk 'NF {print $1}')"
+  depends="$( { echo "$declared"; apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $declared 2>/dev/null | grep -E '^[a-z0-9]' ; } | sort -u | tr '\n' ',' | sed 's/,/, /g')"
+  for exe in /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do
+    echo "-- $exe"
+    ldd "$exe"
+    if grep -q "not found" <<< "$(ldd "$exe")"; then bad "$exe: ldd reports a library that is not found"; fi
+    while read -r path; do
+      [ -n "$path" ] || continue
+      pkg="$(dpkg -S "$(readlink -f "$path")" 2>/dev/null | head -1 | cut -d: -f1)"
+      case "$pkg" in
+        libc6|libgcc-s1|libstdc++6|zlib1g) ;;
+        "") bad "$exe: no package owns $path" ;;
+        *) if ! grep -qE "(^|, )$pkg(,|\$)" <<< "$depends"; then bad "$exe: $path is from $pkg, which is neither on a clean ubuntu:24.04 nor in Depends or what Depends needs"; fi ;;
+      esac
+    done < <(ldd "$exe" | awk '$2 == "=>" && $3 ~ /^\// {print $3}')
+  done
+
+  # --help is not a flag of either program, so each prints its usage and exits 2. What counts is that it starts: a loader error is
+  # 127, a crash is 128 or more, and the usage line has to be there.
+  note "the server and the front start"
+  for exe in /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do
+    set +e; "$exe" --help > /tmp/help.out 2>&1; code=$?; set -e
+    echo "$exe --help: exit $code"; head -3 /tmp/help.out
+    if [ "$code" -ge 126 ] || ! grep -qi usage /tmp/help.out; then bad "$exe --help did not print its usage"; fi
+  done
+
+  # The tools come after the package install and the ldd check. They are installed without recommended packages.
+  apt-get install -y -qq --no-install-recommends desktop-file-utils binutils xvfb xauth x11-utils weston psmisc procps >/dev/null
+
+  note "desktop-file-validate"
+  if desktop-file-validate /usr/share/applications/ai.ironpet.desktop.desktop; then echo ok; else bad "desktop-file-validate failed"; fi
+
+  note "AVX-512"
+  if [ "$(uname -m)" = x86_64 ]; then
+    # A zmm register is allowed only inside the two Rust functions that pick it at run time, after a CPU feature check:
+    #   aes::backends::x86_vaes512 (the RustCrypto `aes` crate, reached through oo7's CBC decrypt): lib.rs tests the cpufeatures token
+    #   features_vaes512 ("avx512f", "vaes") before it calls the backend.
+    #   crc32fast ...::pclmulqdq::calculate_avx512: chosen only when is_x86_feature_detected!("avx512f") and "vpclmulqdq" hold.
+    # Anything else with a zmm register (ggml built for the build machine, a dependency compiled with target-cpu) fails, and the
+    # offending symbols are listed. An AVX-512 build would crash on a CPU without it.
+    objdump -d /usr/bin/ironpet | awk '
+      /^[0-9a-f]+ <.*>:$/ { sym = $2 }
+      /zmm/ { if (sym ~ /x86_vaes512/ || sym ~ /pclmulqdq.*calculate_avx512/) gated++; else { other++; bad[sym]++ } }
+      END {
+        printf "zmm lines in runtime-gated functions: %d\n", gated
+        printf "zmm lines elsewhere: %d\n", other
+        n = 0; for (k in bad) { if (n++ < 20) printf "  %d %s\n", bad[k], substr(k, 1, 160) }
+        exit (other > 0)
+      }' | tee /tmp/zmm.out || bad "the binary uses zmm registers (AVX-512) outside the functions that check the CPU first"
+  else
+    echo "skipped: $(uname -m) has no zmm registers"
+  fi
+
+  # Starts the app and checks that it is still running after 15 seconds, printed no "panicked" and opened its window. A process
+  # that idles with no window passes the first two checks, so the third is the one that counts.
+  # $1 is a label, $2 is "x11" or "wayland", the rest is the command that runs the app's command line (the display server wraps it
+  # or is already up). The app's stderr goes to a file, because xvfb-run does not pass it on.
+  start_app() {
+    label="$1"; kind="$2"; shift 2
+    log="/tmp/ironpet-$label.err"
+    rm -rf /tmp/home && mkdir -p /tmp/home
+    export HOME=/tmp/home XDG_CONFIG_HOME=/tmp/home/.config XDG_DATA_HOME=/tmp/home/.local/share
+    if [ "$kind" = x11 ]; then
+      # The window check runs in the same display, before the app is stopped.
+      "$@" sh -c 'ironpet 2> "$0" & pid=$!; sleep 15
+        if kill -0 "$pid" 2>/dev/null; then echo "still running after 15 s"; else echo "EXITED"; fi
+        xwininfo -root -tree > /tmp/tree.txt
+        if pgrep -x IronPetHost > /dev/null; then echo "server running"; else echo "SERVER NOT RUNNING"; fi
+        if [ -s "$XDG_CONFIG_HOME/IronPet/desktop-pairing.json" ]; then echo "pairing written"; else echo "NO PAIRING"; fi
+        killall IronPetHost ironpet-front 2>/dev/null; sleep 1
+        killall ironpet 2>/dev/null; wait "$pid" 2>/dev/null; true' "$log" > /tmp/run.out
+    else
+      "$@" sh -c 'WAYLAND_DEBUG=1 ironpet 2> "$0" & pid=$!; sleep 15
+        if kill -0 "$pid" 2>/dev/null; then echo "still running after 15 s"; else echo "EXITED"; fi
+        killall ironpet 2>/dev/null; wait "$pid" 2>/dev/null; true' "$log" > /tmp/run.out
+    fi
+    ok=0
+    cat /tmp/run.out
+    # weston's headless backend has no input device, so it offers no wl_seat, and GPUI stops at start with "does not provide wl_seat".
+    # That is the compositor's limit and not the package's, so the check says so and goes on. Any other failure still fails.
+    if [ "$kind" = wayland ] && grep -q "does not provide wl_seat" "$log"; then
+      echo "SKIPPED the Wayland start: weston --backend=headless has no wl_seat (no input device), which GPUI needs, so no app can start there."
+      echo "The Wayland session is covered by the run on a real desktop in a virtual machine."
+      return 0
+    fi
+    if grep -q EXITED /tmp/run.out; then bad "$label: the app exited before 15 s"; ok=1; fi
+    if grep -q panicked "$log"; then bad "$label: stderr has \"panicked\""; ok=1; fi
+    if [ "$kind" = x11 ]; then
+      if grep -q "SERVER NOT RUNNING" /tmp/run.out; then bad "$label: the app did not start IronPetHost"; ok=1; fi
+      if grep -q "NO PAIRING" /tmp/run.out; then bad "$label: the app did not pair with its server (no desktop-pairing.json)"; ok=1; fi
+      if grep -q '"ai.ironpet.desktop"' /tmp/tree.txt; then echo "$label: a window with WM_CLASS ai.ironpet.desktop is open"; else
+        bad "$label: no window with WM_CLASS ai.ironpet.desktop under the X server"; cat /tmp/tree.txt; ok=1
+      fi
+    else
+      if grep -q 'set_app_id("ai.ironpet.desktop")' "$log"; then echo "$label: the app created a window with app_id ai.ironpet.desktop"; else
+        bad "$label: the app never set the app_id ai.ironpet.desktop on a Wayland window"; ok=1
+      fi
+    fi
+    echo "--- $label stderr (without the Wayland protocol trace)"; grep -v '^\[' "$log" | head -40; echo "---"
+    return $ok
+  }
+
+  note "start under Xvfb (lavapipe)"
+  start_app xvfb x11 xvfb-run -a -s "-screen 0 1280x800x24" || true
+
+  note "start under weston --backend=headless"
+  export XDG_RUNTIME_DIR=/tmp/runtime
+  rm -rf "$XDG_RUNTIME_DIR" && mkdir -m 0700 "$XDG_RUNTIME_DIR"
+  weston --backend=headless --socket=wl-check --width=1280 --height=800 > /tmp/weston.log 2>&1 &
+  weston_pid=$!
+  for _ in $(seq 1 20); do [ -S "$XDG_RUNTIME_DIR/wl-check" ] && break; sleep 0.5; done
+  if [ -S "$XDG_RUNTIME_DIR/wl-check" ]; then
+    start_app weston wayland env WAYLAND_DISPLAY=wl-check XDG_SESSION_TYPE=wayland || true
+  else
+    echo "SKIPPED the Wayland start: weston --backend=headless did not open its socket here. Its log:"
+    cat /tmp/weston.log
+    echo "The Wayland session is covered by the run on a real desktop in a virtual machine."
+  fi
+  kill "$weston_pid" 2>/dev/null || true
+
+  if [ "$fail" = 0 ]; then echo; echo "check_deb: all checks passed"; else echo; echo "check_deb: FAILED" >&2; fi
+  exit "$fail"
+fi
+
+deb="${1:?usage: check_deb.sh <deb>}"
+test -f "$deb" || { echo "error: $deb is not a file" >&2; exit 1; }
+here="$(cd "$(dirname "$0")" && pwd)"
+deb="$(cd "$(dirname "$deb")" && pwd)/$(basename "$deb")"
+docker run --rm -v "$deb":/pkg/"$(basename "$deb")":ro -v "$here/check_deb.sh":/pkg/check_deb.sh:ro ubuntu:24.04 \
+  bash /pkg/check_deb.sh --inside /pkg/"$(basename "$deb")"

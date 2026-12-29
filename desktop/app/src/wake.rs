@@ -48,6 +48,8 @@ struct Shared {
     conversation: bool,
     /// The phrase was heard. The text after it, for the chat to start with.
     woke: Option<String>,
+    /// "Hey <companion>" was heard. The text after it, for the desktop agent.
+    desktop_woke: Option<String>,
 }
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -55,6 +57,7 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     snapshot: Snapshot { status: Status::Off, model: ModelState::Missing },
     conversation: false,
     woke: None,
+    desktop_woke: None,
 });
 
 fn shared() -> MutexGuard<'static, Shared> {
@@ -63,6 +66,7 @@ fn shared() -> MutexGuard<'static, Shared> {
 
 pub fn request(command: Command) {
     shared().commands.push(command);
+    crate::signal::ring();
 }
 
 pub fn snapshot() -> Snapshot {
@@ -72,6 +76,7 @@ pub fn snapshot() -> Snapshot {
 /// The chat window tells the listener whether a spoken conversation is running, so the two never hold the microphone together.
 pub fn set_conversation(active: bool) {
     shared().conversation = active;
+    crate::signal::ring();
 }
 
 /// Whether the phrase was heard and the chat has not taken it yet.
@@ -82,6 +87,11 @@ pub fn wake_pending() -> bool {
 /// The phrase was heard since the last call: the words that came after it, which may be empty.
 pub fn take_wake() -> Option<String> {
     shared().woke.take()
+}
+
+/// The words after "Hey <companion>" since the last call, for the desktop agent. The listener already listens for the phrase again.
+pub fn take_desktop_wake() -> Option<String> {
+    shared().desktop_woke.take()
 }
 
 enum Heard {
@@ -106,6 +116,8 @@ pub struct Controller {
     last_quiet_check: Instant,
     woke_at: Option<Instant>,
     pet_name: String,
+    /// The phrase of the desktop agent, when its wake word is on.
+    desktop_name: Option<String>,
     enabled: bool,
 }
 
@@ -128,6 +140,7 @@ impl Controller {
             last_quiet_check: Instant::now(),
             woke_at: None,
             pet_name: String::new(),
+            desktop_name: None,
             enabled: false,
         }
     }
@@ -140,13 +153,30 @@ impl Controller {
         }
     }
 
+    pub fn set_desktop_name(&mut self, name: Option<&str>) {
+        if self.desktop_name.as_deref() != name {
+            self.desktop_name = name.map(String::from);
+        }
+    }
+
     pub fn set_pet_name(&mut self, name: &str) {
         if self.pet_name != name {
             self.pet_name = name.to_string();
         }
     }
 
-    /// One pass of the loop, every few tens of milliseconds.
+    /// Whether the controller has audio, a download or a transcription to pump. Only then does the main loop tick every few tens of
+    /// milliseconds. Otherwise it ticks when a request, a conversation change or another wake-up arrives.
+    pub fn needs_ticks(&self) -> bool {
+        self.enabled
+            || self.mic.is_some()
+            || self.download.is_some()
+            || self.from_model.is_some()
+            || self.woke_at.is_some()
+            || *self.listener.status() != Status::Off
+    }
+
+    /// One pass of the loop, every few tens of milliseconds while `needs_ticks`.
     pub fn tick(&mut self) {
         for command in std::mem::take(&mut shared().commands) {
             self.command(command);
@@ -289,7 +319,7 @@ impl Controller {
         }
         for item in heard {
             let actions = match item {
-                Heard::Text(text) => self.listener.heard(&text, &self.pet_name, None),
+                Heard::Text(text) => self.listener.heard_for(&text, Some(&self.pet_name), self.desktop_name.as_deref(), None),
                 Heard::Failed(message) => self.listener.transcribe_failed(&message),
             };
             self.run(actions);
@@ -311,6 +341,7 @@ impl Controller {
                 },
                 Action::CloseMic => self.mic = None,
                 Action::Transcribe(samples) => self.transcribe(samples),
+                Action::DesktopWake { rest } => shared().desktop_woke = Some(rest),
                 Action::Wake { rest } => {
                     // The conversation belongs to the chat from here. The chat clears the flag when it ends.
                     let mut s = shared();

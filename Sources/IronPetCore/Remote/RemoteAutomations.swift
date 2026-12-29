@@ -86,6 +86,19 @@ package struct RemoteAutomations {
         })]
     }
 
+    /// What the Mac's Approve and Reject buttons do. The route lets only the desktop app on the server's own computer in. Neither call
+    /// changes `createdBy`: the person at this computer decides, and an automation a phone made stays marked as that phone's.
+    package func approve(_ id: String) async throws -> RemoteAutomation {
+        try automations.approve(id)
+        return try await get(id)
+    }
+
+    /// Reject turns the automation off, as the Mac's button does.
+    package func reject(_ id: String) async throws -> RemoteAutomation {
+        try automations.reject(id)
+        return try await get(id)
+    }
+
     package func pause(_ id: String) throws -> [String: Any] { try setEnabled(id, false) }
 
     package func resume(_ id: String) throws -> [String: Any] { try setEnabled(id, true) }

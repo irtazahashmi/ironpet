@@ -15,6 +15,7 @@ use ironpet_shell_core::models::Pet;
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
 use ironpet_shell_core::theme::ThemeChoice;
+use ironpet_shell_core::waiting::Waiting;
 
 use crate::backend::{Command, Sheet, Update};
 
@@ -65,6 +66,10 @@ pub struct AppState {
     pub chrome: Chrome,
     /// The counts the sidebar shows beside Agents and Alerts. Inbox is counted from the task list.
     pub counts: Badges,
+    /// The voice agent's avatar, card and marker, from the Mac server.
+    pub desktop_agent: ironpet_shell_core::desktop_agent::AgentModel,
+    /// What waits for the person on this computer: bubbles with buttons and automations waiting for Approve.
+    pub waiting: Waiting,
     commands: Sender<Command>,
 }
 
@@ -90,6 +95,8 @@ impl AppState {
             theme: ThemeChoice::System,
             chrome: Chrome::default(),
             counts: Badges::default(),
+            desktop_agent: Default::default(),
+            waiting: Waiting::default(),
             commands,
         }
     }
@@ -109,6 +116,37 @@ impl AppState {
             Open::Fetch(_) | Open::Browser(_) => {}
         }
         cx.notify();
+    }
+
+    /// The person pressed Yes, No, Stop or Resume of the voice agent.
+    pub fn desktop_agent_act(&self, action: ironpet_shell_core::desktop_agent::Action) {
+        let _ = self.commands.send(Command::DesktopAgentAct(action));
+    }
+
+    /// The x on the big message of the drawing.
+    pub fn desktop_agent_clear_ink(&self, message_only: bool) {
+        let _ = self.commands.send(Command::DesktopAgentClearInk { message_only });
+    }
+
+    /// The x on the task chip: the task stops and the agent stays on.
+    pub fn desktop_agent_stop_task(&self) {
+        let _ = self.commands.send(Command::DesktopAgentStopTask);
+    }
+
+    /// The flame was dropped at a new resting spot. It is used at once and saved on the server.
+    pub fn desktop_agent_drop(&mut self, home: ironpet_shell_core::desktop_agent::FlameHome) {
+        self.desktop_agent.set_flame_home(Some(home.clone()));
+        let _ = self.commands.send(Command::DesktopAgentFlameHome(Some(home)));
+    }
+
+    /// "Hey <companion>" with the words after it, for the desktop agent.
+    pub fn desktop_agent_wake(&self, text: String) {
+        let _ = self.commands.send(Command::DesktopAgentWake(text));
+    }
+
+    /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
+    pub fn press(&self, press: ironpet_shell_core::notify::Press) {
+        let _ = self.commands.send(Command::Press(press));
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -140,14 +178,32 @@ impl AppState {
             Update::Unpaired => self.unpaired = true,
             Update::Tasks(outcome) => self.tasks.apply(outcome),
             Update::Automations(outcome) => self.automations.apply(outcome),
+            Update::DesktopAgent(part, view) => {
+                self.desktop_agent.apply_part(part, view);
+            }
+            Update::Waiting(waiting) => self.waiting = waiting,
         }
         cx.notify();
     }
 
     /// Sends the text with the files the host already holds. False when there is nothing to send, so the window keeps the draft.
     pub fn send(&mut self, text: &str, files: Vec<Attached>, reply: Option<ironpet_shell_core::chat::ReplyTo>, cx: &mut Context<Self>) -> bool {
+        self.send_with(text, files, reply, false, cx)
+    }
+
+    /// As `send`. `spoken` marks a message the person said aloud in a spoken conversation.
+    pub fn send_with(
+        &mut self,
+        text: &str,
+        files: Vec<Attached>,
+        reply: Option<ironpet_shell_core::chat::ReplyTo>,
+        spoken: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let agent = self.pets.selected_agent();
-        let Some(outgoing) = self.pets.slot(&agent).chat.begin_reply(text, new_client_id(), files, reply) else {
+        let chat = &mut self.pets.slot(&agent).chat;
+        let began = if spoken { chat.begin_spoken(text, new_client_id(), files, reply) } else { chat.begin_reply(text, new_client_id(), files, reply) };
+        let Some(outgoing) = began else {
             return false;
         };
         let _ = self.commands.send(Command::Send {
@@ -156,6 +212,7 @@ impl AppState {
             client_id: outgoing.client_id,
             upload_ids: outgoing.upload_ids,
             reply: outgoing.reply,
+            spoken: outgoing.spoken,
         });
         cx.notify();
         true
@@ -171,6 +228,7 @@ impl AppState {
                 client_id: outgoing.client_id,
                 upload_ids: outgoing.upload_ids,
                 reply: outgoing.reply,
+                spoken: outgoing.spoken,
             });
             cx.notify();
         }
@@ -335,6 +393,15 @@ impl AppState {
             }));
     }
 
+    /// Approve on an automation that waits. Only the app on the server's own computer shows the button.
+    pub fn approve_automation(&self, id: &str) {
+        let _ = self.commands.send(Command::Automations(AutomationCommand::Approve(id.to_string())));
+    }
+
+    pub fn reject_automation(&self, id: &str) {
+        let _ = self.commands.send(Command::Automations(AutomationCommand::Reject(id.to_string())));
+    }
+
     pub fn run_automation_now(&self, id: &str) {
         let _ = self
             .commands
@@ -474,6 +541,7 @@ mod tests {
                 client_id: "1".into(),
                 upload_ids: vec![],
                 reply: None,
+                spoken: false,
             },
             Command::RefreshChat,
             Command::Send {
@@ -482,6 +550,7 @@ mod tests {
                 client_id: "2".into(),
                 upload_ids: vec![],
                 reply: None,
+                spoken: false,
             },
             Command::RefreshPet,
         ];

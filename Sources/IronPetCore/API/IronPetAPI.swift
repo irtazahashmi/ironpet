@@ -138,6 +138,8 @@ package final class IronPetAPI {
     /// Set once screen capture, desktop control and the assistant tools exist. Until then a client gets `unavailable`.
     package private(set) var screen: ScreenAPI?
     package private(set) var desktop: DesktopAPI?
+    /// The voice agent's runner on this computer. Nil on a host that has no Mac engine.
+    package private(set) var desktopAgent: DesktopAgentAPI?
     /// Settings → Permissions. Set once the platform has a permission probe.
     package private(set) var permissions: PermissionsAPI?
     /// Settings → Connect apps → This Mac. Set once the platform has a Calendar and Reminders store.
@@ -362,6 +364,8 @@ package final class IronPetAPI {
 
     package func attach(speechModels control: any SpeechModelsControl) { speechModels = control }
     package func attach(onboardingHost control: any OnboardingHostControl) { onboardingHost = control }
+
+    package func attach(desktopAgent runner: DesktopAgentRunner) { desktopAgent = DesktopAgentAPI(runner: runner, events: events, settings: settings) }
 
     package func attach(desktop service: DesktopService) { desktop = DesktopAPI(service: service, settings: settings) }
 

@@ -19,6 +19,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# shellcheck source=../desktop/release/macos/names.sh
+. desktop/release/macos/names.sh   # the desktop app's name, for the notes
+
 VERSION="${1:?usage: scripts/release_mac.sh <version> [build-number]}"
 BUILD="${2:-1}"
 APP=build/IronPet.app
@@ -182,6 +185,15 @@ fi
   fi
   echo
   echo "Check the download against \`$NAME.dmg.sha256\`: \`shasum -a 256 -c $NAME.dmg.sha256\`."
+  echo
+  echo "### Which file to download"
+  echo
+  echo "- \`$NAME.dmg\` is the ironpet Mac app. It runs the agents and keeps your data."
+  echo "- \`$APP_FILE_PREFIX-$VERSION-macos-arm64.dmg\` is $APP_NAME for Apple Silicon Macs, when this release has one. It shows the pet and the windows and needs an ironpet server, on this Mac or on another computer, so it does not replace the Mac app. macOS lists its permissions under the name $APP_NAME."
+  echo "- \`IronPet-$VERSION-windows-x64-unsigned.zip\` is the desktop app for Windows, when this release has one."
+  echo "- Linux (x86_64, Ubuntu 24.04 or newer): \`IronPet-$VERSION-linux-amd64.deb\`. Install it with \`sudo apt install ./IronPet-$VERSION-linux-amd64.deb\` and connect it to a server on another computer. It is not signed; check it against its \`.sha256\` file."
+  echo
+  echo "Both Mac apps can be on one Mac. See [the docs](https://ironpet.ai/docs/windows#on-a-mac)."
   echo
 } > dist/notes.md
 

@@ -6,6 +6,7 @@ import SwiftUI
 import Carbon
 import Combine
 import OSLog
+import IronPetMacServer
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -185,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// False while ironpet starts, so a start at login with the pet hidden does not open the window. True on the first switch away or 2 s after launch.
     private var launchSettled = false
     private let meetings = MeetingLibrary()
-    private let meeting = MeetingController()
+    private let meeting: MeetingController = { let c = MeetingController(); c.useAppDialogs(); return c }()
     private var meetingPanel: MeetingPanel!
     private var meetingBubbleHidden = false
     private lazy var callPrompt = CallPrompt(
@@ -372,7 +373,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         wirePlatform()
         // Creating the models object registers the on-device engine when both models are on disk. Without this, voice
         // would report "not set up" after a restart until Settings, Voice was opened.
-        _ = OnDeviceVoiceModels.shared
+        let voiceModels = OnDeviceVoiceModels.shared
+        voiceModels.engineReady = { WakeWordController.shared.speechModelReady() }
+        // The models object registers the engine while it is made, before this closure exists, so the wake word is told here.
+        if OnDeviceSpeech.shared.engine != nil { WakeWordController.shared.speechModelReady() }
         warmOnDeviceVoice()
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }
@@ -1679,14 +1683,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The approval bubble for an action an agent wants to take. An action that runs on another device says "Runs on: <device>".
     static func desktopApprovalNotice(_ request: DesktopApproval, decide: @escaping (Bool) -> Void) -> AutomationNotice {
-        AutomationNotice(
-            id: desktopApprovalID(request), symbol: SharedSymbols.approval, tint: .warn, title: request.title,
-            subtitle: request.runsOn.map { "Runs on: \($0)" } ?? "An agent wants to act on your Mac.", body: request.detail,
-            buttons: [.init(title: "Approve", primary: true) { decide(true) }, .init(title: "Reject", destructive: true) { decide(false) }],
-            systemNotification: true, macOnly: true)
+        BubbleBuilders.desktopApprovalNotice(request, decide: decide)
     }
 
-    private static func desktopApprovalID(_ request: DesktopApproval) -> String { "desktop-approval:\(request.id.uuidString)" }
+    private static func desktopApprovalID(_ request: DesktopApproval) -> String { BubbleBuilders.desktopApprovalID(request) }
 
     @objc private func showScreenSection() { pet.showWindow(.screen) }
 
@@ -2365,11 +2365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func handle(_ event: HookEvent) {
-        // With tracking off, a hook that is still installed (an agent started before the hooks were removed) is ignored.
-        guard config.config.integrations.trackAgents else { return }
-        // Cursor replays its events through Claude Code hooks too; keep only the Cursor copy.
-        if event.source == .claude, event.payload["cursor_version"] != nil { return }
-        store.apply(event)
+        store.ingest(event, trackAgents: config.config.integrations.trackAgents)
     }
 
     private func loadToken() throws -> String {

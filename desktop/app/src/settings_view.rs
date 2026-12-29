@@ -183,6 +183,8 @@ pub struct SettingsView {
     /// The stored voice whose name is being typed, and whether Forget all voices was pressed once.
     voice_renaming: Option<String>,
     voices_confirm: bool,
+    /// A Start button was pressed before the one-time notice was confirmed: the app it will start.
+    meeting_consent: Option<Option<&'static str>>,
     /// The speaker of the last meeting whose clip plays or was asked for.
     clip_speaker: Option<i64>,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
@@ -249,6 +251,8 @@ struct PageInputs {
     shortcut_dictation: Synced,
     shortcut_spoken: Synced,
     shortcut_meeting: Synced,
+    shortcut_reply_draft: Synced,
+    shortcut_desktop_agent: Synced,
     /// The name typed for each unnamed speaker of the last meeting, by the speaker's id, and the new name of a stored voice.
     speaker_names: HashMap<i64, Entity<TextInput>>,
     voice_rename: Entity<TextInput>,
@@ -281,6 +285,8 @@ impl StatusSource for NoStatus {
 struct FixedStatus {
     status: Status,
     screen_recording: Status,
+    calendars: Status,
+    reminders: Status,
 }
 
 #[cfg(feature = "previews")]
@@ -294,19 +300,31 @@ impl StatusSource for FixedStatus {
     fn screen_recording(&self) -> Status {
         self.screen_recording
     }
+    fn calendars(&self) -> Status {
+        self.calendars
+    }
+    fn reminders(&self) -> Status {
+        self.reminders
+    }
 }
 
 impl SettingsView {
     /// Previews only: shows Settings as on `kind` with the microphone and Accessibility in `status`.
     #[cfg(feature = "previews")]
     pub fn preview_permissions(&mut self, kind: Kind, status: Status) {
-        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording: status }));
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording: status, calendars: status, reminders: status }));
     }
 
     /// Previews only: shows Settings as on `kind` with Screen Recording in its own state.
     #[cfg(feature = "previews")]
     pub fn preview_screen_recording(&mut self, kind: Kind, status: Status, screen_recording: Status) {
-        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording }));
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording, calendars: status, reminders: status }));
+    }
+
+    /// Previews only: shows Settings as on a Mac with Accessibility and Screen Recording allowed and Calendars and Reminders as given.
+    #[cfg(feature = "previews")]
+    pub fn preview_calendar_access(&mut self, calendars: Status, reminders: Status) {
+        self.permissions = Permissions::new(Kind::Mac, Box::new(FixedStatus { status: Status::Allowed, screen_recording: Status::Allowed, calendars, reminders }));
     }
 
     /// Previews only: shows the tool groups from made-up state.
@@ -360,6 +378,7 @@ impl SettingsView {
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
+            meeting_consent: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
@@ -427,6 +446,7 @@ impl SettingsView {
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
+            meeting_consent: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
@@ -457,6 +477,22 @@ impl SettingsView {
     pub fn preview_remote(&mut self) {
         crate::phone::preview_listening("192.168.1.20", 47380);
         self.phone_link = Some(Ok("ironpet://pair?c=sample-code-for-the-preview&u=https%3A%2F%2F192.168.1.20%3A47380&f=0000".to_string()));
+    }
+
+    /// Previews only: the server is on this computer and lists its four folder permissions.
+    #[cfg(feature = "previews")]
+    pub fn preview_server_folders(&mut self) {
+        use ironpet_shell_core::models::ServerPermission;
+        let mut status = ironpet_shell_core::server::ServerStatus::from_parts(Some("MacBook Pro"), "http://127.0.0.1:47380");
+        status.same_machine = Some(true);
+        self.server.status = Some(status);
+        let row = |id: &str, name: &str, state: &str| ServerPermission { id: id.into(), name: name.into(), state: state.into(), detail: String::new() };
+        self.server.permissions = vec![
+            row("full_disk_access", "Full Disk Access", "denied"),
+            row("desktop", "Desktop folder", "granted"),
+            row("documents", "Documents folder", "granted"),
+            row("downloads", "Downloads folder", "not_asked"),
+        ];
     }
 
     /// Previews only: the Server group shows this status.
@@ -567,6 +603,8 @@ impl SettingsView {
             Box::new(SystemStatus {
                 accessibility_probe: crate::paste::accessibility_probe(),
                 screen_recording_probe: crate::screen_capture::screen_recording_probe(),
+                calendars_probe: crate::calendar::calendars_probe(),
+                reminders_probe: crate::calendar::reminders_probe(),
             })
         };
         Permissions::new(kind, source)
@@ -600,6 +638,10 @@ impl SettingsView {
             // The same for Accessibility: Desktop control turned on without it asks macOS now, once for a run of the app.
             service.request_desktop_access();
         }
+        if group == Group::Calendar && !on {
+            // And for Calendar and Reminders: macOS asks now, once for a run of the app, for each app it was never asked about.
+            service.request_calendar_access();
+        }
         self.local_error = service.set_switch(group, !on).err().map(|e| format!("Could not change the switch: {e}"));
         self.commands.borrow_mut().refresh(true);
         cx.notify();
@@ -620,7 +662,7 @@ impl SettingsView {
             self.sync_shortcut_inputs(cx);
         }
         self.load_tab(cx);
-        if tab == SettingsTab::Devices {
+        if tab == SettingsTab::Devices || tab == SettingsTab::Permissions {
             self.refresh_server(cx);
         }
         cx.notify();
@@ -833,6 +875,9 @@ impl SettingsView {
         let tab = self.tab;
         self.run_pages(cx, move |pages, client| {
             pages.load_tab(tab, client);
+            if tab == SettingsTab::Meetings {
+                pages.live.refresh(client);
+            }
             Effect::None
         });
     }
@@ -1351,7 +1396,7 @@ mod tests {
         window.update(cx, |v, _, _| assert_eq!(v.shortcut_input(Shortcut::OpenChat).last, Shortcut::OpenChat.default_text())).unwrap();
 
         type_shortcut(&window, cx, Shortcut::Voice, "Ctrl+Alt+K");
-        type_shortcut(&window, cx, Shortcut::Meeting, "Ctrl+Alt+R");
+        type_shortcut(&window, cx, Shortcut::Meeting, "Ctrl+Alt+N");
         state.update(cx, |s, _| s.shortcuts_changed = false);
         // The first press of Reset all only asks. Nothing is reset until the answer.
         window.update(cx, |v, _, cx| {

@@ -47,7 +47,7 @@ package enum JournalRange: Equatable {
 package final class JournalAPI {
     package let changes = ChangeSignal()
     private let store: JournalStore
-    private let service: JournalService?
+    package let service: JournalService?
     private let settings: @MainActor () -> Config.Journal
     package var now: () -> Date = Date.init
     package var calendar: Calendar = .current

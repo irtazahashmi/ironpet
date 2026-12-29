@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import IronPetCore
 import SwiftUI
+import IronPetMacServer
 
 /// System-wide dictation: a global shortcut records in whatever app has focus, the chat's engine transcribes, and the
 /// text goes to the focused text field. It owns a second `VoiceController` so the chat's own voice note state is never

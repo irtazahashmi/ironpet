@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+@testable import IronPetMacServer
 
 /// The built-in inbox review must reach the read-only scope: the bridge picks `/mcp/review` from `IRONPET_MCP_SCOPE=review`, and the
 /// loopback server routes that path to the review scope. A wrong path would silently give the review the full tool set.

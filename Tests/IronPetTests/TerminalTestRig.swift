@@ -1,6 +1,7 @@
 import AppKit
 import SwiftTerm
 @testable import IronPet
+@testable import IronPetMacServer
 
 /// Owns the windows and terminal views a test creates and takes them all down in `tearDown`, so no test leaves a window, a terminal
 /// buffer or a process behind for the tests that follow. The whole IronPetTests run shares one process, and `HugeTranscriptTests`

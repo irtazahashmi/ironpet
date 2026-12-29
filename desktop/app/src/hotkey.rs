@@ -47,7 +47,7 @@ fn requests(chat: Option<&str>, settings: &DesktopSettings) -> Vec<(Shortcut, Ho
         eprintln!("ironpet: {note}");
     }
     let mut out: Vec<(Shortcut, Hotkey)> = hotkey.map(|h| (Shortcut::OpenChat, h)).into_iter().collect();
-    out.extend(Shortcut::ALL.into_iter().filter(|s| *s != Shortcut::OpenChat).filter_map(|s| s.hotkey(settings).map(|h| (s, h))));
+    out.extend(Shortcut::offered_all().filter(|s| *s != Shortcut::OpenChat).filter_map(|s| s.hotkey(settings).map(|h| (s, h))));
     out
 }
 
@@ -117,6 +117,10 @@ impl GlobalHotkey {
     }
 }
 
+/// Presses the operating system reported since the last `poll`. The handler below fills it and wakes the main loop, so the loop does not
+/// look for presses on a timer.
+static EVENTS: std::sync::Mutex<Vec<GlobalHotKeyEvent>> = std::sync::Mutex::new(Vec::new());
+
 /// The global-hotkey registrations of one set of combinations.
 struct Grab {
     _manager: GlobalHotKeyManager,
@@ -127,6 +131,11 @@ struct Grab {
 impl Grab {
     fn register(requests: Vec<(Shortcut, Hotkey)>) -> Option<Self> {
         let manager = GlobalHotKeyManager::new().map_err(|e| eprintln!("ironpet: no global hotkey: {e}")).ok()?;
+        // The library keeps the first handler for good, which is all that is needed: it only queues the press and rings.
+        GlobalHotKeyEvent::set_event_handler(Some(|event| {
+            EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push(event);
+            crate::signal::ring();
+        }));
         let mut me = Self { _manager: manager, chat: None, shortcuts: Vec::new() };
         for (shortcut, hotkey) in requests {
             if let Some(id) = me.add(&hotkey, shortcut.title()) {
@@ -152,7 +161,8 @@ impl Grab {
 
     fn poll(&self) -> Vec<Pressed> {
         let mut out = Vec::new();
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+        let events: Vec<GlobalHotKeyEvent> = std::mem::take(&mut *EVENTS.lock().unwrap_or_else(|e| e.into_inner()));
+        for event in events {
             let down = event.state() == HotKeyState::Pressed;
             if Some(event.id) == self.chat {
                 if down {
@@ -174,16 +184,33 @@ mod tests {
         requests.iter().map(|(s, _)| *s).collect()
     }
 
+    /// The Desktop agent shortcut is on by default on a Mac only.
+    fn with_agent(mut list: Vec<Shortcut>) -> Vec<Shortcut> {
+        if cfg!(target_os = "macos") {
+            list.push(Shortcut::DesktopAgent);
+        }
+        list
+    }
+
     #[test]
-    fn the_defaults_register_the_chat_and_three_shortcuts_but_not_the_meeting() {
+    fn the_defaults_register_the_chat_and_the_voice_shortcuts_but_not_the_meeting() {
         let requests = requests(None, &DesktopSettings::default());
-        assert_eq!(shortcuts(&requests), [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]);
+        let mut expected = vec![Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken];
+        // Reply drafts are on by default on a Mac only.
+        if cfg!(target_os = "macos") {
+            expected.push(Shortcut::ReplyDraft);
+        }
+        assert_eq!(shortcuts(&requests), with_agent(expected));
     }
 
     #[test]
     fn open_chat_off_registers_no_chat_entry() {
         let settings = DesktopSettings { hotkey: Some(String::new()), ..DesktopSettings::default() };
-        assert_eq!(shortcuts(&requests(None, &settings)), [Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]);
+        let mut expected = vec![Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken];
+        if cfg!(target_os = "macos") {
+            expected.push(Shortcut::ReplyDraft);
+        }
+        assert_eq!(shortcuts(&requests(None, &settings)), with_agent(expected));
     }
 
     #[test]

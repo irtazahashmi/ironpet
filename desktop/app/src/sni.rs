@@ -75,12 +75,14 @@ pub use linux::Tray;
 mod linux {
     use super::*;
     use ksni::blocking::{Handle, TrayMethods};
-    use std::sync::mpsc::{channel, Receiver, Sender};
+    use crate::signal::{wake_channel, Tx};
+    use std::sync::mpsc::Receiver;
 
     #[derive(Debug)]
     struct Model {
         pet_visible: bool,
-        tx: Sender<MenuAction>,
+        waiting: usize,
+        tx: Tx<MenuAction>,
     }
 
     impl ksni::Tray for Model {
@@ -103,7 +105,7 @@ mod linux {
                 .into_iter()
                 .map(|item| match item {
                     SniItem::Item { action, label } => ksni::menu::StandardItem {
-                        label: label.into(),
+                        label: if action == MenuAction::Waiting { ironpet_shell_core::waiting::tray_label(self.waiting) } else { label.into() },
                         activate: Box::new(move |model: &mut Self| {
                             let _ = model.tx.send(action);
                         }),
@@ -119,19 +121,31 @@ mod linux {
     /// The tray icon. When no StatusNotifierItem host or no session bus exists, it is empty and `poll` yields nothing.
     pub struct Tray {
         handle: Option<Handle<Model>>,
+        waiting: usize,
         rx: Receiver<MenuAction>,
     }
 
     impl Tray {
         pub fn new(pet_visible: bool) -> Self {
-            let (tx, rx) = channel();
-            let result = Model { pet_visible, tx }.spawn();
+            let (tx, rx) = wake_channel();
+            let result = Model { pet_visible, waiting: 0, tx }.spawn();
             let handle = started_or_say(result, &mut |line| eprintln!("{line}"));
-            Self { handle, rx }
+            Self { handle, waiting: 0, rx }
         }
 
         pub fn poll(&mut self) -> Option<MenuAction> {
             self.rx.try_recv().ok()
+        }
+
+        /// Shows how many things wait for the person in the entry that opens them.
+        pub fn set_waiting(&mut self, count: usize) {
+            if self.waiting == count {
+                return;
+            }
+            self.waiting = count;
+            if let Some(handle) = &self.handle {
+                let _ = handle.update(|model| model.waiting = count);
+            }
         }
 
         pub fn set_pet_visible(&mut self, visible: bool) {
@@ -172,19 +186,21 @@ mod tests {
 
     #[test]
     fn a_click_yields_the_action_windows_yields() {
-        let actions: Vec<_> = (0..6).map(|i| activation(true, i)).collect();
+        let actions: Vec<_> = (0..8).map(|i| activation(true, i)).collect();
         assert_eq!(
             actions,
             vec![
                 Some(MenuAction::Chat),
                 Some(MenuAction::Tasks),
                 Some(MenuAction::Automations),
+                Some(MenuAction::Waiting),
                 Some(MenuAction::TogglePet),
                 None,
                 Some(MenuAction::Quit),
+                Some(MenuAction::QuitAndStop),
             ]
         );
-        assert_eq!(activation(true, 6), None);
+        assert_eq!(activation(true, 8), None);
     }
 
     #[test]

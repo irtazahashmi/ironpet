@@ -7,6 +7,8 @@ order: 10
 
 The Inbox holds things that need a decision from you: action items from your meetings, and things your watchers or agents found, such as an email that needs a reply or an issue. Click your pet, then **Inbox** in the sidebar. The iPhone's Inbox tab shows the same groups. Swiping a row offers Remove, and tapping it opens the same page.
 
+**Systems.** The Inbox and its scan of new chat messages run in the server on macOS, Linux and Windows. The scan also reads screen text on macOS only, because screen capture exists only there.
+
 ironpet has no task list. If you tell your pet in the chat what you did, it can save that as a [memory](/docs/memory/) note instead.
 
 ## Items

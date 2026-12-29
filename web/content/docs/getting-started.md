@@ -27,6 +27,8 @@ ironpet connects to supported agent CLIs over the [Agent Client Protocol](https:
 
 Grab the latest release from the [Download](/download/) page (or [GitHub Releases](https://github.com/irtazahashmi/ironpet/releases)), open the `.dmg` file, and drag **IronPet** into your **Applications** folder. Then open it like any other Mac app.
 
+Already use the IronPet Mac app and want IronPet Desktop with the same data? See [Switch from the Mac app](/docs/switch-from-the-mac-app/).
+
 ### 2. Choose what your pet may do
 
 On first launch, a short welcome window lets you pick what to turn on:
