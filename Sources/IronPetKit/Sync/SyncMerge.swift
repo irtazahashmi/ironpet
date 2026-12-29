@@ -106,6 +106,17 @@ package enum SyncMerge {
         package var node: String? { owner ?? first?.node }
     }
 
+    /// A `set` that lost against a value this node wrote while apart from the node that made the set.
+    package struct LostEdit: Hashable, Sendable {
+        package let record: Record
+        package let field: String
+        /// The lost value, as the log stores it (JSON text).
+        package let value: String
+        /// The node that made the lost set.
+        package let node: String
+        package let version: FieldVersion
+    }
+
     package struct Outcome: Sendable {
         /// The changes new to this log, in batch order. Each one goes into `sync_changes`.
         package var recorded: [Change] = []
@@ -120,6 +131,9 @@ package enum SyncMerge {
         /// pairing summary. A record deleted by the batch is in neither.
         package var created: [Record] = []
         package var joined: [Record] = []
+        /// The sets of a task's title or description that lost against a different value this node wrote itself, in batch order. The
+        /// apply step of each device keeps their text (`SyncLog.traceLostEdits`).
+        package var lost: [LostEdit] = []
         /// The clock after it received the batch.
         package var clock: HybridClock
 
@@ -188,6 +202,18 @@ package enum SyncMerge {
                 guard newer(key, change.version) else {
                     // A lost write of a field that combines every device's value still changes the page.
                     if SyncLog.unions(type, id, change.field) { touch(Record(type, id)) }
+                    // The newer value is this node's own, written without this change: the two were made while apart.
+                    if SyncLog.tracedFields[type]?.contains(change.field) == true, let stored = versions[key],
+                       stored.version.node == state.clock.node, change.nodeID != state.clock.node, stored.value != change.value {
+                        // Several lost sets of one field are the other device's steps. Only its last one is the text that lost.
+                        let edit = LostEdit(record: Record(type, id), field: change.field, value: change.value, node: change.nodeID,
+                                            version: change.version)
+                        if let at = outcome.lost.firstIndex(where: { $0.record == edit.record && $0.field == edit.field }) {
+                            if outcome.lost[at].version < edit.version { outcome.lost[at] = edit }
+                        } else {
+                            outcome.lost.append(edit)
+                        }
+                    }
                     continue
                 }
                 write(key, change.version, change.value)
@@ -373,6 +399,35 @@ extension SyncLog {
         default:
             guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) else { return "null" }
             return String(data: data, encoding: .utf8) ?? "null"
+        }
+    }
+}
+
+// MARK: Lost edits
+
+extension SyncLog {
+    /// The fields whose lost edit stays visible: an inbox task's title and description (the `notes` column).
+    package static let tracedFields: [String: Set<String>] = [inboxItem: ["title", "notes"]]
+
+    /// Keeps the text of each lost edit in the task's description, as a last paragraph "Changed on <device> while apart: <text>". The
+    /// paragraph is an ordinary new `set` of the description on this node, so it syncs like a user edit and every device ends with
+    /// the same task. A description that already holds the paragraph, a deleted task and an empty lost text are left alone. Run after
+    /// `merge` and before the tables are written, inside the same `Database.write`. Adds the records it changed to `outcome.records`.
+    package static func traceLostEdits(_ db: Database.Connection, _ outcome: inout SyncMerge.Outcome, now: Date = Date()) throws {
+        guard !outcome.lost.isEmpty else { return }
+        let names = Dictionary(try devices(db).map { ($0.node, $0.name) }, uniquingKeysWith: { first, _ in first })
+        for lost in outcome.lost {
+            guard lost.record.type == inboxItem, let text = (value(lost.value) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { continue }
+            let rows = try db.rows("SELECT field, value FROM sync_versions WHERE record_type = ? AND record_id = ? AND field IN ('', 'notes')",
+                                   [inboxItem, lost.record.id])
+            guard !rows.contains(where: { ($0[0] as? String) == "" }) else { continue }
+            let notes = rows.first(where: { ($0[0] as? String) == "notes" }).flatMap { ($0[1] as? String).map(value) as? String } ?? ""
+            let paragraph = "Changed on \(names[lost.node] ?? "another device") while apart: \(text)"
+            guard notes != paragraph, !notes.hasSuffix("\n\n" + paragraph), !notes.contains("\n\n" + paragraph + "\n\n") else { continue }
+            let traced = notes.isEmpty ? paragraph : notes + "\n\n" + paragraph
+            try log(db, Snapshot(type: inboxItem, id: lost.record.id, fields: [("notes", traced)]), agent: nil, now: now)
+            if !outcome.records.contains(lost.record) { outcome.records.append(lost.record) }
         }
     }
 }

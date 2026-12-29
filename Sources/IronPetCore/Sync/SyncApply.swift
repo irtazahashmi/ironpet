@@ -22,7 +22,8 @@ extension SyncLog {
     package static func applyTracked(_ db: Database.Connection, _ batch: [Change], now: Date = Date(),
                                      replay: Bool = false) throws -> (outcome: SyncMerge.Outcome, duplicates: SyncSummary.Merged)? {
         let marked = try marks(db)
-        guard let outcome = try merge(db, batch, now: now, replay: replay), let node = NodeIdentity.nodeID(db) else { return nil }
+        guard var outcome = try merge(db, batch, now: now, replay: replay), let node = NodeIdentity.nodeID(db) else { return nil }
+        if !replay { try traceLostEdits(db, &outcome, now: now) }
         var tables = SyncTables(db: db, node: node, outcome: outcome, now: now)
         try tables.write()
         try SyncFiles.mark(db, outcome.records)
