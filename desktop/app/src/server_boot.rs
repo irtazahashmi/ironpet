@@ -64,6 +64,11 @@ pub fn open_backup_notice(cx: &mut App, state: &Entity<AppState>, path: &str) {
     open_model(cx, state, ScreenModel::backup_made(path), |_| {});
 }
 
+/// "<reason> ironpet is still connected to <kept>." Shown when a link given at start did not work and a saved pairing stays.
+pub fn open_link_notice(cx: &mut App, state: &Entity<AppState>, reason: &str, kept: &str) {
+    open_model(cx, state, ScreenModel::start_link_refused(reason, kept), |_| {});
+}
+
 /// The window for `screen`. `on_ready` runs when the server answers and the app is paired.
 pub fn open_screen(cx: &mut App, state: &Entity<AppState>, screen: &Screen, on_ready: impl FnOnce(&mut App) + 'static) {
     open_model(cx, state, ScreenModel::for_screen(screen), on_ready);

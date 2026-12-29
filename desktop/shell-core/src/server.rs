@@ -223,6 +223,45 @@ pub fn switch_server(
     Ok(Switched { pairing, leftover })
 }
 
+/// The name of a server as a person reads it: its host name, or its address when it has none.
+pub fn server_label(pairing: &Pairing) -> String {
+    pairing.host_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| pairing.base_url.clone())
+}
+
+/// What a link given at start did.
+#[derive(Debug)]
+pub enum StartLink {
+    /// No link was given, or it was empty. Nothing changed.
+    NoLink,
+    /// The new server accepted the app and its pairing is saved.
+    Switched(Pairing),
+    /// The link did not work, and the stored pairing is as it was. `kept` names that server, or is `None` when nothing was stored.
+    Refused { reason: String, kept: Option<String> },
+}
+
+/// Uses a link the app was started with (`--pair <link>` or `IRONPET_PAIR_LINK`) before anything reads the stored pairing, so the
+/// link wins over a saved pairing. It runs before the bundled server starts: a link to this computer means that server already
+/// runs, and a link to another computer must not wait for the local one. It goes through `switch_server`, so the stored pairing is
+/// replaced only after the new server accepted the app, and a link that fails keeps it. It does not call `pairing::reconnect`, which
+/// clears the store when the saved server answers 401. `before_save` runs as in `switch_server`.
+pub fn use_start_link(
+    store: &PairingStore,
+    link: Option<&str>,
+    device_name: &str,
+    poll_interval: Duration,
+    on_waiting: impl FnOnce(),
+    before_save: impl FnOnce(),
+) -> StartLink {
+    let Some(link) = link.map(str::trim).filter(|l| !l.is_empty()) else {
+        return StartLink::NoLink;
+    };
+    let old = store.load().ok().flatten();
+    match switch_server(link, device_name, store, poll_interval, on_waiting, before_save) {
+        Ok(switched) => StartLink::Switched(switched.pairing),
+        Err(e) => StartLink::Refused { reason: e.to_string(), kept: old.as_ref().map(server_label) },
+    }
+}
+
 /// What the app does first on a start.
 #[derive(Debug)]
 pub enum Start {
@@ -380,6 +419,118 @@ mod tests {
         let store = mem(dir.join("pairing.json"));
         store.save(&pairing("http://127.0.0.1:1", Some("Old"))).unwrap();
         store
+    }
+
+    fn link_to(fake: &crate::client::fake::Fake) -> String {
+        format!("ironpet://pair?u={}&c=123456", fake.url)
+    }
+
+    fn old_base(store: &PairingStore) -> String {
+        store.load().unwrap().unwrap().base_url
+    }
+
+    #[test]
+    fn a_start_link_replaces_the_saved_pairing_and_the_next_start_keeps_it() {
+        let a = serve(vec![(200, r#"{"id":"dev_old"}"#)]);
+        let b = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = mem(dir.path().join("pairing.json"));
+        store.save(&pairing(&a.url, Some("A"))).unwrap();
+        let mut waited = false;
+        let result = use_start_link(&store, Some(&link_to(&b)), "PC", Duration::from_millis(1), || waited = true, || {});
+        let StartLink::Switched(p) = result else { panic!("{result:?}") };
+        assert!(waited);
+        assert_eq!(p.base_url, b.url);
+        assert_eq!(old_base(&store), b.url);
+        match start(&store, None, "PC", Duration::from_millis(1), || {}) {
+            Start::Paired(p) => assert_eq!(p.base_url, b.url),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_used_start_link_keeps_the_saved_server_and_names_it() {
+        let a = serve(vec![]);
+        let b = serve(vec![(401, r#"{"code":"unauthorized"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = mem(dir.path().join("pairing.json"));
+        store.save(&pairing(&a.url, Some("Studio"))).unwrap();
+        let mut ran = false;
+        let result = use_start_link(&store, Some(&link_to(&b)), "PC", Duration::from_millis(1), || {}, || ran = true);
+        let StartLink::Refused { reason, kept } = result else { panic!("{result:?}") };
+        assert!(reason.contains("already used or has expired"), "{reason}");
+        assert_eq!(kept.as_deref(), Some("Studio"));
+        assert_eq!(old_base(&store), a.url);
+        assert!(!ran);
+    }
+
+    #[test]
+    fn an_expired_start_link_keeps_the_saved_server() {
+        let a = serve(vec![]);
+        let b = serve(vec![ACCEPTED, (200, r#"{"status":"expired"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = mem(dir.path().join("pairing.json"));
+        store.save(&pairing(&a.url, None)).unwrap();
+        let mut ran = false;
+        let result = use_start_link(&store, Some(&link_to(&b)), "PC", Duration::from_millis(1), || {}, || ran = true);
+        let StartLink::Refused { reason, kept } = result else { panic!("{result:?}") };
+        assert!(reason.contains("expired"), "{reason}");
+        assert_eq!(kept, Some(a.url.clone()), "a server with no name is shown by its address");
+        assert_eq!(old_base(&store), a.url);
+        assert!(!ran);
+    }
+
+    #[test]
+    fn a_start_link_works_when_the_saved_server_is_not_reachable() {
+        let b = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = stored_old(dir.path());
+        let result = use_start_link(&store, Some(&link_to(&b)), "PC", Duration::from_millis(1), || {}, || {});
+        assert!(matches!(result, StartLink::Switched(_)), "{result:?}");
+        assert_eq!(old_base(&store), b.url);
+    }
+
+    #[test]
+    fn no_start_link_leaves_the_saved_pairing_alone() {
+        let a = serve(vec![(200, r#"{"id":"dev_old"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = mem(dir.path().join("pairing.json"));
+        store.save(&pairing(&a.url, Some("A"))).unwrap();
+        let before = store.load().unwrap();
+        for link in [None, Some(""), Some("  ")] {
+            let result = use_start_link(&store, link, "PC", Duration::from_millis(1), || panic!("no pairing"), || panic!("no switch"));
+            assert!(matches!(result, StartLink::NoLink));
+            assert_eq!(store.load().unwrap(), before);
+        }
+        match start(&store, None, "PC", Duration::from_millis(1), || {}) {
+            Start::Paired(p) => assert_eq!(p.base_url, a.url),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_start_link_whose_server_rejects_the_new_token_keeps_the_saved_pairing() {
+        let a = serve(vec![]);
+        let b = serve(vec![ACCEPTED, (200, ALLOWED), (401, r#"{"code":"unauthorized"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = mem(dir.path().join("pairing.json"));
+        store.save(&pairing(&a.url, Some("A"))).unwrap();
+        let mut ran = false;
+        let result = use_start_link(&store, Some(&link_to(&b)), "PC", Duration::from_millis(1), || {}, || ran = true);
+        assert!(matches!(result, StartLink::Refused { kept: Some(_), .. }), "{result:?}");
+        assert_eq!(old_base(&store), a.url);
+        assert!(!ran);
+    }
+
+    #[test]
+    fn a_start_link_with_nothing_saved_pairs_and_a_bad_one_keeps_nothing() {
+        let b = serve(vec![ACCEPTED, (200, ALLOWED), (200, r#"{"id":"dev_new"}"#)]);
+        let dir = tempfile::tempdir().unwrap();
+        let store = mem(dir.path().join("pairing.json"));
+        let bad = use_start_link(&store, Some("hello"), "PC", Duration::from_millis(1), || {}, || {});
+        assert!(matches!(bad, StartLink::Refused { kept: None, .. }), "{bad:?}");
+        let ok = use_start_link(&store, Some(&link_to(&b)), "PC", Duration::from_millis(1), || {}, || {});
+        assert!(matches!(ok, StartLink::Switched(_)), "{ok:?}");
     }
 
     #[test]
