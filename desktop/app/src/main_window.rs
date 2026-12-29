@@ -10,7 +10,7 @@ use ironpet_shell_core::background::Chrome;
 use ironpet_shell_core::atlas::{AtlasRow, CELL_HEIGHT, CELL_WIDTH};
 use ironpet_shell_core::nav::{Nav, NavItem, PetChoice, Screen, SidebarRow, RAIL_SNAP, RAIL_WIDTH, SIDEBAR_MAX, SIDEBAR_MIN, sidebar_rows};
 use ironpet_shell_core::pet_chats::{PetRow, RowState};
-use ironpet_shell_core::notify::Target;
+use ironpet_shell_core::notify::{OpenChat as ShownChat, Target};
 use ironpet_shell_core::theme::Mode;
 
 use crate::assets::icon_path;
@@ -81,6 +81,27 @@ impl Render for RowLabel {
     }
 }
 
+/// What the icon-only sidebar draws in the upper right corner of a pet's icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RailMark {
+    None,
+    Spinner,
+    Dot,
+}
+
+/// A working pet shows the spinner, a pet that needs you shows the dot, any other shows nothing.
+fn rail_mark(status: RowState) -> RailMark {
+    match status {
+        RowState::None => RailMark::None,
+        RowState::Working => RailMark::Spinner,
+        RowState::Attention => RailMark::Dot,
+    }
+}
+
+/// The spinner and the attention dot are this wide, and sit this far from the top and the right edge of the icon.
+const RAIL_MARK_SIZE: f32 = 9.0;
+const RAIL_MARK_INSET: f32 = 2.0;
+
 /// The screens the content area switches between.
 pub struct Screens {
     pub chat: Entity<ChatView>,
@@ -145,6 +166,12 @@ pub struct MainView {
     /// Where the mouse went down on the header, until it moves far enough to drag the window.
     header_press: Option<Point<Pixels>>,
     menu: Option<(Point<Pixels>, SidebarMenu)>,
+    /// The window has the keyboard focus. A window behind another app or minimized does not, and its chat is not being read.
+    active: bool,
+    /// The chat last sent to the worker, so a change is sent once.
+    reported_chat: Option<ShownChat>,
+    _activation: Subscription,
+    _release: Subscription,
 }
 
 impl MainView {
@@ -245,6 +272,7 @@ impl MainView {
     ) -> Self {
         cx.observe(&state, |this, _, cx| {
             this.sync_pets(cx);
+            this.report_open_chat(cx);
             cx.notify();
         })
         .detach();
@@ -347,6 +375,18 @@ impl MainView {
             resize: None,
             header_press: None,
             menu: None,
+            active: window.is_window_active(),
+            reported_chat: None,
+            _activation: cx.observe_window_activation(window, |this, window, cx| {
+                this.active = window.is_window_active();
+                this.report_open_chat(cx);
+            }),
+            // A closed window shows no chat. The worker would otherwise hold notifications for a chat nobody sees.
+            _release: cx.on_release(|this, cx| {
+                if this.reported_chat.take().is_some() {
+                    this.state.read(cx).chat_on_screen(None);
+                }
+            }),
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
@@ -372,6 +412,25 @@ impl MainView {
                 state.pets.select(&id);
                 cx.notify();
             });
+        }
+    }
+
+    /// The chat the person is looking at: the selected pet's, while the window has the keyboard focus and shows Chat.
+    fn open_chat(&self, cx: &Context<Self>) -> Option<ShownChat> {
+        if !self.active || self.nav.screen() != Screen::Chat {
+            return None;
+        }
+        let state = self.state.read(cx);
+        Some(ShownChat::of(state.pets.selected_agent(), state.chat().approvals()))
+    }
+
+    /// Sends the open chat to the worker when it changed: the window was focused, minimized or closed, the section or the pet changed,
+    /// or a card came or went.
+    fn report_open_chat(&mut self, cx: &mut Context<Self>) {
+        let open = self.open_chat(cx);
+        if open != self.reported_chat {
+            self.reported_chat = open.clone();
+            self.state.read(cx).chat_on_screen(open);
         }
     }
 
@@ -460,6 +519,7 @@ impl MainView {
             }
         }
         self.watch_chat(cx);
+        self.report_open_chat(cx);
         self.focus_screen(window, cx);
         cx.notify();
     }
@@ -773,10 +833,13 @@ impl MainView {
                     .when(status == RowState::Attention, |r| r.child(div().flex_none().size(px(8.0)).rounded_full().bg(rgb(p.accent))))
             })
             .when(collapsed, |r| {
-                r.when(status == RowState::Attention, |r| {
-                    r.child(div().absolute().top(px(2.0)).right(px(2.0)).size(px(8.0)).rounded_full().bg(rgb(p.accent)))
-                })
-                .when(status == RowState::Working, |r| r.child(div().absolute().bottom(px(2.0)).right(px(4.0)).child(dots())))
+                // The mark of a working pet takes the attention dot's place, in the upper right corner of the icon.
+                let corner = || div().absolute().top(px(RAIL_MARK_INSET)).right(px(RAIL_MARK_INSET)).size(px(RAIL_MARK_SIZE));
+                match rail_mark(status) {
+                    RailMark::None => r,
+                    RailMark::Spinner => r.child(corner().child(crate::chat_view::spinner(&format!("rail-{ix}"), RAIL_MARK_SIZE))),
+                    RailMark::Dot => r.child(corner().rounded_full().bg(rgb(p.accent))),
+                }
             })
     }
 
@@ -1079,6 +1142,29 @@ impl MainView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod rail_tests {
+    use super::*;
+
+    #[test]
+    fn a_working_pet_shows_a_spinner_and_a_pet_that_needs_you_shows_the_dot() {
+        assert_eq!(rail_mark(RowState::None), RailMark::None);
+        assert_eq!(rail_mark(RowState::Working), RailMark::Spinner);
+        assert_eq!(rail_mark(RowState::Attention), RailMark::Dot);
+    }
+
+    #[test]
+    fn the_mark_fits_the_icon_clear_of_the_face() {
+        // The icon is 40 x 38 px with a 24 px face in the middle. The face's middle is that rect inset by 5 px.
+        let (icon_w, icon_h, face) = (40.0_f32, 38.0_f32, 24.0_f32);
+        let left = icon_w - RAIL_MARK_INSET - RAIL_MARK_SIZE;
+        let face_core_right = (icon_w + face) / 2.0 - 5.0;
+        assert!(RAIL_MARK_INSET >= 0.0 && RAIL_MARK_INSET + RAIL_MARK_SIZE <= icon_h);
+        assert!(left >= face_core_right, "the mark starts at {left}, the face's middle ends at {face_core_right}");
+        assert!((8.0..=10.0).contains(&RAIL_MARK_SIZE));
     }
 }
 

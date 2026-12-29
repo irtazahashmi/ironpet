@@ -80,10 +80,6 @@ final class IronPetWindowTests: XCTestCase {
         XCTAssertEqual(model.section, .chat)
     }
 
-    func testBubblesWaitOnTheSectionsThatShowWhatTheyWouldAnnounce() {
-        XCTAssertEqual(IronPetSection.allCases.filter(\.hidesBubbles), [.chat, .agents, .alerts, .notifications, .inbox, .actions])
-    }
-
     func testCommandDigitsPickTheSidebarRowsInOrder() {
         let all = IronPetSection.shown(chat: true, transcripts: true, automations: true)
         XCTAssertEqual((1...9).map { IronPetSection.forShortcut("\($0)", in: all) },

@@ -202,11 +202,10 @@ final class NotificationStoreTests: XCTestCase {
         XCTAssertNil(model.expanded)
     }
 
-    func testTheSectionSitsNextToAlertsAndHidesBubbles() {
+    func testTheSectionSitsNextToAlerts() {
         let all = IronPetSection.shown(chat: true, transcripts: true, automations: true)
         let alerts = all.firstIndex(of: .alerts)!
         XCTAssertEqual(all[alerts + 1], .notifications)
-        XCTAssertTrue(IronPetSection.notifications.hidesBubbles)
         XCTAssertFalse(IronPetSection.shown(chat: true, transcripts: true, automations: true, notifications: false).contains(.notifications))
     }
 }

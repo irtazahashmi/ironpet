@@ -377,7 +377,7 @@ final class IronPetPanel: NSPanel {
         refocusInput()
     }
 
-    private var composerHasFocus: Bool {
+    var composerHasFocus: Bool {
         guard let field = contentView.flatMap(Self.firstTextInput), let responder = firstResponder else { return false }
         return responder === field || (field as? NSTextField)?.currentEditor() === responder
     }
@@ -415,6 +415,16 @@ final class IronPetPanel: NSPanel {
         if let field = view as? NSTextField, !field.isHidden, field.placeholderString == FindBar.placeholder { return field }
         for sub in view.subviews { if let found = findField(in: sub) { return found } }
         return nil
+    }
+
+    /// The composer found by the last walk of the view tree. Kept so a caller that asks on every tick does not walk it again.
+    private weak var cachedComposer: NSView?
+
+    /// The composer's frame in screen coordinates, or nil when the window shows no text input.
+    var composerScreenFrame: CGRect? {
+        if cachedComposer?.window !== self { cachedComposer = contentView.flatMap(Self.firstTextInput) }
+        guard let field = cachedComposer, !field.isHiddenOrHasHiddenAncestor else { return nil }
+        return convertToScreen(field.convert(field.bounds, to: nil))
     }
 
     private static func firstTextInput(in view: NSView) -> NSView? {

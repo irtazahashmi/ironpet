@@ -15,6 +15,8 @@ Your pet speaks in bubbles beside it instead of macOS notifications. Every bubbl
 - **Reminders** stay for 3 minutes.
 - **Everything else** fades after 15 to 45 seconds, but not while the pointer is over it.
 
+Bubbles show while the ironpet window is open, on every section. A bubble stays out of the way only when the chat on screen already shows the same thing: the chat and small-talk bubbles of the pet whose chat is open, and the approval bubble of a card in that chat. They come back when you close the window or leave Chat, if they have not faded. Another pet's bubbles, automation and alert bubbles, and the permission bubbles of background work always show. A bubble does not take the keyboard from the chat's text field, and the stack moves to the pet's other side, or above or below the field, when it would cover it.
+
 ## The Notifications section
 
 Clicking a bubble opens the Notifications section on that entry. It sits next to Alerts in the sidebar and has an unread badge. There you read the full description (markdown) and open its links.

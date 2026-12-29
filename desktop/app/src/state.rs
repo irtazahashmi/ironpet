@@ -144,6 +144,11 @@ impl AppState {
         let _ = self.commands.send(Command::DesktopAgentWake(text));
     }
 
+    /// Tells the worker which chat the window shows now, so a bubble that repeats it gets no system notification.
+    pub fn chat_on_screen(&self, open: Option<ironpet_shell_core::notify::OpenChat>) {
+        let _ = self.commands.send(Command::ChatOnScreen(open));
+    }
+
     /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
     pub fn press(&self, press: ironpet_shell_core::notify::Press) {
         let _ = self.commands.send(Command::Press(press));

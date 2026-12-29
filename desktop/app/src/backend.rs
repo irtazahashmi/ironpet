@@ -15,9 +15,10 @@ use ironpet_shell_core::automations::{
 };
 use ironpet_shell_core::client::{clamp_retry_after, Client, ClientError};
 use ironpet_shell_core::events::{Event, EventError, EventStream};
-use ironpet_shell_core::models::{ChatSnapshot, Pet, SendResult};
+use ironpet_shell_core::models::{Bubble, ChatSnapshot, Pet, SendResult};
 use ironpet_shell_core::notify::{
-    announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement, Press,
+    announcement_for_event, open_chat_shows, request_for_approval, request_for_bubble, Announced, Announcement, NotificationRequest,
+    OpenChat, Press,
 };
 use ironpet_shell_core::pairing::Pairing;
 use ironpet_shell_core::pet_chats::{sidebar_pets, ChatKey, ChatRouting};
@@ -76,6 +77,9 @@ pub enum Command {
     UsePairing(Box<Pairing>),
     /// The host announced a bubble or an automation that needs approval. Look it up and show a notification.
     Announce(Announcement),
+    /// The window shows this chat now, or none (`None`: closed, minimized, or on another section). A bubble that repeats the open chat
+    /// gets no system notification.
+    ChatOnScreen(Option<OpenChat>),
     /// The person pressed a button of a notification: send the press, then read the lists the press changes.
     Press(Press),
     /// A `desktop_agent.changed` event arrived: read the voice agent's view. Only a Mac server has one.
@@ -433,6 +437,7 @@ fn run_worker(
     // After a 401 the worker waits for a new pairing. Any other command would only ask the old server again.
     let mut unpaired = pairing.is_none();
     let mut announced = Announced::new();
+    let mut on_screen: Option<OpenChat> = None;
     let mut blocked_until: Option<Instant> = None;
     let mut last_refresh = Instant::now().checked_sub(REFRESH_EVERY).unwrap_or_else(Instant::now);
 
@@ -556,8 +561,9 @@ fn run_worker(
                     let outcome = run_automation_command(&client, command);
                     let _ = updates.send(Update::Automations(outcome));
                 }
+                Command::ChatOnScreen(open) => on_screen = open,
                 Command::Announce(announcement) => {
-                    announce(&client, &announcement, &mut announced, &notifier)
+                    announce(&client, &announcement, &mut announced, on_screen.as_ref(), &notifier)
                 }
                 Command::Press(press) => {
                     // The press, then the list again, which no longer holds what the press answered.
@@ -781,11 +787,18 @@ fn limit(e: &ClientError, updates: &Tx<Update>, blocked_until: &mut Option<Insta
     *blocked_until = Some(Instant::now() + wait);
 }
 
+/// The notification for a bubble the host announced, once. A bubble that repeats the open chat gets none, and it still counts as
+/// announced: the person has seen it in the chat, so closing the window later does not bring it back as a notification.
+fn bubble_notification(bubble: &Bubble, announced: &mut Announced, open: Option<&OpenChat>) -> Option<NotificationRequest> {
+    announced.first_time("bubble", &bubble.id).then(|| open_chat_shows(bubble, open).then(|| request_for_bubble(bubble))).flatten()
+}
+
 /// Looks up what the host announced and shows one notification for it, once.
 fn announce(
     client: &Client,
     announcement: &Announcement,
     announced: &mut Announced,
+    open: Option<&OpenChat>,
     notifier: &Notifier,
 ) {
     let request = match announcement {
@@ -797,9 +810,7 @@ fn announce(
             let Some(bubble) = bubbles.iter().find(|b| &b.id == id) else {
                 return;
             };
-            announced
-                .first_time("bubble", id)
-                .then(|| request_for_bubble(bubble))
+            bubble_notification(bubble, announced, open)
         }
         Announcement::NeedsApproval(id) => {
             let Ok(automation) = client.automation(id) else {
@@ -849,6 +860,38 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::Mutex;
+
+    fn bubble_of(id: &str) -> Bubble {
+        Bubble {
+            id: id.into(),
+            title: "Water the plants".into(),
+            subtitle: None,
+            body: None,
+            lines: vec![],
+            notification_id: None,
+            agent_id: None,
+            actions: vec![],
+        }
+    }
+
+    #[test]
+    fn a_bubble_of_the_open_chat_sends_no_notification_and_counts_as_announced() {
+        let open = OpenChat { agent: None, approval_ids: vec![] };
+        let mut announced = Announced::new();
+        let chat = bubble_of("chat");
+        assert!(bubble_notification(&chat, &mut announced, Some(&open)).is_none());
+        // Closing the window later does not bring the same bubble back as a notification.
+        assert!(bubble_notification(&chat, &mut announced, None).is_none());
+    }
+
+    #[test]
+    fn any_other_bubble_or_a_closed_window_notifies_once() {
+        let open = OpenChat { agent: None, approval_ids: vec![] };
+        let mut announced = Announced::new();
+        assert!(bubble_notification(&bubble_of("automation:water"), &mut announced, Some(&open)).is_some());
+        assert!(bubble_notification(&bubble_of("automation:water"), &mut announced, Some(&open)).is_none(), "once");
+        assert!(bubble_notification(&bubble_of("chat"), &mut announced, None).is_some(), "the window is closed");
+    }
 
     /// A host with two pets whose chats answer, recording each request line with its body.
     fn host(records: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {

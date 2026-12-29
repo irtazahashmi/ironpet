@@ -87,10 +87,6 @@ enum IronPetSection: String, CaseIterable, Identifiable {
         return "\(title) (\(shortcut))"
     }
 
-    /// The sections that show what a bubble would announce, so bubbles wait while one is open. The others leave them
-    /// visible, so an approval is not missed while reading a transcript or editing an automation.
-    var hidesBubbles: Bool { [.chat, .agents, .alerts, .notifications, .inbox, .actions].contains(self) }
-
     /// Agents that need the user win; otherwise alerts when there are some and no agent is working, then the Inbox when it
     /// has items.
     @MainActor static func needingAttention(agents: AgentsAPI, alerts: AlertsAPI, tasks: TasksAPI, agentsTracked: Bool = true) -> IronPetSection {
@@ -704,14 +700,14 @@ struct IronPetWindowView: View {
                 let tint = row.tint.map(DashboardColors.color)
                 // A tap gesture, not a Button: a Button takes the mouse-down, so `.onDrag` never starts on it.
                 railIcon(row)
-                    .frame(width: 40, height: 38)
+                    .frame(width: RailMarkMetrics.iconSize.width, height: RailMarkMetrics.iconSize.height)
                     .background {
                         if selected {
                             RoundedRectangle(cornerRadius: 10).fill((tint ?? Color.accentColor).opacity(0.28))
                         }
                     }
                     .overlay(alignment: .topTrailing) { railBadge(row.count) }
-                    .overlay(alignment: .topTrailing) { petDot(row.petState, size: 9).offset(x: -2, y: 3) }
+                    .overlay(alignment: .topTrailing) { railMark(row.petState) }
                     .contentShape(Rectangle())
                     .onTapGesture { model.clearRailTip(); select(row) }
                     .foregroundStyle(tint ?? (selected ? Color.accentColor : Color.primary))
@@ -766,7 +762,21 @@ struct IronPetWindowView: View {
         }
     }
 
-    /// The working dots or the attention dot of a pet's row.
+    /// A pet's mark in the rail: a spinner while it works, the attention dot when it needs you. Both sit where `RailMarkMetrics` says.
+    @ViewBuilder private func railMark(_ state: PetRowState) -> some View {
+        let size = RailMarkMetrics.markSize
+        let offset = RailMarkMetrics.offset
+        switch RailMark(for: state) {
+        case .none: EmptyView()
+        case .spinner:
+            RailSpinner().frame(width: size, height: size).offset(x: offset.width, y: offset.height).accessibilityLabel("Working")
+        case .dot:
+            Circle().fill(Color.accentColor).frame(width: size, height: size).offset(x: offset.width, y: offset.height)
+                .accessibilityLabel("Needs you")
+        }
+    }
+
+    /// The working dots or the attention dot of a pet's row in the sidebar with names.
     @ViewBuilder private func petDot(_ state: PetRowState, size: CGFloat) -> some View {
         switch state {
         case .none: EmptyView()

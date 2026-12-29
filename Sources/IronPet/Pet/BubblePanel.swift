@@ -17,10 +17,29 @@ final class BubblePanel {
     /// Expires bubbles and follows content height. Runs only while a bubble is listed.
     private var sweep: RepeatingJob?
 
-    /// Hidden while the chat or a main section of the ironpet window is open; bubbles wait until it closes.
-    var isSuppressed = false {
-        didSet { if isSuppressed != oldValue { update() } }
+    /// The chat the ironpet window shows now. Bubbles that repeat it stay out of the stack and come back when it closes.
+    var openChat: OpenChat? {
+        didSet {
+            guard openChat != oldValue else { return }
+            update()
+            // SwiftUI lays the filtered stack out a moment later; size the panel again once it has.
+            DispatchQueue.main.async { [weak self] in self?.update() }
+        }
     }
+
+    /// Where the open chat's text field is on screen. The stack keeps off it when there is room elsewhere. nil with no chat on screen.
+    var avoid: CGRect? {
+        didSet { if avoid != oldValue { update() } }
+    }
+
+    /// The bubbles the stack leaves out. Only changes when the set does, so SwiftUI redraws only then.
+    private let filter = BubbleFilter()
+
+    /// The ids listed in the stack now: the store's bubbles without the hidden ones.
+    var shownIDs: [String] { store.bubbles.map(\.id).filter { !filter.hidden.contains($0) } }
+
+    /// Whether the store holds any bubble, shown or hidden. Cheap enough to ask on every pet tick.
+    var hasBubbles: Bool { !store.bubbles.isEmpty }
 
     init(store: BubbleStore, keepOnTop: Bool = true, meetings: @escaping () -> MeetingsAPI? = { nil }) {
         self.store = store
@@ -34,7 +53,7 @@ final class BubblePanel {
         panel.hasShadow = false
         PetController.applyKeepOnTop(keepOnTop, to: panel)
         panel.hidesOnDeactivate = false
-        host = FirstMouseHostingView(rootView: BubbleStackView(api: BubblesAPI(store: store), meetings: meetings))
+        host = FirstMouseHostingView(rootView: BubbleStackView(api: BubblesAPI(store: store), filter: filter, meetings: meetings))
         panel.contentView = host
         // The signal fires before `bubbles` changes, so the panel reads the store one main-actor turn later.
         changeToken = store.changes.observe { [weak self] in
@@ -68,7 +87,9 @@ final class BubblePanel {
 
     private func update() {
         syncSweep()
-        guard !store.bubbles.isEmpty, !isSuppressed, anchor != .zero else {
+        let hidden = BubbleVisibility.hidden(store.bubbles, openChat: openChat)
+        if filter.hidden != hidden { filter.hidden = hidden }
+        guard store.bubbles.contains(where: { !hidden.contains($0.id) }), anchor != .zero else {
             panel.orderOut(nil)
             return
         }
@@ -79,7 +100,8 @@ final class BubblePanel {
             anchor: anchoredToMenuBar ? .menuBar(rect) : .pet(rect),
             size: (Double(size.width), Double(size.height)),
             screen: DesktopRect(x: screen.origin.x, y: screen.origin.y, width: screen.width, height: screen.height),
-            tailFromBottom: Double(BubbleStackView.tailFromBottom)
+            tailFromBottom: Double(BubbleStackView.tailFromBottom),
+            avoid: avoid.map { DesktopRect(x: $0.origin.x, y: $0.origin.y, width: $0.width, height: $0.height) }
         )
         if store.petOnLeft != placed.petOnLeft { store.petOnLeft = placed.petOnLeft }
         if store.anchoredToMenuBar != placed.anchoredToMenuBar { store.anchoredToMenuBar = placed.anchoredToMenuBar }
@@ -92,6 +114,12 @@ final class BubblePanel {
     private func dropUnaskedKeyboard() {
         if !panel.isKeyWindow, panel.firstResponder is NSText { panel.makeFirstResponder(nil) }
     }
+}
+
+/// The ids of the bubbles the stack leaves out.
+@MainActor
+final class BubbleFilter: ObservableObject {
+    @Published var hidden: Set<String> = []
 }
 
 /// A borderless panel is never key by default. This one can be key while the meeting bubble is shown,

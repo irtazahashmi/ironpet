@@ -115,6 +115,40 @@ pub fn announcement_for_event(kind: &str, id: Option<&str>) -> Option<Announceme
     }
 }
 
+/// The chat the window shows now: the pet that owns it (`None` is the first pet) and the ids of the approval cards in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenChat {
+    pub agent: Option<String>,
+    pub approval_ids: Vec<String>,
+}
+
+impl OpenChat {
+    /// The chat of pet `agent` with these approval cards waiting in it.
+    pub fn of(agent: Option<String>, approvals: &[crate::models::Approval]) -> Self {
+        Self { agent, approval_ids: approvals.iter().map(|a| a.id.clone()).collect() }
+    }
+}
+
+/// The id prefix of the bubble that asks about a tool call (`BubbleBuilders.approvalID`).
+const APPROVAL_BUBBLE: &str = "approval:";
+
+/// Whether a bubble becomes a system notification while `open` is the chat on screen. A "chat" bubble of that pet and the approval bubble
+/// of a card in that chat repeat what the person is looking at, so they get none. Everything else does, also another pet's bubble and any
+/// bubble when no chat is open (window closed, minimized, or on another section). The ids compare without case, because the host writes
+/// a card's id and its bubble's id with the same UUID formatting but a client must not rely on it.
+pub fn open_chat_shows(bubble: &Bubble, open: Option<&OpenChat>) -> bool {
+    let Some(open) = open else {
+        return true;
+    };
+    if bubble.id == "chat" {
+        return bubble.agent_id != open.agent;
+    }
+    match bubble.id.strip_prefix(APPROVAL_BUBBLE) {
+        Some(card) => !open.approval_ids.iter().any(|id| id.eq_ignore_ascii_case(card)),
+        None => true,
+    }
+}
+
 /// The line a notification of a bubble with buttons ends in where the system's notification has none, so the person knows where to
 /// answer.
 pub const ANSWER_IN_APP: &str = "Answer in IronPet";
@@ -269,6 +303,68 @@ mod tests {
             approval: Some("pending".into()),
             action: "shell".into(),
             created_by: "remote:phone".into(),
+        }
+    }
+
+    const CARD: &str = "6F1B2C3D-0A4E-4B7C-9D21-8E5F7A6B1C90";
+
+    fn chat_of(agent: Option<&str>) -> OpenChat {
+        OpenChat { agent: agent.map(Into::into), approval_ids: vec![CARD.into()] }
+    }
+
+    fn named(id: &str, agent: Option<&str>) -> Bubble {
+        Bubble { id: id.into(), agent_id: agent.map(Into::into), ..bubble() }
+    }
+
+    #[test]
+    fn an_open_chat_lists_the_ids_of_its_cards() {
+        let cards = [crate::models::Approval { id: CARD.into(), title: "Run this command?".into(), detail: "ls".into() }];
+        assert_eq!(OpenChat::of(Some("bunny".into()), &cards), OpenChat { agent: Some("bunny".into()), approval_ids: vec![CARD.into()] });
+    }
+
+    #[test]
+    fn a_card_id_as_the_host_writes_it_matches_the_bubble_id() {
+        // The host encodes a card's `UUID` as `uuidString` (upper case) in the chat body and in the bubble id "approval:<uuid>".
+        let card: crate::models::Approval =
+            serde_json::from_str(&format!(r#"{{"id":"{CARD}","title":"Run this command?","detail":"ls"}}"#)).unwrap();
+        let open = OpenChat::of(None, &[card]);
+        assert!(!open_chat_shows(&named(&format!("approval:{CARD}"), None), Some(&open)));
+    }
+
+    #[test]
+    fn nothing_is_held_without_an_open_chat() {
+        for id in ["chat", "say", &format!("approval:{CARD}"), "automation:water"] {
+            assert!(open_chat_shows(&named(id, None), None), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_open_chats_own_bubble_gets_no_notification() {
+        assert!(!open_chat_shows(&named("chat", None), Some(&chat_of(None))));
+        assert!(!open_chat_shows(&named("chat", Some("bunny")), Some(&chat_of(Some("bunny")))));
+    }
+
+    #[test]
+    fn another_pets_chat_bubble_still_notifies() {
+        assert!(open_chat_shows(&named("chat", Some("bunny")), Some(&chat_of(None))));
+        assert!(open_chat_shows(&named("chat", None), Some(&chat_of(Some("bunny")))));
+    }
+
+    #[test]
+    fn an_approval_in_the_open_chat_is_held_and_any_other_is_not() {
+        let open = chat_of(None);
+        assert!(!open_chat_shows(&named(&format!("approval:{CARD}"), None), Some(&open)));
+        assert!(!open_chat_shows(&named(&format!("approval:{}", CARD.to_lowercase()), None), Some(&open)));
+        // A background permission is also "approval:" but is no card of this chat.
+        assert!(open_chat_shows(&named("approval:0A0A0A0A-0000-4000-8000-000000000000", None), Some(&open)));
+        assert!(open_chat_shows(&named(&format!("approval:{CARD}"), None), Some(&OpenChat { agent: None, approval_ids: vec![] })));
+    }
+
+    #[test]
+    fn any_other_bubble_notifies_while_a_chat_is_open() {
+        let open = chat_of(None);
+        for id in ["say", "automation:water", "remote-pairing:p1", "telegram:7", "alert:disk", "digest"] {
+            assert!(open_chat_shows(&named(id, None), Some(&open)), "{id}");
         }
     }
 

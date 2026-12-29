@@ -212,7 +212,10 @@ final class PetController: NSObject {
     /// The window model that decides what is on screen: agent 1's for a pet that has a host.
     private var shownModel: IronPetWindowModel { host?.model ?? windowModel }
     private var isShownWindowVisible: Bool { host?.isVisible() ?? isWindowVisible }
-    var suppressesBubbles: Bool { isShownWindowVisible && shownModel.section.hidesBubbles }
+    /// The agent whose chat is the page on screen, nil when the window is closed or shows another section.
+    var chatOnScreen: String? { isShownWindowVisible && shownModel.section == .chat ? shownModel.chatAgentID : nil }
+    /// The chat composer's frame in screen coordinates while this pet's own window shows a chat. A hosted pet has no window of its own.
+    var composerFrame: CGRect? { chatOnScreen == nil ? nil : builtWindow?.composerScreenFrame }
     /// Whether this pet's chat is the page on screen.
     var isChatVisible: Bool {
         guard isShownWindowVisible, shownModel.section == .chat else { return false }

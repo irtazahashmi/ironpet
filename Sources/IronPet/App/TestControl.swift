@@ -49,6 +49,8 @@ final class TestControl {
         let bubbles: () -> [[String: Any]]
         /// Presses the button with this title on the bubble with this id. False when there is none.
         let pressBubbleButton: (_ id: String, _ title: String) -> Bool
+        /// Shows a plain bubble with this id and title, as an automation's would.
+        let showBubble: (_ id: String, _ title: String) -> Void
     }
 
     private let chat: ChatSession
@@ -389,6 +391,9 @@ final class TestControl {
             guard let id = body["id"] as? String else { return Self.encode(["ok": false, "error": "id is required"]) }
             if body["approve"] as? Bool == true { actions.automations.approve(id) } else { actions.automations.reject(id) }
             return automationsSnapshot()
+        case ("POST", "/test/bubble"):
+            actions.showBubble(body["id"] as? String ?? "automation:test", body["title"] as? String ?? "Water the plants")
+            return Self.encode(["ok": true, "bubbles": actions.bubbles()])
         case ("POST", "/test/automations/bubble"):
             // Presses a bubble button by title, as a click would.
             let id = body["id"] as? String ?? "", title = body["button"] as? String ?? ""

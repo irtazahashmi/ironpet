@@ -65,10 +65,11 @@ fn step_text_plain(text: &str, flat: bool, base: &Font) -> (StyledText, SharedSt
     }
 }
 
-fn spinner(key: &str) -> AnyElement {
+/// The turning ring of agent-spinner.svg, `size` px wide. `key` keeps its animation apart from the others on screen.
+pub(crate) fn spinner(key: &str, size: f32) -> AnyElement {
     gpui::svg()
         .path("icons/agent-spinner.svg")
-        .size(px(12.0))
+        .size(px(size))
         .flex_none()
         .text_color(muted())
         .with_animation(
@@ -87,7 +88,7 @@ fn glyph(path: &'static str, colour: u32) -> AnyElement {
 fn step_icon(step: &ToolStep) -> AnyElement {
     let p = ui::palette();
     match step.ok {
-        None => spinner(&step.id),
+        None => spinner(&step.id, 12.0),
         Some(true) => glyph("icons/check.svg", p.good),
         Some(false) => glyph("icons/x.svg", p.bad),
     }
@@ -97,7 +98,7 @@ fn step_icon(step: &ToolStep) -> AnyElement {
 fn row_icon(state: ToolState, key: &str) -> AnyElement {
     let p = ui::palette();
     match state {
-        ToolState::Running => spinner(key),
+        ToolState::Running => spinner(key, 12.0),
         ToolState::Failed => div()
             .flex_none()
             .size(px(12.0))
