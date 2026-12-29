@@ -906,7 +906,23 @@ impl SettingsView {
         let _ = setup.settings.save(&saved);
         crate::wake::request(crate::wake::Command::SetEnabled(saved.wake_word));
         self.watch_wake(cx);
+        self.poll_heard(cx);
         cx.notify();
+    }
+
+    fn toggle_wake_heard(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let mut saved = setup.settings.load();
+        saved.wake_heard_shown = !saved.wake_heard_shown;
+        let _ = setup.settings.save(&saved);
+        self.poll_heard(cx);
+        cx.notify();
+    }
+
+    /// The start phrase and "Show what the wake word heard" are both on, so the page shows the last heard text.
+    pub(super) fn heard_line_shown(&self, cx: &mut Context<Self>) -> bool {
+        let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load());
+        saved.is_some_and(|s| ironpet_shell_core::wake_word::heard_rows(s.wake_word, s.wake_heard_shown).1)
     }
 
     /// Redraws twice a second while the listener or the download changes, and stops when nothing moves any more.
@@ -970,6 +986,15 @@ impl SettingsView {
                     .child(div().flex().child(action("wake-retry", format!("Download {size} again"), Command::Download))),
             };
             rows.push(model_row);
+        }
+        let shown = self.state.read(cx).setup.as_ref().is_some_and(|s| s.settings.load().wake_heard_shown);
+        let (switch_row, line_row) = ironpet_shell_core::wake_word::heard_rows(on, shown);
+        if switch_row {
+            let switch = ui::switch("switch-wake-heard", shown, true).on_click(cx.listener(|this, _, _, cx| this.toggle_wake_heard(cx)));
+            rows.push(line("Show what the wake word heard", None, switch));
+        }
+        if line_row {
+            rows.push(muted(ironpet_shell_core::wake_word::heard_line(snapshot.last_heard.as_deref())).py_2());
         }
         rows
     }
@@ -3147,16 +3172,20 @@ impl SettingsView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenMemory))),
             ),
         );
+        let mut learning = vec![
+            self.toggle_row("memory.reflect", cx),
+            self.toggle_row("memory.learnFromMeetings", cx),
+            self.agent_row("memory.reflectAgent", true, cx),
+            model,
+            self.stepper_row("memory.digestMinutes", cx),
+            self.toggle_row("memory.learnFromScreen", cx),
+        ];
+        if let Some(failure) = self.pages.form.memory_failure() {
+            learning.push(div().py_2().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(failure));
+        }
         vec![group(None, vec![open_memory], None), group(
             Some("Learning"),
-            vec![
-                self.toggle_row("memory.reflect", cx),
-                self.toggle_row("memory.learnFromMeetings", cx),
-                self.agent_row("memory.reflectAgent", true, cx),
-                model,
-                self.stepper_row("memory.digestMinutes", cx),
-                self.toggle_row("memory.learnFromScreen", cx),
-            ],
+            learning,
             Some(note),
         ),
         group(Some("Data"), data_rows, Some(MEMORY_DATA_NOTE.to_string()))]

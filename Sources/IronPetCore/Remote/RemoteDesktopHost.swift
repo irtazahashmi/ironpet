@@ -498,10 +498,14 @@ package struct RemoteDesktopHost {
     /// The settings the desktop pages show: the phone's object plus these sections. A secret is never here; `*_key_set` says whether one is.
     package func settingsSections(voiceKeySet: Bool) -> [String: Any] {
         let c = api.settings.config
+        // Spelled out: a nil inside `a ?? NSNull()` over an optional chain can reach Any as a nested optional, which JSON cannot write.
+        let lastError: Any
+        if let reason = api.memory?.lastPassError() { lastError = reason } else { lastError = NSNull() }
         return [
             "memory": ["digestMinutes": c.memory.digestMinutes, "learnFromMeetings": c.memory.learnFromMeetings,
                        "learnFromScreen": c.memory.learnFromScreen, "reflect": c.memory.reflect,
-                       "reflectAgent": c.memory.reflectAgent ?? NSNull(), "reflectModel": c.memory.reflectModel ?? NSNull()],
+                       "reflectAgent": c.memory.reflectAgent ?? NSNull(), "reflectModel": c.memory.reflectModel ?? NSNull(),
+                       "lastError": lastError],
             "tasks": ["inboxScan": c.tasks.inboxScan, "inboxScanMinutes": c.tasks.inboxScanMinutes, "inboxScanScreen": c.tasks.inboxScanScreen,
                       "inboxScanBubbles": c.tasks.inboxScanBubbles, "inboxReview": c.tasks.inboxReview,
                       "inboxReviewMinutes": c.tasks.inboxReviewMinutes, "meetingSuggestions": c.tasks.meetingSuggestions,

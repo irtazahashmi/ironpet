@@ -16,7 +16,8 @@ impl SettingsView {
         let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load()).unwrap_or_default();
         let p = ui::palette();
         match crate::updates::view() {
-            View::Sparkle { version, off } => {
+            View::Sparkle { version, off, ready } => {
+                let restart = crate::updates::restart_shown(ready.as_deref(), off.as_deref(), saved.updates_off);
                 let disabled = off.is_some();
                 let check = ui::switch("switch-updates-check", !saved.updates_off, !disabled)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(false, cx)));
@@ -28,13 +29,21 @@ impl SettingsView {
                     line("Download and install updates automatically", None, install),
                 ];
                 if !disabled {
-                    rows.push(
-                        div().py_2().flex().items_center().child(
-                            button("check-updates-now", "Check now", p.text).on_click(cx.listener(|_, _, _, _| crate::updates::check_now())),
-                        ),
+                    let mut buttons = div().py_2().flex().items_center().gap_2().child(
+                        button("check-updates-now", "Check now", p.text).on_click(cx.listener(|_, _, _, _| crate::updates::check_now())),
                     );
+                    if restart {
+                        buttons = buttons.child(
+                            button("restart-and-update", "Restart and update", p.text).on_click(cx.listener(|_, _, _, _| crate::updates::install_now())),
+                        );
+                    }
+                    rows.push(buttons);
                 }
-                group(Some("Updates"), rows, Some(off.unwrap_or_else(|| SPARKLE_NOTE.to_string())))
+                let note = match (&ready, restart) {
+                    (Some(version), true) => crate::updates::ready_note(version),
+                    _ => off.unwrap_or_else(|| SPARKLE_NOTE.to_string()),
+                };
+                group(Some("Updates"), rows, Some(note))
             }
             View::Notice { version, available } => {
                 let switch = ui::switch("switch-updates-check", !saved.updates_off, version.is_some())

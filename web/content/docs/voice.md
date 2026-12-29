@@ -185,6 +185,8 @@ The key that ends voice mode is the row "Cancel a spoken message" in Settings, K
 
 Turn on **Start by saying "Hey <pet name>"** under **Settings → Voice → Talk to the chat** and you can start the same conversation without the shortcut. Say "Hey Ghost" (or the name you gave your pet) and the pet listens. Say "Hey Ghost, what's on my calendar" in one breath and "what's on my calendar" is sent as the first message.
 
+In the desktop app, **Show what the wake word heard** appears under the start phrase. While it is on, the page shows "Last heard:" with the last text the speech model transcribed, whether or not it held the phrase, and "Nothing heard yet." before anything was heard. The text stays in memory. It is not written to a file, a log or the server, and it is gone when the app quits.
+
 - **Off by default.** It keeps the microphone open while it waits, so the macOS microphone indicator is on. It needs voice notes on, and the on-device speech model downloaded under **Settings → Models**. Without the model, Settings says so and the microphone stays closed.
 - **Nothing leaves the Mac before the phrase.** Your Mac finds the phrase with the on-device speech model. Audio waiting for the phrase is held in memory, never saved and never sent to a server. Only speech that starts with "Hey <name>" wakes the pet. The speech model often writes "hi", "hay" or "a" for "hey", and spells a name the way it sounds ("Bonnie" for "Bunny"), so those count too. The bare name, or the phrase in the middle of a sentence, does nothing. To see what it heard, turn on "Show what the wake word heard" under the toggle, or run `log stream --predicate 'subsystem == "ironpet" AND category == "wake-word"'` (the heard text shows as `<private>` unless you enable private data in the log). It follows a rename of your pet without a restart.
 - **A second phrase for the desktop agent.** With **Start by saying "Hey <companion>"** on under **Settings → Desktop agent**, the same microphone also waits for "Hey Flame" (or Star, or Heart), which turns desktop mode on instead. One microphone listens for both phrases. If the companion's name sounds like the pet's name, the pet's phrase wins. See [Desktop control](/docs/desktop/).
@@ -199,6 +201,7 @@ Turn on **Start by saying "Hey <pet name>"** under **Settings → Voice → Talk
 | Send after a pause | `voiceMode.endPauseSeconds` | Default 2.5, 1 to 10. A spoken message is sent after this long without speech. Shorter pauses keep the message going, and a second press of the shortcut sends it at once |
 | Speak job updates | `voiceMode.speakJobUpdates` | Default on |
 | Start by saying "Hey <pet name>" | `voiceMode.wakeWord` | Default off. Needs voice notes and the on-device speech model |
+| Show what the wake word heard | desktop app only | Default off. Shown while the start phrase is on. It shows the last text the model heard, which is never saved |
 | Start by saying "Hey <companion>" | `desktopControl.wakeWord` | Default off. Turns desktop mode on. Needs desktop control and voice notes |
 | End a wake word conversation after | `voiceMode.silenceSeconds` | Default 20, 5 to 120, in `config.json` only. Applies only to conversations the wake word started |
 

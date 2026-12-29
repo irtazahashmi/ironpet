@@ -35,6 +35,17 @@ define_class!(
     struct Delegate;
 
     impl Delegate {
+        /// Sparkle has downloaded an update and will install it when the app quits. This keeps the block that installs it now, for
+        /// "Restart and update". Sparkle allows the block only when the delegate answers YES, as the Swift app does. Sparkle still
+        /// installs on quit, and holds further update cycles until then. The block is copied, because Sparkle's is valid only
+        /// during this call.
+        #[unsafe(method(updater:willInstallUpdateOnQuit:immediateInstallationBlock:))]
+        fn will_install_on_quit(&self, _updater: *mut AnyObject, item: *mut AnyObject, block: &block2::DynBlock<dyn Fn()>) -> Bool {
+            let version = offer_of(item).version;
+            READY.with(|r| *r.borrow_mut() = Some(Ready { version, install: block.copy() }));
+            Bool::YES
+        }
+
         /// Settings, General, Updates is where the person chooses, so Sparkle never asks on its own.
         #[unsafe(method(updaterShouldPromptForPermissionToCheckForUpdates:))]
         fn should_prompt(&self, _updater: *mut AnyObject) -> Bool {
@@ -137,7 +148,15 @@ struct Running {
     _delegate: Retained<Delegate>,
 }
 
+/// A downloaded update: its version and the block that installs it and relaunches.
+struct Ready {
+    version: String,
+    install: block2::RcBlock<dyn Fn()>,
+}
+
 thread_local! {
+    /// The update that waits for a restart. Main thread only, like `RUNNING`.
+    static READY: RefCell<Option<Ready>> = const { RefCell::new(None) };
     /// Sparkle is started and used on the main thread only.
     static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
     static OFF: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -219,7 +238,18 @@ pub fn view() -> View {
     let version = bundle_string("CFBundleShortVersionString").unwrap_or_default();
     let running = RUNNING.with(|r| r.borrow().is_some());
     let off = if running { None } else { Some(OFF.with(|o| o.borrow().clone()).unwrap_or_else(|| "Updates have not started.".into())) };
-    View::Sparkle { version, off }
+    let ready = READY.with(|r| r.borrow().as_ref().map(|r| r.version.clone()));
+    View::Sparkle { version, off, ready }
+}
+
+/// "Restart and update": runs Sparkle's block once. It installs the downloaded update, quits the app through `NSApp` and opens the
+/// new version. Nothing happens when no update is ready.
+pub fn install_now() {
+    // Taken out first, so a second press cannot run it again and the call runs with no borrow held.
+    let ready = READY.with(|r| r.borrow_mut().take());
+    if let Some(ready) = ready {
+        ready.install.call(());
+    }
 }
 
 /// Applies the two switches of Settings. Sparkle keeps its own copy in the app's defaults, which this overwrites at every change.
@@ -330,6 +360,23 @@ mod tests {
         assert!(!proceed && text.is_some_and(|t| t.contains("older than the data")), "an older schema was taken");
         let (proceed, _) = ask(&item("IronPet-Desktop-1.3.0.zip", "77", "7").unwrap());
         assert!(!proceed, "a build that is not higher was taken");
+        // An update that was downloaded: the delegate keeps Sparkle's block, answers YES, and "Restart and update" runs the block once.
+        assert!(matches!(view(), View::Sparkle { ready: None, .. }));
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = runs.clone();
+        let block = block2::RcBlock::new(move || counter.set(counter.get() + 1));
+        let nil: *mut AnyObject = std::ptr::null_mut();
+        // SAFETY: the method's selector and types are the ones `define_class!` registered.
+        let on_quit: Bool = unsafe {
+            msg_send![&*delegate, updater: nil, willInstallUpdateOnQuit: Retained::as_ptr(&good) as *mut AnyObject, immediateInstallationBlock: &*block]
+        };
+        assert!(on_quit.as_bool(), "Sparkle only allows the install block when the delegate answers YES");
+        drop(block);
+        assert!(matches!(view(), View::Sparkle { ready: Some(v), .. } if v == "1.3.0"));
+        install_now();
+        install_now();
+        assert_eq!(runs.get(), 1, "the block did not run exactly once");
+        assert!(matches!(view(), View::Sparkle { ready: None, .. }));
         // SAFETY: the selector answers a BOOL and takes the updater, which the delegate ignores.
         let prompts: Bool = unsafe { msg_send![&*delegate, updaterShouldPromptForPermissionToCheckForUpdates: std::ptr::null_mut::<AnyObject>()] };
         assert!(!prompts.as_bool(), "Sparkle would ask the person about checking");

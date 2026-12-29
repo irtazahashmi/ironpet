@@ -159,6 +159,8 @@ pub struct SettingsView {
     tg_open: bool,
     /// A refresh of the model downloads is running.
     models_poll: bool,
+    /// A once-a-second read of the wake listener runs, while the Voice page shows what it heard.
+    heard_poll: bool,
     /// The "Use my own API key" disclosure of Connections is open, and the sign-in is being waited for.
     composio_key_open: bool,
     composio_poll: bool,
@@ -362,6 +364,7 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            heard_poll: false,
             composio_key_open: false,
             composio_poll: false,
             local_poll: false,
@@ -430,6 +433,7 @@ impl SettingsView {
             pet_confirm: None,
             tg_open: false,
             models_poll: false,
+            heard_poll: false,
             composio_key_open: false,
             composio_poll: false,
             local_poll: false,
@@ -787,6 +791,38 @@ impl SettingsView {
         .detach();
     }
 
+    /// While Voice shows "Last heard", reads the wake listener once a second and redraws when its text changed. It stops when the tab
+    /// changes or the switch goes off.
+    fn poll_heard(&mut self, cx: &mut Context<Self>) {
+        if self.heard_poll || self.tab != SettingsTab::Voice || !self.heard_line_shown(cx) {
+            return;
+        }
+        self.heard_poll = true;
+        cx.spawn(async move |this, cx| {
+            let mut seen = crate::wake::snapshot().last_heard;
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let now = crate::wake::snapshot().last_heard;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let keep = this.tab == SettingsTab::Voice && this.heard_line_shown(cx);
+                        if !keep {
+                            this.heard_poll = false;
+                        } else if now != seen {
+                            cx.notify();
+                        }
+                        keep
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+                seen = now;
+            }
+        })
+        .detach();
+    }
+
     /// While the Connections tab shows the group "On this computer", reads the states of its servers every two seconds, so Starting
     /// becomes Running and a server that stopped shows why.
     fn poll_local(&mut self, cx: &mut Context<Self>) {
@@ -941,6 +977,7 @@ impl SettingsView {
                 }
                 cx.notify();
                 this.poll_models(cx);
+                this.poll_heard(cx);
                 this.poll_composio(cx);
                 this.poll_local(cx);
                 this.ensure_pairing(cx);

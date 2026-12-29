@@ -147,6 +147,20 @@ final class MemoryReflectorTests: XCTestCase {
         XCTAssertTrue(prompts[1].contains("I use zsh"), "the messages are read again")
     }
 
+    func testALaterPassThatWorkedClearsTheFailureAndASkippedRunKeepsIt() async {
+        XCTAssertNil(reflector.lastError)
+        chat("t1", [.init(kind: .user("I use zsh"))])
+        answers = [.failure(MemoryReflector.RunError("agent missing"))]
+        await digest()
+        XCTAssertEqual(reflector.lastError, "agent missing")
+        config.reflect = false
+        await digest()
+        XCTAssertEqual(reflector.lastError, "agent missing", "a run that read nothing leaves the failure")
+        config.reflect = true
+        await digest()
+        XCTAssertNil(reflector.lastError, "a pass that worked clears it")
+    }
+
     /// Job host (#753): a tick on a Mac that is not the job host runs no digest, and the host's tick does.
     func testATickOnANonHostMacRunsNoDigest() async {
         chat("t1", [.init(kind: .user("I use zsh"))])

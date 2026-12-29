@@ -1553,7 +1553,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     let form = SettingsForm::with_json(
     &r#"{
         "memory": {"digestMinutes": 60, "learnFromMeetings": true, "learnFromScreen": false, "reflect": true,
-                   "reflectAgent": null, "reflectModel": null},
+                   "reflectAgent": null, "reflectModel": null, "lastError": LAST_ERROR},
         "tasks": {"inboxScan": INBOX_ON, "inboxScanMinutes": 30, "inboxScanScreen": INBOX_ON, "inboxScanBubbles": true,
                   "inboxReview": INBOX_ON, "inboxReviewMinutes": 60, "meetingSuggestions": true, "meetingSuggestionBubbles": true},
         "screenCapture": {"enabled": CAPTURE_ON, "ocr": false, "retentionDays": 30,
@@ -1570,6 +1570,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
                   "provider": "server", "key_set": true},
         "host": {"memory": true, "journal": true, "screen": HAS_CAPTURE, "meeting_recording": HAS_CAPTURE}
     }"#
+    .replace("LAST_ERROR", if matches!(case, PagesCase::MemoryFailed) { r#""The agent claude was not found on this computer.""# } else { "null" })
     .replace("HAS_CAPTURE", if matches!(case, PagesCase::NoCapture) { "false" } else { "true" })
     .replace("CAPTURE_ON", if matches!(case, PagesCase::ScreenOff) { "false" } else { "true" })
     .replace("INBOX_ON", if matches!(case, PagesCase::InboxOff) { "false" } else { "true" }),
@@ -2197,6 +2198,10 @@ enum PagesCase {
     NoCapture,
     /// The Forget Everything question is open on the Memory tab.
     ForgetConfirm,
+    /// Memory after a pass that failed.
+    MemoryFailed,
+    /// Voice with the start phrase and "Show what the wake word heard" on, and a sample of what the model heard.
+    VoiceHeard,
     /// The Inbox switches are off, as the Mac's `settings-inbox-off` shows them.
     InboxOff,
     /// Writing style filtered to Slack, as the Mac's `settings-writing-slack` shows it.
@@ -2241,7 +2246,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 163] = [
+const SHOTS: [Shot; 165] = [
     Shot {
         name: "main-waiting-one",
         item: NavItem::Chat,
@@ -3413,6 +3418,32 @@ const SHOTS: [Shot; 163] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-memory-failed",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Memory,
+        pages: PagesCase::MemoryFailed,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-voice-heard",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Voice,
+        pages: PagesCase::VoiceHeard,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-memory-confirm",
         item: NavItem::Settings,
         collapsed: false,
@@ -4252,6 +4283,19 @@ fn open_shot(
                 host_name: if shot.onboarding_step == Some(26) { "studio".into() } else { "https://192.168.1.20:47382".into() },
             });
         }
+        if matches!(shot.pages, PagesCase::VoiceHeard) {
+            let store = ironpet_shell_core::desktop_settings::SettingsStore::new(std::env::temp_dir().join("ironpet-preview-voice-settings.json"));
+            let mut saved = store.load();
+            saved.wake_word = true;
+            saved.wake_heard_shown = true;
+            let _ = store.save(&saved);
+            s.setup = Some(crate::state::Setup {
+                client: std::sync::Arc::new(ironpet_shell_core::client::Client::new("https://192.168.1.20:47382", Some("t".into()))),
+                settings: std::sync::Arc::new(store),
+                host_name: "studio".into(),
+            });
+            crate::wake::preview_heard("remind me to water the plants");
+        }
         s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0, notifications: 1 };
     });
     if matches!(shot.panel, PanelCase::PetRows) {
@@ -4528,6 +4572,7 @@ fn open_shot(
                         view.preview_scroll(900.0);
                     }
                     PagesCase::ConnectLocal | PagesCase::ConnectLocalFile => view.preview_scroll(750.0),
+                    PagesCase::VoiceHeard => view.preview_scroll(700.0),
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
                         view.preview_scroll(420.0);
