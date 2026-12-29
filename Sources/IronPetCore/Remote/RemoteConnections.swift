@@ -85,21 +85,25 @@ package final class RemoteSignIns {
 @MainActor
 package struct RemoteConnections {
     package init(connections: ConnectionsAPI?, desktop: Bool, sameMachine: Bool, signIns: RemoteSignIns, redirect: (@Sendable () -> any ComposioRedirectListener)? = nil,
-                 catalog: ComposioCatalog = .shared) {
+                 redirects: RemoteRedirects, device: String, catalog: ComposioCatalog = .shared) {
         self.connections = connections
         self.desktop = desktop
         self.sameMachine = sameMachine
         self.signIns = signIns
+        self.redirects = redirects
+        self.device = device
         self.redirect = redirect
         self.catalog = catalog
     }
 
     private let connections: ConnectionsAPI?
     private let desktop: Bool
-    /// `RemoteDesktopHost.isSameMachineDesktop(_:local:)`. A browser sign-in returns to this computer's loopback address, and a custom
-    /// server that runs a command starts a program on this computer. Both stay on this computer.
+    /// `RemoteDesktopHost.isSameMachineDesktop(_:local:)`. A custom server that runs a command starts a program on this computer, so it
+    /// stays here. A browser sign-in from another computer is relayed (`RemoteRedirects`).
     private let sameMachine: Bool
     private let signIns: RemoteSignIns
+    private let redirects: RemoteRedirects
+    private let device: String
     private let redirect: (@Sendable () -> any ComposioRedirectListener)?
     private let catalog: ComposioCatalog
 
@@ -109,12 +113,18 @@ package struct RemoteConnections {
         return connections
     }
 
-    private func listener() throws -> any ComposioRedirectListener {
-        guard sameMachine else {
-            throw RemoteDesktopHost.serverComputerOnly(reason: "the browser sign-in returns to this computer's loopback address, which a browser on another computer cannot reach.")
+    /// The listener of one browser sign-in. The desktop app on this computer gets the host's own. One on another computer sends `redirect`
+    /// and gets a relay, whose id the answer carries as `redirect_id`. Without a `redirect` it gets `server_computer_only`.
+    private func listener(_ body: [String: Any]) throws -> (listener: any ComposioRedirectListener, relay: String?) {
+        if sameMachine {
+            guard let redirect else { throw RemoteDesktopHost.unavailable("Signing in with the browser") }
+            return (redirect(), nil)
         }
-        guard let redirect else { throw RemoteDesktopHost.unavailable("Signing in with the browser") }
-        return redirect()
+        guard let address = try RemoteRedirects.redirect(in: body) else {
+            throw RemoteDesktopHost.serverComputerOnly(reason: "the browser sign-in returns to this computer's loopback address, which a browser on another computer cannot reach. Update the desktop app to sign in from another computer.")
+        }
+        let relayed = redirects.relay(device: device, redirect: address)
+        return (relayed.listener, relayed.id)
     }
 
     private static func fail(_ error: Error) -> RemoteFailure {
@@ -170,18 +180,24 @@ package struct RemoteConnections {
     }
 
     /// `POST /v1/connections/apps/:slug/connect`.
-    package func connect(_ slug: String) async throws -> [String: Any] {
+    package func connect(_ slug: String, _ body: [String: Any] = [:]) async throws -> [String: Any] {
         let api = try api()
         let slug = try Self.slug(slug)
         guard let entry = catalog.entry(slug), entry.route == .direct, entry.url != nil else {
             throw RemoteFailure.invalid("\(catalog.name(of: slug)) has no direct connection")
         }
         if api.directConnection(for: slug) != nil { return ["connected": true] }
-        let listener = try listener()
+        let (listener, relay) = try listener(body)
         let started = try await signIns.start(key: "app:\(entry.slug)", listener: listener) { browser in
             try await api.connectDirect(app: entry.slug, browser: browser).id
         }
-        return ["sign_in": started.id, "url": started.url.absoluteString]
+        return answer(started, relay)
+    }
+
+    private func answer(_ started: (id: String, url: URL), _ relay: String?) -> [String: Any] {
+        var answer: [String: Any] = ["sign_in": started.id, "url": started.url.absoluteString]
+        if let relay { answer["redirect_id"] = relay }
+        return answer
     }
 
     /// `GET /v1/connections/sign-ins/:id`.
@@ -287,11 +303,11 @@ package struct RemoteConnections {
         let api = try api()
         let draft = try draft(body, existing: nil, api)
         if draft.command == nil, draft.auth == .oauth {
-            let listener = try listener()
+            let (listener, relay) = try listener(body)
             let started = try await signIns.start(key: "custom:\(UUID().uuidString)", listener: listener) { browser in
                 try await api.addCustom(draft, browser: browser).id
             }
-            return ["sign_in": started.id, "url": started.url.absoluteString]
+            return answer(started, relay)
         }
         do { return ["connection": object(try await api.addCustom(draft), api)] } catch { throw Self.fail(error) }
     }

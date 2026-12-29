@@ -60,6 +60,10 @@ pub trait PagesHost {
     fn composio_sign_in(&self) -> Result<String, String> {
         Err("Signing in with the browser is not available on this host.".into())
     }
+    /// Ends the sign-in that waits for the browser, so Connect can be pressed again.
+    fn composio_cancel_sign_in(&self) -> Result<(), String> {
+        Ok(())
+    }
     fn composio_disconnect(&self, slug: &str) -> Result<Status, String>;
     /// The connections made straight to a server. With `check`, the host also tries each custom server.
     fn connections(&self, check: bool) -> Result<ConnectionList, String>;
@@ -373,6 +377,9 @@ impl PagesHost for Client {
     }
     fn composio_sign_in(&self) -> Result<String, String> {
         Client::composio_sign_in(self).map_err(|e| host_message(&e))
+    }
+    fn composio_cancel_sign_in(&self) -> Result<(), String> {
+        Client::composio_cancel_sign_in(self).map_err(|e| host_message(&e))
     }
     fn composio_disconnect(&self, slug: &str) -> Result<Status, String> {
         Client::composio_disconnect(self, slug).map_err(|e| host_message(&e))
@@ -1122,6 +1129,11 @@ pub(crate) mod fake {
             self.check("composio_sign_in".into())?;
             self.composio.borrow_mut().state = "signing_in".into();
             Ok("https://auth.composio.dev/authorize?client_id=c".into())
+        }
+        fn composio_cancel_sign_in(&self) -> Result<(), String> {
+            self.check("composio_cancel_sign_in".into())?;
+            self.composio.borrow_mut().state = "signed_out".into();
+            Ok(())
         }
         fn composio_connect(&self, slug: &str) -> Result<ConnectAnswer, String> {
             self.check(format!("composio_connect {slug}"))?;

@@ -59,6 +59,7 @@ pub mod setup;
 pub mod skills;
 pub mod shortcut_backend;
 pub mod shortcuts;
+pub mod sign_in_relay;
 pub mod speech_models;
 pub mod tasks;
 pub mod telegram;
