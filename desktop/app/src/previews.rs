@@ -4878,6 +4878,16 @@ pub fn run(dir: PathBuf) {
                     ("take-over-done", done, 320.0),
                     ("close-old-app", ScreenModel::for_screen(&Screen::CloseOldApp), 220.0),
                     ("backup-failed", failed, 260.0),
+                    ("server-starting", ScreenModel::starting(Some(std::path::Path::new("/Users/sam/.ironpet/host.log"))), 220.0),
+                    (
+                        "server-keeps-stopping",
+                        ScreenModel::for_screen(&Screen::KeepsStopping {
+                            log: "/Users/sam/.ironpet/host.log".into(),
+                            starts: 3,
+                            detail: "Cannot open the database: disk I/O error".into(),
+                        }),
+                        260.0,
+                    ),
                 ]
                 .into_iter()
                 .map(|(name, model, height)| {

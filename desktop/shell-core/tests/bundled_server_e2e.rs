@@ -13,6 +13,14 @@
 //! - S4: a killed server runs again within 10 s and the same pairing works.
 //! - S5: "Quit and stop the server" leaves no server, front or agent process of the test.
 //! - S6: a pairing with another computer starts no local server.
+//!
+//! The recovery of the start (issue 1298), with the fake server:
+//! - Slow start: a server that needs 60 seconds ends paired (`fake-delay` in the data folder).
+//! - Interrupted first start: the result is dropped before pairing, the next start with no pairing file finds that server by
+//!   `server.pid`, launches nothing and returns its link.
+//! - Slow stop: a server that closed its port and keeps the lock for 20 seconds is waited for, then a new one starts and the same
+//!   pairing answers (`POST /v1/test/vanish` on the fake).
+//! - The lock held by the test process, which writes no pid, still gives "Close the old app first" (S3 above).
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -88,6 +96,8 @@ impl Rig {
             pairing_file_exists,
             log_dir: self.data(),
             data_folder: self.data(),
+            config_dir: self.dir.path().join("config"),
+            attempts: bs::START_ATTEMPTS,
             app_version: version.to_string(),
             app_build: Some("1".to_string()),
             bundled_schema: Some(5),
@@ -211,6 +221,13 @@ fn fake_server_process() {
             std::process::exit(3);
         }
     }
+    // The real host writes its pid into the lock file, which is how the app tells its own server from the Swift app.
+    lock.set_len(0).unwrap();
+    (&lock).write_all(format!("{}\n", std::process::id()).as_bytes()).unwrap();
+    // A slow start: the lock is held, nothing listens yet.
+    if let Some(seconds) = std::fs::read_to_string(root.join("fake-delay")).ok().and_then(|t| t.trim().parse::<u64>().ok()) {
+        std::thread::sleep(Duration::from_secs(seconds));
+    }
     let version = std::fs::read_to_string(root.join("fake-version")).unwrap_or_else(|_| "dev".to_string());
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     // An agent in its own process group, with the test folder in its command line.
@@ -224,13 +241,15 @@ fn fake_server_process() {
         println!("pairing loopback ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A{port}&c=fake-code");
     }
     let _ = std::io::stdout().flush();
-    for stream in listener.incoming().flatten() {
+    let mut vanish_for = None;
+    while let Ok((stream, _)) = listener.accept() {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut first = String::new();
         if reader.read_line(&mut first).is_err() {
             continue;
         }
         let mut length = 0usize;
+        let mut authorized = false;
         loop {
             let mut line = String::new();
             if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
@@ -239,6 +258,7 @@ fn fake_server_process() {
             if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                 length = v.trim().parse().unwrap_or(0);
             }
+            authorized |= line.to_ascii_lowercase().starts_with("authorization:");
         }
         let mut body = vec![0u8; length];
         let _ = reader.read_exact(&mut body);
@@ -248,6 +268,12 @@ fn fake_server_process() {
             ("POST", "/v1/pair") => ("202 Accepted", r#"{"pairing_id":"p1","secret":"s3cr3t-value","expires_in":60}"#.to_string()),
             ("GET", "/v1/pair/p1") => ("200 OK", r#"{"status":"allowed","token":"fake-token-123456","device_id":"dev1","name":"Fake"}"#.to_string()),
             ("GET", "/v1/devices/me") => ("200 OK", r#"{"name":"test app","same_machine":true}"#.to_string()),
+            // Like the real host, `GET /v1/server` needs the token.
+            ("GET", "/v1/server") if !authorized => ("401 Unauthorized", "{}".to_string()),
+            ("POST", "/v1/test/vanish") => {
+                vanish_for = String::from_utf8_lossy(&body).trim().parse::<u64>().ok();
+                ("202 Accepted", "{}".to_string())
+            }
             ("GET", "/v1/server") => ("200 OK", format!(r#"{{"version":"{}","build":"1","schema":5,"pid":{},"phone":{{"enabled":false}}}}"#, version.trim(), std::process::id())),
             ("POST", "/v1/server/quit") => ("202 Accepted", "{}".to_string()),
             _ => ("404 Not Found", "{}".to_string()),
@@ -261,14 +287,21 @@ fn fake_server_process() {
             unsafe { libc::killpg(agent.id() as i32, libc::SIGTERM) };
             std::process::exit(0);
         }
+        if vanish_for.is_some() {
+            break;
+        }
     }
+    // A server that stopped answering and still holds its data: the port closes, the lock stays for a while, then it exits.
+    drop(listener);
+    std::thread::sleep(Duration::from_secs(vanish_for.unwrap_or(0)));
+    std::process::exit(0);
 }
 
 /// A script that starts the fake server with the arguments the app gives it.
 fn fake_exe(rig: &Rig) -> PathBuf {
     let script = rig.dir.path().join("IronPetHost");
     let me = std::env::current_exe().unwrap();
-    std::fs::write(&script, format!("#!/bin/sh\nFAKE_ARGS=\"$*\" exec \"{}\" --ignored --exact fake_server_process --nocapture\n", me.display())).unwrap();
+    std::fs::write(&script, format!("#!/bin/sh\nFAKE_ARGS=\"$*\" exec \"{}\" --ignored --exact fake_server_process IronPetHost-fake --nocapture\n", me.display())).unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     script
@@ -373,4 +406,63 @@ fn s6_a_pairing_with_another_computer_starts_no_local_server() {
     assert_eq!(local().boot(true), Boot::NotLocal);
     assert!(!rig.data().join("host.log").exists(), "no server was launched");
     assert!(pgrep(&format!("agent-{}", rig.data().display())).is_empty());
+}
+
+// MARK: Recovery of the start
+
+#[test]
+#[ignore = "starts the fake server and takes about a minute, see the file comment"]
+fn a_first_start_that_needs_60_seconds_ends_paired() {
+    let rig = Rig::new();
+    let exe = fake_exe(&rig);
+    let port = free_port();
+    std::fs::write(rig.data().join("fake-delay"), "60").unwrap();
+    let began = Instant::now();
+    let started = bs::start_server(&rig.plain(&exe, port, false), &SystemIo { token: None });
+    let Started::Running { link: Some(link), started_here: true, .. } = started else { panic!("not running: {started:?}") };
+    assert!(began.elapsed() >= Duration::from_secs(60), "the server was slow");
+    let pairing = pair(&link);
+    Client::for_pairing(&pairing).check_token().expect("the token works");
+}
+
+#[test]
+#[ignore = "starts the fake server, see the file comment"]
+fn an_interrupted_first_start_is_picked_up_by_the_next_start_with_no_second_server() {
+    let rig = Rig::new();
+    let exe = fake_exe(&rig);
+    let port = free_port();
+    let first = bs::start_server(&rig.plain(&exe, port, false), &SystemIo { token: None });
+    let Started::Running { link: Some(first_link), started_here: true, .. } = first else { panic!("{first:?}") };
+    // The app was closed before it paired. The server runs on, with no token in the app's hands.
+    let file = bs::ServerFile::parse(&std::fs::read_to_string(rig.dir.path().join("config").join(bs::SERVER_FILE)).unwrap()).expect("server.pid");
+    let again = bs::start_server(&rig.plain(&exe, port, false), &SystemIo { token: None });
+    let Started::Running { link: Some(link), started_here: false, .. } = again else { panic!("{again:?}") };
+    assert_eq!(link, first_link, "the link comes from the log of the first start");
+    let after = bs::ServerFile::parse(&std::fs::read_to_string(rig.dir.path().join("config").join(bs::SERVER_FILE)).unwrap()).unwrap();
+    assert_eq!(after.pid, file.pid, "no second server was launched");
+    let pairing = pair(&link);
+    Client::for_pairing(&pairing).check_token().expect("the pairing works");
+}
+
+#[test]
+#[ignore = "starts the fake server and takes about 20 seconds, see the file comment"]
+fn a_server_that_stopped_answering_and_holds_the_data_for_20_seconds_is_replaced_with_no_click() {
+    let rig = Rig::new();
+    let exe = fake_exe(&rig);
+    let port = free_port();
+    let Started::Running { link: Some(link), .. } = bs::start_server(&rig.plain(&exe, port, false), &SystemIo { token: None }) else { panic!("did not start") };
+    let pairing = pair(&link);
+    let old_pid = version_of(port, &pairing.token).pid.unwrap();
+    // The server closes its port and keeps the lock for 20 seconds.
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(stream, "POST /v1/test/vanish HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n20").unwrap();
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    wait_until("the port to close", 10, || !bs::port_is_open(port));
+    let closed = Instant::now();
+    let again = bs::start_server(&rig.plain(&exe, port, true), &SystemIo { token: Some(pairing.token.clone()) });
+    assert!(matches!(again, Started::Running { started_here: true, .. }), "{again:?}");
+    assert!(closed.elapsed() >= Duration::from_secs(15), "it waited for the old server: {:?}", closed.elapsed());
+    assert_ne!(version_of(port, &pairing.token).pid, Some(old_pid), "a new process answers");
+    Client::for_pairing(&pairing).check_token().expect("the same pairing answers GET /v1/devices/me");
 }

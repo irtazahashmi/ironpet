@@ -61,7 +61,7 @@ Telegram lets one program read a bot's messages at a time. The old app and the d
 Both apps open the same folder, and each takes the lock `~/.ironpet/instance.lock` before it opens anything. While one holds it, the other cannot start its server.
 
 - Opening the old app while the desktop app's server runs does nothing visible: it finds the lock held and exits.
-- Opening the desktop app while the old app runs shows "Close the old app first".
+- Opening the desktop app while the old app runs shows "Close the old app first". A server of the desktop app itself that is still closing does not: the app waits up to 60 seconds for it, then starts a new one.
 - When the take-over switched the old login item off, the old app does not open itself at login. If you kept it on, close the old app after each login before you use the desktop app.
 
 The desktop app's server keeps running after you close the window, so your agents, automations and paired phones keep working. Choose **Quit and stop the server** in the app's menu to stop the server, the phone front and every agent process it started. Then the old app can open the folder again.
