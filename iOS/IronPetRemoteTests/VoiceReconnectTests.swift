@@ -87,7 +87,10 @@ private final class Idle: IdleTimerControl { var isIdleTimerDisabled = false }
 private final class Mic: MicSource, @unchecked Sendable {
     private var continuation: AsyncStream<Data>.Continuation?
     var onFailure: (@Sendable (String) -> Void)?
+    /// Makes `start()` finish later, as the real microphone does.
+    var startDelay: Duration = .zero
     func start() async throws -> AsyncStream<Data> {
+        if startDelay > .zero { try await Task.sleep(for: startDelay) }
         let (stream, continuation) = AsyncStream<Data>.makeStream()
         self.continuation = continuation
         return stream
@@ -248,6 +251,7 @@ final class VoiceReconnectTests: XCTestCase {
     func testAConnectionThatClosesAfterTheMacHadTheTextKeepsVoiceModeOnAndSaysLostNotFailed() async throws {
         VoiceModel.reconnectTimeout = .seconds(60)
         let (voice, mic, mac, events, _) = rig()
+        mic.startDelay = .milliseconds(50)
         mac.up = true
         _ = await voice.startVoiceMode()
         mic.feed(loud: true, seconds: 1)
@@ -261,6 +265,7 @@ final class VoiceReconnectTests: XCTestCase {
         XCTAssertTrue(voice.voiceModeOn)
         XCTAssertTrue(events().contains(.lost(id: id)))
         XCTAssertFalse(events().contains { if case .failed = $0 { true } else { false } }, "one state, never failed plus queued")
+        await poll { voice.state == .recording }
         XCTAssertEqual(voice.state, .recording)
         mac.up = true
         await poll { !voice.connecting }
