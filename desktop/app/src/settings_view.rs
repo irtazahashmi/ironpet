@@ -792,9 +792,18 @@ impl SettingsView {
         self.phone_link = self.pages.devices.loopback.as_ref().map(|loopback| crate::phone::phone_link_for(loopback, custom.as_deref()));
     }
 
+    /// Whether the open tab (Voice or Models) shows a model that is downloading.
+    fn models_downloading(&self) -> bool {
+        match self.tab {
+            SettingsTab::Voice => self.pages.models.downloading(),
+            SettingsTab::Models => self.pages.models_page.downloading(),
+            _ => false,
+        }
+    }
+
     /// While a model downloads on the host, reads its progress every two seconds. It stops when the downloads end or the tab changes.
     fn poll_models(&mut self, cx: &mut Context<Self>) {
-        if self.models_poll || self.tab != SettingsTab::Voice || !self.pages.models.downloading() {
+        if self.models_poll || !self.models_downloading() {
             return;
         }
         self.models_poll = true;
@@ -802,10 +811,15 @@ impl SettingsView {
             cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
             let keep = this
                 .update(cx, |this, cx| {
-                    let keep = this.tab == SettingsTab::Voice && this.pages.models.downloading();
+                    let keep = this.models_downloading();
                     if keep {
-                        this.run_pages(cx, |pages, client| {
-                            pages.models.load(client);
+                        let models_tab = this.tab == SettingsTab::Models;
+                        this.run_pages(cx, move |pages, client| {
+                            if models_tab {
+                                pages.models_page.load(client);
+                            } else {
+                                pages.models.load(client);
+                            }
                             Effect::None
                         });
                     } else {
@@ -1216,6 +1230,7 @@ impl Render for SettingsView {
                     .child(content),
             )
             .children(sheet)
+            .children((self.tab == SettingsTab::Models).then(|| self.delete_model_sheet(cx)).flatten())
     }
 }
 

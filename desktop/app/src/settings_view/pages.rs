@@ -26,6 +26,7 @@ mod connect_apps;
 pub(super) use connect_apps::ConnectInputs;
 mod pet_gallery;
 pub(super) use pet_gallery::GalleryUi;
+mod models;
 mod server;
 mod skills;
 pub(super) use server::ServerPanel;
@@ -542,6 +543,7 @@ impl SettingsView {
             SettingsTab::Connections => self.connections_page(cx),
             SettingsTab::ApiKeys => self.api_keys_page(cx),
             SettingsTab::Voice => self.voice_page(cx),
+            SettingsTab::Models => self.models_tab_page(cx),
             SettingsTab::Meetings => self.meetings_page(cx),
             SettingsTab::Usage => self.usage_page(cx),
             SettingsTab::Screen => self.screen_page(cx),
@@ -3843,13 +3845,6 @@ impl SettingsView {
         sections
     }
 
-    fn model_call(&mut self, cx: &mut Context<Self>, call: impl FnOnce(&mut ironpet_shell_core::speech_models::ModelsModel, &dyn PagesHost) + Send + 'static) {
-        self.run_pages(cx, move |pages, client| {
-            call(&mut pages.models, client);
-            Effect::None
-        });
-    }
-
     /// Speech models: where voice runs, the models with their sizes and progress, the engine and the dictation language.
     fn models_group(&self, head: Vec<Div>, show_models: bool, cx: &mut Context<Self>) -> Div {
         use ironpet_shell_core::speech_models as sm;
@@ -3857,38 +3852,17 @@ impl SettingsView {
         let model = &self.pages.models;
         let mut rows = head;
         if !show_models {
+            rows.push(self.manage_models_row(cx));
             return group(Some("Speech models"), rows, None);
         }
         let Some(state) = model.state.clone() else {
             let reason = model.error.clone().unwrap_or_else(|| "On-device speech models are not available on this host.".into());
             rows.push(muted(reason).py_2());
+            rows.push(self.manage_models_row(cx));
             return group(Some("Speech models"), rows, None);
         };
         if !state.supported {
             rows.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(state.message.clone().unwrap_or_default()));
-        }
-        for row in &state.models {
-            let id_value = row.id.clone();
-            let status = sm::row_status(row);
-            let colour = if row.state == "failed" { p.bad } else { p.muted };
-            let mut right = div().flex().items_center().gap_2().child(div().text_size(crate::ui::tpx(12.0)).max_w(px(260.0)).text_color(rgb(colour)).child(status));
-            match row.state.as_str() {
-                "notDownloaded" | "failed" => {
-                    let label = if row.state == "failed" { "Retry" } else { "Download" };
-                    let id_value = id_value.clone();
-                    right = right.child(button(id("download-model", &row.id), label, p.text).on_click(cx.listener(move |this, _, _, cx| {
-                        let id_value = id_value.clone();
-                        this.model_call(cx, move |m, host| m.download(host, Some(&id_value)));
-                    })));
-                }
-                "ready" if row.id == "whisper" => {
-                    right = right.child(button("remove-whisper", "Remove", p.bad).on_click(cx.listener(|this, _, _, cx| {
-                        this.model_call(cx, |m, host| m.remove(host, Some("whisper")));
-                    })));
-                }
-                _ => {}
-            }
-            rows.push(line(format!("{}\n{}", row.title, row.model_name), None, right));
         }
         if state.preparing {
             rows.push(muted("Preparing Whisper for this device…").py_2());
@@ -3904,18 +3878,7 @@ impl SettingsView {
             })
         });
         rows.push(line("Speech to text engine", None, engine));
-        let mut actions = div().flex().items_center().gap_2().py_2();
-        if state.downloading {
-            actions = actions.child(button("cancel-models", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| this.model_call(cx, |m, host| m.cancel(host)))));
-        } else if !state.ready && state.supported {
-            actions = actions.child(button("download-models", sm::download_label(&state), p.text).on_click(cx.listener(|this, _, _, cx| this.model_call(cx, |m, host| m.download(host, None)))));
-        }
-        if state.total_bytes > 0 && !state.downloading {
-            actions = actions
-                .child(button("remove-models", "Remove", p.bad).on_click(cx.listener(|this, _, _, cx| this.model_call(cx, |m, host| m.remove(host, None)))))
-                .child(muted(format!("Frees {}", sm::size_text(state.total_bytes))));
-        }
-        rows.push(actions);
+        rows.push(self.manage_models_row(cx));
         group(Some("Speech models"), rows, Some(sm::MODELS_NOTE.to_string()))
     }
 

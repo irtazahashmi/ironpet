@@ -827,6 +827,17 @@ impl Client {
         self.post(&format!("/v1/settings/speech-models/{verb}"), body)
     }
 
+    /// `GET /v1/settings/models`: every on-device model grouped by use, as the Mac's Settings > Models lists them.
+    pub fn models_page(&self) -> Result<crate::models_page::PageState, ClientError> {
+        self.get("/v1/settings/models")
+    }
+
+    /// `POST /v1/settings/models/<verb>` with the id of one model. `delete` carries the confirmation the person gave.
+    pub fn models_post(&self, verb: &str, id: &str) -> Result<crate::models_page::PageState, ClientError> {
+        let body = if verb == "delete" { json!({ "id": id, "confirm": true }) } else { json!({ "id": id }) };
+        self.post(&format!("/v1/settings/models/{verb}"), body)
+    }
+
     /// `GET /v1/settings/voices`.
     pub fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, ClientError> {
         #[derive(serde::Deserialize)]

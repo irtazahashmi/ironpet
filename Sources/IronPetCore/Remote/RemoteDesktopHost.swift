@@ -871,6 +871,98 @@ package struct RemoteDesktopHost {
         return try speechModelsState()
     }
 
+    // MARK: Models (Settings > Models)
+
+    private func modelGroups(_ models: any SpeechModelsControl) -> [ModelsPageGroup] {
+        let config = api.settings.config
+        return ModelsPage.groups(states: models.modelStates(), bytes: models.modelBytes(), config: config,
+                                 desktopOnDevice: DesktopSTT.engine(for: config.desktopControl) == .device, supported: models.supported)
+    }
+
+    private static func modelRow(_ row: ModelsPageRow) -> [String: Any] {
+        var state = "notDownloaded"
+        switch row.state {
+        case .notDownloaded: break
+        case .downloading: state = "downloading"
+        case .ready: state = "ready"
+        case .failed: state = "failed"
+        }
+        let rated = row.group != .speakerLabels
+        return [
+            "id": row.id, "name": row.name, "detail": row.detail, "size_bytes": row.sizeBytes, "state": state, "fraction": row.fraction,
+            "message": row.message ?? NSNull(), "runs_on": row.runsOn, "in_use_text": row.inUseText ?? NSNull(), "chosen": row.isChosen,
+            "actions": row.actions.map(\.rawValue),
+            "memory_text": rated ? row.memoryText : NSNull(),
+            "speed_level": rated ? (row.model.speedLevel?.rawValue ?? NSNull()) : NSNull(),
+            "ratings": rated ? RatingFocus.codes().map { ["code": $0, "label": row.model.rating(for: $0).label] } : [],
+            "delete_confirmation": ModelsPage.deleteConfirmation(row: row) ?? NSNull(),
+        ]
+    }
+
+    /// `GET /v1/settings/models`: every on-device model grouped by use, as the Mac's Settings > Models lists them. The route only reads
+    /// state: nothing downloads until `download` is called.
+    package func modelsState() throws -> [String: Any] {
+        try requireDesktop()
+        let models = try speechModels()
+        return [
+            "supported": models.supported, "message": models.supported ? NSNull() : models.unsupportedMessage as Any, "preparing": models.preparing,
+            "groups": modelGroups(models).map { group -> [String: Any] in
+                ["id": group.id, "title": group.title, "in_use_text": group.inUseText ?? NSNull(), "footer": group.group.footer,
+                 "rows": group.rows.map(Self.modelRow)]
+            },
+        ]
+    }
+
+    private func modelRowID(_ body: [String: Any], in models: any SpeechModelsControl) throws -> ModelsPageRow {
+        guard let id = body["id"] as? String, let row = modelGroups(models).flatMap(\.rows).first(where: { $0.id == id }) else {
+            throw RemoteFailure.invalid("id must name one of the models")
+        }
+        return row
+    }
+
+    /// `POST /v1/settings/models/download` with `{id}`: starts the download of that one model.
+    package func modelsDownload(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let models = try speechModels()
+        models.downloadModel(try modelRowID(body, in: models).id)
+        return try modelsState()
+    }
+
+    /// `POST /v1/settings/models/cancel` with `{id}`: stops the download of that one model. What was fetched stays.
+    package func modelsCancel(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        let models = try speechModels()
+        models.cancelModel(try modelRowID(body, in: models).id)
+        return try modelsState()
+    }
+
+    /// `POST /v1/settings/models/delete` with `{id, confirm: true}`: deletes that one model.
+    package func modelsDelete(_ body: [String: Any]) async throws -> [String: Any] {
+        try requireDesktop()
+        try Self.requireConfirm(body)
+        let models = try speechModels()
+        await models.removeModel(try modelRowID(body, in: models).id)
+        return try modelsState()
+    }
+
+    /// `POST /v1/settings/models/use` with `{id}`: makes a downloaded model the one speech to text or spoken replies runs on.
+    package func modelsUse(_ body: [String: Any]) async throws -> [String: Any] {
+        try requireDesktop()
+        let models = try speechModels()
+        let row = try modelRowID(body, in: models)
+        guard row.group != .speakerLabels else { throw RemoteFailure.invalid("speaker labels have no choice to make") }
+        guard row.state == .ready else { throw RemoteFailure.invalid("download the model first") }
+        let engine = row.model.id
+        if row.group == .speechToText {
+            api.settings.update { $0.voice.transcriptionModel = engine }
+            await models.warmUp(engine: engine.rawValue)
+        } else {
+            api.settings.update { $0.speech.choose(onDeviceModel: engine) }
+            await models.speechModelChosen(engine: engine.rawValue)
+        }
+        return try modelsState()
+    }
+
     // MARK: Telegram
 
     private func telegramBridge() throws -> TelegramBridge {

@@ -1024,6 +1024,7 @@ pub enum SettingsTab {
     Connections,
     ApiKeys,
     Voice,
+    Models,
     Meetings,
     Usage,
     Screen,
@@ -1031,7 +1032,7 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 16] = [
+    pub const ALL: [SettingsTab; 17] = [
         Self::General,
         Self::Shortcuts,
         Self::Permissions,
@@ -1044,6 +1045,7 @@ impl SettingsTab {
         Self::Connections,
         Self::ApiKeys,
         Self::Voice,
+        Self::Models,
         Self::Meetings,
         Self::Usage,
         Self::Screen,
@@ -1064,6 +1066,7 @@ impl SettingsTab {
             Self::Connections => "Connect apps",
             Self::ApiKeys => "API keys",
             Self::Voice => "Voice",
+            Self::Models => "Models",
             Self::Meetings => "Meetings",
             Self::Usage => "Usage",
             Self::Screen => "Screen",
@@ -1086,6 +1089,7 @@ impl SettingsTab {
             Self::Connections => "icons/link.svg",
             Self::ApiKeys => "icons/key.svg",
             Self::Voice => "icons/microphone.svg",
+            Self::Models => "icons/dash-box.svg",
             Self::Meetings => "icons/dash-people.svg",
             Self::Usage => "icons/dash-chart-bar.svg",
             Self::Screen => "icons/screen.svg",
@@ -1686,7 +1690,7 @@ mod tests {
             labels,
             [
                 "General", "Keyboard shortcuts", "Permissions", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connect apps",
-                "API keys", "Voice", "Meetings", "Usage", "Screen", "Devices"
+                "API keys", "Voice", "Models", "Meetings", "Usage", "Screen", "Devices"
             ]
         );
     }

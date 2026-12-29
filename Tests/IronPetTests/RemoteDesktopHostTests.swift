@@ -1539,6 +1539,16 @@ private final class FakeSpeechModels: SpeechModelsControl {
     func cancel() { calls.append("cancel") }
     func remove(_ id: String?) async { calls.append("remove \(id ?? "all")") }
     func warmUp(engine: String) async { calls.append("warm \(engine)") }
+
+    var states: [String: ModelsPageState] = ["transcription": .ready, "whisper": .ready, "whisperLargeV3": .failed("No space left"),
+                                             "speech": .downloading(fraction: 0.4), "supertonic": .notDownloaded, "speakers": .notDownloaded]
+    var bytes: [String: Int64] = ["transcription": 480_000_000]
+    func modelStates() -> [String: ModelsPageState] { states }
+    func modelBytes() -> [String: Int64] { bytes }
+    func downloadModel(_ id: String) { calls.append("model download \(id)") }
+    func cancelModel(_ id: String) { calls.append("model cancel \(id)") }
+    func removeModel(_ id: String) async { calls.append("model remove \(id)") }
+    func speechModelChosen(engine: String) async { calls.append("chosen \(engine)") }
 }
 
 @MainActor
@@ -1602,6 +1612,106 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
         let notReady = try await call("POST", "/v1/settings/speech-models/warm-up", as: desktop, ["engine": "whisper-turbo"])
         XCTAssertEqual(notReady.status, 400)
         XCTAssertEqual(fake.calls, ["download all", "download whisper", "cancel", "remove whisper", "remove all", "warm parakeet-ultra"])
+    }
+
+    private func groups(_ reply: RemoteReply) throws -> [[String: Any]] { try XCTUnwrap(reply.json["groups"] as? [[String: Any]]) }
+
+    func testTheModelsPageListsTheGroupsAndRowsOfTheMac() async throws {
+        h.api.attach(speechModels: fake)
+        let reply = try await call("GET", "/v1/settings/models", as: desktop)
+        XCTAssertEqual(reply.status, 200)
+        let groups = try groups(reply)
+        XCTAssertEqual(groups.map { $0["title"] as? String }, ["Speech to text", "Text to speech", "Speaker labels"])
+        XCTAssertEqual(groups.map { ($0["rows"] as? [[String: Any]])?.compactMap { $0["id"] as? String } },
+                       [["transcription", "whisper", "whisperLargeV3"], ["speech", "supertonic"], ["speakers"]])
+        XCTAssertEqual(groups[0]["footer"] as? String, ModelGroup.speechToText.footer)
+        let stt = try XCTUnwrap(groups[0]["rows"] as? [[String: Any]])
+        XCTAssertEqual(stt[0]["name"] as? String, SpeechModelCatalog.macParakeet.name)
+        XCTAssertEqual(stt[0]["state"] as? String, "ready")
+        XCTAssertEqual(stt[0]["size_bytes"] as? Int, 480_000_000)
+        XCTAssertEqual(stt[0]["chosen"] as? Bool, true)
+        XCTAssertTrue((stt[0]["in_use_text"] as? String ?? "").hasPrefix("In use: "))
+        XCTAssertEqual((stt[0]["ratings"] as? [[String: Any]])?.map { $0["code"] as? String }, ["en", "de", "hr"])
+        XCTAssertNotNil(stt[0]["memory_text"] as? String)
+        XCTAssertEqual(stt[0]["actions"] as? [String], ["delete"])
+        XCTAssertEqual(stt[1]["actions"] as? [String], ["use", "delete"])
+        XCTAssertEqual(stt[2]["state"] as? String, "failed")
+        XCTAssertEqual(stt[2]["message"] as? String, "No space left")
+        XCTAssertEqual(stt[2]["actions"] as? [String], ["retry"])
+        let tts = try XCTUnwrap(groups[1]["rows"] as? [[String: Any]])
+        XCTAssertEqual(tts[0]["state"] as? String, "downloading")
+        XCTAssertEqual(tts[0]["fraction"] as? Double, 0.4)
+        XCTAssertEqual(tts[0]["actions"] as? [String], ["cancel"])
+        let speakers = try XCTUnwrap((groups[2]["rows"] as? [[String: Any]])?.first)
+        XCTAssertEqual(speakers["actions"] as? [String], ["download"])
+        XCTAssertEqual((speakers["ratings"] as? [Any])?.count, 0)
+        XCTAssertEqual(fake.calls, [], "opening the page only reads state")
+    }
+
+    func testASpeechServerShowsTheInUseLineOnTheSpeechGroups() async throws {
+        h.api.attach(speechModels: fake)
+        config.update { $0.voice.provider = .server; $0.voice.baseUrl = "http://voice.local:8000" }
+        let groups = try groups(try await call("GET", "/v1/settings/models", as: desktop))
+        XCTAssertEqual(groups[0]["in_use_text"] as? String, "In use: the speech server at http://voice.local:8000")
+        XCTAssertEqual(groups[1]["in_use_text"] as? String, "In use: the speech server at http://voice.local:8000")
+        XCTAssertTrue(groups[2]["in_use_text"] is NSNull)
+    }
+
+    func testTheModelsRoutesAnswer503WithoutAControlAndRefuseAPhone() async throws {
+        let none = try await call("GET", "/v1/settings/models", as: desktop)
+        XCTAssertEqual(none.status, 503)
+        let noneDownload = try await call("POST", "/v1/settings/models/download", as: desktop, ["id": "whisper"])
+        XCTAssertEqual(noneDownload.status, 503)
+        h.api.attach(speechModels: fake)
+        let denied = try await call("GET", "/v1/settings/models", as: phone)
+        XCTAssertEqual(denied.status, 403)
+    }
+
+    func testDownloadAndCancelActOnExactlyTheModelNamed() async throws {
+        h.api.attach(speechModels: fake)
+        for id in ["whisperLargeV3", "speakers"] {
+            _ = try await call("POST", "/v1/settings/models/download", as: desktop, ["id": id])
+            _ = try await call("POST", "/v1/settings/models/cancel", as: desktop, ["id": id])
+        }
+        let bad = try await call("POST", "/v1/settings/models/download", as: desktop, ["id": "nope"])
+        XCTAssertEqual(bad.status, 400)
+        let missing = try await call("POST", "/v1/settings/models/cancel", as: desktop, [:])
+        XCTAssertEqual(missing.status, 400)
+        XCTAssertEqual(fake.calls, ["model download whisperLargeV3", "model cancel whisperLargeV3",
+                                    "model download speakers", "model cancel speakers"])
+    }
+
+    func testDeleteNeedsConfirmAndRemovesOnlyThatModel() async throws {
+        h.api.attach(speechModels: fake)
+        let unconfirmed = try await call("POST", "/v1/settings/models/delete", as: desktop, ["id": "whisper"])
+        XCTAssertEqual(unconfirmed.status, 400)
+        XCTAssertEqual(fake.calls, [])
+        let done = try await call("POST", "/v1/settings/models/delete", as: desktop, ["id": "whisper", "confirm": true])
+        XCTAssertEqual(done.status, 200)
+        XCTAssertEqual(fake.calls, ["model remove whisper"])
+        let stt = try XCTUnwrap(try groups(done)[0]["rows"] as? [[String: Any]])
+        let confirmation = try XCTUnwrap(stt[0]["delete_confirmation"] as? String)
+        XCTAssertTrue(confirmation.hasSuffix("Deleting it turns these off until you download it again. Delete it?"))
+        XCTAssertTrue(stt[1]["delete_confirmation"] is NSNull, "a model nothing uses deletes at once")
+    }
+
+    func testUseWritesTheChoiceAndTheEngineListsALargeV3() async throws {
+        h.api.attach(speechModels: fake)
+        fake.states["whisperLargeV3"] = .ready
+        let stt = try await call("POST", "/v1/settings/models/use", as: desktop, ["id": "whisperLargeV3"])
+        XCTAssertEqual(stt.status, 200)
+        XCTAssertEqual(config.config.voice.transcriptionModel, .whisperLargeV3)
+        XCTAssertEqual(fake.calls, ["warm whisper-large-v3"])
+        let rows = try XCTUnwrap(try groups(stt)[0]["rows"] as? [[String: Any]])
+        XCTAssertEqual(rows[2]["chosen"] as? Bool, true)
+        fake.states["supertonic"] = .ready
+        _ = try await call("POST", "/v1/settings/models/use", as: desktop, ["id": "supertonic"])
+        XCTAssertEqual(config.config.speech.onDeviceModel, .supertonic3)
+        XCTAssertEqual(fake.calls.last, "chosen \(SpeechModelID.supertonic3.rawValue)")
+        let speakers = try await call("POST", "/v1/settings/models/use", as: desktop, ["id": "speakers"])
+        XCTAssertEqual(speakers.status, 400)
+        let notReady = try await call("POST", "/v1/settings/models/use", as: desktop, ["id": "speech"])
+        XCTAssertEqual(notReady.status, 400)
     }
 
     func testTheEngineIsAKey() async throws {

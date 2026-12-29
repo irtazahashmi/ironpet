@@ -1884,7 +1884,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default(), api_keys: sample_api_keys(case) }
+    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), models_page: sample_models_page(case), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default(), api_keys: sample_api_keys(case) }
 }
 
 /// The Skills group of General: one skill installed for two agents, one with an update, one not installed, and one whose last install
@@ -1993,6 +1993,141 @@ fn sample_api_keys(case: PagesCase) -> ironpet_shell_core::api_keys::ApiKeysMode
             }
         }
         _ => ApiKeysModel::default(),
+    }
+}
+
+/// The Models tab's groups, rows and states for the Models previews. Other cases leave it empty.
+fn sample_models_page(case: PagesCase) -> ironpet_shell_core::models_page::ModelsPageModel {
+    use ironpet_shell_core::models_page::{DeleteAsk, ModelsPageModel, PageGroup, PageRow, PageState, Rating};
+    if !matches!(
+        case,
+        PagesCase::ModelsReady | PagesCase::ModelsDownloading | PagesCase::ModelsFailed | PagesCase::ModelsServer | PagesCase::ModelsUnavailable | PagesCase::ModelsConfirm
+    ) {
+        return ModelsPageModel::default();
+    }
+    if case == PagesCase::ModelsUnavailable {
+        return ModelsPageModel { unavailable: true, ..Default::default() };
+    }
+    let server = case == PagesCase::ModelsServer;
+    let ratings = |en: &str, de: &str, hr: &str| ["en", "de", "hr"].iter().zip([en, de, hr]).map(|(c, l)| Rating { code: (*c).into(), label: l.into() }).collect::<Vec<_>>();
+    let row = |id: &str, name: &str, detail: &str, size: i64, state: &str, actions: &[&str]| PageRow {
+        id: id.into(),
+        name: name.into(),
+        detail: detail.into(),
+        size_bytes: size,
+        state: state.into(),
+        fraction: 0.0,
+        message: None,
+        in_use_text: None,
+        chosen: false,
+        actions: actions.iter().map(|a| a.to_string()).collect(),
+        memory_text: None,
+        speed_level: None,
+        ratings: Vec::new(),
+        delete_confirmation: None,
+    };
+    let rated = |mut r: PageRow, memory: &str, speed: Option<u8>, ratings: Vec<Rating>| {
+        r.memory_text = Some(memory.into());
+        r.speed_level = speed;
+        r.ratings = ratings;
+        r
+    };
+    let mut parakeet = rated(
+        row("transcription", "Parakeet Ultra", "Fast and accurate for 25 European languages. The default for dictation, voice mode and meetings.", 630_000_000, "ready", &["delete"]),
+        "not rated",
+        Some(4),
+        ratings("A", "A", "B"),
+    );
+    parakeet.chosen = true;
+    parakeet.in_use_text = Some(if server { "In use: wake word, desktop agent" } else { "In use: dictation, voice notes, voice mode, meetings, wake word, desktop agent" }.into());
+    parakeet.delete_confirmation = Some("Parakeet Ultra is used for wake word, desktop agent. Deleting it turns these off until you download it again. Delete it?".into());
+    let mut turbo = rated(
+        row("whisper", "Whisper Large v3 Turbo", "Hears 99 languages, including Serbian. Slower than Parakeet and less accurate in English.", 632_000_000, "ready", &["use", "delete"]),
+        "not rated",
+        None,
+        ratings("B", "?", "?"),
+    );
+    let mut large = rated(
+        row("whisperLargeV3", "Whisper Large v3", "Hears 99 languages, including Serbian. The most accurate Whisper, but slower than Turbo and it uses more memory.", 626_000_000, "notDownloaded", &["download"]),
+        "not rated",
+        None,
+        ratings("B", "?", "?"),
+    );
+    let mut kokoro = rated(
+        row("speech", "Kokoro", "Natural English voices that run on this computer.", 110_000_000, "ready", &["delete"]),
+        "not rated",
+        Some(3),
+        Vec::new(),
+    );
+    kokoro.chosen = true;
+    if !server {
+        kokoro.in_use_text = Some("In use: spoken replies".into());
+        kokoro.delete_confirmation = Some("Kokoro is used for spoken replies. Deleting it turns these off until you download it again. Delete it?".into());
+    }
+    let mut supertonic = rated(
+        row("supertonic", "Supertonic 3", "Speaks 31 languages. Fast, and a small download.", 260_000_000, "notDownloaded", &["download"]),
+        "not rated",
+        Some(4),
+        Vec::new(),
+    );
+    let mut speakers = row("speakers", "Speaker labels", "Tells the people on the other side of a call apart.", 21_000_000, "notDownloaded", &["download"]);
+    match case {
+        PagesCase::ModelsDownloading => {
+            large.state = "downloading".into();
+            large.fraction = 0.425;
+            large.actions = vec!["cancel".into()];
+            speakers.state = "downloading".into();
+            speakers.fraction = 0.8;
+            speakers.actions = vec!["cancel".into()];
+        }
+        PagesCase::ModelsFailed => {
+            supertonic.state = "failed".into();
+            supertonic.message = Some("The download stopped: no space left on the device.".into());
+            supertonic.actions = vec!["retry".into()];
+        }
+        PagesCase::ModelsReady | PagesCase::ModelsConfirm => {
+            large.state = "ready".into();
+            large.actions = vec!["use".into(), "delete".into()];
+            turbo.chosen = true;
+            turbo.actions = vec!["delete".into()];
+            turbo.in_use_text = Some("In use: dictation, voice notes, voice mode, meetings".into());
+            turbo.delete_confirmation = Some("Whisper Large v3 Turbo is used for dictation, voice notes, voice mode, meetings. Deleting it turns these off until you download it again. Delete it?".into());
+            parakeet.chosen = false;
+            parakeet.actions = vec!["use".into(), "delete".into()];
+            parakeet.in_use_text = Some("In use: wake word, desktop agent".into());
+            speakers.state = "ready".into();
+            speakers.actions = vec!["delete".into()];
+            speakers.in_use_text = Some("In use: speaker labels in meetings".into());
+            speakers.delete_confirmation = Some("Speaker labels is used for speaker labels in meetings. Deleting it turns these off until you download it again. Delete it?".into());
+        }
+        _ => {}
+    }
+    let confirm = (case == PagesCase::ModelsConfirm).then(|| DeleteAsk {
+        id: "whisper".into(),
+        name: turbo.name.clone(),
+        text: turbo.delete_confirmation.clone().unwrap_or_default(),
+    });
+    let line = server.then(|| "In use: the speech server at http://studio.local:8000/v1".to_string());
+    let group = |id: &str, title: &str, footer: &str, in_use: Option<String>, rows: Vec<PageRow>| PageGroup { id: id.into(), title: title.into(), in_use_text: in_use, footer: footer.into(), rows };
+    ModelsPageModel {
+        state: Some(PageState {
+            supported: true,
+            message: None,
+            preparing: false,
+            groups: vec![
+                group(
+                    "speechToText",
+                    "Speech to text",
+                    "Dictation, voice notes, voice mode and meetings share one speech-to-text model. The wake word and the desktop agent always use Parakeet. Deleting the model you use turns these off until you download it again or pick another.",
+                    line.clone(),
+                    vec![parakeet, turbo, large],
+                ),
+                group("textToSpeech", "Text to speech", "Spoken replies use the model marked in use. Picking another model keeps the first one on disk.", line, vec![kokoro, supertonic]),
+                group("speakerLabels", "Speaker labels", "Splits the other side of a call into speakers. Turn it on under Meetings.", None, vec![speakers]),
+            ],
+        }),
+        confirm,
+        ..Default::default()
     }
 }
 
@@ -2387,6 +2522,18 @@ enum PagesCase {
     UsageWeek,
     /// The same with the pointer over the first column.
     UsageWeekHover,
+    /// Models with every model downloaded, one in use and one chosen but not downloaded.
+    ModelsReady,
+    /// Models with a download running.
+    ModelsDownloading,
+    /// Models with a failed download: the reason and Retry.
+    ModelsFailed,
+    /// Models while a speech server is chosen.
+    ModelsServer,
+    /// Models on a server that runs no on-device models.
+    ModelsUnavailable,
+    /// Models with the question before deleting a model in use open.
+    ModelsConfirm,
 }
 
 /// A first-run window in one of the states `open_shot` knows by number: 26 and 27 are the first step with the app connected to a
@@ -3440,6 +3587,84 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::Voice,
         pages: PagesCase::VoicePickerAdd,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-models-ready",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Models,
+        pages: PagesCase::ModelsReady,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-models-downloading",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Models,
+        pages: PagesCase::ModelsDownloading,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-models-failed",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Models,
+        pages: PagesCase::ModelsFailed,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-models-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Models,
+        pages: PagesCase::ModelsServer,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-models-unavailable",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Models,
+        pages: PagesCase::ModelsUnavailable,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-models-delete",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Models,
+        pages: PagesCase::ModelsConfirm,
         panel: PanelCase::None,
     },
     Shot {

@@ -40,4 +40,20 @@ package protocol SpeechModelsControl: AnyObject {
     func remove(_ id: String?) async
     /// Loads the engine so the first dictation does not wait for it.
     func warmUp(engine: String) async
+
+    // MARK: Settings > Models
+
+    /// The state of every row of Settings > Models, keyed by `ModelsPage` row id (`transcription`, `whisper`, `whisperLargeV3`,
+    /// `speech`, `supertonic`, `speakers`). Reads the disk first, so a model that is already there shows as ready.
+    func modelStates() -> [String: ModelsPageState]
+    /// The bytes each downloaded row takes on disk, keyed like `modelStates`.
+    func modelBytes() -> [String: Int64]
+    /// Starts the download of exactly the row `id`. Never downloads another one.
+    func downloadModel(_ id: String)
+    /// Stops the download of exactly the row `id`.
+    func cancelModel(_ id: String)
+    /// Deletes exactly the row `id`.
+    func removeModel(_ id: String) async
+    /// Tells the host that spoken replies now use the text-to-speech model `engine`, so it frees the other one.
+    func speechModelChosen(engine: String) async
 }
