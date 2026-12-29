@@ -103,6 +103,21 @@ extension RemoteServer {
             }
             return await Self.reply(200) { try Self.agent(api).setFlameHome(home); return ["saved": true] }
         }
+        // Desktop mode: `{"on": true}` turns it on, `{"on": false, "reason": "<tag>"}` off. The reason is one of the desktop app's own:
+        // shortcut, esc-twice, close-button, voice-shortcut, voice-mode, mic-failed or mic-stalled. The server turns the mode off for the
+        // reasons it sees itself (a call, a meeting, a locked screen, Settings) and publishes `mode_on: false`.
+        router.post("/v1/desktop-agent/mode") { [self] request, context in
+            if let refused = gate(context) { return refused }
+            let api = api
+            let body = try await Self.object(request, context)
+            guard let on = body["on"] as? Bool else { return Self.error(400, "invalid", "give on as true or false") }
+            let reason = body["reason"] as? String
+            return await Self.reply(200) {
+                let agent = try Self.agent(api)
+                try agent.setMode(on: on, reason: reason)
+                return ["on": agent.runner.modeOn]
+            }
+        }
         router.post("/v1/desktop-agent/resume") { [self] _, context in
             if let refused = gate(context) { return refused }
             let api = api

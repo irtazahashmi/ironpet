@@ -54,6 +54,8 @@ package struct DesktopAgentView: Equatable {
     package var target: Target?
     package var thinking = false
     package var canResume = false
+    /// Desktop mode is on: the microphone of the desktop app stays open between requests.
+    package var modeOn = false
     package var companion = Config.DesktopCompanion.flame
 
     package init() {}
@@ -64,7 +66,7 @@ package struct DesktopAgentView: Equatable {
         if part == "ink" { return ["revision": revision, "ink": ink.map(Self.wire) ?? NSNull()] }
         if part == "chip" { return ["revision": revision, "chip": chip.map(Self.wire) ?? NSNull()] }
         var object: [String: Any] = ["revision": revision, "mode": mode.rawValue, "look": look.rawValue, "title": title, "detail": detail,
-                                     "thinking": thinking, "can_resume": canResume, "companion": companion.rawValue]
+                                     "thinking": thinking, "can_resume": canResume, "mode_on": modeOn, "companion": companion.rawValue]
         if let label { object["label"] = label }
         if let card {
             var wire: [String: Any] = ["kind": card.kind, "text": card.text, "buttons": card.buttons]
@@ -143,6 +145,9 @@ package final class DesktopAgentRunner {
     private var requestText = ""
     private var busy = false
     private var statusStep: DesktopStatusState?
+    private(set) var mode = DesktopMode()
+    /// The mode went off while a recorded request waited for its words, so the request does not start.
+    private var offWhileTranscribing = false
 
     package init(agent: DesktopAgent, config: @escaping () -> Config) {
         self.agent = agent
@@ -151,6 +156,54 @@ package final class DesktopAgentRunner {
     }
 
     package var isActive: Bool { busy || agent.isRunning }
+
+    /// Desktop mode is on.
+    package var modeOn: Bool { mode.isOn }
+
+    // MARK: Desktop mode
+
+    /// The shortcut turned desktop mode on. The helper listens until the mode is turned off. A request that runs keeps running.
+    package func turnModeOn() {
+        guard !mode.isOn else { return }
+        mode.turnOn()
+        offWhileTranscribing = false
+        settleTask?.cancel()
+        if !isActive, pending == nil {
+            statusStep = nil
+            view = DesktopAgentView.listening(after: view)
+        }
+        publish()
+    }
+
+    /// Turns the mode off for `reason`. A running task stops, a waiting question is answered no, and a reason with a notice shows its
+    /// text on the card. The helper goes back into the pet.
+    package func turnModeOff(_ reason: DesktopModeOffReason) {
+        guard mode.isOn, DesktopModeOffPolicy.allows(reason) else { return }
+        mode.turnOff()
+        writeLog(reason.logLine())
+        settleTask?.cancel()
+        let running = agent.isRunning || pending != nil
+        if busy, !agent.isRunning { offWhileTranscribing = true }
+        if running { agent.stop(reason: reason.tag, by: .modeOff(reason)) }
+        resolve(false, ended: true)
+        if !agent.isRunning { presentModeOff(reason, taskRunning: running) }
+    }
+
+    /// The end of the mode: the avatar is off with no flame, and the card of a reason that notifies stays for its hold.
+    private func presentModeOff(_ reason: DesktopModeOffReason, taskRunning: Bool) {
+        stepPresence = nil
+        endResult = nil
+        statusStep = nil
+        flameSide = nil
+        view = DesktopAgentView.idle(after: view)
+        var hold: TimeInterval = 0
+        if let notice = DesktopEndNotice.notice(for: .modeOff(reason, taskRunning: taskRunning)) {
+            view.card = Self.card(.notice(notice.text))
+            hold = notice.hold(spokenSeconds: 0)
+        }
+        publish()
+        settle(after: 0, cardHold: hold)
+    }
 
     // MARK: Entry points
 
@@ -182,6 +235,10 @@ package final class DesktopAgentRunner {
                 words = try await transcribe(clip, mime)
             } catch {
                 fail((error as? DesktopAgentRunnerError)?.message ?? error.localizedDescription)
+                return
+            }
+            if offWhileTranscribing {
+                offWhileTranscribing = false
                 return
             }
             await run(transcript: words)
@@ -261,8 +318,12 @@ package final class DesktopAgentRunner {
     /// The x on the avatar and `desktop_helper_stop`: stops what runs, answers a waiting question no and hides the helper. True when anything was running or showing.
     @discardableResult
     package func closeHelper() -> Bool {
-        let was = isActive || pending != nil || view.mode != .idle
+        let was = isActive || pending != nil || view.mode != .idle || mode.isOn
         clearInk(reason: "the helper was closed")
+        if mode.isOn {
+            turnModeOff(.mainAgent)
+            return was
+        }
         if agent.isRunning || pending != nil { agent.stop(reason: "the helper was closed", by: .helperX) }
         resolve(false, ended: true)
         if !agent.isRunning { settle(after: 0) }
@@ -462,6 +523,10 @@ package final class DesktopAgentRunner {
 
     private func finished(_ result: DesktopAgentResult) {
         stepPresence = nil
+        if case .modeOff(let reason)? = result.stopper {
+            presentModeOff(reason, taskRunning: true)
+            return
+        }
         let ended: DesktopAvatarLook.Result
         switch result.kind {
         case .done:
@@ -514,7 +579,7 @@ package final class DesktopAgentRunner {
         let quiet = { [weak self] in
             guard let self, !agent.isRunning, pending == nil else { return }
             endResult = nil
-            view = DesktopAgentView.idle(after: view)
+            view = mode.isOn ? DesktopAgentView.listening(after: view) : DesktopAgentView.idle(after: view)
             publish()
         }
         guard seconds > 0 || cardHold > 0 else { return quiet() }
@@ -620,10 +685,11 @@ package final class DesktopAgentRunner {
         case .failed: presenceMode = .failed
         }
         let presence = DesktopPresence.derive(mode: presenceMode, starting: false, gotIt: view.title == "Got it…", step: stepPresence, micOpen: false)
-        view.look = view.mode == .idle ? .off : DesktopAvatarLook.look(presence: presence, agentThinking: view.thinking, result: endResult, modeOn: view.mode == .listening, micOpen: false)
+        view.modeOn = mode.isOn
+        view.look = view.mode == .idle ? .off : DesktopAvatarLook.look(presence: presence, agentThinking: view.thinking, result: endResult, modeOn: mode.isOn, micOpen: false)
         view.companion = config().desktopControl.companion
         let setting = config().desktopControl.showStatusLabel
-        view.label = DesktopStatusModel.make(look: view.look, step: statusStep, modeOn: view.mode != .idle, setting: setting)
+        view.label = DesktopStatusModel.make(look: view.look, step: statusStep, modeOn: mode.isOn || view.mode != .idle, setting: setting)
         view.revision += 1
         if (view.ink != nil) != inkWasShown {
             inkWasShown = view.ink != nil
@@ -644,6 +710,14 @@ extension DesktopAgentView {
         // The marks and the chip have their own life. Settling the avatar does not end them.
         view.ink = previous.ink
         view.chip = previous.chip
+        return view
+    }
+
+    /// The view of a helper in desktop mode with nothing to do: it listens, and shows the listening look.
+    fileprivate static func listening(after previous: DesktopAgentView) -> DesktopAgentView {
+        var view = idle(after: previous)
+        view.mode = .listening
+        view.title = "Listening…"
         return view
     }
 }

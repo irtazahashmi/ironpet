@@ -1154,6 +1154,8 @@ impl Render for AgentPreview {
                 div().absolute().left(px(avatar_rect.x as f32)).top(px(avatar_rect.y as f32)).w(px(AVATAR_W)).h(px(AVATAR_H)).child(avatar(
                     self.model.avatar_style(),
                     self.model.label(),
+                    // A preview has no microphone: the ring shows when the mode is on, as it does with the microphone open.
+                    self.model.view().look.shows_ring(self.model.mode_on(), self.model.mode_on()),
                     |_, _| {},
                 )),
             );
@@ -1190,6 +1192,15 @@ fn sample_agent_views() -> Vec<(&'static str, ironpet_shell_core::desktop_agent:
         (
             "asking",
             r#"{"revision":6,"mode":"asking","look":"asking","label":"Waiting for you","card":{"kind":"question","text":"Send this message to Ana in Slack?","buttons":[{"title":"Yes","role":"yes"},{"title":"No","role":"no"}],"hint":"Or say yes or no."}}"#,
+        ),
+        ("mode-listening", r#"{"revision":16,"mode":"listening","look":"listening","mode_on":true,"label":"Listening","title":"Listening…"}"#),
+        (
+            "mode-done",
+            r#"{"revision":17,"mode":"finished","look":"done","mode_on":true,"label":"Done","card":{"kind":"notice","text":"Opened the Notes app and made a list.","buttons":[]}}"#,
+        ),
+        (
+            "mode-off-card",
+            r#"{"revision":18,"mode":"idle","look":"off","card":{"kind":"notice","text":"Google Chrome is using the microphone, so desktop mode turned off.","buttons":[]}}"#,
         ),
         ("done", r#"{"revision":7,"mode":"finished","look":"done","label":"Done"}"#),
         (

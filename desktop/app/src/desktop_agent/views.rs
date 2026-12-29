@@ -40,7 +40,8 @@ fn chip(text: String) -> Div {
 }
 
 /// The avatar: a circle in the look's colour with its glyph, the x at its top right, and the label under it.
-pub fn avatar(style: AvatarStyle, label: Option<String>, on_x: impl Fn(&mut Window, &mut App) + 'static) -> Div {
+/// `ring` is on while the microphone is open (`Look::shows_ring`).
+pub fn avatar(style: AvatarStyle, label: Option<String>, ring: bool, on_x: impl Fn(&mut Window, &mut App) + 'static) -> Div {
     let x = div()
         .id("desktop-agent-x")
         .absolute()
@@ -68,7 +69,22 @@ pub fn avatar(style: AvatarStyle, label: Option<String>, on_x: impl Fn(&mut Wind
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(0xFFFFFF))
         .child(style.glyph);
-    let mut column = div().size_full().flex().flex_col().items_end().gap(px(6.0)).child(div().relative().pt(px(9.0)).pr(px(9.0)).child(body).child(x));
+    let mut circle = div().relative().pt(px(9.0)).pr(px(9.0));
+    if ring {
+        // The ring stands 5 points outside the circle and shows that the microphone is open.
+        circle = circle.child(
+            div()
+                .id("desktop-agent-ring")
+                .absolute()
+                .left(px(-5.0))
+                .top(px(4.0))
+                .size(px(CIRCLE + 10.0))
+                .rounded_full()
+                .border_2()
+                .border_color(rgba(0xFF9E33CC)),
+        );
+    }
+    let mut column = div().size_full().flex().flex_col().items_end().gap(px(6.0)).child(circle.child(body).child(x));
     if let Some(label) = label {
         column = column.child(chip(label));
     }
@@ -183,6 +199,7 @@ impl Render for AvatarView {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let model = &self.state.read(cx).desktop_agent;
         let (style, label) = (model.avatar_style(), model.label());
+        let ring = model.view().look.shows_ring(self.agent.read(cx).mic_open(), model.mode_on());
         let agent = self.agent.clone();
         // A press and a move of 4 points or more drags the flame, when no task runs. The x is never a drag.
         div()
@@ -209,7 +226,7 @@ impl Render for AvatarView {
                     window.start_window_move();
                 }
             }))
-            .child(avatar(style, label, move |_, cx| agent.update(cx, |a, cx| a.stop(cx))))
+            .child(avatar(style, label, ring, move |_, cx| agent.update(cx, |a, cx| a.stop(cx))))
     }
 }
 

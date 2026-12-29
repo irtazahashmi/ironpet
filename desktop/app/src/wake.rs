@@ -48,6 +48,12 @@ struct Shared {
     snapshot: Snapshot,
     /// Set by the chat window: a spoken conversation is running.
     conversation: bool,
+    /// Set by the desktop agent: desktop mode is on and holds the microphone.
+    desktop_mode: bool,
+    /// A spoken conversation started since the desktop agent last looked: true when the person's Spoken shortcut started it.
+    conversation_started_by_user: Option<bool>,
+    /// Desktop mode turned on and asks the chat to end its spoken conversation.
+    end_conversation: bool,
     /// The phrase was heard. The text after it, for the chat to start with.
     woke: Option<String>,
     /// "Hey <companion>" was heard. The text after it, for the desktop agent.
@@ -58,6 +64,9 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     commands: Vec::new(),
     snapshot: Snapshot { status: Status::Off, model: ModelState::Missing, last_heard: None },
     conversation: false,
+    desktop_mode: false,
+    conversation_started_by_user: None,
+    end_conversation: false,
     woke: None,
     desktop_woke: None,
 });
@@ -79,6 +88,37 @@ pub fn snapshot() -> Snapshot {
 pub fn set_conversation(active: bool) {
     shared().conversation = active;
     crate::signal::ring();
+}
+
+/// The desktop agent tells the listener whether desktop mode is on, so the two never hold the microphone together.
+pub fn set_desktop_mode(active: bool) {
+    shared().desktop_mode = active;
+    crate::signal::ring();
+}
+
+/// The chat started a spoken conversation. The desktop agent turns desktop mode off for it. `by_user` is the Spoken shortcut, else the
+/// wake phrase.
+pub fn note_conversation_start(by_user: bool) {
+    let mut s = shared();
+    s.conversation_started_by_user = Some(by_user);
+    s.end_conversation = false;
+    drop(s);
+    crate::signal::ring();
+}
+
+/// Whether a conversation started since the last call, and how.
+pub fn take_conversation_start() -> Option<bool> {
+    shared().conversation_started_by_user.take()
+}
+
+/// Desktop mode turned on: the chat ends the spoken conversation it runs.
+pub fn request_end_conversation() {
+    shared().end_conversation = true;
+}
+
+/// Whether desktop mode asked to end the conversation since the last call.
+pub fn take_end_conversation() -> bool {
+    std::mem::take(&mut shared().end_conversation)
 }
 
 /// A preview shows the Voice page with a sample of what the model heard, which no listener has produced.
@@ -208,6 +248,15 @@ impl Controller {
             self.run(actions);
         } else if !conversation && status == Status::InConversation {
             let actions = self.listener.conversation_ended(None);
+            self.run(actions);
+        }
+        let desktop_mode = shared().desktop_mode && !conversation;
+        let status = self.listener.status().clone();
+        if desktop_mode && status != Status::InDesktopMode {
+            let actions = self.listener.desktop_mode_started();
+            self.run(actions);
+        } else if !desktop_mode && status == Status::InDesktopMode {
+            let actions = self.listener.desktop_mode_ended(None);
             self.run(actions);
         }
         if self.last_quiet_check.elapsed() > Duration::from_secs(2) {

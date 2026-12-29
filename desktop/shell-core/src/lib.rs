@@ -19,6 +19,7 @@ pub mod connections;
 pub mod dashboards;
 pub mod data_actions;
 pub mod desktop_agent;
+pub mod desktop_mode;
 pub mod desktop_agent_ui;
 pub mod desktop_settings;
 pub mod device_tools;

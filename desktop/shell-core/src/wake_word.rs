@@ -29,6 +29,8 @@ pub enum Status {
     Paused(String),
     /// A spoken conversation owns the microphone.
     InConversation,
+    /// Desktop mode owns the microphone.
+    InDesktopMode,
     /// Cannot listen until the person changes something.
     Unavailable(String),
 }
@@ -42,6 +44,7 @@ impl Status {
             Status::Waiting => Some(format!("Listening for \"Hey {pet_name}\".")),
             Status::Paused(reason) => Some(format!("Paused during {reason}. It listens again when that is over.")),
             Status::InConversation => Some(format!("In a conversation. It listens for \"Hey {pet_name}\" again when that ends.")),
+            Status::InDesktopMode => Some(format!("Desktop mode is on. It listens for \"Hey {pet_name}\" again when that ends.")),
             Status::Unavailable(message) => Some(message.clone()),
         }
     }
@@ -174,6 +177,22 @@ impl Listener {
     /// The conversation ended. Listens for the phrase again.
     pub fn conversation_ended(&mut self, quiet: Option<&str>) -> Vec<Action> {
         if self.enabled && self.status == Status::InConversation {
+            return self.open(quiet);
+        }
+        vec![]
+    }
+
+    /// Desktop mode turned on. It keeps its own microphone open, so this one closes, as it does for a conversation.
+    pub fn desktop_mode_started(&mut self) -> Vec<Action> {
+        if !self.enabled || self.status == Status::InDesktopMode {
+            return vec![];
+        }
+        self.close(Status::InDesktopMode)
+    }
+
+    /// Desktop mode turned off. Listens for the phrase again.
+    pub fn desktop_mode_ended(&mut self, quiet: Option<&str>) -> Vec<Action> {
+        if self.enabled && self.status == Status::InDesktopMode {
             return self.open(quiet);
         }
         vec![]
@@ -323,6 +342,23 @@ mod tests {
             out.extend(l.audio(&quiet));
         }
         out
+    }
+
+    #[test]
+    fn desktop_mode_closes_the_microphone_and_it_reopens_when_the_mode_ends() {
+        let mut l = ready();
+        l.set_enabled(true, None);
+        l.mic_started();
+        assert!(l.microphone_open());
+        assert_eq!(l.desktop_mode_started(), vec![Action::CloseMic]);
+        assert_eq!(l.status(), &Status::InDesktopMode);
+        assert!(!l.microphone_open());
+        assert!(l.desktop_mode_started().is_empty(), "a second start changes nothing");
+        assert!(l.audio(&[12000; 160]).is_empty(), "audio during the mode is not heard");
+        assert!(l.quiet_check(None).is_empty());
+        assert_eq!(l.desktop_mode_ended(None), vec![Action::OpenMic]);
+        assert_eq!(l.status(), &Status::Starting);
+        assert!(l.desktop_mode_ended(None).is_empty(), "an end with no mode changes nothing");
     }
 
     #[test]

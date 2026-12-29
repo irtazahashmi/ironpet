@@ -221,7 +221,7 @@ impl ChatView {
     /// spoken message shortcut starts the same recording until the conversation loop is in.
     pub(super) fn take_voice_presses(&mut self, cx: &mut Context<Self>) {
         if let Some(rest) = crate::wake::take_wake() {
-            self.start_conversation_with(Some(rest), cx);
+            self.start_conversation_with(Some(rest), false, cx);
         }
         let presses = self.state.update(cx, |s, _| std::mem::take(&mut s.voice_presses));
         for press in presses {
@@ -246,13 +246,15 @@ impl ChatView {
 
     /// Reads when a message ends and when listening stops, from the host, and starts the first turn.
     fn start_conversation(&mut self, cx: &mut Context<Self>) {
-        self.start_conversation_with(None, cx);
+        self.start_conversation_with(None, true, cx);
     }
 
     /// Starts the conversation. With `first` (what came after "Hey <pet name>" in the same breath) that text is the first message;
     /// without it the microphone opens for one.
-    fn start_conversation_with(&mut self, first: Option<String>, cx: &mut Context<Self>) {
+    fn start_conversation_with(&mut self, first: Option<String>, by_user: bool, cx: &mut Context<Self>) {
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        // Desktop mode turns off, so the two never use the microphone together.
+        crate::wake::note_conversation_start(by_user);
         let settings = setup.client.settings().ok();
         let number = |key: &str, default: f64| settings.as_ref().and_then(|s| s.get("voiceMode")?.get(key)?.as_f64()).unwrap_or(default);
         if let Some(settings) = settings.as_ref() {
@@ -310,6 +312,9 @@ impl ChatView {
             }
         };
         crate::pill::set_conversation_bar(bar);
+        if crate::wake::take_end_conversation() && self.voice.conversation.is_some() {
+            self.end_conversation(cx);
+        }
         if crate::pill::take_cancel() && self.voice.conversation.is_some() {
             self.end_conversation(cx);
         }
