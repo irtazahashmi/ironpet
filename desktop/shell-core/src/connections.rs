@@ -1254,6 +1254,10 @@ impl ConnectionsModel {
 
     /// Closes the step or stops waiting. Nothing already connected is undone.
     pub fn cancel_flow(&mut self, host: &dyn PagesHost) {
+        // The Composio sign-in has no id of its own. The host ends the one that waits, local or relayed, so Connect works again.
+        if matches!(self.flow, FlowState::SigningInComposio(_)) {
+            let _ = host.composio_cancel_sign_in();
+        }
         if let Some(id) = self.flow_sign_in.take() {
             let _ = host.connections_cancel_sign_in(&id);
         }
@@ -2184,6 +2188,32 @@ mod tests {
         model.continue_with_composio(&host);
         model.cancel_flow(&host);
         assert_eq!(model.flow(), &FlowState::Idle);
+    }
+
+    #[test]
+    fn cancelling_the_composio_sign_in_tells_the_host_and_connect_works_again() {
+        let host = host_with_catalog();
+        let mut model = model_with(&host);
+        model.start_connect(&host, "slack");
+        model.continue_with_composio(&host);
+        assert_eq!(model.flow(), &FlowState::SigningInComposio("slack".into()));
+        model.cancel_flow(&host);
+        assert_eq!(model.flow(), &FlowState::Idle);
+        assert_eq!(sent(&host, "composio_cancel_sign_in"), 1);
+        // Cancelling anything else asks the host nothing about Composio.
+        model.start_connect(&host, "slack");
+        model.cancel_flow(&host);
+        assert_eq!(sent(&host, "composio_cancel_sign_in"), 1);
+        // The host ended the sign-in with a reason: the page shows it and Connect can be pressed again.
+        model.start_connect(&host, "slack");
+        model.continue_with_composio(&host);
+        *host.composio.borrow_mut() = Status { state: "signed_out".into(), error: Some("The sign-in was not finished in time.".into()), ..Default::default() };
+        model.poll(&host);
+        assert_eq!(model.flow(), &FlowState::Failed("slack".into(), "The sign-in was not finished in time.".into()));
+        model.dismiss_flow();
+        assert!(!model.flow_busy());
+        model.start_connect(&host, "slack");
+        assert_eq!(model.flow(), &FlowState::ComposioStep("slack".into()));
     }
 
     #[test]

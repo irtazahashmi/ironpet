@@ -23,19 +23,24 @@ extension ComposioRedirectListener {
 package struct RemoteComposio {
     /// `desktop` is the answer of `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection. `redirect`
     /// makes the listener of one browser sign-in, and is nil on a host that has none.
-    package init(composio: ComposioAPI?, desktop: Bool, sameMachine: Bool, redirect: (@Sendable () -> any ComposioRedirectListener)? = nil) {
+    package init(composio: ComposioAPI?, desktop: Bool, sameMachine: Bool, redirect: (@Sendable () -> any ComposioRedirectListener)? = nil,
+                 redirects: RemoteRedirects, device: String) {
         self.composio = composio
         self.desktop = desktop
         self.sameMachine = sameMachine
         self.redirect = redirect
+        self.redirects = redirects
+        self.device = device
     }
 
     private let composio: ComposioAPI?
     private let desktop: Bool
-    /// `RemoteDesktopHost.isSameMachineDesktop(_:local:)`. The browser sign-in returns to this computer's loopback address, so only the
-    /// desktop app on this computer can finish it.
+    /// `RemoteDesktopHost.isSameMachineDesktop(_:local:)`. The desktop app on this computer gets the host's own redirect listener. One on
+    /// another computer sends a `redirect` of its own and the host relays it (`RemoteRedirects`).
     private let sameMachine: Bool
     private let redirect: (@Sendable () -> any ComposioRedirectListener)?
+    private let redirects: RemoteRedirects
+    private let device: String
 
     private func account() throws -> ComposioAPI {
         guard desktop else { throw RemoteDesktopHost.desktopOnly() }
@@ -107,18 +112,30 @@ package struct RemoteComposio {
     /// `POST /v1/composio/sign-in`: starts the browser sign-in and answers `{url}`, the Composio page the desktop app opens in the
     /// system browser. The host finishes the sign-in itself when Composio redirects the browser to the host's loopback listener, and
     /// `GET /v1/composio` then says `signed_in` (or `signed_out` with the error). Until then the state is `signing_in`.
-    package func signIn() async throws -> [String: Any] {
+    /// A desktop app on another computer sends `redirect` and gets `redirect_id` too: the app catches the redirect and posts it to
+    /// `POST /v1/redirects/:id`.
+    package func signIn(_ body: [String: Any] = [:]) async throws -> [String: Any] {
         let composio = try account()
-        guard sameMachine else {
-            throw RemoteDesktopHost.serverComputerOnly(reason: "the browser sign-in returns to this computer's loopback address, which a browser on another computer cannot reach.")
+        let listener: any ComposioRedirectListener
+        var relay: String?
+        if sameMachine {
+            guard let makeListener = redirect else { throw RemoteDesktopHost.unavailable("Signing in with the browser") }
+            listener = makeListener()
+        } else {
+            guard let address = try RemoteRedirects.redirect(in: body) else {
+                throw RemoteDesktopHost.serverComputerOnly(reason: "the browser sign-in returns to this computer's loopback address, which a browser on another computer cannot reach. Update the desktop app to sign in from another computer.")
+            }
+            let relayed = redirects.relay(device: device, redirect: address)
+            listener = relayed.listener
+            relay = relayed.id
         }
-        guard let makeListener = redirect else { throw RemoteDesktopHost.unavailable("Signing in with the browser") }
         // The saved credential is read first, so that reading it later cannot overwrite the state of this sign-in.
         await composio.loadCredential()
         if case .signingIn = composio.state {
+            listener.cancel()
             throw RemoteFailure(status: 409, code: APIError.Code.conflict.rawValue, message: "a sign-in is already waiting for the browser")
         }
-        let listener = makeListener()
+        redirects.setComposio(listener)
         let (links, link) = AsyncStream<URL?>.makeStream()
         let browser = ComposioAPI.Browser(redirect: { try await listener.start() }, authorize: { url in
             link.yield(url)
@@ -132,9 +149,26 @@ package struct RemoteComposio {
         }
         for await url in links {
             guard let url else { break }
-            return ["url": url.absoluteString]
+            var answer: [String: Any] = ["url": url.absoluteString]
+            if let relay { answer["redirect_id"] = relay }
+            return answer
         }
         throw RemoteFailure(status: 502, code: "composio", message: composio.error ?? "Composio's sign-in could not start")
+    }
+
+    /// `DELETE /v1/composio/sign-in`: ends the sign-in that waits for the browser, local or relayed, so the button works again. The
+    /// answer is the account, whose `error` says why it ended. Nothing happens when none is waiting.
+    package func cancelSignIn() async throws -> [String: Any] {
+        let composio = try account()
+        guard case .signingIn = composio.state else { return Self.object(composio) }
+        redirects.cancelComposio()
+        // The listener's failure ends the sign-in task with the reason. A sign-in that is not waiting for the browser yet is ended here.
+        for _ in 0..<100 {
+            guard case .signingIn = composio.state else { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        if case .signingIn = composio.state { composio.cancelSignIn() }
+        return Self.object(composio)
     }
 
     /// `PUT /v1/composio/key` with `{key}`.

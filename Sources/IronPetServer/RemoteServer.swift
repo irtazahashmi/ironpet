@@ -138,6 +138,8 @@ package final class RemoteServer {
     /// The direct and custom connections the desktop app's Connect apps page manages. Nil answers `503`.
     package var connections: ConnectionsAPI?
     private let signIns = RemoteSignIns()
+    /// The relayed browser sign-ins of the desktop apps on other computers. The timeout is 300 s, and a test sets a shorter one.
+    package var redirects = RemoteRedirects()
     /// Starts "Review all now" on the inbox. Nil when the host has no reviewer, and the route answers `503`.
     package var reviewInbox: (@MainActor () -> Void)?
     private var listeners: [HTTPListener] = []
@@ -1202,7 +1204,11 @@ package final class RemoteServer {
             let query = Self.query(request)["q"]?.first ?? ""
             return await self.composioCall(context) { try $0.search(query) }
         }
-        router.post("/v1/composio/sign-in") { [self] _, context in await self.composioCall(context) { try await $0.signIn() } }
+        router.post("/v1/composio/sign-in") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.composioCall(context) { try await $0.signIn(body) }
+        }
+        router.delete("/v1/composio/sign-in") { [self] _, context in await self.composioCall(context) { try await $0.cancelSignIn() } }
         router.put("/v1/composio/key") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.composioCall(context) { try await $0.saveKey(body) }
@@ -1379,9 +1385,20 @@ package final class RemoteServer {
             let check = Self.query(request)["check"]?.first == "1"
             return await self.connectionsCall(context) { try await $0.status(check: check) }
         }
-        router.post("/v1/connections/apps/:slug/connect") { [self] _, context in
+        router.post("/v1/connections/apps/:slug/connect") { [self] request, context in
             let slug = Self.parameter(context, "slug")
-            return await self.connectionsCall(context) { try await $0.connect(slug) }
+            let body = try await Self.object(request, context)
+            return await self.connectionsCall(context) { try await $0.connect(slug, body) }
+        }
+        // The desktop app on another computer hands over the address its browser was sent to (`RemoteRedirects`). The answer never repeats it.
+        router.post("/v1/redirects/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                try self.redirects.finish(id: id, device: context.device?.id ?? "", url: body["url"] as? String)
+                return [:]
+            }
         }
         router.get("/v1/connections/sign-ins/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
@@ -1438,14 +1455,15 @@ package final class RemoteServer {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         let remote = RemoteConnections(connections: connections, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
                                        sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), signIns: signIns,
-                                       redirect: composioRedirect)
+                                       redirect: composioRedirect, redirects: redirects, device: device.id)
         do { return Self.json(200, try await body(remote)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
-                                                                sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), redirect: composioRedirect))) } catch {
+                                                                sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), redirect: composioRedirect,
+                                                                redirects: redirects, device: device.id))) } catch {
             return Self.errorResponse(RemoteFailure(error))
         }
     }

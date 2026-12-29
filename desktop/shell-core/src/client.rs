@@ -1290,16 +1290,63 @@ impl Client {
         self.delete("/v1/composio")
     }
 
+    /// Whether a sign-in needs the relay: the server is not on this computer, so the browser's return must be caught here.
+    fn relays(&self) -> bool {
+        crate::sign_in_relay::should_relay(&self.base)
+    }
+
+    /// The listener of one relayed sign-in, bound before the request so that the request can carry its address as `redirect`.
+    fn bind_relay(relay: bool) -> Result<Option<crate::sign_in_relay::Relay>, ClientError> {
+        if !relay {
+            return Ok(None);
+        }
+        crate::sign_in_relay::Relay::bind()
+            .map(Some)
+            .map_err(|e| ClientError::Transport(format!("This computer could not listen for the browser: {e}")))
+    }
+
+    /// Starts waiting for the browser's return when the host answered with a `redirect_id`. The callback goes to
+    /// `POST /v1/redirects/:id` with the same server, token and pinned certificate. The address holds the one-time code, so nothing here
+    /// logs it or keeps an error that names it. A host that sent no id gets no listener, and the one bound for it closes.
+    fn hand_over(&self, relay: Option<crate::sign_in_relay::Relay>, redirect_id: Option<String>, authorize_url: Option<&str>) {
+        let (Some(relay), Some(id), Some(url)) = (relay, redirect_id, authorize_url) else {
+            return;
+        };
+        let client = Client::with_trust(&self.base, self.token.clone(), self.trust.clone());
+        let path = format!("/v1/redirects/{}", path_segment(&id));
+        relay.spawn(url, crate::sign_in_relay::WAIT, move |callback| {
+            let _ = client.post::<serde_json::Value>(&path, json!({ "url": callback }));
+        });
+    }
+
     /// `POST /v1/composio/sign-in`: starts the browser sign-in on the host and answers the Composio page to open. The host finishes the
-    /// sign-in when Composio sends the browser back to it, and `GET /v1/composio` then says `signed_in`.
+    /// sign-in when Composio sends the browser back, and `GET /v1/composio` then says `signed_in`. With the server on another computer
+    /// this app catches the browser's return itself and passes it to the host (`sign_in_relay`).
     pub fn composio_sign_in(&self) -> Result<String, ClientError> {
+        self.composio_sign_in_with(self.relays())
+    }
+
+    pub(crate) fn composio_sign_in_with(&self, relay: bool) -> Result<String, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Started {
+            url: Option<String>,
+            redirect_id: Option<String>,
+        }
+        let relay = Self::bind_relay(relay)?;
+        let body = match &relay {
+            Some(relay) => json!({ "redirect": relay.redirect() }),
+            None => json!({}),
+        };
         let request = self.request("POST", "/v1/composio/sign-in").timeout(Duration::from_secs(60));
-        let answer: serde_json::Value = Self::decode(self.finish(request.send_json(json!({})))?)?;
-        answer
-            .get("url")
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
-            .ok_or_else(|| ClientError::Decode("the host sent no address".into()))
+        let started: Started = Self::decode(self.finish(request.send_json(body))?)?;
+        let url = started.url.ok_or_else(|| ClientError::Decode("the host sent no address".into()))?;
+        self.hand_over(relay, started.redirect_id, Some(&url));
+        Ok(url)
+    }
+
+    /// `DELETE /v1/composio/sign-in`: ends the sign-in that waits for the browser, so Connect can be pressed again.
+    pub fn composio_cancel_sign_in(&self) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>("/v1/composio/sign-in").map(|_| ())
     }
 
     /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection, or `connected` when Composio already
@@ -1350,11 +1397,28 @@ impl Client {
     /// `POST /v1/connections/apps/:slug/connect`: starts a direct app's browser sign-in. The host listens for the redirect and finishes
     /// the sign-in itself. The answer is the page to open and the sign-in's id, or `connected` when the app already is.
     pub fn connections_connect(&self, slug: &str) -> Result<crate::connections::ConnectAnswer, ClientError> {
+        self.connections_connect_with(slug, self.relays())
+    }
+
+    pub(crate) fn connections_connect_with(&self, slug: &str, relay: bool) -> Result<crate::connections::ConnectAnswer, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Started {
+            #[serde(flatten)]
+            answer: crate::connections::ConnectAnswer,
+            redirect_id: Option<String>,
+        }
+        let relay = Self::bind_relay(relay)?;
+        let body = match &relay {
+            Some(relay) => json!({ "redirect": relay.redirect() }),
+            None => json!({}),
+        };
         let request = self.request("POST", &format!("/v1/connections/apps/{}/connect", path_segment(slug))).timeout(Duration::from_secs(60));
-        let answer: crate::connections::ConnectAnswer = Self::decode(self.finish(request.send_json(json!({})))?)?;
+        let started: Started = Self::decode(self.finish(request.send_json(body))?)?;
+        let answer = started.answer;
         if !answer.connected && (answer.url.is_none() || answer.sign_in.is_none()) {
             return Err(ClientError::Decode("the host sent no address".into()));
         }
+        self.hand_over(relay, started.redirect_id, answer.url.as_deref());
         Ok(answer)
     }
 
@@ -1393,8 +1457,27 @@ impl Client {
 
     /// `POST /v1/connections/custom`: saves a custom server. Secret values go to the host's secret store.
     pub fn connections_add(&self, draft: &serde_json::Value) -> Result<crate::connections::AddAnswer, ClientError> {
+        self.connections_add_with(draft, self.relays())
+    }
+
+    pub(crate) fn connections_add_with(&self, draft: &serde_json::Value, relay: bool) -> Result<crate::connections::AddAnswer, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Added {
+            #[serde(flatten)]
+            answer: crate::connections::AddAnswer,
+            redirect_id: Option<String>,
+        }
+        // Only a server with a browser sign-in needs the listener. A token, a header or a command never returns to this computer.
+        let browser = draft.get("auth").and_then(|v| v.as_str()) == Some("oauth") && draft.get("url").and_then(|v| v.as_str()).is_some_and(|v| !v.trim().is_empty());
+        let relay = Self::bind_relay(relay && browser)?;
+        let mut body = draft.clone();
+        if let (Some(relay), Some(object)) = (&relay, body.as_object_mut()) {
+            object.insert("redirect".into(), json!(relay.redirect()));
+        }
         let request = self.request("POST", "/v1/connections/custom").timeout(Duration::from_secs(60));
-        Self::decode(self.finish(request.send_json(draft.clone()))?)
+        let added: Added = Self::decode(self.finish(request.send_json(body))?)?;
+        self.hand_over(relay, added.redirect_id, added.answer.url.as_deref());
+        Ok(added.answer)
     }
 
     /// `PUT /v1/connections/custom/:id`: changes a custom server. A blank secret keeps the saved one.
@@ -2360,6 +2443,116 @@ mod tests {
             ]
         );
         assert_eq!(seen[5].body, r#"{"enabled":false}"#);
+    }
+
+    /// The port of the listener a relayed sign-in started, as the request told the host.
+    fn relay_port(body: &str) -> u16 {
+        let sent: serde_json::Value = serde_json::from_str(body).unwrap();
+        let redirect = url::Url::parse(sent["redirect"].as_str().expect("the request carries a redirect")).unwrap();
+        assert_eq!((redirect.scheme(), redirect.host_str(), redirect.path()), ("http", Some("127.0.0.1"), "/callback"));
+        redirect.port().unwrap()
+    }
+
+    fn browser_returns(port: u16, target: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.write_all(format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes()).unwrap();
+        let mut page = String::new();
+        let _ = stream.read_to_string(&mut page);
+        page
+    }
+
+    fn wait_for_requests(fake: &super::fake::Fake, count: usize) {
+        for _ in 0..200 {
+            if fake.seen.lock().unwrap().len() >= count {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("the host got {} requests, not {count}", fake.seen.lock().unwrap().len());
+    }
+
+    #[test]
+    fn a_composio_sign_in_for_a_server_on_another_computer_listens_sends_redirect_and_posts_the_callback() {
+        let fake = serve(vec![
+            (200, r#"{"url":"https://auth.composio.dev/authorize?client_id=c&state=right","redirect_id":"r1"}"#),
+            (200, r#"{}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let page = client.composio_sign_in_with(true).unwrap();
+        assert_eq!(page, "https://auth.composio.dev/authorize?client_id=c&state=right");
+        let port = relay_port(&fake.seen.lock().unwrap()[0].body);
+        // A callback of another window is refused and not posted.
+        let refused = browser_returns(port, "/callback?code=the-code&state=wrong");
+        assert!(refused.starts_with("HTTP/1.1 400"), "{refused}");
+        assert_eq!(fake.seen.lock().unwrap().len(), 1);
+        let accepted = browser_returns(port, "/callback?code=the-code&state=right");
+        assert!(accepted.contains("You can close this tab"), "{accepted}");
+        wait_for_requests(&fake, 2);
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[1].line, "POST /v1/redirects/r1 HTTP/1.1");
+        assert_eq!(seen[1].body, format!(r#"{{"url":"http://127.0.0.1:{port}/callback?code=the-code&state=right"}}"#));
+    }
+
+    #[test]
+    fn a_direct_app_and_an_oauth_custom_server_relay_and_a_token_server_does_not() {
+        let fake = serve(vec![
+            (200, r#"{"sign_in":"s1","url":"https://auth.example.com/authorize?state=a","redirect_id":"r1"}"#),
+            (200, r#"{}"#),
+            (200, r#"{"sign_in":"s2","url":"https://mcp.example.com/authorize?state=b","redirect_id":"r2"}"#),
+            (200, r#"{}"#),
+            (200, r#"{"connection":{"id":"c4","name":"Team","route":"custom","enabled":true,"has_secret":true}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let started = client.connections_connect_with("notion", true).unwrap();
+        assert_eq!(started.sign_in.as_deref(), Some("s1"));
+        browser_returns(relay_port(&fake.seen.lock().unwrap()[0].body), "/callback?code=c&state=a");
+        wait_for_requests(&fake, 2);
+
+        let oauth = json!({"name": "Mine", "url": "https://mcp.example.com/mcp", "auth": "oauth"});
+        let added = client.connections_add_with(&oauth, true).unwrap();
+        assert_eq!(added.sign_in.as_deref(), Some("s2"));
+        browser_returns(relay_port(&fake.seen.lock().unwrap()[2].body), "/callback?code=c&state=b");
+        wait_for_requests(&fake, 4);
+
+        let token = json!({"name": "Team", "url": "https://mcp.example.com/mcp", "auth": "token", "token": "secret-token"});
+        assert_eq!(client.connections_add_with(&token, true).unwrap().connection.unwrap().id, "c4");
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[1].line, "POST /v1/redirects/r1 HTTP/1.1");
+        assert_eq!(seen[3].line, "POST /v1/redirects/r2 HTTP/1.1");
+        assert!(!seen[4].body.contains("redirect"), "a token server never returns to this computer: {}", seen[4].body);
+    }
+
+    #[test]
+    fn a_server_on_this_computer_sends_no_redirect_and_starts_no_listener() {
+        let fake = serve(vec![
+            (200, r#"{"url":"https://auth.composio.dev/authorize?state=s"}"#),
+            (200, r#"{"sign_in":"s1","url":"https://auth.example.com/authorize"}"#),
+            (200, r#"{"sign_in":"s2","url":"https://mcp.example.com/authorize"}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert!(!client.relays(), "a loopback address needs no relay");
+        client.composio_sign_in().unwrap();
+        client.connections_connect("notion").unwrap();
+        client.connections_add(&json!({"name": "Mine", "url": "https://mcp.example.com/mcp", "auth": "oauth"})).unwrap();
+        for request in fake.seen.lock().unwrap().iter() {
+            assert!(!request.body.contains("redirect"), "{}", request.body);
+        }
+        assert!(Client::new("https://192.168.1.20:7777", None).relays());
+    }
+
+    #[test]
+    fn the_composio_sign_in_is_cancelled_by_route_and_a_host_with_no_redirect_id_is_not_relayed() {
+        let fake = serve(vec![
+            (200, r#"{"url":"https://auth.composio.dev/authorize?state=s"}"#),
+            (200, r#"{"state":"signed_out","error":"The sign-in was cancelled."}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.composio_sign_in_with(true).unwrap();
+        assert!(fake.seen.lock().unwrap()[0].body.contains("redirect"), "the request still offered an address");
+        client.composio_cancel_sign_in().unwrap();
+        assert_eq!(fake.seen.lock().unwrap()[1].line, "DELETE /v1/composio/sign-in HTTP/1.1");
     }
 
     #[test]
