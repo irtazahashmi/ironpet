@@ -429,11 +429,14 @@ package enum ClaudeAuth {
 
     /// Runs `claude auth login --claudeai`, which opens the user's browser for Claude subscription OAuth and exits when done.
     /// Cancelling the surrounding Swift Task terminates the child process group (SIGTERM, then SIGKILL after 0.5 s).
-    package static func signIn(executable: URL, spawner: ProcessSpawner, timeout: TimeInterval = 300) async throws -> ClaudeAuthStatus {
+    /// `onOutput`, when given, gets every complete line the command has printed so far (without terminal escapes) each time it prints more, so a
+    /// caller can read the sign-in address while the command waits for the browser.
+    package static func signIn(executable: URL, spawner: ProcessSpawner, timeout: TimeInterval = 300,
+                               onOutput: (@Sendable (String) -> Void)? = nil) async throws -> ClaudeAuthStatus {
         let holder = ActiveProcess()
         return try await withTaskCancellationHandler {
             let (exit, output) = try await runInteractive(executable: executable, arguments: ["auth", "login", "--claudeai"],
-                                                          spawner: spawner, timeout: timeout, holder: holder)
+                                                          spawner: spawner, timeout: timeout, holder: holder, onOutput: onOutput)
             if Task.isCancelled { throw ClaudeAgentError.signInCancelled }
             guard case .code(0) = exit else {
                 let message = stripANSI(output).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -463,7 +466,8 @@ package enum ClaudeAuth {
     }
 
     private static func runInteractive(executable: URL, arguments: [String], spawner: ProcessSpawner,
-                                       timeout: TimeInterval, holder: ActiveProcess) async throws -> (ProcessExit, String) {
+                                       timeout: TimeInterval, holder: ActiveProcess,
+                                       onOutput: (@Sendable (String) -> Void)? = nil) async throws -> (ProcessExit, String) {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let env = LoginShell.environment()
@@ -498,7 +502,19 @@ package enum ClaudeAuth {
                     }
                 }
                 timer.start()
-                let data = process.output?.readDataToEndOfFile() ?? Data()
+                var data = Data()
+                if let onOutput, let pipe = process.output {
+                    while true {
+                        let chunk = pipe.availableData
+                        if chunk.isEmpty { break }
+                        data.append(chunk)
+                        // Only whole lines: a chunk that ends inside the address must not pass as the address.
+                        let text = stripANSI(String(decoding: data, as: UTF8.self))
+                        if let end = text.lastIndex(where: \.isNewline) { onOutput(String(text[...end])) }
+                    }
+                } else {
+                    data = process.output?.readDataToEndOfFile() ?? Data()
+                }
                 process.waitUntilExit()
                 finished.signal()
                 if holder.wasCancelled {
@@ -520,6 +536,37 @@ package enum ClaudeAuth {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.5) {
             if process.isRunning { process.signalGroup(SIGKILL) }
         }
+    }
+
+    /// What Claude Code's sign-in printed about where the browser goes.
+    package enum SignInAddress: Equatable, Sendable {
+        /// The address to open, and the loopback port and path Claude Code's own listener waits on for the return.
+        case relayable(url: URL, port: UInt16, path: String)
+        /// An address the return of which cannot be relayed. `reason` is a sentence fragment that holds no address.
+        case notRelayable(reason: String)
+    }
+
+    /// Reads the sign-in address from what `claude auth login --claudeai` printed: the first `https://` address with a `redirect_uri`
+    /// query. A `redirect_uri` of `http://localhost:<port>/<path>` or `http://127.0.0.1:<port>/<path>` can be relayed to Claude Code's
+    /// listener. Any other return (Claude's own page, where the code is pasted) cannot. Nil while nothing like an address was printed.
+    package static func signInAddress(in output: String) -> SignInAddress? {
+        let text = stripANSI(output)
+        guard let pattern = try? NSRegularExpression(pattern: "https://[^\\s\"'<>\u{1B}]+") else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        for match in pattern.matches(in: text, range: range) {
+            guard let span = Range(match.range, in: text), let url = URL(string: String(text[span])),
+                  let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let target = parts.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+                  let back = URLComponents(string: target), let scheme = back.scheme else { continue }
+            guard scheme == "http", let host = back.host, host == "localhost" || host == "127.0.0.1" else {
+                return .notRelayable(reason: "Claude Code returns this sign-in to its own page, not to a loopback address that can be passed on")
+            }
+            guard let port = back.port, (1024...65535).contains(port), back.path.hasPrefix("/"), back.path.count <= 200 else {
+                return .notRelayable(reason: "Claude Code's sign-in returns to a loopback address without a usable port or path")
+            }
+            return .relayable(url: url, port: UInt16(port), path: back.path)
+        }
+        return nil
     }
 
     /// Removes terminal escape sequences so CLI errors read cleanly in UI banners.

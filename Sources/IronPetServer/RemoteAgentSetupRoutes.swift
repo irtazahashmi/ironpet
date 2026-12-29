@@ -15,20 +15,24 @@ extension RemoteServer {
         router.delete("/v1/settings/agent-setup/claude/download") { [self] _, context in
             await self.desktopHost(context) { try await $0.claudeCancelDownload() }
         }
-        router.post("/v1/settings/agent-setup/claude/sign-in") { [self] _, context in
-            await self.desktopHost(context) { try await $0.claudeSignIn() }
+        router.post("/v1/settings/agent-setup/claude/sign-in") { [self] request, context in
+            let body = try await Self.object(request, context)
+            let device = context.device?.id ?? ""
+            return await self.desktopHost(context) { try await $0.claudeSignIn(body, redirects: self.redirects, device: device) }
         }
         router.delete("/v1/settings/agent-setup/claude/sign-in") { [self] _, context in
-            await self.desktopHost(context) { try await $0.claudeCancelSignIn() }
+            await self.desktopHost(context) { try await $0.claudeCancelSignIn(redirects: self.redirects) }
         }
         router.post("/v1/settings/agent-setup/claude/sign-out") { [self] _, context in
             await self.desktopHost(context) { try await $0.claudeSignOut() }
         }
-        router.post("/v1/settings/agent-setup/chatgpt/sign-in") { [self] _, context in
-            await self.desktopHost(context) { try await $0.chatGPTSignIn() }
+        router.post("/v1/settings/agent-setup/chatgpt/sign-in") { [self] request, context in
+            let body = try await Self.object(request, context)
+            let device = context.device?.id ?? ""
+            return await self.desktopHost(context) { try await $0.chatGPTSignIn(body, redirects: self.redirects, device: device) }
         }
         router.delete("/v1/settings/agent-setup/chatgpt/sign-in") { [self] _, context in
-            await self.desktopHost(context) { try await $0.chatGPTCancelSignIn() }
+            await self.desktopHost(context) { try await $0.chatGPTCancelSignIn(redirects: self.redirects) }
         }
         router.post("/v1/settings/agent-setup/chatgpt/sign-out") { [self] _, context in
             await self.desktopHost(context) { try await $0.chatGPTSignOut() }

@@ -20,8 +20,8 @@ impl SettingsView {
                 vec![group_with(None, vec![text_line(setup::unsupported_text(*status, platform, &place))], None)]
             }
             Phase::Loaded(state) => {
-                let relay = self.state.read(cx).setup.as_ref().map(|s| ironpet_shell_core::sign_in_relay::should_relay(s.client.base_url())).unwrap_or(false);
-                let mut groups = vec![self.claude_group(state, platform, &place, relay, cx), self.builtin_group(state, platform, &place, relay, cx)];
+                let unavailable = self.pages.agent_setup.claude_unavailable.clone();
+                let mut groups = vec![self.claude_group(state, platform, &place, unavailable.as_deref(), cx), self.builtin_group(state, platform, &place, cx)];
                 groups.push(self.programs_group(state, platform, &place));
                 groups
             }
@@ -118,7 +118,7 @@ impl SettingsView {
         div().flex().items_center().gap_3().py_2().child(div().flex_1().min_w(px(0.0)).child(left)).child(div().flex_none().child(right))
     }
 
-    fn claude_group(&self, state: &setup::AgentSetup, platform: Platform, place: &Place, relay: bool, cx: &mut Context<Self>) -> Div {
+    fn claude_group(&self, state: &setup::AgentSetup, platform: Platform, place: &Place, unavailable: Option<&str>, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
         let c = &state.claude;
         let mut rows = Vec::new();
@@ -129,7 +129,7 @@ impl SettingsView {
         rows.push(Self::row_with(Self::status_block(&setup::claude_status(c), setup::claude_size(c)), right));
         if c.state == "ready" {
             let small = |text: String, colour: u32| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(colour)).child(text);
-            let (left, right) = match setup::claude_auth(c, platform, place, relay) {
+            let (left, right) = match setup::claude_auth(c, platform, place, unavailable) {
                 AuthRow::Checking(text) => (small(text.into(), p.muted), div()),
                 AuthRow::SigningIn(text) => {
                     (small(text.into(), p.muted), div().child(self.setup_button("claude-sign-in-cancel", "Cancel", p.text, SetupAction::ClaudeCancelSignIn, cx)))
@@ -158,7 +158,7 @@ impl SettingsView {
         group_with(Some("Claude Code (Claude subscription)".into()), rows, Some(setup::claude_footer(platform, place)))
     }
 
-    fn builtin_group(&self, state: &setup::AgentSetup, platform: Platform, place: &Place, relay: bool, cx: &mut Context<Self>) -> Div {
+    fn builtin_group(&self, state: &setup::AgentSetup, platform: Platform, place: &Place, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
         let b = &state.builtin;
         let mut rows = Vec::new();
@@ -183,7 +183,7 @@ impl SettingsView {
             rows.push(super::stacked("OpenAI authentication", None, segmented(choices)));
         }
         if setup::uses_chatgpt(b) {
-            rows.push(self.chatgpt_row(&b.chatgpt, platform, place, relay, cx));
+            rows.push(self.chatgpt_row(&b.chatgpt, cx));
         } else if let Some((feature, label)) = setup::key_feature(&b.provider) {
             if let Some(picker) = self.api_key_picker(feature, label, cx) {
                 rows.push(picker);
@@ -202,38 +202,27 @@ impl SettingsView {
         group_with(Some("Built-in agent".into()), rows, Some(setup::builtin_footer(platform, place)))
     }
 
-    fn chatgpt_row(&self, info: &setup::ChatGptInfo, platform: Platform, place: &Place, relay: bool, cx: &mut Context<Self>) -> Div {
+    fn chatgpt_row(&self, info: &setup::ChatGptInfo, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
         let small = |text: String, colour: u32| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(colour)).child(text);
         let sign_in = |this: &Self, title: &str, cx: &mut Context<Self>| this.setup_button("chatgpt-sign-in", title, p.text, SetupAction::ChatGptSignIn, cx);
         let sign_out = |this: &Self, cx: &mut Context<Self>| this.setup_button("chatgpt-sign-out", "Sign out", p.text, SetupAction::ChatGptSignOut, cx);
-        let (left, right) = match setup::chatgpt_row(info, platform, place, relay) {
+        let (left, right) = match setup::chatgpt_row(info) {
             ChatGptRow::SigningIn(text) => {
                 (small(text.into(), p.muted), div().child(self.setup_button("chatgpt-cancel", "Cancel", p.text, SetupAction::ChatGptCancelSignIn, cx)))
             }
             ChatGptRow::SignedIn { account } => (small(account, p.good), div().child(sign_out(self, cx))),
-            ChatGptRow::Expired { text, button, elsewhere } => {
-                let mut left = div().flex().flex_col().gap_1().child(small(text, p.bad));
-                if let Some(line) = elsewhere {
-                    left = left.child(small(line, p.muted));
-                }
-                let mut right = div().flex().items_center().gap_2();
-                if let Some(title) = button {
-                    right = right.child(sign_in(self, title, cx));
-                }
-                (left, right.child(sign_out(self, cx)))
+            ChatGptRow::Expired { text, button } => {
+                let left = div().flex().flex_col().gap_1().child(small(text, p.bad));
+                (left, div().flex().items_center().gap_2().child(sign_in(self, button, cx)).child(sign_out(self, cx)))
             }
-            ChatGptRow::SignedOut { error, button, elsewhere } => {
+            ChatGptRow::SignedOut { error, button } => {
                 let mut left = div().flex().flex_col().gap_1();
                 if let Some(error) = error {
                     left = left.child(small(error, p.bad));
                 }
-                left = left.child(small(elsewhere.unwrap_or_else(|| "Not signed in to ChatGPT.".into()), p.muted));
-                let right = match button {
-                    Some(title) => div().child(sign_in(self, title, cx)),
-                    None => div(),
-                };
-                (left, right)
+                left = left.child(small("Not signed in to ChatGPT.".into(), p.muted));
+                (left, div().child(sign_in(self, button, cx)))
             }
         };
         Self::row_with(left, right)

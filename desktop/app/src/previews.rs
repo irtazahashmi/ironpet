@@ -1985,7 +1985,7 @@ fn sample_agent_setup(case: PagesCase) -> ironpet_shell_core::agent_setup::Agent
         }
         _ => {}
     }
-    AgentSetupModel::with_phase(Phase::Loaded(Box::new(AgentSetup { claude, builtin, programs, url: None })))
+    AgentSetupModel::with_phase(Phase::Loaded(Box::new(AgentSetup { claude, builtin, programs, ..Default::default() })))
 }
 
 /// The Skills group of General: one skill installed for two agents, one with an update, one not installed, and one whose last install

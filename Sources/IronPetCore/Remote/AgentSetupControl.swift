@@ -1,5 +1,12 @@
 import Foundation
 
+/// How a Claude sign-in for a desktop app on another computer started: the address to open and the loopback port and path Claude
+/// Code's own listener waits on, or why the return cannot be relayed (the sign-in is then ended).
+package enum ClaudeRelayStart: Equatable, Sendable {
+    case address(url: URL, port: UInt16, path: String)
+    case unavailable(String)
+}
+
 /// What Settings, General on the desktop app asks the host for beyond the settings routes: Claude Code's download and Claude account,
 /// the ChatGPT account of the built-in agent, and the list of installed agents. Only a host that runs agents attaches one, and the
 /// `/v1/settings/agent-setup` routes answer `503` without it. Everything here acts on the host's own computer.
@@ -19,6 +26,11 @@ package protocol AgentSetupControl: AnyObject {
     /// Starts `claude auth login --claudeai`, which opens the browser of this computer, and returns once the state shows it.
     func signInClaude() async
     func cancelClaudeSignIn()
+    /// Starts the same sign-in for a desktop app on another computer: waits a few seconds for the address Claude Code prints. An
+    /// address whose return is a loopback address is answered with the sign-in left running. Anything else ends the sign-in.
+    func signInClaudeRelayed() async -> ClaudeRelayStart
+    /// Ends a sign-in that waits for a return that did not come, so the account line shows `reason`.
+    func failClaudeSignIn(_ reason: String)
     func signOutClaude() async
 
     var chatGPTState: ChatGPTAccount.State { get }
@@ -26,6 +38,8 @@ package protocol AgentSetupControl: AnyObject {
     /// Starts the ChatGPT sign-in and answers the address to open, or nil when the sign-in did not start (`chatGPTError` says why).
     /// The address is for the client to open. It is not stored or logged.
     func chatGPTSignIn() async -> URL?
+    /// The same with a browser half of the caller's: a desktop app on another computer catches OpenAI's answer itself.
+    func chatGPTSignIn(using browser: ChatGPTAccount.Browser) async -> URL?
     func cancelChatGPTSignIn()
     func chatGPTSignOut()
 
@@ -39,7 +53,9 @@ package final class LiveAgentSetup: AgentSetupControl {
     /// `browser` listens for the redirect of ChatGPT's sign-in and waits for it. It must not open a browser: the address goes to the
     /// client of the route.
     package init(claude: ClaudeAgentSetup = .shared, account: ChatGPTAccount = .shared, spawner: ProcessSpawner,
-                 browser: @escaping @Sendable () -> ChatGPTAccount.Browser, now: @escaping () -> Date = Date.init) {
+                 browser: @escaping @Sendable () -> ChatGPTAccount.Browser, now: @escaping () -> Date = Date.init,
+                 addressWait: TimeInterval = 8) {
+        self.addressWait = addressWait
         self.claude = claude
         self.account = account
         self.spawner = spawner
@@ -52,6 +68,8 @@ package final class LiveAgentSetup: AgentSetupControl {
     private let spawner: ProcessSpawner
     private let browser: @Sendable () -> ChatGPTAccount.Browser
     private let now: () -> Date
+    /// How long a relayed Claude sign-in waits for Claude Code to print its address.
+    private let addressWait: TimeInterval
     private var refreshedAt: Date?
     private var refreshing: Task<Void, Never>?
     private var authorizeURL: URL?
@@ -70,7 +88,10 @@ package final class LiveAgentSetup: AgentSetupControl {
         guard !claude.isInstalling, !claude.authState.isSigningIn else { return }
         let task = Task { [claude] in
             await claude.refresh()
-            if claude.isReady { await claude.refreshAuth() } else { await claude.loadOffer() }
+            if claude.isReady {
+                // A sign-in that failed or ran out keeps its reason on the page until the next sign-in or sign-out.
+                if case .failed = claude.authState {} else { await claude.refreshAuth() }
+            } else { await claude.loadOffer() }
         }
         refreshing = task
         await task.value
@@ -114,6 +135,43 @@ package final class LiveAgentSetup: AgentSetupControl {
 
     package func cancelClaudeSignIn() { claude.cancelSignIn() }
 
+    package func failClaudeSignIn(_ reason: String) { claude.failSignIn(reason) }
+
+    /// The first thing Claude Code printed that reads as a sign-in address, kept for the poll below.
+    private final class Seen: @unchecked Sendable { // The field is touched only under `lock`.
+        private let lock = NSLock()
+        private var found: ClaudeAuth.SignInAddress?
+        var value: ClaudeAuth.SignInAddress? { lock.withLock { found } }
+        func offer(_ output: String) {
+            lock.withLock { if found == nil { found = ClaudeAuth.signInAddress(in: output) } }
+        }
+    }
+
+    package func signInClaudeRelayed() async -> ClaudeRelayStart {
+        // A sign-in that waits already (an earlier try) ends first, so this one has its own process and address.
+        if claude.authState.isSigningIn { claude.cancelSignIn() }
+        let seen = Seen()
+        let finished = Flag()
+        Task { [claude] in
+            await claude.signIn(onOutput: { seen.offer($0) })
+            finished.set()
+        }
+        for _ in 0..<max(1, Int(addressWait * 50)) where seen.value == nil && !finished.value {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        switch seen.value {
+        case .relayable(let url, let port, let path):
+            return .address(url: url, port: port, path: path)
+        case .notRelayable(let reason):
+            claude.cancelSignIn()
+            return .unavailable(reason)
+        case nil:
+            let ended = finished.value
+            claude.cancelSignIn()
+            return .unavailable(ended ? "Claude Code ended before it gave a sign-in address" : "Claude Code gave no sign-in address that can be passed on")
+        }
+    }
+
     package func signOutClaude() async {
         await claude.signOut()
         refreshedAt = nil
@@ -122,7 +180,9 @@ package final class LiveAgentSetup: AgentSetupControl {
     package var chatGPTState: ChatGPTAccount.State { account.state }
     package var chatGPTError: String? { account.error }
 
-    package func chatGPTSignIn() async -> URL? {
+    package func chatGPTSignIn() async -> URL? { await chatGPTSignIn(using: browser()) }
+
+    package func chatGPTSignIn(using base: ChatGPTAccount.Browser) async -> URL? {
         if account.state == .signingIn {
             // A second press while the listener starts waits for the same address.
             for _ in 0..<500 where authorizeURL == nil && account.state == .signingIn {
@@ -131,7 +191,6 @@ package final class LiveAgentSetup: AgentSetupControl {
             return authorizeURL
         }
         authorizeURL = nil
-        let base = browser()
         let wrapped = ChatGPTAccount.Browser(redirect: base.redirect, authorize: { [weak self] url in
             await MainActor.run { self?.authorizeURL = url }
             return try await base.authorize(url)

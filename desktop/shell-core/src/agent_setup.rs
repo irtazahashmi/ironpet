@@ -113,9 +113,21 @@ pub struct AgentSetup {
     pub builtin: BuiltinInfo,
     #[serde(default)]
     pub programs: Vec<ProgramRow>,
-    /// Only in the answer to the ChatGPT sign-in: the address to open in this computer's browser. Never kept.
+    /// Only in the answer to a sign-in: the address to open in this computer's browser. Never kept.
     #[serde(default)]
     pub url: Option<String>,
+    /// Only in the answer to a sign-in of a server on another computer: the relay the app posts the browser's return to.
+    #[serde(default)]
+    pub redirect_id: Option<String>,
+    /// Only in the answer to the Claude sign-in of a server on another computer: the port and path Claude Code listens on, which
+    /// the app listens on as well.
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Only in the answer to the Claude sign-in: why the return cannot be relayed, and that the sign-in on the server was ended.
+    #[serde(default)]
+    pub relay_unavailable: Option<String>,
 }
 
 /// What a button asks the server to do.
@@ -171,9 +183,21 @@ pub fn unsupported_text(status: u16, platform: Platform, place: &Place) -> Strin
     }
 }
 
-/// "Sign in on studio for now.", where a sign-in cannot start from here yet.
+/// "Sign in on studio.", where a sign-in cannot be relayed to this computer's browser.
 pub fn sign_in_elsewhere(platform: Platform, place: &Place) -> String {
-    format!("Sign in on {} for now.", computer_name(platform, place))
+    format!("Sign in on {}.", computer_name(platform, place))
+}
+
+/// A reason of the server or of this app as a sentence: "this computer could not listen on port 5000" becomes "This computer could
+/// not listen on port 5000."
+pub fn reason_text(reason: &str) -> String {
+    let reason = reason.trim();
+    let mut chars = reason.chars();
+    let mut text: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
+    if !text.ends_with('.') {
+        text.push('.');
+    }
+    text
 }
 
 pub fn percent(fraction: f64) -> i64 {
@@ -270,24 +294,24 @@ pub enum AuthRow {
     SigningIn(&'static str),
     SignedIn { account: String },
     /// A failure or a signed-out account. `button` is the title of the sign-in button, or `None` where the sign-in has to be started
-    /// on the server's computer (`elsewhere` holds the line that says so).
+    /// on the server's computer (`elsewhere` holds the line that says so, and `message` the reason).
     SignedOut { message: Option<String>, button: Option<&'static str>, elsewhere: Option<String> },
 }
 
-/// The account line, once Claude Code is there. `relay` is true when the server is on another computer, where a sign-in cannot
-/// start from here yet.
-pub fn claude_auth(c: &ClaudeInfo, platform: Platform, place: &Place, relay: bool) -> AuthRow {
-    let elsewhere = || relay.then(|| sign_in_elsewhere(platform, place));
+/// The account line, once Claude Code is there. `unavailable` is the reason the last sign-in could not be relayed to this computer's
+/// browser (the server ended it), which takes the button away: the row says where to sign in instead.
+pub fn claude_auth(c: &ClaudeInfo, platform: Platform, place: &Place, unavailable: Option<&str>) -> AuthRow {
     match c.auth.as_str() {
         "checking" => AuthRow::Checking("Checking Claude sign-in\u{2026}"),
         "signing_in" => AuthRow::SigningIn("Finish signing in to Claude in your browser\u{2026}"),
         "signed_in" => AuthRow::SignedIn { account: c.account.clone().unwrap_or_else(|| "Signed in".into()) },
-        "failed" => AuthRow::SignedOut {
-            message: Some(c.auth_message.clone().unwrap_or_default()),
-            button: if relay { None } else { Some("Try again") },
-            elsewhere: elsewhere(),
+        _ if unavailable.is_some() => AuthRow::SignedOut {
+            message: unavailable.map(reason_text),
+            button: None,
+            elsewhere: Some(sign_in_elsewhere(platform, place)),
         },
-        _ => AuthRow::SignedOut { message: None, button: if relay { None } else { Some("Sign in with Claude") }, elsewhere: elsewhere() },
+        "failed" => AuthRow::SignedOut { message: Some(c.auth_message.clone().unwrap_or_default()), button: Some("Try again"), elsewhere: None },
+        _ => AuthRow::SignedOut { message: None, button: Some("Sign in with Claude"), elsewhere: None },
     }
 }
 
@@ -296,13 +320,12 @@ pub fn claude_auth(c: &ClaudeInfo, platform: Platform, place: &Place, relay: boo
 pub enum ChatGptRow {
     SigningIn(&'static str),
     SignedIn { account: String },
-    /// The sign-in expired: the text in red, and Sign in again (not on a server elsewhere) beside Sign out.
-    Expired { text: String, button: Option<&'static str>, elsewhere: Option<String> },
-    SignedOut { error: Option<String>, button: Option<&'static str>, elsewhere: Option<String> },
+    /// The sign-in expired: the text in red, and Sign in again beside Sign out.
+    Expired { text: String, button: &'static str },
+    SignedOut { error: Option<String>, button: &'static str },
 }
 
-pub fn chatgpt_row(g: &ChatGptInfo, platform: Platform, place: &Place, relay: bool) -> ChatGptRow {
-    let elsewhere = || relay.then(|| sign_in_elsewhere(platform, place));
+pub fn chatgpt_row(g: &ChatGptInfo) -> ChatGptRow {
     match g.state.as_str() {
         "signing_in" => ChatGptRow::SigningIn("Finish signing in to ChatGPT in your browser\u{2026}"),
         "signed_in" => ChatGptRow::SignedIn { account: g.account.clone().unwrap_or_else(|| "your ChatGPT account".into()) },
@@ -313,15 +336,10 @@ pub fn chatgpt_row(g: &ChatGptInfo, platform: Platform, place: &Place, relay: bo
                     Some(account) => format!("{account}: {detail}"),
                     None => detail,
                 },
-                button: if relay { None } else { Some("Sign in again") },
-                elsewhere: elsewhere(),
+                button: "Sign in again",
             }
         }
-        _ => ChatGptRow::SignedOut {
-            error: g.error.clone().filter(|e| !e.is_empty()),
-            button: if relay { None } else { Some("Sign in with ChatGPT") },
-            elsewhere: elsewhere(),
-        },
+        _ => ChatGptRow::SignedOut { error: g.error.clone().filter(|e| !e.is_empty()), button: "Sign in with ChatGPT" },
     }
 }
 
@@ -392,6 +410,8 @@ pub struct AgentSetupModel {
     pub error: Option<String>,
     /// An address to open in this computer's browser. The page takes it once and does not keep it.
     open_url: Option<String>,
+    /// Why the last Claude sign-in could not be relayed to this computer, until a sign-in starts or finishes. The row shows it.
+    pub claude_unavailable: Option<String>,
 }
 
 impl AgentSetupModel {
@@ -412,6 +432,11 @@ impl AgentSetupModel {
             Ok(mut setup) => {
                 if let Some(url) = setup.url.take() {
                     self.open_url = Some(url);
+                }
+                if let Some(reason) = setup.relay_unavailable.take() {
+                    self.claude_unavailable = Some(reason);
+                } else if matches!(setup.claude.auth.as_str(), "signing_in" | "signed_in") {
+                    self.claude_unavailable = None;
                 }
                 self.phase = Phase::Loaded(Box::new(setup));
                 self.error = None;
@@ -531,7 +556,7 @@ mod tests {
         let c = &model.loaded().unwrap().claude;
         assert_eq!(claude_status(c), Status::Info("Downloaded Claude Code 2.1.400.".into()));
         assert_eq!(claude_button(c), None, "nothing to download once it is ready");
-        assert!(matches!(claude_auth(c, Platform::Mac, &Place::ThisComputer, false), AuthRow::SignedOut { button: Some("Sign in with Claude"), .. }));
+        assert!(matches!(claude_auth(c, Platform::Mac, &Place::ThisComputer, None), AuthRow::SignedOut { button: Some("Sign in with Claude"), .. }));
         assert!(!model.busy(), "the poll stops");
     }
 
@@ -566,7 +591,7 @@ mod tests {
     fn the_account_line_follows_the_sign_in_states_of_the_mac() {
         let mut c = claude("ready");
         let place = Place::ThisComputer;
-        let row = |c: &ClaudeInfo| claude_auth(c, Platform::Mac, &place, false);
+        let row = |c: &ClaudeInfo| claude_auth(c, Platform::Mac, &place, None);
         c.auth = "checking".into();
         assert_eq!(row(&c), AuthRow::Checking("Checking Claude sign-in\u{2026}"));
         c.auth = "signing_in".into();
@@ -623,17 +648,16 @@ mod tests {
 
     #[test]
     fn the_chatgpt_row_follows_the_states_of_the_mac() {
-        let place = Place::ThisComputer;
         let row = |state: &str, account: Option<&str>, error: Option<&str>| {
-            chatgpt_row(&ChatGptInfo { state: state.into(), account: account.map(Into::into), error: error.map(Into::into) }, Platform::Mac, &place, false)
+            chatgpt_row(&ChatGptInfo { state: state.into(), account: account.map(Into::into), error: error.map(Into::into) })
         };
         assert_eq!(row("signing_in", None, None), ChatGptRow::SigningIn("Finish signing in to ChatGPT in your browser\u{2026}"));
         assert_eq!(row("signed_in", Some("ada@example.test"), None), ChatGptRow::SignedIn { account: "ada@example.test".into() });
         assert_eq!(
             row("expired", Some("ada@example.test"), Some("Your ChatGPT sign-in expired or was rejected. Sign in again.")),
-            ChatGptRow::Expired { text: "ada@example.test: Your ChatGPT sign-in expired or was rejected. Sign in again.".into(), button: Some("Sign in again"), elsewhere: None }
+            ChatGptRow::Expired { text: "ada@example.test: Your ChatGPT sign-in expired or was rejected. Sign in again.".into(), button: "Sign in again" }
         );
-        assert_eq!(row("signed_out", None, Some("Port 1455 is in use.")), ChatGptRow::SignedOut { error: Some("Port 1455 is in use.".into()), button: Some("Sign in with ChatGPT"), elsewhere: None });
+        assert_eq!(row("signed_out", None, Some("Port 1455 is in use.")), ChatGptRow::SignedOut { error: Some("Port 1455 is in use.".into()), button: "Sign in with ChatGPT" });
     }
 
     #[test]
@@ -679,7 +703,7 @@ mod tests {
     fn the_texts_name_the_computer_of_the_server() {
         let studio = Place::of(false, "studio");
         let here = Place::of(true, "studio");
-        assert_eq!(sign_in_elsewhere(Platform::Windows, &studio), "Sign in on studio for now.");
+        assert_eq!(sign_in_elsewhere(Platform::Windows, &studio), "Sign in on studio.");
         assert!(claude_footer(Platform::Windows, &studio).contains("on studio"));
         assert!(claude_footer(Platform::Windows, &studio).contains("the data folder of studio"));
         assert!(builtin_footer(Platform::Windows, &studio).contains("the secret store of studio"));
@@ -689,23 +713,49 @@ mod tests {
         assert!(builtin_footer(Platform::Mac, &here).contains("the secret store of this Mac"));
         assert_eq!(no_agents_text(Platform::Linux, &here), "No coding agents were found on this PC.");
         // An address is not a name.
-        assert_eq!(sign_in_elsewhere(Platform::Mac, &Place::of(false, "https://10.0.0.7:7345")), "Sign in on the server you connected to for now.");
+        assert_eq!(sign_in_elsewhere(Platform::Mac, &Place::of(false, "https://10.0.0.7:7345")), "Sign in on the server you connected to.");
     }
 
     #[test]
-    fn on_a_server_elsewhere_the_two_sign_in_rows_say_where_and_offer_no_button() {
+    fn a_server_elsewhere_shows_the_buttons_and_only_a_reason_takes_the_sign_in_button_away() {
         let studio = Place::of(false, "studio");
         let mut c = claude("ready");
-        assert_eq!(claude_auth(&c, Platform::Mac, &studio, true), AuthRow::SignedOut { message: None, button: None, elsewhere: Some("Sign in on studio for now.".into()) });
-        c.auth = "failed".into();
-        c.auth_message = Some("Not finished.".into());
-        assert_eq!(claude_auth(&c, Platform::Mac, &studio, true), AuthRow::SignedOut { message: Some("Not finished.".into()), button: None, elsewhere: Some("Sign in on studio for now.".into()) });
-        // Signed in stays signed in, with Sign out.
+        c.auth = "signed_out".into();
+        assert_eq!(claude_auth(&c, Platform::Mac, &studio, None), AuthRow::SignedOut { message: None, button: Some("Sign in with Claude"), elsewhere: None });
+        let reason = "Claude Code returns this sign-in to its own page, not to a loopback address that can be passed on";
+        assert_eq!(
+            claude_auth(&c, Platform::Mac, &studio, Some(reason)),
+            AuthRow::SignedOut {
+                message: Some("Claude Code returns this sign-in to its own page, not to a loopback address that can be passed on.".into()),
+                button: None,
+                elsewhere: Some("Sign in on studio.".into())
+            }
+        );
+        // A sign-in that waits or finished shows its own state.
+        c.auth = "signing_in".into();
+        assert!(matches!(claude_auth(&c, Platform::Mac, &studio, Some(reason)), AuthRow::SigningIn(_)));
         c.auth = "signed_in".into();
         c.account = Some("Claude Pro".into());
-        assert!(matches!(claude_auth(&c, Platform::Mac, &studio, true), AuthRow::SignedIn { .. }));
-        let g = ChatGptInfo { state: "signed_out".into(), ..Default::default() };
-        assert_eq!(chatgpt_row(&g, Platform::Mac, &studio, true), ChatGptRow::SignedOut { error: None, button: None, elsewhere: Some("Sign in on studio for now.".into()) });
+        assert!(matches!(claude_auth(&c, Platform::Mac, &studio, Some(reason)), AuthRow::SignedIn { .. }));
+        assert_eq!(reason_text("this computer could not listen on port 5000"), "This computer could not listen on port 5000.");
+    }
+
+    #[test]
+    fn the_reason_of_a_sign_in_that_cannot_be_relayed_stays_until_a_sign_in_starts() {
+        let mut ended = parse(BODY);
+        ended.relay_unavailable = Some("Claude Code gave no sign-in address that can be passed on".into());
+        let poll = parse(BODY);
+        let mut signing = parse(BODY);
+        signing.claude.auth = "signing_in".into();
+        let host = Fake::new(vec![Ok(ended), Ok(poll), Ok(signing)]);
+        let mut model = AgentSetupModel::default();
+        model.run(&host, &SetupAction::ClaudeSignIn);
+        assert_eq!(model.claude_unavailable.as_deref(), Some("Claude Code gave no sign-in address that can be passed on"));
+        assert_eq!(model.loaded().unwrap().relay_unavailable, None, "the answer does not keep it");
+        model.load(&host);
+        assert!(model.claude_unavailable.is_some(), "a poll does not clear it");
+        model.run(&host, &SetupAction::ClaudeSignIn);
+        assert_eq!(model.claude_unavailable, None, "a sign-in that starts clears it");
     }
 
     // S10
