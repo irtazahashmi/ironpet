@@ -49,6 +49,12 @@ package final class ScreenAPI {
         return await Task.detached(priority: .userInitiated) { control.recentCaptures(limit: limit) }.value
     }
 
+    /// The newest captures read on one computer, by name, or `CaptureStore.thisComputer` for the computer the store is on.
+    package func recent(limit: Int = 50, device: String) async -> [StoredCapture] {
+        let control = control
+        return await Task.detached(priority: .userInitiated) { control.recentCaptures(limit: limit, device: device) }.value
+    }
+
     package func search(_ request: ScreenSearchRequest) async throws -> [CaptureHit] {
         let query = request.query.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { throw APIError.invalid("query is required") }
@@ -164,7 +170,7 @@ extension ScreenAPI {
 
     /// Stores captures a client took on its own screen. The client redacts before it sends. Pause and the app deny lists apply as they do
     /// to a capture taken here.
-    package func ingest(_ request: ScreenIngestRequest) async throws -> ScreenIngestResult {
+    package func ingest(_ request: ScreenIngestRequest, device: String? = nil) async throws -> ScreenIngestResult {
         guard !request.captures.isEmpty else { throw APIError.invalid("captures is empty") }
         guard request.captures.count <= Self.maxIngestCaptures else {
             throw APIError.invalid("a call takes at most \(Self.maxIngestCaptures) captures")
@@ -177,6 +183,6 @@ extension ScreenAPI {
         }
         let control = control, captures = request.captures
         // A `CapabilityError` passes through unchanged, so the wire error keeps the capability and the platform.
-        return try await Task.detached(priority: .userInitiated) { try control.ingest(captures) }.value
+        return try await Task.detached(priority: .userInitiated) { try control.ingest(captures, device: device) }.value
     }
 }

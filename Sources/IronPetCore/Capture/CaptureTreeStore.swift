@@ -9,7 +9,8 @@ extension CaptureStore {
     package static let sentWindow = 120.0
 
     package struct TreeContext {
-        package init(windowId: Int64, at: Double, trigger: CaptureTrigger, app: CaptureApp, title: String, url: String? = nil) {
+        package init(windowId: Int64, at: Double, trigger: CaptureTrigger, app: CaptureApp, title: String, url: String? = nil, device: String? = nil) {
+            self.device = device
             self.windowId = windowId
             self.at = at
             self.trigger = trigger
@@ -24,6 +25,8 @@ extension CaptureStore {
         package var app: CaptureApp
         package var title: String
         package var url: String?
+        /// The computer that read the window. Nil for this one.
+        package var device: String?
     }
 
     /// One thing that changed on screen, as the change list shows it.
@@ -40,8 +43,10 @@ extension CaptureStore {
             app: String,
             appName: String,
             window: String,
-            url: String? = nil
+            url: String? = nil,
+            device: String? = nil
         ) {
+            self.device = device
             self.seen = seen
             self.kind = kind
             self.container = container
@@ -69,6 +74,8 @@ extension CaptureStore {
         package var appName: String
         package var window: String
         package var url: String?
+        /// The computer that read the window. Nil for this one.
+        package var device: String?
     }
 
     // MARK: Write
@@ -105,9 +112,9 @@ extension CaptureStore {
             let body = change.block.text
             if !body.isEmpty, !change.block.label.contains(body.replacingOccurrences(of: "\n", with: " ")) { text.append(body) }
         }
-        try db.execute("INSERT INTO capture(window_id, at, app, app_name, title, url, trigger, text, root) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        try db.execute("INSERT INTO capture(window_id, at, app, app_name, title, url, trigger, text, root, device) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                        [windowId, at, context.app.bundleId, context.app.name, context.title, context.url, context.trigger.rawValue,
-                        text.joined(separator: "\n"), prepared.root])
+                        text.joined(separator: "\n"), prepared.root, context.device])
         let id = (try db.rows("SELECT last_insert_rowid()")[0][0] as? Int64) ?? 0
         lastNodeWrites = try writeNodes(db, prepared.entries)
         for change in changes {
@@ -170,8 +177,8 @@ extension CaptureStore {
         let first = fresh.split(separator: "\n").first { $0 != "…" }.map(String.init) ?? ""
         let name = context.title.isEmpty ? (context.url ?? "") : context.title
         let label = String((name.isEmpty ? first : name + ": " + first).prefix(CaptureBlocks.maxLabelCharacters))
-        try db.execute("INSERT INTO capture(window_id, at, app, app_name, title, url, trigger, text, root) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       [context.windowId, context.at, context.app.bundleId, context.app.name, context.title, context.url, context.trigger.rawValue, fresh, prepared?.root])
+        try db.execute("INSERT INTO capture(window_id, at, app, app_name, title, url, trigger, text, root, device) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       [context.windowId, context.at, context.app.bundleId, context.app.name, context.title, context.url, context.trigger.rawValue, fresh, prepared?.root, context.device])
         let id = (try db.rows("SELECT last_insert_rowid()")[0][0] as? Int64) ?? 0
         if let prepared { lastNodeWrites = try writeNodes(db, prepared.entries) }
         let seen = try db.rows("SELECT 1 FROM capture_block_seen WHERE window_id = ? AND identity = 'page' AND seen >= ? LIMIT 1",
@@ -331,7 +338,7 @@ extension CaptureStore {
     // MARK: Read the change list
 
     /// What changed on screen in a range, oldest first: blocks that were new, edited or sent, and drafts being typed.
-    package func changes(app: String? = nil, window: String? = nil, since: Date? = nil, until: Date? = nil) -> [Change] {
+    package func changes(app: String? = nil, window: String? = nil, device: String? = nil, since: Date? = nil, until: Date? = nil) -> [Change] {
         var clauses: [String] = [], args: [Database.Value] = []
         if let app, !app.isEmpty { clauses.append("(w.app = ? COLLATE NOCASE OR w.app_name = ? COLLATE NOCASE)"); args += [app, app] }
         if let window, !window.isEmpty {
@@ -339,6 +346,7 @@ extension CaptureStore {
             let pattern = "%" + Self.likeEscaped(window) + "%"
             args += [pattern, pattern]
         }
+        if let device, !device.isEmpty { clauses.append(Self.deviceClause("w.device")); args += [device, device] }
         var blockArgs = args, draftArgs = args
         var blockClauses = clauses, draftClauses = clauses + ["d.status = 'draft'"]
         if let since { blockClauses.append("b.seen >= ?"); blockArgs.append(since.timeIntervalSince1970); draftClauses.append("d.updated >= ?"); draftArgs.append(since.timeIntervalSince1970) }
@@ -347,13 +355,13 @@ extension CaptureStore {
         let draftWhere = "WHERE " + draftClauses.joined(separator: " AND ")
         let blocks = (try? database.read {
             try $0.rows("""
-                SELECT b.seen, b.kind, b.container, b.label, b."when", b.capture_id, b.ref, w.id, w.app, w.app_name, w.title, w.url
+                SELECT b.seen, b.kind, b.container, b.label, b."when", b.capture_id, b.ref, w.id, w.app, w.app_name, w.title, w.url, w.device
                 FROM capture_block_seen b JOIN capture_window w ON w.id = b.window_id \(blockWhere) ORDER BY b.seen, b.id
                 """, blockArgs)
         }) ?? []
         let drafts = (try? database.read {
             try $0.rows("""
-                SELECT d.updated, 'draft', d.field, d.text, NULL, NULL, NULL, w.id, w.app, w.app_name, w.title, w.url
+                SELECT d.updated, 'draft', d.field, d.text, NULL, NULL, NULL, w.id, w.app, w.app_name, w.title, w.url, w.device
                 FROM capture_draft d JOIN capture_window w ON w.id = d.window_id \(draftWhere) ORDER BY d.updated
                 """, draftArgs)
         }) ?? []
@@ -363,7 +371,7 @@ extension CaptureStore {
             func read(_ value: Database.Value) -> String? { (value as? String).map { filter.filterOnRead($0, app: app) } }
             return Change(seen: Date(timeIntervalSince1970: row[0] as? Double ?? 0), kind: kind, container: read(row[2]), label: read(row[3]) ?? "",
                           when: read(row[4]), capture: row[5] as? Int64, ref: row[6] as? String, windowId: row[7] as? Int64 ?? 0, app: app,
-                          appName: row[9] as? String ?? app, window: row[10] as? String ?? "", url: row[11] as? String)
+                          appName: row[9] as? String ?? app, window: row[10] as? String ?? "", url: row[11] as? String, device: row[12] as? String)
         }.sorted { $0.seen < $1.seen }
     }
 }

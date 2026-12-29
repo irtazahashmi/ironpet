@@ -226,6 +226,9 @@ pub struct SettingsView {
     confirm: Pending,
     /// A problem of the screen itself, such as a website that is not one.
     local_error: Option<String>,
+    /// What the "On this computer" group shows, in a preview. A real run reads the service.
+    #[cfg(feature = "previews")]
+    preview_history: Option<ironpet_shell_core::screen_history::service::Snapshot>,
     /// Whether this system starts the app at login, read when the page opens and after each change.
     launch_at_login: bool,
     /// What the system allows, read again when a page opens and when the window gets focus.
@@ -447,6 +450,8 @@ impl SettingsView {
             thumbs_busy: false,
             gallery_ui: Default::default(),
             local_error: None,
+            #[cfg(feature = "previews")]
+            preview_history: None,
             launch_at_login: Self::read_login(),
             permissions: Self::read_permissions(),
             commands: std::cell::RefCell::new(CommandsState::read()),
@@ -525,6 +530,8 @@ impl SettingsView {
             thumbs_busy: false,
             gallery_ui: Default::default(),
             local_error: None,
+            #[cfg(feature = "previews")]
+            preview_history: None,
             launch_at_login: Self::read_login(),
             permissions: Self::read_permissions(),
             commands: std::cell::RefCell::new(CommandsState::read()),
@@ -599,6 +606,12 @@ impl SettingsView {
     #[cfg(feature = "previews")]
     pub fn preview_apps_search(&mut self, text: &str, cx: &mut Context<Self>) {
         self.inputs.apps_search.update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// The "On this computer" group of the Screen page, with this state, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_screen_history(&mut self, snapshot: ironpet_shell_core::screen_history::service::Snapshot) {
+        self.preview_history = Some(snapshot);
     }
 
     /// Scrolls the page down, for previews of a part below the first screen.
@@ -720,6 +733,17 @@ impl SettingsView {
         }
         self.local_error = service.set_switch(group, !on).err().map(|e| format!("Could not change the switch: {e}"));
         self.commands.borrow_mut().refresh(true);
+        cx.notify();
+    }
+
+    /// The "On this computer" switch of the Screen page. The first time it goes on, macOS is asked for Accessibility while the person is here.
+    pub(super) fn toggle_screen_history(&mut self, cx: &mut Context<Self>) {
+        let service = ironpet_shell_core::screen_history::service::global();
+        let on = service.snapshot().on;
+        if !on {
+            ironpet_shell_core::device_tools::service::global().request_desktop_access();
+        }
+        self.local_error = service.set_switch(!on).err().map(|e| format!("Could not change the switch: {e}"));
         cx.notify();
     }
 
@@ -1195,6 +1219,7 @@ impl SettingsView {
             if done {
                 // The channel and every command it started end with the pairing.
                 ironpet_shell_core::device_tools::service::global().close();
+                ironpet_shell_core::screen_history::service::global().close();
                 state.update(cx, |state, cx| {
                     state.unpaired = true;
                     cx.notify();

@@ -156,6 +156,9 @@ package final class RemoteService: @unchecked Sendable {
     package static let touchInterval: TimeInterval = 30
     /// Screen requests one device may make in an hour. The next one gets 429.
     package static let screenPerHour = 200
+    /// Batches of captures one desktop app may post in an hour. They count apart from the reads above, so a client that keeps history
+    /// does not use up the reads of its own Screen page. The next one gets 429.
+    package static let screenIngestPerHour = 720
 
     package let store: RemoteStore
     package let identity: RemoteIdentity
@@ -248,6 +251,7 @@ package final class RemoteService: @unchecked Sendable {
     private var buckets: [String: Bucket] = [:]
     private var touched: [String: Date] = [:]
     private var screenWindows: [String: Window] = [:]
+    private var screenIngestWindows: [String: Window] = [:]
     private var sockets: [UUID: (device: String, kind: String, close: @Sendable () -> Void)] = [:]
     private var lastPrune = Date.distantPast
 
@@ -663,6 +667,7 @@ package final class RemoteService: @unchecked Sendable {
         buckets[id] = nil
         touched[id] = nil
         screenWindows[id] = nil
+        screenIngestWindows[id] = nil
         lock.unlock()
         activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind("remote.revoked"), ref: id, title: "Revoked \(name ?? "a device")"))
         onDevicesChanged?()
@@ -689,6 +694,7 @@ package final class RemoteService: @unchecked Sendable {
         buckets = [:]
         touched = [:]
         screenWindows = [:]
+        screenIngestWindows = [:]
         lock.unlock()
         activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind("remote.revoked_all"), ref: "all", title: "Revoked \(count) device\(count == 1 ? "" : "s") and made a new certificate"))
         onDevicesChanged?()
@@ -811,6 +817,18 @@ package final class RemoteService: @unchecked Sendable {
         let allowed = window.hit(at: at, limit: Self.screenPerHour, span: 3600)
         let wait = window.hits.first.map { max(1, Int((3600 - at.timeIntervalSince($0)).rounded(.up))) } ?? 1
         screenWindows[device.id] = window
+        return allowed ? .allowed : .limited(retryAfter: wait)
+    }
+
+    /// Counts a batch of captures a desktop app posts against its hourly limit. The caller has already checked Full control.
+    package func authorizeScreenIngest(_ device: RemoteDevice) -> RemoteScreenGate {
+        let at = now()
+        lock.lock()
+        defer { lock.unlock() }
+        var window = screenIngestWindows[device.id] ?? Window()
+        let allowed = window.hit(at: at, limit: Self.screenIngestPerHour, span: 3600)
+        let wait = window.hits.first.map { max(1, Int((3600 - at.timeIntervalSince($0)).rounded(.up))) } ?? 1
+        screenIngestWindows[device.id] = window
         return allowed ? .allowed : .limited(retryAfter: wait)
     }
 

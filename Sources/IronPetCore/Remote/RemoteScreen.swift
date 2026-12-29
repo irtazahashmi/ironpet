@@ -29,7 +29,7 @@ package struct RemoteScreen {
     /// `since` (default today), `until`, `app` and `window`, as `screen_window` without an id.
     package func changes(query: [String: [String]]) throws -> [String: Any] {
         var args: [String: Any] = ["since": query["since"]?.first ?? "today"]
-        for key in ["until", "app", "window"] { if let value = query[key]?.first, !value.isEmpty { args[key] = value } }
+        for key in ["until", "app", "window", "device"] { if let value = query[key]?.first, !value.isEmpty { args[key] = value } }
         return try tool("screen_window", args)
     }
 
@@ -49,7 +49,7 @@ package struct RemoteScreen {
     package func search(query: [String: [String]]) throws -> [String: Any] {
         guard let q = query["q"]?.first, !q.trimmingCharacters(in: .whitespaces).isEmpty else { throw RemoteFailure.invalid("q is required") }
         var args: [String: Any] = ["query": q]
-        for key in ["app", "since", "until"] { if let value = query[key]?.first, !value.isEmpty { args[key] = value } }
+        for key in ["app", "device", "since", "until"] { if let value = query[key]?.first, !value.isEmpty { args[key] = value } }
         if let limit = query["limit"]?.first {
             guard let value = Int(limit), (1...Self.maxSearchResults).contains(value) else { throw RemoteFailure.invalid("limit must be a number from 1 to \(Self.maxSearchResults)") }
             args["limit"] = value

@@ -146,8 +146,10 @@ package struct StoredCapture: Equatable, Identifiable, Sendable {
         url: String? = nil,
         trigger: String,
         text: String,
-        root: String? = nil
+        root: String? = nil,
+        device: String? = nil
     ) {
+        self.device = device
         self.id = id
         self.at = at
         self.app = app
@@ -169,11 +171,14 @@ package struct StoredCapture: Equatable, Identifiable, Sendable {
     package var text: String
     /// The root hash of the stored accessibility tree. Nil for a capture of text only.
     package var root: String? = nil
+    /// The computer that read the window. Nil for the computer the store is on.
+    package var device: String? = nil
 }
 
 /// A search result: the capture without its whole text.
 package struct CaptureHit: Equatable, Identifiable, Sendable {
-    package init(id: Int64, at: Date, app: String, appName: String, window: String, url: String? = nil, snippet: String) {
+    package init(id: Int64, at: Date, app: String, appName: String, window: String, url: String? = nil, snippet: String, device: String? = nil) {
+        self.device = device
         self.id = id
         self.at = at
         self.app = app
@@ -190,4 +195,6 @@ package struct CaptureHit: Equatable, Identifiable, Sendable {
     package var window: String
     package var url: String?
     package var snippet: String
+    /// The computer that read the window. Nil for the computer the store is on.
+    package var device: String?
 }

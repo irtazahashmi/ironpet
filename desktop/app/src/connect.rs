@@ -38,6 +38,7 @@ pub fn connect<V: 'static>(
         let local = ironpet_shell_core::local_server::local();
         let switched = switch_server(&link, &this_device_name(), &store, Duration::from_secs(1), || {}, || {
             ironpet_shell_core::device_tools::service::global().close();
+            ironpet_shell_core::screen_history::service::global().close();
             // A switch to another computer asks this computer's server to quit and does not start it again.
             local.stop_for_switch(old.as_ref(), &new_base);
         })

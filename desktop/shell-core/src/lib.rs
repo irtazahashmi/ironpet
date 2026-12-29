@@ -59,6 +59,7 @@ pub mod permissions;
 pub mod prompts;
 pub mod qr;
 pub mod screen;
+pub mod screen_history;
 pub mod secret;
 pub mod server;
 pub mod server_screens;

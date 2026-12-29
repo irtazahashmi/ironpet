@@ -29,6 +29,8 @@ use ironpet_shell_core::device_tools::desktop::{
 };
 use ironpet_shell_core::device_tools::screen::ScreenPermission;
 
+pub mod history;
+
 type AXError = i32;
 
 const AX_INVALID_ELEMENT: AXError = -25202;
@@ -247,6 +249,12 @@ impl MacDesktop {
             .or_else(|| windows.iter().find(|w| !window.title.is_empty() && titled(w)))
             .cloned()
             .ok_or(SourceError::Gone)
+    }
+
+    /// The page address of a browser window (`AXDocument` of the window), for screen history. `None` for a window with none.
+    pub fn window_url(&self, window: &DesktopWindow) -> Option<String> {
+        let element = self.window_element(window).ok()?;
+        text(&element, "AXDocument").filter(|u| !u.is_empty())
     }
 
     fn read(&self, element: &CFType, depth: usize, budget: &Budget, created: &mut Vec<u64>) -> Node {

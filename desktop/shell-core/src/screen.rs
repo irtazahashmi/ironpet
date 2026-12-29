@@ -148,6 +148,8 @@ pub struct Window {
     pub url: Option<String>,
     /// How many older changes the host's cap left out.
     pub more: Option<i64>,
+    /// The computer that read the window, when it is not the server's own.
+    pub device: Option<String>,
 }
 
 /// One row of the Mac's Screen list: a capture with the first line of its text.
@@ -160,6 +162,8 @@ pub struct RecentCapture {
     pub window: String,
     pub url: Option<String>,
     pub text: String,
+    /// The computer that read the window, when it is not the server's own.
+    pub device: Option<String>,
 }
 
 /// `GET /v1/screen/recent`: the newest captures and what the summary line and footer of the Mac's Screen section say.
@@ -182,7 +186,14 @@ impl Recent {
 
     /// The footer: "Text is stored on this PC with secrets redacted, and is deleted after 30 days."
     pub fn footer(&self) -> String {
-        format!("Text is stored on this PC with secrets redacted, and is deleted after {} days.", if self.retention_days > 0 { self.retention_days } else { 30 })
+        self.footer_on(None)
+    }
+
+    /// The footer for a server on another computer: "Text is stored on Studio with secrets redacted, and is deleted after 30 days."
+    /// `None` is the server on this computer.
+    pub fn footer_on(&self, other_server: Option<&str>) -> String {
+        let place = other_server.map(str::trim).filter(|n| !n.is_empty()).unwrap_or("this PC");
+        format!("Text is stored on {place} with secrets redacted, and is deleted after {} days.", if self.retention_days > 0 { self.retention_days } else { 30 })
     }
 }
 
@@ -203,6 +214,8 @@ pub struct Hit {
     pub window: String,
     pub snippet: String,
     pub url: Option<String>,
+    /// The computer that read the window, when it is not the server's own.
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,6 +243,8 @@ pub struct Capture {
     /// The public `screen_<hex>` id.
     #[serde(rename = "ref")]
     pub reference: Option<String>,
+    /// The computer that read the window, when it is not the server's own.
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -270,7 +285,7 @@ pub fn parse_change(line: &str) -> ChangeLine {
 /// "App \u{b7} window".
 pub fn window_title(window: &Window) -> String {
     let name = if window.window.is_empty() { window.url.clone().unwrap_or_else(|| "Untitled window".into()) } else { window.window.clone() };
-    format!("{} \u{b7} {name}", window.app)
+    with_device(format!("{} \u{b7} {name}", window.app), window.device.as_deref())
 }
 
 /// How far back the change list reaches. `param` is what the host's `since` takes.
@@ -599,10 +614,32 @@ pub fn capture_title(app: &str, window: &str, url: Option<&str>) -> String {
     format!("{app}: {name}")
 }
 
+/// The title with the computer that read the window: "Notes: Budget, on Studio". A capture the server took itself has no device.
+pub fn with_device(title: String, device: Option<&str>) -> String {
+    match device.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(device) => format!("{title}, on {device}"),
+        None => title,
+    }
+}
+
 /// The stored text of a capture, one entry per line, with the blank ends trimmed. The outline wins over the text, as on the phone.
 pub fn text_lines(capture: &Capture) -> Vec<String> {
     let text = capture.outline.as_deref().or(capture.text.as_deref()).unwrap_or("");
     text.trim_matches('\n').lines().map(|l| l.trim_end().to_string()).collect()
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn a_hit_from_another_computer_names_it_and_one_from_the_server_does_not() {
+        let hit: Hit = serde_json::from_str(r#"{"id":1,"app":"Notes","window":"Budget","device":"Studio","snippet":"x"}"#).unwrap();
+        assert_eq!(with_device(capture_title(&hit.app, &hit.window, None), hit.device.as_deref()), "Notes: Budget, on Studio");
+        let own: Hit = serde_json::from_str(r#"{"id":2,"app":"Notes","window":"Budget","snippet":"x"}"#).unwrap();
+        assert_eq!(own.device, None);
+        assert_eq!(with_device(capture_title(&own.app, &own.window, None), own.device.as_deref()), "Notes: Budget");
+    }
 }
 
 #[cfg(test)]
@@ -779,6 +816,7 @@ mod tests {
         assert_eq!(model.status().unwrap().capture_count, 12);
         assert_eq!(model.recent().unwrap().captures.len(), 1);
         assert_eq!(model.recent().unwrap().footer(), "Text is stored on this PC with secrets redacted, and is deleted after 14 days.");
+        assert_eq!(model.recent().unwrap().footer_on(Some("Studio")), "Text is stored on Studio with secrets redacted, and is deleted after 14 days.");
         assert_eq!(model.empty_text(), None);
         assert_eq!(client.screen_search("q4 budget & more").unwrap().len(), 0);
         assert_eq!(client.screen_capture(3).unwrap().text.as_deref(), Some("Hello"));

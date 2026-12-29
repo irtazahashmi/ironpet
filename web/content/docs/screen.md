@@ -7,7 +7,7 @@ order: 8
 
 Your pet can look at your screen in three ways. Screenshot shortcuts open a chat about what you're looking at. Screen capture, off by default, keeps searchable text of the windows you use. Desktop control, also off by default, lets your agents operate other Mac apps; see [Desktop control](/docs/desktop/).
 
-**Systems.** The tools that let an agent take a picture of the screen work on macOS, Windows and Linux (X11, and Wayland through the desktop portal). Screen capture, the searchable history, works on macOS only, because the text comes from Accessibility and Vision. Linux and Windows have no capture, and the Screen settings say so. Desktop control works on macOS and Windows and not on Linux yet. The two screenshot shortcuts below are in the Mac app and are not among the desktop app's shortcuts.
+**Systems.** The tools that let an agent take a picture of the screen work on macOS, Windows and Linux (X11, and Wayland through the desktop portal). Screen capture, the searchable history, works on macOS only, because the text comes from Accessibility and Vision. Linux and Windows have no capture, and the Screen settings say so. The desktop app on a Mac can also keep the history of its own computer on a server that runs on another computer (see [Screen history of a computer with a server elsewhere](#screen-history-of-a-computer-with-a-server-elsewhere)). Desktop control works on macOS and Windows and not on Linux yet. The two screenshot shortcuts below are in the Mac app and are not among the desktop app's shortcuts.
 
 ## Screenshot shortcuts
 
@@ -84,6 +84,16 @@ Whatever the settings say, ironpet never captures password managers and authenti
 | Retention | `screenCapture.retentionDays` | Default 30. Older captures, and the stored tree nodes no remaining capture uses, are deleted |
 
 Pause capture from the pet menu or Settings. The **Screen** section of the ironpet window lists the latest captures (time, app, window and first lines) and searches everything stored. Settings has a **Delete all captures** button.
+
+### Screen history of a computer with a server elsewhere
+
+When the desktop app on a Mac is paired with a server on another computer, the server captures its own screen, and nothing of this computer is captured. Settings, Screen then shows a group **On this computer** with the switch **Keep screen history of this computer**. It is off for every pairing, and a new pairing finds it off again.
+
+With the switch on, the app reads the text of the window in front through Accessibility, as the server does for its own screen, keeps what is new, and sends it over the paired, pinned connection to the server. The server stores it with the name of this computer, so a search on the server finds the text and names the computer, and the Screen section shows "on <computer>" next to each result. The app needs Accessibility, which macOS asks for the first time you turn the switch on. It reads text only. A window whose text Accessibility cannot read is skipped, because this computer sends no screenshots and runs no Vision text reading. The group says how many windows were skipped in the last hour.
+
+What never leaves this computer: the text of password fields, windows of password managers and other apps on the built-in list, apps on the server's Never capture list, private browser windows, pages on denied hosts, local files and browser-internal pages, and anything while the screen is locked. The server stores nothing while its capture is paused. The app checks all of it before sending, and the server checks the apps, the private windows and the addresses again. Redaction of secrets in the text runs on the server, as for its own screen.
+
+The app reads when something changes (a switch of app or window, typing that pauses, scrolling that stops, a click), and otherwise every 10 seconds, less often while nothing changes (up to every 5 minutes), and half as often on battery. It sends nothing when the text did not change. While the server cannot be reached, up to 200 captures wait on this computer. Past that the oldest are dropped, and the group says how many. Nothing waiting is saved to disk. With a server on the same computer the switch is not shown, because that server captures for itself.
 
 ### The tools
 

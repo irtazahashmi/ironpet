@@ -39,15 +39,18 @@ public struct RemoteScreenWindow: Codable, Equatable, Hashable, Identifiable, Se
     public var url: String?
     /// How many older changes the cap left out.
     public var more: Int?
+    /// The computer that read the window, when it is not the server's own. Nil from a server that does not say.
+    public var device: String?
 
     public var id: String { "\(app)\u{1F}\(window)\u{1F}\(url ?? "")" }
 
     enum CodingKeys: String, CodingKey {
-        case app, window, changes, url, more
+        case app, window, changes, url, more, device
         case container = "in"
     }
 
-    public init(app: String, window: String, container: String? = nil, changes: [String], url: String? = nil, more: Int? = nil) {
+    public init(app: String, window: String, container: String? = nil, changes: [String], url: String? = nil, more: Int? = nil, device: String? = nil) {
+        self.device = device
         self.app = app; self.window = window; self.container = container; self.changes = changes; self.url = url; self.more = more
     }
 
@@ -77,13 +80,16 @@ public struct RemoteScreenHit: Codable, Equatable, Hashable, Identifiable, Senda
     public var window: String
     public var snippet: String
     public var url: String?
+    /// The computer that read the window, when it is not the server's own. Nil from a server that does not say.
+    public var device: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, time, app, window, snippet, url
+        case id, time, app, window, snippet, url, device
         case bundleID = "bundle_id"
     }
 
-    public init(id: Int, time: Date, app: String, bundleID: String = "", window: String, snippet: String, url: String? = nil) {
+    public init(id: Int, time: Date, app: String, bundleID: String = "", window: String, snippet: String, url: String? = nil, device: String? = nil) {
+        self.device = device
         self.id = id; self.time = time; self.app = app; self.bundleID = bundleID; self.window = window; self.snippet = snippet; self.url = url
     }
 }
@@ -112,15 +118,18 @@ public struct RemoteScreenCapture: Codable, Equatable, Identifiable, Sendable {
     public var elements: String?
     /// The public `screen_<hex>` id. Nil from a Mac older than record ids.
     public var ref: String?
+    /// The computer that read the window, when it is not the server's own. Nil from a server that does not say.
+    public var device: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, time, app, window, trigger, url, text, root, role, outline, elements, ref
+        case id, time, app, window, trigger, url, text, root, role, outline, elements, ref, device
         case bundleID = "bundle_id"
     }
 
     public init(id: Int, time: Date, app: String, bundleID: String = "", window: String, trigger: String = "", url: String? = nil,
                 text: String? = nil, root: String? = nil, role: String? = nil, outline: String? = nil, elements: String? = nil,
-                ref: String? = nil) {
+                ref: String? = nil, device: String? = nil) {
+        self.device = device
         self.id = id; self.time = time; self.app = app; self.bundleID = bundleID; self.window = window; self.trigger = trigger; self.url = url
         self.text = text; self.root = root; self.role = role; self.outline = outline; self.elements = elements; self.ref = ref
     }
