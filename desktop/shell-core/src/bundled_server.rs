@@ -783,16 +783,198 @@ pub fn front_plan(
     Some(FrontPlan { tls_folder, listen: SocketAddr::new(ip, front_port), upstream, name: None, node_id: None })
 }
 
-/// The port to remember after the front started: the phone answer's port when the plan came from the answer, else the old value
-/// stays. A plan from the app's own switch never changes it.
-pub fn remembered_front_port(plan_from_phone: bool, listen_port: u16, old: Option<u16>) -> Option<u16> {
-    if plan_from_phone { Some(listen_port) } else { old }
+/// The front a usable answer named, as the app remembers it between starts: where it listens and how it announces itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RememberedFront {
+    pub address: String,
+    pub port: u16,
+    pub name: Option<String>,
+    pub node_id: Option<String>,
 }
 
-/// Whether `front_plan` takes its listen address from the server's phone answer.
-pub fn plan_is_from_phone(phone: Option<&PhoneInfo>) -> bool {
-    matches!(phone, Some(PhoneInfo { enabled: true, address: Some(a), port: Some(_) })
-        if a.parse::<std::net::IpAddr>().is_ok_and(|ip| !ip.is_unspecified()))
+impl RememberedFront {
+    /// The front for this address and port, or `None` when the address is not a concrete one.
+    pub fn plan(&self, upstream: u16, tls_folder: PathBuf) -> Option<FrontPlan> {
+        let ip = self.address.parse::<std::net::IpAddr>().ok().filter(|ip| !ip.is_unspecified())?;
+        Some(FrontPlan { tls_folder, listen: SocketAddr::new(ip, self.port), upstream, name: self.name.clone(), node_id: self.node_id.clone() })
+    }
+}
+
+/// Why `GET /v1/server` gave the front nothing to follow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unusable {
+    /// Nothing answered: the connection failed or timed out.
+    NoAnswer(String),
+    /// The port is open but the answer was an error status. 401 and 403 have their own variants.
+    Http(u16),
+    Unauthorized,
+    Forbidden,
+    /// The answer was not the JSON the app expects.
+    BadJson,
+    /// The answer has no `phone` part (an older server).
+    PhoneMissing,
+    PhoneDisabled,
+    /// The phone part is enabled but names no concrete address or port.
+    NoAddress,
+    /// The pairing store could not be read, so there was no token to ask with.
+    PairingStore(String),
+}
+
+impl Unusable {
+    pub fn reason(&self) -> String {
+        match self {
+            Self::NoAnswer(_) => "the server did not answer".into(),
+            Self::Http(status) => format!("the server answered HTTP {status}"),
+            Self::Unauthorized => "the server answered 401, so it did not accept the token".into(),
+            Self::Forbidden => "the server answered 403".into(),
+            Self::BadJson => "the server's answer was not the expected JSON".into(),
+            Self::PhoneMissing => "the server's answer has no phone part".into(),
+            Self::PhoneDisabled => "remote access is off on the server".into(),
+            Self::NoAddress => "the server names no usable address or port".into(),
+            Self::PairingStore(e) => format!("the pairing store could not be read ({e})"),
+        }
+    }
+}
+
+/// What `GET /v1/server` gave the phone front.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhoneAnswer {
+    /// Enabled, with a concrete address and port.
+    Usable(RememberedFront),
+    Unusable(Unusable),
+}
+
+/// Sorts the result of `GET /v1/server` into a usable answer or the reason it is not one. Pure.
+pub fn classify_phone_answer(result: Result<ServerInfo, ClientError>) -> PhoneAnswer {
+    let info = match result {
+        Ok(info) => info,
+        Err(ClientError::Transport(e)) => return PhoneAnswer::Unusable(Unusable::NoAnswer(e)),
+        Err(ClientError::Decode(_)) => return PhoneAnswer::Unusable(Unusable::BadJson),
+        Err(ClientError::Api { status: 401, .. }) => return PhoneAnswer::Unusable(Unusable::Unauthorized),
+        Err(ClientError::Api { status: 403, .. }) => return PhoneAnswer::Unusable(Unusable::Forbidden),
+        Err(ClientError::Api { status, .. }) => return PhoneAnswer::Unusable(Unusable::Http(status)),
+    };
+    let Some(phone) = info.phone else { return PhoneAnswer::Unusable(Unusable::PhoneMissing) };
+    if !phone.enabled {
+        return PhoneAnswer::Unusable(Unusable::PhoneDisabled);
+    }
+    let concrete = phone.address.filter(|a| a.parse::<std::net::IpAddr>().is_ok_and(|ip| !ip.is_unspecified()));
+    match (concrete, phone.port) {
+        (Some(address), Some(port)) => PhoneAnswer::Usable(RememberedFront { address, port, name: info.machine_name, node_id: info.node_id }),
+        _ => PhoneAnswer::Unusable(Unusable::NoAddress),
+    }
+}
+
+/// `GET /v1/server` for the front, with the reason when it is not usable.
+pub fn phone_answer(port: u16, token: &str) -> PhoneAnswer {
+    classify_phone_answer(Client::new(&base(port), Some(token.to_string())).get::<ServerInfo>("/v1/server"))
+}
+
+/// What the app does about the front after one look at the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrontAction {
+    /// Leave the running front as it is.
+    Keep,
+    /// Run the front with these arguments. `FrontFile::ensure` does nothing when they already run.
+    Start(FrontPlan, StartFrom),
+    Stop,
+}
+
+/// Where a started front's arguments came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartFrom {
+    /// The server's usable answer.
+    Answer,
+    /// The front the last usable answer named.
+    Remembered,
+    /// The address found on this computer.
+    Detected,
+}
+
+/// The rule for the phone front. Pure.
+///
+/// - Usable answer: follow it, with the switch on or off. The server reports its phone address when the Mac app's remote API was on.
+/// - Switch off and an unusable answer: stop.
+/// - Unusable answer with a front running: leave it alone, so a worse front never replaces a good one.
+/// - Unusable answer, nothing running: the remembered front, else `fallback`, else stop.
+pub fn front_decision(
+    answer: &PhoneAnswer,
+    switch: bool,
+    running: bool,
+    remembered: Option<&RememberedFront>,
+    fallback: Option<FrontPlan>,
+    upstream: u16,
+    tls_folder: &Path,
+) -> FrontAction {
+    let tls = || tls_folder.to_path_buf();
+    match answer {
+        PhoneAnswer::Usable(front) => match front.plan(upstream, tls()) {
+            Some(plan) => FrontAction::Start(plan, StartFrom::Answer),
+            None => FrontAction::Stop,
+        },
+        PhoneAnswer::Unusable(_) if !switch => FrontAction::Stop,
+        PhoneAnswer::Unusable(_) if running => FrontAction::Keep,
+        PhoneAnswer::Unusable(_) => {
+            if let Some(plan) = remembered.and_then(|r| r.plan(upstream, tls())) {
+                FrontAction::Start(plan, StartFrom::Remembered)
+            } else if let Some(plan) = fallback {
+                FrontAction::Start(plan, StartFrom::Detected)
+            } else {
+                FrontAction::Stop
+            }
+        }
+    }
+}
+
+/// The address and port after `--listen` in a running front's arguments.
+pub fn listen_of_args(args: &str) -> Option<SocketAddr> {
+    let mut words = args.split_whitespace();
+    words.find(|w| *w == "--listen")?;
+    words.next()?.parse().ok()
+}
+
+/// How long after one apply the next is due.
+pub const RETRY_SOON: Duration = Duration::from_secs(5);
+pub const RETRY_LATER: Duration = Duration::from_secs(60);
+
+/// When the app looks at the front again: soon after an unusable answer or a front that does not listen, later after a usable one.
+/// Pure: the caller passes the clock.
+#[derive(Debug, Default)]
+pub struct FrontRetry {
+    due: Option<Instant>,
+}
+
+impl FrontRetry {
+    /// Whether an apply is due. The first call is always due.
+    pub fn is_due(&self, now: Instant) -> bool {
+        self.due.is_none_or(|due| now >= due)
+    }
+
+    /// Records that an apply ran. `settled` is true after a usable answer and a front that listens.
+    pub fn applied(&mut self, now: Instant, settled: bool) {
+        self.due = Some(now + if settled { RETRY_LATER } else { RETRY_SOON });
+    }
+
+    /// After a server restart the next look is due at once.
+    pub fn reset(&mut self) {
+        self.due = None;
+    }
+}
+
+/// Keeps the log line of a front outcome from repeating: true only when `line` differs from the last one.
+#[derive(Debug, Default)]
+pub struct LogDedupe {
+    last: Option<String>,
+}
+
+impl LogDedupe {
+    pub fn is_new(&mut self, line: &str) -> bool {
+        if self.last.as_deref() == Some(line) {
+            return false;
+        }
+        self.last = Some(line.to_string());
+        true
+    }
 }
 
 /// `ironpet-front serve --tls <folder> --listen <addr:port> --upstream <port>`
@@ -2016,19 +2198,131 @@ mod tests {
         assert_eq!(none.listen, "10.0.0.2:47372".parse().unwrap());
     }
 
+    fn info_with(phone: Option<PhoneInfo>) -> ServerInfo {
+        ServerInfo {
+            version: "1.0.0".into(),
+            build: None,
+            schema: None,
+            pid: None,
+            phone,
+            machine_name: Some("Test".into()),
+            node_id: Some("node-1".into()),
+        }
+    }
+
+    fn api(status: u16) -> ClientError {
+        ClientError::Api { status, code: String::new(), message: String::new(), retry_after: None }
+    }
+
+    fn tailscale() -> RememberedFront {
+        RememberedFront { address: "100.64.0.9".into(), port: 47380, name: Some("Test".into()), node_id: Some("node-1".into()) }
+    }
+
+    fn unusable(u: Unusable) -> PhoneAnswer {
+        PhoneAnswer::Unusable(u)
+    }
+
     #[test]
-    fn the_front_port_is_remembered_only_from_the_servers_answer() {
-        let phone = PhoneInfo { enabled: true, address: Some("192.168.1.20".into()), port: Some(47380) };
-        let off = PhoneInfo { enabled: false, address: Some("192.168.1.20".into()), port: Some(47380) };
-        let all = PhoneInfo { enabled: true, address: Some("0.0.0.0".into()), port: Some(47380) };
-        assert!(plan_is_from_phone(Some(&phone)));
-        assert!(!plan_is_from_phone(Some(&off)));
-        assert!(!plan_is_from_phone(Some(&all)));
-        assert!(!plan_is_from_phone(None));
-        assert_eq!(remembered_front_port(true, 47380, None), Some(47380));
-        assert_eq!(remembered_front_port(true, 47380, Some(47382)), Some(47380));
-        assert_eq!(remembered_front_port(false, 47372, Some(47380)), Some(47380), "the switch branch keeps the old port");
-        assert_eq!(remembered_front_port(false, 47372, None), None);
+    fn each_answer_of_the_server_is_usable_or_has_its_own_reason() {
+        let phone = |enabled, address: Option<&str>, port| Some(PhoneInfo { enabled, address: address.map(str::to_string), port });
+        assert_eq!(classify_phone_answer(Ok(info_with(phone(true, Some("100.64.0.9"), Some(47380))))), PhoneAnswer::Usable(tailscale()));
+        assert_eq!(classify_phone_answer(Ok(info_with(None))), unusable(Unusable::PhoneMissing));
+        assert_eq!(classify_phone_answer(Ok(info_with(phone(false, Some("100.64.0.9"), Some(47380))))), unusable(Unusable::PhoneDisabled));
+        assert_eq!(classify_phone_answer(Ok(info_with(phone(true, None, Some(47380))))), unusable(Unusable::NoAddress));
+        assert_eq!(classify_phone_answer(Ok(info_with(phone(true, Some("100.64.0.9"), None)))), unusable(Unusable::NoAddress));
+        assert_eq!(classify_phone_answer(Ok(info_with(phone(true, Some("0.0.0.0"), Some(47380))))), unusable(Unusable::NoAddress));
+        assert_eq!(classify_phone_answer(Ok(info_with(phone(true, Some("host.example"), Some(47380))))), unusable(Unusable::NoAddress));
+        assert_eq!(classify_phone_answer(Err(ClientError::Transport("refused".into()))), unusable(Unusable::NoAnswer("refused".into())));
+        assert_eq!(classify_phone_answer(Err(ClientError::Decode("x".into()))), unusable(Unusable::BadJson));
+        assert_eq!(classify_phone_answer(Err(api(401))), unusable(Unusable::Unauthorized));
+        assert_eq!(classify_phone_answer(Err(api(403))), unusable(Unusable::Forbidden));
+        assert_eq!(classify_phone_answer(Err(api(503))), unusable(Unusable::Http(503)));
+    }
+
+    #[test]
+    fn the_front_follows_a_usable_answer_and_stops_with_the_switch_off_and_no_usable_answer() {
+        let tls = Path::new("/tls");
+        let answer = PhoneAnswer::Usable(tailscale());
+        let other = RememberedFront { address: "192.168.1.2".into(), port: 47382, name: None, node_id: None };
+        let FrontAction::Start(plan, StartFrom::Answer) = front_decision(&answer, true, true, Some(&other), None, 47381, tls) else {
+            panic!("a usable answer starts the front it names");
+        };
+        assert_eq!(plan.listen, "100.64.0.9:47380".parse().unwrap());
+        assert_eq!((plan.name.as_deref(), plan.node_id.as_deref(), plan.upstream), (Some("Test"), Some("node-1"), 47381));
+        for running in [false, true] {
+            assert!(matches!(front_decision(&answer, false, running, None, None, 47381, tls), FrontAction::Start(_, StartFrom::Answer)));
+            assert_eq!(front_decision(&unusable(Unusable::Unauthorized), false, running, Some(&other), None, 47381, tls), FrontAction::Stop);
+        }
+    }
+
+    #[test]
+    fn an_unusable_answer_leaves_a_running_front_alone_for_every_reason() {
+        let tls = Path::new("/tls");
+        let reasons = [
+            Unusable::NoAnswer("x".into()),
+            Unusable::Http(500),
+            Unusable::Unauthorized,
+            Unusable::Forbidden,
+            Unusable::BadJson,
+            Unusable::PhoneMissing,
+            Unusable::PhoneDisabled,
+            Unusable::NoAddress,
+            Unusable::PairingStore("locked".into()),
+        ];
+        let remembered = tailscale();
+        let fallback = FrontPlan { tls_folder: tls.into(), listen: "192.168.1.2:47382".parse().unwrap(), upstream: 47381, name: None, node_id: None };
+        for reason in reasons {
+            let answer = unusable(reason);
+            assert_eq!(front_decision(&answer, true, true, Some(&remembered), Some(fallback.clone()), 47381, tls), FrontAction::Keep);
+            assert_eq!(front_decision(&answer, true, true, None, None, 47381, tls), FrontAction::Keep);
+        }
+    }
+
+    #[test]
+    fn an_unusable_answer_with_no_front_starts_the_remembered_one_then_the_detected_one() {
+        let tls = Path::new("/tls");
+        let answer = unusable(Unusable::NoAnswer("x".into()));
+        let fallback = FrontPlan { tls_folder: tls.into(), listen: "192.168.1.2:47382".parse().unwrap(), upstream: 47381, name: None, node_id: None };
+        let remembered = tailscale();
+        let FrontAction::Start(plan, StartFrom::Remembered) = front_decision(&answer, true, false, Some(&remembered), Some(fallback.clone()), 47381, tls) else {
+            panic!("the remembered front comes first");
+        };
+        assert_eq!(front_args(&plan).join(" "), "serve --tls /tls --listen 100.64.0.9:47380 --upstream 47381 --name Test --node-id node-1");
+        assert_eq!(front_decision(&answer, true, false, None, Some(fallback.clone()), 47381, tls), FrontAction::Start(fallback, StartFrom::Detected));
+        assert_eq!(front_decision(&answer, true, false, None, None, 47381, tls), FrontAction::Stop);
+        let unbound = RememberedFront { address: "0.0.0.0".into(), port: 1, name: None, node_id: None };
+        assert_eq!(front_decision(&answer, true, false, Some(&unbound), None, 47381, tls), FrontAction::Stop, "a remembered wildcard is no front");
+    }
+
+    #[test]
+    fn the_listen_address_comes_out_of_the_running_arguments() {
+        assert_eq!(listen_of_args("serve --tls /t --listen 100.64.0.9:47380 --upstream 7"), Some("100.64.0.9:47380".parse().unwrap()));
+        assert_eq!(listen_of_args("serve --tls /t"), None);
+        assert_eq!(listen_of_args(""), None);
+    }
+
+    #[test]
+    fn the_front_is_looked_at_again_after_five_seconds_when_unsettled_and_sixty_when_settled() {
+        let t0 = Instant::now();
+        let mut retry = FrontRetry::default();
+        assert!(retry.is_due(t0), "the first look is due at once");
+        retry.applied(t0, false);
+        assert!(!retry.is_due(t0 + Duration::from_secs(4)));
+        assert!(retry.is_due(t0 + Duration::from_secs(5)));
+        retry.applied(t0, true);
+        assert!(!retry.is_due(t0 + Duration::from_secs(59)));
+        assert!(retry.is_due(t0 + Duration::from_secs(60)));
+        retry.reset();
+        assert!(retry.is_due(t0));
+    }
+
+    #[test]
+    fn a_log_line_is_new_only_when_it_differs_from_the_last() {
+        let mut dedupe = LogDedupe::default();
+        assert!(dedupe.is_new("kept: 401"));
+        assert!(!dedupe.is_new("kept: 401"));
+        assert!(dedupe.is_new("started: ok"));
+        assert!(dedupe.is_new("kept: 401"));
     }
 
     #[test]

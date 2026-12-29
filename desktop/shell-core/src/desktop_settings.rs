@@ -125,6 +125,34 @@ pub struct DesktopSettings {
     /// missing (the server is still starting), so phones keep finding the same port. None until a front started from an answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub front_port: Option<u16>,
+    /// The address, name and node id of the same usable answer as `front_port`. A restarted app starts the front with them while the
+    /// server does not answer yet, so a client on the Tailscale address finds the same front again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_node_id: Option<String>,
+}
+
+impl DesktopSettings {
+    /// The front the last usable answer named, when there was one.
+    pub fn remembered_front(&self) -> Option<crate::bundled_server::RememberedFront> {
+        Some(crate::bundled_server::RememberedFront {
+            address: self.front_address.clone()?,
+            port: self.front_port?,
+            name: self.front_name.clone(),
+            node_id: self.front_node_id.clone(),
+        })
+    }
+
+    /// Remembers the front of a usable answer. Nothing else writes these fields.
+    pub fn remember_front(&mut self, front: &crate::bundled_server::RememberedFront) {
+        self.front_address = Some(front.address.clone());
+        self.front_port = Some(front.port);
+        self.front_name = front.name.clone();
+        self.front_node_id = front.node_id.clone();
+    }
 }
 
 fn is_medium(size: &TextSize) -> bool {
@@ -205,6 +233,24 @@ mod tests {
         let without = serde_json::to_string(&DesktopSettings::default()).unwrap();
         assert!(!without.contains("front_port"), "no field when there is no port");
         assert_eq!(serde_json::from_str::<DesktopSettings>("{\"sidebar_collapsed\":true}").unwrap().front_port, None);
+    }
+
+    #[test]
+    fn an_old_file_loads_and_the_front_is_written_only_after_a_usable_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        std::fs::write(&path, r#"{"sidebar_collapsed": true, "front_port": 47380}"#).unwrap();
+        let old = SettingsStore::new(&path).load();
+        assert!(old.sidebar_collapsed);
+        assert_eq!((old.front_address.clone(), old.front_name.clone(), old.front_node_id.clone()), (None, None, None));
+        assert_eq!(old.remembered_front(), None, "a port alone is not a front");
+        SettingsStore::new(&path).update(|s| s.sidebar_collapsed = false);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("front_address") && !text.contains("front_name") && !text.contains("front_node_id"));
+
+        let front = crate::bundled_server::RememberedFront { address: "100.64.0.9".into(), port: 47380, name: Some("Test".into()), node_id: Some("n1".into()) };
+        SettingsStore::new(&path).update(|s| s.remember_front(&front));
+        assert_eq!(SettingsStore::new(&path).load().remembered_front(), Some(front));
     }
 
     #[test]
