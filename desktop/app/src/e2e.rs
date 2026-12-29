@@ -21,7 +21,7 @@
 //! - `add-local-server <json>` adds a local-command server under Connections, On this computer, through the function the form's Save
 //!   calls (the person's own action, for the check on two computers). The JSON is the form's draft: `name`, `command`, `arguments`,
 //!   `environment`.
-//! - `check-updates` runs "Check for Updates..." (Linux, with the updater running). `wait-update-ready <seconds>` waits until Settings,
+//! - `check-updates` runs "Check for Updates..." (Linux and Windows, with the updater running). `wait-update-ready <seconds>` waits until Settings,
 //!   General, Updates shows "Restart to update" or the time is up. `restart-to-update` presses that button and waits for the app to
 //!   restart. `dump-updates` writes `updates.json`: the version, the state line, the button and the release link.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`, `quit-and-stop`.
@@ -393,8 +393,13 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                 }
                 Command::RestartToUpdate => {
                     crate::updates::install_now();
-                    // The updater installs, stops the server, starts the new version and quits this app.
-                    cx.background_executor().timer(Duration::from_secs(600)).await;
+                    // The updater installs, stops the server, starts the new version and quits this app. If this app is still here after
+                    // a minute, the log says what the updater shows, so a run that did not restart names its reason.
+                    cx.background_executor().timer(Duration::from_secs(60)).await;
+                    if let crate::updates::View::SelfUpdate { line, .. } = crate::updates::view() {
+                        eprintln!("ironpet e2e: still running 60 s after restart-to-update; the updater shows: {line}");
+                    }
+                    cx.background_executor().timer(Duration::from_secs(540)).await;
                     return;
                 }
                 Command::DumpUpdates => {

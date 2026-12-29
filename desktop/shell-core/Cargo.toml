@@ -17,6 +17,8 @@ base64 = "0.22"
 ring = "0.17"
 qrcode = { version = "0.14", default-features = false }
 sha2 = "0.10"
+# Reads the Windows update zip: the version inside it, and its files into the install folder. Deflate only, in pure Rust.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "0.26"
 pulldown-cmark = { version = "0.13", default-features = false }

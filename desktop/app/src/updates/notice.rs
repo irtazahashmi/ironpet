@@ -1,4 +1,4 @@
-//! Windows and Linux: a daily look at the latest release. It downloads and installs nothing.
+//! Windows and Linux when the app cannot update itself: a daily look at the latest release. It downloads and installs nothing.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

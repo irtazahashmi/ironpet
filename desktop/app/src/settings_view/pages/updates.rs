@@ -9,7 +9,10 @@ use crate::ui;
 use crate::updates::View;
 
 const NOTICE_NOTE: &str = "ironpet looks at the latest release once a day and tells you when a newer version exists. It downloads and installs nothing: you open the page and install it yourself.";
+#[cfg(not(windows))]
 const SELF_UPDATE_NOTE: &str = "ironpet checks the release list once a day and when you choose Check for Updates. A new version downloads in the background and its signature is checked. Restart to update asks for your password to install the package, then opens the new version. It waits while a meeting or voice recording or an agent turn runs.";
+#[cfg(windows)]
+const SELF_UPDATE_NOTE: &str = "ironpet checks the release list once a day and when you choose Check for Updates. A new version downloads in the background and its signature is checked. Restart to update stops the local server, replaces the files in the folder ironpet runs from and opens the new version with your data and settings. It waits while a meeting or voice recording or an agent turn runs.";
 const SPARKLE_NOTE: &str = "ironpet asks the update feed once a day. A new version downloads in the background and installs when you quit, or when you choose Check for Updates.";
 
 impl SettingsView {

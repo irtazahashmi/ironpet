@@ -108,6 +108,8 @@ fn main() {
     }
     #[cfg(feature = "e2e-hooks")]
     e2e::require_throwaway_keychain();
+    // Windows: an update that was cut off is finished or undone, and the old files of a finished one are deleted, before the server boots.
+    updates::recover_at_start();
     // On macOS the files of an older build move from the shared `IronPet` folder to the app's own, before anything reads them.
     ironpet_shell_core::config_move::move_for_this_account();
     // A link given at start wins over the saved pairing. It is used before the bundled server starts, see `use_start_link`.
