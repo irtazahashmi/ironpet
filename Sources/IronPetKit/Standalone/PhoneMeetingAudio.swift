@@ -61,7 +61,7 @@ public final class PhoneMeetingAudio: MeetingAudioExpiring, @unchecked Sendable 
     public func removeAudio(ref: String) {
         try? FileManager.default.removeItem(at: url(ref: ref))
         try? FileManager.default.removeItem(at: marker(ref))
-        try? FileManager.default.removeItem(at: MeetingAudioReceiver.part(of: url(ref: ref)))
+        MeetingAudioReceiver.removePart(of: url(ref: ref))
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? Data().write(to: removedMarker(ref))
     }
@@ -71,7 +71,7 @@ public final class PhoneMeetingAudio: MeetingAudioExpiring, @unchecked Sendable 
         try? FileManager.default.removeItem(at: removedMarker(ref))
         try? FileManager.default.removeItem(at: url(ref: ref))
         try? FileManager.default.removeItem(at: marker(ref))
-        try? FileManager.default.removeItem(at: MeetingAudioReceiver.part(of: url(ref: ref)))
+        MeetingAudioReceiver.removePart(of: url(ref: ref))
     }
 
     private func removedMarker(_ ref: String) -> URL { directory.appendingPathComponent("\(ref).removed") }

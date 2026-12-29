@@ -13,16 +13,37 @@ final class MeetingAudioPlayer {
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var timer: Timer?
 
+    @ObservationIgnored private var playbackCopy: URL?
+    @ObservationIgnored private var loading = false
+    /// Counts `stop` calls, so a load that finishes after one is dropped.
+    @ObservationIgnored private var generation = 0
+
     func load(_ url: URL) {
-        guard player == nil else { return }
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-            let player = try AVAudioPlayer(contentsOf: url)
-            player.prepareToPlay()
-            self.player = player
-            duration = player.duration
-        } catch {
-            failed = true
+        guard player == nil, !loading else { return }
+        loading = true
+        let started = generation
+        Task {
+            defer { if started == generation { loading = false } }
+            do {
+                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+                // A call is stereo, the microphone left and the other side right. Playing a mono copy puts every voice in both ears.
+                let copy = try await Task.detached { try AACMeetingAudio.centeredCopy(of: url) }.value
+                guard started == generation else {
+                    AACMeetingAudio.discard(copy)
+                    return
+                }
+                let player: AVAudioPlayer
+                do { player = try AVAudioPlayer(contentsOf: copy ?? url) } catch {
+                    AACMeetingAudio.discard(copy)
+                    throw error
+                }
+                player.prepareToPlay()
+                playbackCopy = copy
+                self.player = player
+                duration = player.duration
+            } catch {
+                if started == generation { failed = true }
+            }
         }
     }
 
@@ -55,6 +76,10 @@ final class MeetingAudioPlayer {
         timer?.invalidate()
         player?.stop()
         player = nil
+        AACMeetingAudio.discard(playbackCopy)
+        playbackCopy = nil
+        generation += 1
+        loading = false
         playing = false
     }
 

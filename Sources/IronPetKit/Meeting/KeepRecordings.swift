@@ -60,8 +60,8 @@ extension StandaloneDatabase {
     }
 }
 
-/// Audio a device can delete once it is older than the Keep recordings limit. The Mac keeps the WAV chunks and the compressed file in a
-/// meeting folder; the phone keeps one compressed file per meeting.
+/// Audio a device can delete once it is older than the Keep recordings limit. The Mac keeps the compressed file in a meeting folder, and the
+/// WAV chunks until the meeting is transcribed; the phone keeps one compressed file per meeting.
 public protocol MeetingAudioExpiring: MeetingAudioStorage {
     /// Meetings whose audio is stored here and that are processed, which means they have a transcript. A meeting still waiting for its
     /// transcript is never listed, whatever its age, since the audio is what the transcript is made from.

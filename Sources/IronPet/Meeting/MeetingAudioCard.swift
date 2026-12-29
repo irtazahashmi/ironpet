@@ -1,5 +1,6 @@
 import AVFoundation
 import IronPetCore
+import IronPetKit
 import SwiftUI
 
 /// Plays a meeting's compressed audio: play and pause, a position slider and the time. The file is made the first time it is played (a
@@ -13,7 +14,11 @@ final class MeetingAudioPlayer: ObservableObject {
     @Published var position: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
     private var player: AVAudioPlayer?
+    /// The mono copy that plays a stereo recording, deleted when playback stops.
+    private var playbackCopy: URL?
     private var timer: Timer?
+    /// Counts `stop` calls, so a load that finishes after one is dropped.
+    private var generation = 0
 
     /// Plays or pauses. `file` returns the audio file; it runs once.
     func toggle(file: @escaping () async throws -> URL) {
@@ -23,15 +28,29 @@ final class MeetingAudioPlayer: ObservableObject {
         }
         guard phase != .preparing else { return }
         phase = .preparing
+        let started = generation
         Task {
             do {
                 let url = try await file()
-                let player = try AVAudioPlayer(contentsOf: url)
+                guard started == generation else { return }
+                // A call is stereo, the microphone left and the other side right. Playing a mono copy puts every voice in both ears.
+                let copy = try await Task.detached { try AACMeetingAudio.centeredCopy(of: url) }.value
+                guard started == generation else {
+                    AACMeetingAudio.discard(copy)
+                    return
+                }
+                let player: AVAudioPlayer
+                do { player = try AVAudioPlayer(contentsOf: copy ?? url) } catch {
+                    AACMeetingAudio.discard(copy)
+                    throw error
+                }
+                playbackCopy = copy
                 self.player = player
                 duration = player.duration
                 phase = .ready
                 start(player)
             } catch {
+                guard started == generation else { return }
                 phase = .failed((error as? APIError)?.message ?? error.localizedDescription)
             }
         }
@@ -47,6 +66,9 @@ final class MeetingAudioPlayer: ObservableObject {
         timer = nil
         player?.stop()
         player = nil
+        generation += 1
+        AACMeetingAudio.discard(playbackCopy)
+        playbackCopy = nil
         playing = false
         position = 0
         duration = 0

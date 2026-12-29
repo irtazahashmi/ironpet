@@ -17,7 +17,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 | `composio-apps.json` | The short names (such as `basecamp`) of apps outside the 41 on Connect apps that were seen connected or that an agent asked Composio about, at most 100. Settings uses it to show those apps as connected. It holds no account, email or token, and is deleted when you sign out of Composio |
 | `models/` | Downloaded on-device speech models (such as WhisperKit) |
 | `screenshots/` | Screen captures you attached to chats; `attachments/` for files you attached (and large pastes as `pasted-text.txt`) |
-| `meetings/` | One folder per meeting for audio files (`audio.m4a` and raw WAV chunks). Transcripts, summaries, titles, notes, and speaker suggestions live in `ironpet.db` (`meetings`) |
+| `meetings/` | One folder per meeting for its audio: `audio.m4a`, plus raw WAV chunks while a meeting is recorded and until its transcript is done. Transcripts, summaries, titles, notes, and speaker suggestions live in `ironpet.db` (`meetings`) |
 | `.migration-backup/` | One-time backup created before migrating legacy files or UserDefaults keys into `config.json` and `ironpet.db` |
 | `memory-export/` | Markdown copies of the memory pages, written by Settings → Memory → Export to Markdown; nothing reads them back |
 | `memory/` | Notes from earlier versions, read once into the database and not read again |

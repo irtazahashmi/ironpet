@@ -178,8 +178,13 @@ final class MacServerMeetingsTests: XCTestCase {
         for _ in 0..<600 where controller.phase != .done { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertEqual(controller.phase, .done)
         let folder = try XCTUnwrap(controller.folder)
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("mic-") }, "the mic track is written")
-        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("them-") }, "the them track is written")
+        // The finished call is compressed in the background (#1319): the two tracks become one stereo file and the WAV chunks go.
+        func chunks() -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".wav") } }
+        for _ in 0..<100 where !chunks().isEmpty || !FileManager.default.fileExists(atPath: folder.appendingPathComponent("audio.m4a").path) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(chunks().isEmpty, "the WAV chunks are deleted")
+        XCTAssertEqual(AACMeetingAudio().inspect(folder.appendingPathComponent("audio.m4a"))?.channels, 2, "the mic and them tracks are kept as one stereo file")
         let transcript = try XCTUnwrap(MeetingStore.readTranscript(folder))
         XCTAssertTrue(transcript.contains("Ines Duarte"), transcript)
     }

@@ -81,6 +81,20 @@ public enum MeetingAudioReceiver {
 
     public static func part(of destination: URL) -> URL { destination.appendingPathExtension("part") }
 
+    /// Beside the part file: the size of the whole file the part was started for.
+    private static func totalFile(of destination: URL) -> URL { destination.appendingPathExtension("part").appendingPathExtension("total") }
+
+    /// The size the part file was started for. Nil when there is no part or it was started before sizes were noted.
+    public static func partTotal(of destination: URL) -> Int64? {
+        (try? String(contentsOf: totalFile(of: destination), encoding: .utf8)).flatMap { Int64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// Deletes the part file and the size noted beside it.
+    public static func removePart(of destination: URL) {
+        try? FileManager.default.removeItem(at: part(of: destination))
+        try? FileManager.default.removeItem(at: totalFile(of: destination))
+    }
+
     /// What is stored at `destination`.
     public static func progress(_ destination: URL) -> MeetingAudioProgress {
         if let size = size(destination) { return MeetingAudioProgress(have: size, complete: true) }
@@ -95,6 +109,8 @@ public enum MeetingAudioReceiver {
         if size(destination) != nil { return progress(destination) }
         guard total > 0, total <= maxBytes, offset >= 0, offset + Int64(data.count) <= total else { throw MeetingAudioFailure.tooLarge }
         let part = part(of: destination)
+        // The file on the sender changed since the part began (the Mac replaced its recording), so the bytes held belong to the old file.
+        if let started = partTotal(of: destination), started != total { removePart(of: destination) }
         let stored = size(part) ?? 0
         guard offset <= stored else { throw MeetingAudioFailure.gap(have: stored) }
         let fresh = data.dropFirst(Int(stored - offset))
@@ -102,6 +118,7 @@ public enum MeetingAudioReceiver {
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         if stored == 0, !fresh.isEmpty {
             try Data(fresh).write(to: part)
+            try? String(total).write(to: totalFile(of: destination), atomically: true, encoding: .utf8)
         } else if !fresh.isEmpty {
             let handle = try FileHandle(forWritingTo: part)
             defer { try? handle.close() }
@@ -112,9 +129,10 @@ public enum MeetingAudioReceiver {
         guard now == total else { return MeetingAudioProgress(have: now, complete: false) }
         // Two transfers may finish together; the first file stays and the second part is dropped, so the audio is stored once.
         if size(destination) != nil {
-            try? FileManager.default.removeItem(at: part)
+            removePart(of: destination)
         } else {
             try FileManager.default.moveItem(at: part, to: destination)
+            try? FileManager.default.removeItem(at: totalFile(of: destination))
         }
         return progress(destination)
     }
@@ -203,7 +221,10 @@ public final class MeetingAudioSync: @unchecked Sendable {
             guard let slice = try await peer.meetingAudio(ref: ref, offset: have.have, length: Self.sliceBytes) else { return nil }
             guard slice.total > 0 else { return nil }
             // The file changed on the peer since the part began, so the part is of no use.
-            if slice.total < have.have { try? FileManager.default.removeItem(at: MeetingAudioReceiver.part(of: destination)); continue }
+            if slice.total < have.have || MeetingAudioReceiver.partTotal(of: destination).map({ $0 != slice.total }) == true {
+                MeetingAudioReceiver.removePart(of: destination)
+                continue
+            }
             guard !slice.data.isEmpty else { throw MeetingAudioFailure.invalid("the peer sent no audio") }
             try MeetingAudioReceiver.receive(slice.data, at: have.have, total: slice.total, into: destination)
             received += Int64(slice.data.count)

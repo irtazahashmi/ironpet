@@ -123,6 +123,40 @@ final class MeetingAudioSyncTests: XCTestCase {
         XCTAssertEqual(third.fetched, 0, "a meeting whose audio is here is not asked for again")
     }
 
+    /// #1319: the Mac replaces its mixed recording with a stereo one while a device is half way through the old file. The part of
+    /// the old file is dropped, so old and new bytes are never joined.
+    func testAPartStartedForAFileIsDroppedWhenTheFilesSizeChanges() async throws {
+        let (storage, peer) = parts("replaced")
+        let old = audio
+        peer.files[ref] = old
+        storage.wantedItems = [MeetingAudioItem(ref: ref, startedAt: Date())]
+        let sync = MeetingAudioSync(storage: storage)
+        peer.allowance = 2
+        do { _ = try await sync.run(peer: peer, peerNode: nil); XCTFail("the dropped connection should end the pass") } catch is FakePeer.Dropped {}
+        XCTAssertEqual(MeetingAudioReceiver.size(MeetingAudioReceiver.part(of: storage.destination(ref: ref))), Int64(MeetingAudioSync.sliceBytes * 2))
+
+        // The new file is longer, and its first bytes equal the old file's, so only its size tells the two apart.
+        let new = old + Data((0..<MeetingAudioSync.sliceBytes).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        peer.files[ref] = new
+        peer.allowance = nil
+        let report = try await sync.run(peer: peer, peerNode: nil)
+        XCTAssertEqual(try Data(contentsOf: storage.destination(ref: ref)), new, "the stored file is the new one, whole")
+        XCTAssertEqual(report.bytesReceived, Int64(new.count), "all of the new file was fetched again")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.directory.path), ["\(ref).m4a"], "no part or size file is left")
+    }
+
+    /// The Mac receiving a push does the same: a slice for a file of another size starts over, and the sender is told what is held.
+    func testTheReceiverStartsOverWhenAPushedFileChangesSize() throws {
+        let target = dir.appendingPathComponent("pushed.m4a")
+        let first = Data(repeating: 1, count: 100), second = Data(repeating: 2, count: 120)
+        XCTAssertEqual(try MeetingAudioReceiver.receive(first.prefix(60), at: 0, total: 100, into: target).have, 60)
+        XCTAssertThrowsError(try MeetingAudioReceiver.receive(second.dropFirst(60), at: 60, total: 120, into: target)) {
+            XCTAssertEqual($0 as? MeetingAudioFailure, .gap(have: 0), "the old part is gone, so the sender goes on from 0")
+        }
+        XCTAssertEqual(try MeetingAudioReceiver.receive(second, at: 0, total: 120, into: target), MeetingAudioProgress(have: 120, complete: true))
+        XCTAssertEqual(try Data(contentsOf: target), second)
+    }
+
     func testTwoPassesForOneMeetingAtOnceStoreItOnce() async throws {
         let (storage, peer) = parts("race")
         peer.files[ref] = audio

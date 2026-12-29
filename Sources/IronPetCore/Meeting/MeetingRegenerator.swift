@@ -161,6 +161,10 @@ package final class MeetingRegenerator {
     }
     /// Looks up the summary agent. Tests give a scripted one.
     package var findAgent: (String) -> ACPAgent? = { AgentCatalog.agent(id: $0) }
+    /// Decodes a meeting's `audio.m4a` into WAV chunks in a folder (`AACMeetingAudio.writeChunks` on a Mac): `mic-NNN.wav` and
+    /// `them-NNN.wav` from a stereo file, `room-NNN.wav` from a mono one. Transcribe again uses it for a meeting whose chunks the
+    /// clean-up deleted. Without it such a meeting cannot be transcribed again.
+    package var decodeAudio: (@Sendable (_ file: URL, _ folder: URL) throws -> Void)?
     /// Called after the files were replaced.
     package var onReplaced: ((MeetingReplacement) -> Void)?
     /// The voices of meetings rebuilt in this session, by meeting id and transcript label (`Speaker 2`). They stay in memory
@@ -229,7 +233,9 @@ package final class MeetingRegenerator {
         switch mode {
         case .full:
             keyCache.forget()
-            let found = try await Self.scan(folder)
+            let (found, scratch) = try await chunks(of: meeting)
+            // The decoded chunks are read by the transcription below, so they go when this case ends.
+            defer { if let scratch { Task.detached { MeetingAudioCompaction.discard(scratch) } } }
             let (lines, table) = try await transcribe(found.chunks)
             voices = table
             guard !lines.isEmpty else { throw RegenerationError(message: "The new transcript has no speech in it, so nothing was replaced.") }
@@ -257,6 +263,12 @@ package final class MeetingRegenerator {
             speakerVoices[meeting.id] = Dictionary(voices.speakers.filter { $0.name == nil }.map { ($0.displayName, $0) }, uniquingKeysWith: { first, _ in first })
         }
         return MeetingReplacement(folder: folder, mode: mode, previousSummary: previous, summary: summary, agent: config.summaryAgent)
+    }
+
+    /// The chunks to transcribe, read off the main thread (`MeetingAudioCompaction.chunks`).
+    private func chunks(of meeting: MeetingRecord) async throws -> (MeetingFolderScan.Result, scratch: URL?) {
+        let decode = decodeAudio
+        return try await Task.detached { try MeetingAudioCompaction.chunks(of: meeting, decode: decode) }.value
     }
 
     /// Transcribes the chunks in meeting order, and when speaker recognition is on, names the voices on the Them track.

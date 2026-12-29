@@ -402,6 +402,115 @@ final class MeetingRegenerationTests: XCTestCase {
         XCTAssertEqual(MeetingFolderScan.appName(fromTranscript: "no header"), "unknown app")
         XCTAssertEqual(MeetingFolderScan.appName(fromTranscript: "# Meeting 2026-11-14 14:00 (All system audio)\n[x]"), "All system audio")
     }
+
+    // MARK: Compressed recording (#1319)
+
+    /// A made-up meeting that the clean-up compressed: no WAV chunks, an `audio.m4a` that is only a placeholder because the decoder is a fake.
+    private func compress() throws {
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where MeetingFolderScan.chunkName(name) != nil {
+            try FileManager.default.removeItem(at: file(name))
+        }
+        try Data("placeholder".utf8).write(to: file("audio.m4a"))
+    }
+
+    private nonisolated static func writeSquare(_ name: String, in directory: URL, seconds: Int = 3) throws {
+        let samples = (0..<(seconds * WAV.sampleRate)).map { Int16($0 / 20 % 2 == 0 ? 8000 : -8000) }
+        try WAV.encode(samples).write(to: directory.appendingPathComponent(name))
+    }
+
+    /// S2: a 2-channel decode gives mic and them chunks, and the transcript keeps Me and Them apart.
+    func testACompressedCallIsDecodedIntoOneRunOfChunksForEachSide() async throws {
+        try compress()
+        nonisolated(unsafe) var decodedInto: URL?
+        let expected = file("audio.m4a")
+        regenerator.decodeAudio = { audio, scratch in
+            XCTAssertEqual(audio, expected)
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            for name in ["mic-001.wav", "them-001.wav"] { try Self.writeSquare(name, in: scratch) }
+            decodedInto = scratch
+        }
+        let ok = await regenerator.regenerate(try record(), mode: .full)
+        XCTAssertTrue(ok, regenerator.errors.values.joined())
+        XCTAssertEqual(NumberedStub.requests, 2, "the transcriber gets the mic chunk and the them chunk")
+        let transcript = try XCTUnwrap(read("transcript.md"))
+        XCTAssertTrue(transcript.contains("Me: new words 1"), transcript)
+        XCTAssertTrue(transcript.contains("Them: new words 2"), transcript)
+        XCTAssertTrue(transcript.hasPrefix("# Meeting 2026-11-14 14:00 (Zoom)\n"), "the app comes from the old transcript")
+        let scratch = try XCTUnwrap(decodedInto)
+        // Removed in the background right after the run.
+        for _ in 0..<50 where FileManager.default.fileExists(atPath: scratch.path) { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path), "the decoded chunks are removed")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).allSatisfy { MeetingFolderScan.chunkName($0) == nil },
+                      "no chunk lands in the meeting folder")
+    }
+
+    /// The clock times follow the meeting's date when it is inside the folder's minute.
+    func testTheClockTimesOfADecodedMeetingFollowTheMeetingsStart() async throws {
+        try compress()
+        regenerator.decodeAudio = { _, scratch in
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            try Self.writeSquare("mic-001.wav", in: scratch)
+        }
+        let minute = try XCTUnwrap(MeetingLibrary.date(folderName: "2026-11-14-1400"))
+        let base = try record()
+        let exact = MeetingRecord(folder: base.folder, date: minute.addingTimeInterval(42), preview: "", hasSummary: true, hasTranscript: true, hasAudio: true)
+        await regenerator.regenerate(exact, mode: .full)
+        XCTAssertTrue(try XCTUnwrap(read("transcript.md")).contains("[14:00:42] Me: new words 1"))
+    }
+
+    /// S3: a 1-channel decode gives room chunks, and speaker recognition runs for them.
+    func testACompressedRoomMeetingKeepsSpeakerRecognition() async throws {
+        try compress()
+        try "# Meeting 2026-11-14 14:00 (Room)\n[14:00:00] Speaker 1: old\n".write(to: file("transcript.md"), atomically: true, encoding: .utf8)
+        regenerator.decodeAudio = { _, scratch in
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+            try Self.writeSquare("room-001.wav", in: scratch)
+        }
+        let diarizer = CountingDiarizer()
+        regenerator.diarizer = diarizer
+        regenerator.recogniseSpeakers = { true }
+        let ok = await regenerator.regenerate(try record(), mode: .full)
+        XCTAssertTrue(ok, regenerator.errors.values.joined())
+        XCTAssertEqual(diarizer.calls, 1, "the room chunk goes to the diarizer")
+        XCTAssertEqual(NumberedStub.requests, 1)
+    }
+
+    func testACompressedMeetingOfThisDeviceCanBeTranscribedAgain() async throws {
+        try compress()
+        let other = root.appendingPathComponent("2026-11-14-1500")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("placeholder".utf8).write(to: other.appendingPathComponent("audio.m4a"))
+        try oldTranscript.write(to: other.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
+        let list = MeetingDisk(root: root, database: nil).load(recorders: nil, records: nil, labels: nil,
+                                                               elsewhere: { _ in ["2026-11-14-1500"] })
+        let here = try XCTUnwrap(list.records.first { $0.id == "2026-11-14-1400" })
+        XCTAssertTrue(here.hasAudio)
+        XCTAssertNil(regenerator.unavailableReason(for: here, activeFolder: nil))
+        let away = try XCTUnwrap(list.records.first { $0.id == "2026-11-14-1500" })
+        XCTAssertFalse(away.hasAudio, "a meeting another device recorded stays out")
+    }
+
+    func testADecodeThatFailsLeavesTheMeetingAsItWas() async throws {
+        try compress()
+        struct Broken: Error {}
+        regenerator.decodeAudio = { _, _ in throw Broken() }
+        let ok = await regenerator.regenerate(try record(), mode: .full)
+        XCTAssertFalse(ok)
+        XCTAssertEqual(read("transcript.md"), oldTranscript)
+        XCTAssertEqual(NumberedStub.requests, 0)
+    }
+}
+
+/// Counts the chunks it is asked about and gives each one voice.
+private final class CountingDiarizer: SpeakerDiarizing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var calls: Int { lock.withLock { count } }
+
+    func diarize(wav: URL) async throws -> ChunkDiarization {
+        lock.withLock { count += 1 }
+        return try await OneVoice().diarize(wav: wav)
+    }
 }
 
 /// Lets a test hold a fake summary open while it looks at the regenerator.
