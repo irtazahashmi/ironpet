@@ -528,7 +528,7 @@ package final class TaskStore {
     }
 
     /// `provenance` is nil when the table has no node and agent columns.
-    private static func insert(_ s: TaskSuggestion, _ provenance: Provenance?, _ db: Database.Connection) throws {
+    nonisolated static func insert(_ s: TaskSuggestion, _ provenance: Provenance?, _ db: Database.Connection) throws {
         var meeting: String?, automation: String?, name: String?
         switch s.origin {
         case .meeting(let folder): meeting = folder.path
@@ -561,19 +561,19 @@ package final class TaskStore {
         try writeSources(s, db)
     }
 
-    private static func stamp(_ id: String, _ provenance: Provenance?, _ db: Database.Connection) throws {
+    nonisolated private static func stamp(_ id: String, _ provenance: Provenance?, _ db: Database.Connection) throws {
         guard let provenance else { return }
         try db.execute("UPDATE task_suggestions SET node_id = ?, agent_id = ? WHERE id = ?", provenance.columns + [id])
     }
 
     /// Numbers a new item after every other, so items filed in one call keep their order. Ids are random and cannot order them.
-    private static func number(_ id: String, _ db: Database.Connection) throws {
+    nonisolated private static func number(_ id: String, _ db: Database.Connection) throws {
         try db.execute("UPDATE task_suggestions SET filed = (SELECT COALESCE(MAX(filed), 0) + 1 FROM task_suggestions) WHERE id = ?", [id])
     }
 
     /// Rewrites an item's sources. A source that was there keeps its entry id in the change log, matched by kind and ref in order, so a
     /// source another node added is not logged again under this node's id. A new one gets this node's id for its position.
-    private static func writeSources(_ s: TaskSuggestion, _ db: Database.Connection) throws {
+    nonisolated private static func writeSources(_ s: TaskSuggestion, _ db: Database.Connection) throws {
         let node = try columns(db, "task_suggestion_sources").contains("entry") ? NodeIdentity.nodeID(db) : nil
         var entries: [String: [String]] = [:]
         func key(_ kind: Any?, _ ref: Any?) -> String { "\(kind as? String ?? "")|\(ref as? String ?? "")" }
@@ -604,10 +604,42 @@ package final class TaskStore {
         guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         onDone?(item)
         let resolvedAt = now()
+        let snapshot = try TaskReopen.snapshot(item, database)
         try removeSuggestion(item, closedKind: "done", agentID: agentID) { db in
             let resolver = Self.doneResolver(resolvedBy: resolvedBy, agentID: agentID, db: db)
             try Self.insertResolved(item, reason: Self.doneReason, resolved: resolvedAt, resolver: resolver, db: db)
         }
+        reopenable[suggestionID] = snapshot
+    }
+
+    // MARK: Reopen
+
+    /// Items marked done in this run, by their old id.
+    private var reopenable: [String: TaskReopen.Snapshot] = [:]
+
+    /// Puts an item marked done in this run back in the inbox, under `InboxReopen.id(after:)`. A delete is final in sync, so it is a
+    /// new record with the old one's title, description, due date, labels, sources, created time, url, origin and notes. It adds no
+    /// note, and the old id leaves Resolved today and the closed list. Two devices that reopen the same item make the same record.
+    /// Throws "This task can't be reopened any more." after a restart, or for an item that was done on another device.
+    @discardableResult
+    package func reopen(_ suggestionID: String, by agentID: AgentID? = nil) throws -> TaskSuggestion {
+        guard let snapshot = reopenable[suggestionID] else { throw TaskError(message: InboxReopen.unavailable) }
+        let newID = TaskReopen.freeID(after: suggestionID, database)
+        if let open = suggestions.first(where: { $0.id == newID }) {
+            reopenable[suggestionID] = nil
+            TaskReopen.forget(suggestionID, database)
+            return open
+        }
+        let item = snapshot.item.reopened(as: newID)
+        do {
+            try TaskReopen.write(snapshot, as: item, from: suggestionID, agent: agentID, now: now(), provenanceColumns: provenanceColumns, database)
+        } catch {
+            throw TaskError(message: "could not reopen the item: \(error.localizedDescription)")
+        }
+        reopenable[suggestionID] = nil
+        reload()
+        didChange()
+        return suggestions.first { $0.id == newID } ?? item
     }
 
     /// Takes an item off the list because it is wrong or a duplicate. `note` is checked and not kept.

@@ -609,6 +609,20 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return try await self.call(context) { try $0.accept(id) }
         }
+        router.post("/v1/suggestions/:id/reopen") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return try await self.call(context) { try $0.reopen(id) }
+        }
+        router.get("/v1/suggestions/resolved") { [self] _, context in
+            try await self.call(context) { try $0.resolvedToday() }
+        }
+        router.get("/v1/needs-you") { [self] _, context in
+            try await self.callAsync(context) { try await $0.needsYou() }
+        }
+        router.post("/v1/needs-you/:id/focus") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return try await self.call(context) { try $0.focusNeedsYou(id) }
+        }
         router.post("/v1/suggestions/manual") { [self] request, context in
             let body = try await Self.object(request, context)
             return try await self.call(context) { try $0.addByHand(body) }
@@ -1948,6 +1962,11 @@ package final class RemoteServer {
     private nonisolated func call(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteTasks) throws -> [String: Any]) async throws -> Response {
         guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
         return await Self.reply(status) { try body(RemoteTasks(api: self.api)) }
+    }
+
+    private nonisolated func callAsync(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteTasks) async throws -> [String: Any]) async throws -> Response {
+        guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
+        return await Self.reply(status) { try await body(RemoteTasks(api: self.api)) }
     }
 
     // MARK: Event socket

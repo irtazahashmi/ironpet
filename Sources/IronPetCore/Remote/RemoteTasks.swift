@@ -119,6 +119,35 @@ package struct RemoteTasks {
         return RemoteWire.object(RemoteDone(done: id))
     }
 
+    /// `POST /v1/suggestions/:id/reopen`: puts an item this server marked done in this run back in the list. The answer is the reopened
+    /// item as the list shows it, with its new `id`. When the server no longer remembers the item the answer is `409`.
+    package func reopen(_ id: String) throws -> [String: Any] {
+        try available()
+        let item = try tasks.reopen(id, agent: nil)
+        return RemoteWire.object(RemoteSuggestion(item, mentions: tasks.mentionIndex()))
+    }
+
+    /// `GET /v1/suggestions/resolved`: what `TasksAPI.resolvedToday()` gives, newest first.
+    package func resolvedToday() throws -> [String: Any] {
+        try available()
+        return ["resolved": RemoteWire.array(tasks.resolvedToday().map(RemoteResolved.init))]
+    }
+
+    /// `GET /v1/needs-you`: the Needs you list, read now. It is empty where `hc` and `gh` are missing.
+    package func needsYou() async throws -> [String: Any] {
+        await api.needsYou.refresh()
+        return ["entries": RemoteWire.array(api.needsYou.entries.map(RemoteNeedsYou.init))]
+    }
+
+    /// `POST /v1/needs-you/:id/focus`: brings the entry's terminal or session forward on this computer.
+    package func focusNeedsYou(_ id: String) throws -> [String: Any] {
+        guard let entry = api.needsYou.entries.first(where: { $0.id == id }) else {
+            throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no needs-you entry \"\(id)\"")
+        }
+        api.needsYou.focus(entry)
+        return ["focused": id]
+    }
+
     package func reject(_ id: String, _ args: [String: Any]) throws -> [String: Any] {
         try available()
         try tasks.remove(RemoveSuggestionRequest(id: id, note: try args["note"].map { try TaskValidator.notes($0) }))
@@ -147,5 +176,36 @@ extension RemoteSuggestion {
         let runs = index.segments(in: text)
         guard runs.contains(where: { $0.ref != nil }) else { return [] }
         return runs.map { RemoteTextRun(text: $0.text, page: $0.ref) }
+    }
+}
+
+/// One row of `GET /v1/suggestions/resolved`.
+struct RemoteResolved: Encodable {
+    var id: String, title: String, reason: String, resolved: Date, resolvedBy: String?, created: Date, due: String?, sources: [RemoteSource]
+
+    init(_ record: ResolvedSuggestion) {
+        id = record.id; title = record.title; reason = record.reason; resolved = record.resolved; resolvedBy = record.resolvedBy
+        created = record.created; due = record.due
+        sources = record.sources.map { RemoteSource(kind: $0.kind.rawValue, ref: $0.ref, url: $0.url?.absoluteString, label: $0.label) }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, reason, resolved, created, due, sources
+        case resolvedBy = "resolved_by"
+    }
+}
+
+/// One entry of `GET /v1/needs-you`.
+struct RemoteNeedsYou: Encodable {
+    var id: String, kind: String, title: String, detail: String, url: String?
+
+    init(_ entry: NeedsYouEntry) {
+        id = entry.id; title = entry.title; detail = entry.detail; url = entry.url?.absoluteString
+        switch entry.kind {
+        case .terminal: kind = "terminal"
+        case .agentPrompt: kind = "agent_prompt"
+        case .pullRequestToMerge: kind = "pull_request_to_merge"
+        case .pullRequestToReview: kind = "pull_request_to_review"
+        }
     }
 }

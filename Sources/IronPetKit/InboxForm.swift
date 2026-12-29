@@ -170,9 +170,16 @@ extension LocalInboxRemote: InboxEditBackend {
 }
 
 extension RemoteSuggestion {
-    /// An item of the phone's own inbox, which has no sources or history. It shows under "You".
+    /// An item of the phone's own inbox. One the user filed on the phone shows under "You". One that came through sync has the sources,
+    /// link, created time and origin its device logged.
     public init(_ entry: InboxEntry) {
-        self.init(id: entry.id, title: entry.title, origin: "user", due: entry.due, notes: entry.notes,
-                  sources: [RemoteSource(kind: "user", ref: "inbox")], labels: entry.labels)
+        // An item the user filed on the phone and then reopened is logged as the user's own agent, and stays a user item.
+        let own = entry.automation == "agent:user"
+        let origin = entry.meeting != nil ? "meeting" : entry.automation != nil && !own ? "automation" : "user"
+        let detail = entry.meeting ?? (own ? nil : entry.automation).map { id in entry.automationName.map { "\($0) (\(id))" } ?? id }
+        self.init(id: entry.id, title: entry.title, created: entry.created ?? Date(timeIntervalSince1970: 1_700_000_000), origin: origin,
+                  originDetail: detail, due: entry.due, notes: entry.notes, url: entry.url, waitingOn: entry.waitingOn,
+                  sourceRef: entry.sourceRef.map { RemoteJSON(reference: $0) },
+                  sources: entry.sources.isEmpty ? [RemoteSource(kind: "user", ref: "inbox")] : entry.sources, labels: entry.labels)
     }
 }

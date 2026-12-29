@@ -232,7 +232,11 @@ The Inbox: action items from meetings, and items that watchers and agents add. T
 | `inbox.done` | `ID` | `null` | `POST /v1/suggestions/:id/accept` |
 | `inbox.list` | none | `[TaskSuggestion]` | `GET /v1/suggestions` |
 | `inbox.remove` | `RemoveSuggestionRequest` | `null` | `POST /v1/suggestions/:id/reject` |
+| `inbox.reopen` | `ID` | `TaskSuggestion` | `POST /v1/suggestions/:id/reopen` |
 | `inbox.resolve` | `ResolveSuggestionRequest` | `ResolvedSuggestion` | none |
+| `inbox.resolvedToday` | none | `[ResolvedSuggestion]` | `GET /v1/suggestions/resolved` |
+
+`inbox.reopen` puts an item that this run of the app marked done back in the list. A delete is final in sync, so the item comes back as a new record with the id `inbox_` and 12 hex digits (the FNV-1a hash of the old id and `/reopen`), the same title, description, due date, labels, sources, created time, link, origin and history notes, and no new note. The old id leaves `inbox.resolvedToday`. After a restart, or for an item done on another device, it fails with the `conflict` error "This task can't be reopened any more." `inbox.resolvedToday` lists the items resolved since local midnight, newest first.
 
 `inbox.add` and `inbox.resolve` have no REST route because the phone does not add or resolve items. `inbox.add` answers with the item the request ended up in: a new item, an item that took the new text because its id was already in the inbox, or an item that gained a source because the draft named it in `sameAs` or carried the same url. It answers `[]` when the id's item is gone or the title is already in the inbox. Every `TaskSuggestion` has `sources`, each `{kind, ref, url?, label?}`, first the source that created it. `ResolveSuggestionRequest` is `{"id", "reason"}`, where `id` is an item id or the id the agent added it under, and `ResolvedSuggestion` keeps the reason, the time and the sources. `RemoveSuggestionRequest` is `{"id", "note"}`, and `note` is optional. There are no `tasks.*` methods: migration 590 dropped the task tables, with no export.
 
@@ -399,7 +403,14 @@ The weekly review and the Time view. These are in-process calls for the Mac app 
 
 ### `needsyou`
 
-The live Needs you list at the top of the Mac Inbox: Herdr terminals labelled `hr.status=needs-you`, agent sessions stopped at a prompt, and the user's pull requests that are green or that ask for a review. Nothing is stored. `NeedsYouAPI` reads `hc` and `gh` through the host's process spawner, so it needs a Mac with those programs. These are in-process calls for the Mac app and have no RPC methods or REST routes yet: `entries`, `refresh`, `start`, `stop` and `focus`.
+The live Needs you list at the top of the Mac Inbox: Herdr terminals labelled `hr.status=needs-you`, agent sessions stopped at a prompt, and the user's pull requests that are green or that ask for a review. Nothing is stored. `NeedsYouAPI` reads `hc` and `gh` through the host's process spawner, so it needs a Mac with those programs. The Mac app calls `entries`, `refresh`, `start`, `stop` and `focus` in process. A client over RPC or REST reads the list and focuses an entry with the two methods below. `needsYou.list` refreshes the list first, so the answer is at most `pullRequestInterval` (60 seconds) old for pull requests. It is empty on a computer without `hc` and `gh`. `needsYou.focus` brings the terminal or session forward on the server's computer, and a pull request has no focus, because its `url` is the page to open.
+
+| Method | Params | Result | REST route |
+|---|---|---|---|
+| `needsYou.focus` | `ID` | `null` | `POST /v1/needs-you/:id/focus` |
+| `needsYou.list` | none | `[RemoteNeedsYou]` | `GET /v1/needs-you` |
+
+`RemoteNeedsYou` is `{id, kind, title, detail, url?}`. `kind` is `terminal`, `agent_prompt`, `pull_request_to_merge` or `pull_request_to_review`. `GET /v1/needs-you` wraps the list as `{"entries": [...]}`. An unknown id in `needsYou.focus` is `not_found`.
 
 ### `session`
 
@@ -943,6 +954,10 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/suggestions` | `inbox.list` |
 | `POST /v1/suggestions/:id/accept` | `inbox.done` |
 | `POST /v1/suggestions/:id/reject` | `inbox.remove` |
+| `POST /v1/suggestions/:id/reopen` | `inbox.reopen` |
+| `GET /v1/suggestions/resolved` | `inbox.resolvedToday` |
+| `GET /v1/needs-you` | `needsYou.list` |
+| `POST /v1/needs-you/:id/focus` | `needsYou.focus` |
 | `POST /v1/suggestions` | none |
 | `POST /v1/suggestions/manual` | none |
 | `POST /v1/suggestions/:id/edit` | none |
@@ -1330,6 +1345,12 @@ answer is `{added, id?}`. `added` is false for an id or a title the inbox alread
 added. A title the Mac cannot store is `400` with the reason, and the phone stops sending that item. The item's source is `agent` and
 its reference names the device, as `iphone:<device id>`. The phone keeps a queue keyed by those ids, so a later device sync (issue #374)
 can take it over.
+
+`POST /v1/suggestions/:id/reopen` (body `{}`) puts an item that the server marked done in this run back in the list. It answers `200` with the reopened item in the same JSON as `POST /v1/suggestions/manual`, with its new `id`, and `409` with `{"error": {"code": "conflict", "message": "This task can't be reopened any more."}}` when the server no longer remembers the item. An older server answers `404` for the route. Like `accept` it needs only a paired device's token.
+
+`GET /v1/suggestions/resolved` answers `{"resolved": [{id, title, reason, resolved, resolved_by?, created, due?, sources}]}`: the items resolved since local midnight on the server's computer, newest first. `resolved` and `created` are ISO 8601, and each source is `{kind, ref, url?, label?}`. An older server answers `404`.
+
+`GET /v1/needs-you` answers `{"entries": [{id, kind, title, detail, url?}]}` and `POST /v1/needs-you/:id/focus` answers `{"focused": id}`, or `404` for an id the list does not have. Both need only a paired device's token, as `accept` does. An older server answers `404`.
 
 `PUT /v1/devices/me/agent` registers the phone's agent as an agent of the Mac, or updates the one this device registered. The body is
 `{name, provider, model?}` with `provider` `anthropic` or `openai`. The answer is the agent record, with `deviceId` set to the calling

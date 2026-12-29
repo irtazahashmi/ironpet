@@ -198,6 +198,30 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(model.list?.pages.first?.factCount, 2)
     }
 
+    /// #1356 S13: with no computer paired, the phone's Inbox still adds, edits, marks done and removes, and now reopens an item it marked done.
+    func testAPhoneWithNoComputerReopensAnItemItMarkedDone() async throws {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let source = LocalInboxSource(inbox: agent.inbox, database: agent.database)
+        let added = try await source.editor.addItem(InboxForm(title: "Call Anna", notes: "about Oslo", due: "2026-12-30", labels: ["work"]))
+        try await source.done(added.id)
+        let open = await source.items()
+        XCTAssertTrue(open.isEmpty)
+        let resolved = await source.resolvedToday()
+        XCTAssertEqual(resolved.map(\.id), [added.id])
+
+        let back = try await source.reopen(added.id)
+        XCTAssertEqual(back.id, InboxReopen.id(after: added.id))
+        let after = await source.items()
+        XCTAssertEqual(after.map(\.id), [back.id])
+        XCTAssertEqual([after[0].title, after[0].notes, after[0].due ?? ""], ["Call Anna", "about Oslo", "2026-12-30"])
+        XCTAssertEqual(after[0].labels, ["work"])
+        let resolvedAfter = await source.resolvedToday()
+        XCTAssertTrue(resolvedAfter.isEmpty)
+        try await source.remove(back.id)
+        let gone = await source.items()
+        XCTAssertTrue(gone.isEmpty)
+    }
+
     /// #704 S4 and S10: with a paired Mac that does not answer, Inbox, Memory and Automations show what the phone synced, in the same
     /// screens, and the Automations are read-only. Dashboards fall back the same way (#706, `DashboardsOfflineTests`). Meetings are not part of this fallback.
     func testTheTabsFallBackToThePhonesCopyWhenThePairedMacDoesNotAnswer() async throws {

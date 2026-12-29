@@ -32,8 +32,8 @@ If `hc` or `gh` is not installed, not signed in or fails, ironpet leaves that pa
 
 Pick one of three groupings. The Mac and the iPhone each remember their own choice, and the Inbox opens with it after a restart.
 
-- **By source** is the default: one group for each place an item came from, newest group on top.
-- **By date** groups by due date, in this order: Overdue, Today, Tomorrow, This week (to the end of the calendar week), Later and No due date. A group with no items is left out, and each shows its count. Inside a group the earliest due date comes first, then the newest added. An item with no due date, or with a due date written as words such as "Friday", is under No due date, split by the day it was added: Today, Yesterday, This week and Older.
+- **By source** is one group for each place an item came from, newest group on top.
+- **By date** is the default. It groups by due date, in this order: Overdue, Today, Tomorrow, This week (to the end of the calendar week), Later and No due date. A group with no items is left out, and each shows its count. Inside a group the earliest due date comes first, then the newest added. An item with no due date, or with a due date written as words such as "Friday", is under No due date, split by the day it was added: Today, Yesterday, This week and Older.
 - **No grouping** is one list of all open items, newest first, with no headings.
 
 A label filter and a search keep applying when you change the grouping.
@@ -54,11 +54,11 @@ A memory page lists the open items that name it under **Inbox**. An item leaves 
 
 The **Labels** menu next to **Add task** shows only the items with one label. It appears once an item has a label.
 
-By default the list has one group for each place items came from (Chat, Screen capture, Meeting and so on), with a count, newest first, one line per item. The grouping control in the Inbox header on the Mac, and the button at the top left of the iPhone's Inbox, change that (see [Grouping](#grouping)). An **Open** button shows only for an item with a link. Click a row to open its page: the title, why the item exists with the chat it came from as a link, Done, Remove and Open, then the notes and the sources.
+By default the list is grouped by due date. With **By source** it has one group for each place items came from (Chat, Screen capture, Meeting and so on), with a count, newest first, one line per item. The grouping control in the Inbox header on the Mac, and the button at the top left of the iPhone's Inbox, change that (see [Grouping](#grouping)). An **Open** button shows only for an item with a link. Click a row to open its page: the title, why the item exists with the chat it came from as a link, Done, Remove and Open, then the notes and the sources.
 
 Items resolved today are listed at the end with the reason and the time. Their page says "Resolved by <who> at <time>" and shows the reason as evidence. An item resolved before ironpet stored the resolver shows "unknown".
 
-**Done** and **Remove** both take it off the list, on the Mac and on the iPhone, and neither creates anything else.
+**Done** and **Remove** both take it off the list, on the Mac and on the iPhone, and neither creates anything else. A **Done** can be undone for as long as the app that marked it keeps running: the item comes back with everything it had, under a new id.
 
 ## Where items come from
 

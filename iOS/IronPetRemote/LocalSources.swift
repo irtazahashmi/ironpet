@@ -18,15 +18,24 @@ struct LocalInboxSource {
     /// Where the Add and Edit form saves while the Inbox shows the phone's own copy: the phone's database, as a paired Mac's inbox would.
     let editor: any InboxEditBackend
 
+    private let local: LocalInboxRemote
+
     init(inbox: PhoneInbox, database: StandaloneDatabase) {
         self.inbox = inbox
-        editor = LocalInboxRemote(database: database)
+        local = LocalInboxRemote(database: database)
+        editor = local
     }
 
     func items() async -> [RemoteSuggestion] {
-        let entries = (try? await inbox.items()) ?? []
+        let entries = (try? await inbox.entries()) ?? []
         return entries.map { RemoteSuggestion($0) }
     }
+
+    /// Puts an item this phone marked done back in the list. It comes back under a new id.
+    func reopen(_ id: String) async throws -> RemoteSuggestion { RemoteSuggestion(try await local.reopen(id: id)) }
+
+    /// The items this phone marked done since local midnight, newest first.
+    func resolvedToday() async -> [InboxResolvedEntry] { (try? await local.resolvedToday()) ?? [] }
 
     func done(_ id: String) async throws { try await inbox.done(id) }
     func remove(_ id: String) async throws { try await inbox.remove(id, note: nil) }

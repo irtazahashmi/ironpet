@@ -93,18 +93,20 @@ final class InboxGroupingModeTests: XCTestCase {
         }
     }
 
-    /// S4: each device keeps its own mode under its own key, and a missing or unknown value is By source.
+    /// S8: each device keeps its own mode under its own key, and a missing or unknown value is By date. A saved choice is kept.
     func testTheStoreRemembersTheModePerKey() throws {
         let defaults = makeTestDefaults("InboxGroupingModeTests").defaults
         let mac = InboxGroupingStore(defaults: defaults, key: InboxGroupingStore.macKey)
         let phone = InboxGroupingStore(defaults: defaults, key: InboxGroupingStore.phoneKey)
-        XCTAssertEqual(mac.mode, .source)
-        mac.mode = .date
-        XCTAssertEqual(InboxGroupingStore(defaults: defaults, key: InboxGroupingStore.macKey).mode, .date)
-        XCTAssertEqual(phone.mode, .source)
-        phone.mode = .none
         XCTAssertEqual(mac.mode, .date)
-        defaults.set("bogus", forKey: InboxGroupingStore.macKey)
+        XCTAssertEqual(phone.mode, .date)
+        mac.mode = .source
+        XCTAssertEqual(InboxGroupingStore(defaults: defaults, key: InboxGroupingStore.macKey).mode, .source)
+        XCTAssertEqual(phone.mode, .date)
+        phone.mode = .none
         XCTAssertEqual(mac.mode, .source)
+        XCTAssertEqual(phone.mode, .none)
+        defaults.set("bogus", forKey: InboxGroupingStore.macKey)
+        XCTAssertEqual(mac.mode, .date)
     }
 }

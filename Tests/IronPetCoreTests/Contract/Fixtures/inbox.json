@@ -481,6 +481,227 @@
 
         ]
       }
+    },
+    {
+      "capture" : {
+        "inboxId" : "result[0].id"
+      },
+      "name" : "add for reopen",
+      "request" : {
+        "id" : 16,
+        "jsonrpc" : "2.0",
+        "method" : "inbox.add",
+        "params" : {
+          "draft" : {
+            "due" : "2026-12-30",
+            "key" : "mail-7",
+            "notes" : "",
+            "title" : "Call the venue"
+          },
+          "kind" : "email",
+          "sourceRef" : "mail 7"
+        }
+      },
+      "response" : {
+        "id" : 16,
+        "jsonrpc" : "2.0",
+        "result" : [
+          {
+            "created" : "<date>",
+            "due" : "2026-12-30",
+            "id" : "$inboxId",
+            "labels" : [
+
+            ],
+            "notes" : "",
+            "origin" : {
+              "automation" : {
+                "id" : "agent:email",
+                "name" : "email agent"
+              }
+            },
+            "sourceRef" : "mail 7",
+            "sources" : [
+              {
+                "kind" : "email",
+                "label" : "Email",
+                "ref" : ""
+              }
+            ],
+            "title" : "Call the venue"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "done before reopen",
+      "request" : {
+        "id" : 17,
+        "jsonrpc" : "2.0",
+        "method" : "inbox.done",
+        "params" : {
+          "id" : "$inboxId"
+        }
+      },
+      "response" : {
+        "id" : 17,
+        "jsonrpc" : "2.0",
+        "result" : null
+      }
+    },
+    {
+      "name" : "resolved today is empty on the rig clock",
+      "request" : {
+        "id" : 18,
+        "jsonrpc" : "2.0",
+        "method" : "inbox.resolvedToday"
+      },
+      "response" : {
+        "id" : 18,
+        "jsonrpc" : "2.0",
+        "result" : [
+
+        ]
+      }
+    },
+    {
+      "capture" : {
+        "reopenedId" : "result.id"
+      },
+      "name" : "reopen",
+      "request" : {
+        "id" : 19,
+        "jsonrpc" : "2.0",
+        "method" : "inbox.reopen",
+        "params" : {
+          "id" : "$inboxId"
+        }
+      },
+      "response" : {
+        "id" : 19,
+        "jsonrpc" : "2.0",
+        "result" : {
+          "created" : "<date>",
+          "due" : "2026-12-30",
+          "id" : "$reopenedId",
+          "labels" : [
+
+          ],
+          "notes" : "",
+          "origin" : {
+            "automation" : {
+              "id" : "agent:email",
+              "name" : "email agent"
+            }
+          },
+          "sourceRef" : "mail 7",
+          "sources" : [
+            {
+              "kind" : "email",
+              "label" : "Email",
+              "ref" : ""
+            }
+          ],
+          "title" : "Call the venue"
+        }
+      }
+    },
+    {
+      "name" : "list after reopen",
+      "request" : {
+        "id" : 20,
+        "jsonrpc" : "2.0",
+        "method" : "inbox.list"
+      },
+      "response" : {
+        "id" : 20,
+        "jsonrpc" : "2.0",
+        "result" : [
+          {
+            "created" : "<date>",
+            "due" : "2026-12-30",
+            "id" : "$reopenedId",
+            "labels" : [
+
+            ],
+            "notes" : "",
+            "origin" : {
+              "automation" : {
+                "id" : "agent:email",
+                "name" : "email agent"
+              }
+            },
+            "sourceRef" : "mail 7",
+            "sources" : [
+              {
+                "kind" : "email",
+                "label" : "Email",
+                "ref" : ""
+              }
+            ],
+            "title" : "Call the venue"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "reopen again",
+      "request" : {
+        "id" : 21,
+        "jsonrpc" : "2.0",
+        "method" : "inbox.reopen",
+        "params" : {
+          "id" : "$inboxId"
+        }
+      },
+      "response" : {
+        "error" : {
+          "code" : -32003,
+          "data" : {
+            "code" : "conflict"
+          },
+          "message" : "This task can't be reopened any more."
+        },
+        "id" : 21,
+        "jsonrpc" : "2.0"
+      }
+    },
+    {
+      "name" : "needs you list",
+      "request" : {
+        "id" : 22,
+        "jsonrpc" : "2.0",
+        "method" : "needsYou.list"
+      },
+      "response" : {
+        "id" : 22,
+        "jsonrpc" : "2.0",
+        "result" : [
+
+        ]
+      }
+    },
+    {
+      "name" : "needs you focus unknown",
+      "request" : {
+        "id" : 23,
+        "jsonrpc" : "2.0",
+        "method" : "needsYou.focus",
+        "params" : {
+          "id" : "nothing"
+        }
+      },
+      "response" : {
+        "error" : {
+          "code" : -32001,
+          "data" : {
+            "code" : "not_found"
+          },
+          "message" : "no needs-you entry \"nothing\""
+        },
+        "id" : 23,
+        "jsonrpc" : "2.0"
+      }
     }
   ],
   "seed" : [
