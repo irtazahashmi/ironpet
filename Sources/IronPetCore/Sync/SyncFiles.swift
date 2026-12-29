@@ -149,8 +149,7 @@ package final class SyncFiles: @unchecked Sendable {
     /// cannot overwrite them (`SyncedMeetings.writeNotes`). The notes part of the folder's stamp says whether the file changed since it
     /// was logged or written from the log. A meeting with no stamp yet is logged whole, as the catch-up would, unless `wholeIfNew` is false.
     package func logUnloggedNotes(_ folder: URL, wholeIfNew: Bool = true) {
-        let url = folder.appendingPathComponent(MeetingNotes.fileName)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard Self.notesStamp(folder) != nil else { return }
         // `meeting` takes the removal lock too, and `NSLock` is not recursive, so a new meeting is logged after this one is released.
         let isNew: Bool = {
             removal.lock()
@@ -158,9 +157,10 @@ package final class SyncFiles: @unchecked Sendable {
             let key = Self.key(folder)
             guard let stored = stamps(SyncLog.meeting)[key] else { return true }
             let parts = stored.components(separatedBy: "|")
-            let current = Self.stamp(url)
+            guard let current = Self.notesStamp(folder) else { return false }
             let known = Self.meetingFiles.count + 1
-            guard (parts.count > known ? parts[known] : nil) != current, let snapshot = meetingSnapshot(folder) else { return false }
+            guard (parts.count > known ? parts[known] : nil) != current, let snapshot = meetingSnapshot(folder),
+                  !isDeleted(snapshot.id) else { return false }
             let notes = SyncLog.Snapshot(type: SyncLog.meeting, id: snapshot.id, fields: snapshot.fields.filter { $0.0 == MeetingNotes.field })
             let kept = (Array(parts.prefix(known)) + [current]).joined(separator: "|")
             _ = write("the notes of a meeting") { db in
@@ -180,8 +180,7 @@ package final class SyncFiles: @unchecked Sendable {
         let key = Self.key(folder)
         guard let stored = stamps(SyncLog.meeting)[key] else { return }
         let known = Self.meetingFiles.count + 1
-        let kept = (Array(stored.components(separatedBy: "|").prefix(known)) + [Self.stamp(folder.appendingPathComponent(MeetingNotes.fileName))])
-            .joined(separator: "|")
+        let kept = (Array(stored.components(separatedBy: "|").prefix(known)) + [Self.notesStamp(folder) ?? "-"]).joined(separator: "|")
         _ = write("the notes of a meeting") { db in
             try db.execute("UPDATE sync_files SET stamp = ? WHERE path = ?", [kept, key])
         }
@@ -196,10 +195,14 @@ package final class SyncFiles: @unchecked Sendable {
         removal.lock()
         defer { removal.unlock() }
         let stamp = Self.meetingStamp(folder)
-        guard let record = meetingSnapshot(folder) else { return }
+        guard let record = meetingSnapshot(folder), !isDeleted(record.id) else { return }
         // The recheck runs inside the database write, and the stamp of a database-backed meeting reads the database.
         self.record(record, path: Self.key(folder), stamp: stamp, recheck: MeetingStore.database == nil ? { Self.meetingStamp(folder) } : nil, agent: .default)
     }
+
+    /// Whether the log deletes the meeting `ref`. A folder under a deleted ref is never logged again: a merge drops every change to a
+    /// deleted meeting, so its texts would only be lost.
+    private func isDeleted(_ ref: String) -> Bool { merged(SyncLog.meeting, ref)?.deleted == true }
 
     private func meetingSnapshot(_ folder: URL) -> SyncLog.Snapshot? {
         guard MeetingLibrary.date(folderName: folder.lastPathComponent) != nil,
@@ -212,9 +215,9 @@ package final class SyncFiles: @unchecked Sendable {
         // A meeting keeps the recorder it was first logged with. The first log of a meeting with none is by the Mac that recorded it.
         let node = nodeID
         let recorder = meetingRecorders()[ref] ?? node
-        // Notes are logged only once the file exists, so a folder sync has not written yet never logs them as cleared.
-        let notes: [(String, Database.Value)] = (try? String(contentsOf: folder.appendingPathComponent(MeetingNotes.fileName), encoding: .utf8))
-            .map { [(MeetingNotes.field, $0)] } ?? []
+        // Notes are logged only once they exist, so a folder sync has not written yet never logs them as cleared. `MeetingNotes.read`
+        // returns an empty text for none, so it is not used here.
+        let notes: [(String, Database.Value)] = Self.notesText(folder).map { [(MeetingNotes.field, $0)] } ?? []
         let claimed = (try? database.read { try MeetingProcessing.fields($0, ref: ref)?.processedBy }) ?? nil
         guard let recorder, recorder == node, let started = MeetingLibrary.date(folderName: folder.lastPathComponent) else {
             var fields: [(String, Database.Value)] = [("title", title)] + notes
@@ -776,10 +779,87 @@ package final class SyncFiles: @unchecked Sendable {
     }
 
     package func catchUpMeetings(_ root: URL) {
+        guard (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) != nil else { return }
+        if MeetingStore.database != nil {
+            // The order matters: a folder made first would be logged under the ref of a deleted meeting, which every device drops.
+            reissueDeletedMeetings(root)
+            restoreMissingFolders(root)
+        }
         guard let folders = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
         let known = stamps(SyncLog.meeting)
         for folder in folders where known[Self.key(folder)] != Self.meetingStamp(folder) { meeting(folder) }
         removeMissing(SyncLog.meeting, under: root)
+    }
+
+    /// The `meetings` rows as (folder name, ref), and the node that wrote the tombstone of each deleted meeting ref.
+    private func meetingRows() -> (rows: [(id: String, ref: String?)], tombstones: [String: String]) {
+        guard let db = MeetingStore.database else { return ([], [:]) }
+        let rows = ((try? db.read { try $0.rows("SELECT id, meeting_ref FROM meetings") }) ?? []).compactMap { row -> (String, String?)? in
+            (row[0] as? String).map { ($0, row[1] as? String) }
+        }
+        let stones = (try? database.read {
+            try $0.rows("SELECT record_id, version FROM sync_versions WHERE record_type = ? AND field = ''", [SyncLog.meeting])
+        }) ?? []
+        var tombstones: [String: String] = [:]
+        for row in stones {
+            if let ref = row[0] as? String, let node = (row[1] as? String).flatMap(FieldVersion.init)?.node { tombstones[ref] = node }
+        }
+        return (rows, tombstones)
+    }
+
+    /// A version before this one logged the delete of a meeting whose texts moved into the database, because the folder was empty and
+    /// the migration removed it (#1362). The row stayed, and every device dropped the meeting. The meeting gets a new ref and is logged
+    /// whole under it, with the recorder, start, length and claim of the old record, so the other devices show it again. A meeting the
+    /// user deleted here has no row, and one another device deleted keeps its row and is left alone.
+    private func reissueDeletedMeetings(_ root: URL) {
+        let node = nodeID
+        let found = meetingRows()
+        for row in found.rows {
+            guard let old = row.ref, found.tombstones[old] == node, !row.id.contains("/"),
+                  MeetingLibrary.date(folderName: row.id) != nil else { continue }
+            removal.lock()
+            defer { removal.unlock() }
+            // A delete in flight removes the row first, under this lock.
+            let current = meetingRows()
+            guard let again = current.rows.first(where: { $0.id == row.id }), again.ref == old, current.tombstones[old] == node,
+                  let record = merged(SyncLog.meeting, old) else { continue }
+            let folder = root.appendingPathComponent(row.id, isDirectory: true)
+            do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch { continue }
+            var fields: [(String, Database.Value)] = []
+            if let recorder = record.value("recorder") as? String { fields.append(("recorder", recorder)) }
+            if let started = (record.value("started_at") as? NSNumber)?.doubleValue { fields.append(("started_at", started)) }
+            if let duration = (record.value("duration") as? NSNumber)?.doubleValue { fields.append(("duration", duration)) }
+            if let claimed = record.value(MeetingProcessing.processedByField) as? String { fields.append((MeetingProcessing.processedByField, claimed)) }
+            // A text this Mac has not saved is left out and never logged as missing.
+            if let title = MeetingSuggestions.title(in: folder) { fields.append(("title", title)) }
+            if let transcript = MeetingStore.readTranscript(folder) { fields.append(("transcript", transcript)) }
+            if let summary = MeetingStore.readSummary(folder) { fields.append(("summary", summary)) }
+            if let notes = Self.notesText(folder) { fields.append((MeetingNotes.field, notes)) }
+            let stamp = Self.meetingStamp(folder), key = Self.key(folder)
+            _ = write("a meeting that was dropped") { db in
+                let new = try RecordRefs.replace(db, .meeting, row.id)
+                try db.execute("UPDATE meetings SET meeting_ref = ? WHERE id = ?", [new, row.id])
+                try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.meeting, id: new, fields: fields), agent: .default)
+                try Self.remember(db, path: key, type: SyncLog.meeting, id: new, stamp: stamp)
+            }
+        }
+    }
+
+    /// Makes the folder of a `meetings` row that has none, so a meeting whose texts are all in the database is still a folder the log
+    /// stamps and `removeMissing` does not read as deleted. A meeting another device deleted keeps its row and gets no folder.
+    private func restoreMissingFolders(_ root: URL) {
+        let found = meetingRows()
+        for row in found.rows where !row.id.contains("/") && MeetingLibrary.date(folderName: row.id) != nil {
+            let folder = root.appendingPathComponent(row.id, isDirectory: true)
+            guard !FileManager.default.fileExists(atPath: folder.path), row.ref.map({ found.tombstones[$0] == nil }) ?? true else { continue }
+            removal.lock()
+            defer { removal.unlock() }
+            // A delete in flight removes the row first, under this lock, so a folder made now would outlive the meeting.
+            let current = meetingRows()
+            guard let again = current.rows.first(where: { $0.id == row.id }), again.ref.map({ current.tombstones[$0] == nil }) ?? true,
+                  !FileManager.default.fileExists(atPath: folder.path) else { continue }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
     }
 
     private func removeMissing(_ type: String, under directory: URL) {
@@ -902,9 +982,22 @@ package final class SyncFiles: @unchecked Sendable {
             parts += meetingFiles.map { stamp(folder.appendingPathComponent($0.file)) }
         }
         // Only a meeting with notes has a fifth part, so adding notes did not log every meeting again.
-        let notes = folder.appendingPathComponent(MeetingNotes.fileName)
-        if FileManager.default.fileExists(atPath: notes.path) { parts.append(stamp(notes)) }
+        if let notes = notesStamp(folder) { parts.append(notes) }
         return parts.joined(separator: "|")
+    }
+
+    /// The notes of a meeting where the app keeps them: its `meetings` row with a database behind `MeetingStore`, `notes.md` without.
+    /// Nil when there are none.
+    private static func notesText(_ folder: URL) -> String? {
+        if MeetingStore.database != nil { return MeetingStore.readNotes(folder) }
+        return try? String(contentsOf: folder.appendingPathComponent(MeetingNotes.fileName), encoding: .utf8)
+    }
+
+    /// The notes part of a meeting's stamp: a digest of the stored notes with a database, the file's stamp without. Nil when there are none.
+    private static func notesStamp(_ folder: URL) -> String? {
+        if MeetingStore.database != nil { return MeetingStore.readNotes(folder).map(digest) }
+        let url = folder.appendingPathComponent(MeetingNotes.fileName)
+        return FileManager.default.fileExists(atPath: url.path) ? stamp(url) : nil
     }
 
     /// A stable digest of a text: its length and a 64-bit FNV-1a hash of its UTF-8 bytes. `hashValue` differs on every launch.
