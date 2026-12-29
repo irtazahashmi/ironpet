@@ -20,6 +20,8 @@ package final class MemoryAPI {
 
     /// Gives the cleanup a model to place notes with. The app owner sets it; without one the cleanup offers only what its checks find.
     package var cleanupClassifier: (@MainActor () -> MemoryCleanup.Classifier?)?
+    /// Why the last memory pass failed, nil after one that worked. The app owner sets it; Settings on the desktop app shows it.
+    package var lastPassError: () -> String? = { nil }
 
     package func handles(_ name: String) -> Bool { MemoryMCP.names.contains(name) }
 

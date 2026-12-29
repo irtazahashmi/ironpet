@@ -91,6 +91,7 @@ package final class HostJobs {
             guard let reflector, let agent = reflector.digestReaderAgent() else { return nil }
             return reflector.cleanupClassifier(agent: agent)
         }
+        api.memory?.lastPassError = { [weak reflector] in reflector?.lastError }
         self.reflector = reflector
 
         // The inbox scan.

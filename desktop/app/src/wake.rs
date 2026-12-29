@@ -39,6 +39,8 @@ pub enum ModelState {
 pub struct Snapshot {
     pub status: Status,
     pub model: ModelState,
+    /// The last text the model transcribed while waiting, matched or not. Only in memory: it is never saved, logged or sent.
+    pub last_heard: Option<String>,
 }
 
 struct Shared {
@@ -54,7 +56,7 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
     commands: Vec::new(),
-    snapshot: Snapshot { status: Status::Off, model: ModelState::Missing },
+    snapshot: Snapshot { status: Status::Off, model: ModelState::Missing, last_heard: None },
     conversation: false,
     woke: None,
     desktop_woke: None,
@@ -77,6 +79,12 @@ pub fn snapshot() -> Snapshot {
 pub fn set_conversation(active: bool) {
     shared().conversation = active;
     crate::signal::ring();
+}
+
+/// A preview shows the Voice page with a sample of what the model heard, which no listener has produced.
+#[cfg(feature = "previews")]
+pub fn preview_heard(text: &str) {
+    shared().snapshot.last_heard = Some(text.to_string());
 }
 
 /// Whether the phrase was heard and the chat has not taken it yet.
@@ -390,7 +398,40 @@ impl Controller {
     }
 
     fn publish(&mut self) {
-        let snapshot = Snapshot { status: self.listener.status().clone(), model: self.model.clone() };
+        let snapshot = self.current();
         shared().snapshot = snapshot;
+    }
+
+    /// What Settings draws now. The listener keeps the last heard text, so a tick never resets it.
+    fn current(&self) -> Snapshot {
+        Snapshot {
+            status: self.listener.status().clone(),
+            model: self.model.clone(),
+            last_heard: self.listener.last_heard().map(String::from),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_the_model_heard_reaches_the_snapshot_whether_or_not_it_woke_the_pet() {
+        let mut controller = Controller::new();
+        controller.pet_name = "Ghost".into();
+        let actions = controller.listener.set_enabled(true, None);
+        drop(actions);
+        controller.listener.model_ready(None);
+        controller.listener.mic_started();
+        assert_eq!(*controller.listener.status(), Status::Waiting);
+        assert_eq!(controller.current().last_heard, None);
+        let (tx, rx) = channel();
+        controller.from_model = Some(rx);
+        tx.send(Heard::Text("remember the milk".into())).unwrap();
+        controller.pump_model();
+        assert_eq!(controller.current().last_heard.as_deref(), Some("remember the milk"));
+        // The snapshot is built from the listener each tick, so a later tick keeps the text.
+        assert_eq!(controller.current().last_heard.as_deref(), Some("remember the milk"));
     }
 }

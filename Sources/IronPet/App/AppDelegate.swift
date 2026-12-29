@@ -1127,6 +1127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let reflector, let agent = reflector.digestReaderAgent() else { return nil }
             return reflector.cleanupClassifier(agent: agent)
         }
+        api.memory?.lastPassError = { [weak reflector] in reflector?.lastError }
         let memorySettings = MemorySettingsModel(api: api.memory ?? MemoryAPI(services: { nil }), reflector: reflector)
         memorySettings.spawner = platform.processes
         settingsModel.memory = memorySettings

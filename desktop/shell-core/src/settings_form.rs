@@ -428,6 +428,12 @@ impl SettingsForm {
             || self.bool("memory.learnFromScreen")
     }
 
+    /// The line under Learning when the last memory pass failed. None when it worked or none ran, and while no source is on.
+    pub fn memory_failure(&self) -> Option<String> {
+        let reason = self.text("memory.lastError").filter(|r| !r.is_empty())?;
+        self.learns().then(|| format!("The last pass failed: {reason}"))
+    }
+
     /// Whether the control of `key` can be used now. The Mac greys out the same ones: a setting that does nothing while its switch is off.
     pub fn is_enabled(&self, key: &str) -> bool {
         let capture = self.bool("screenCapture.enabled");
@@ -671,6 +677,30 @@ mod tests {
             "nudges": {"mode": "quiet", "workHours": {"enabled": false, "start": "09:00", "end": "17:00",
                                                        "weekdays": ["mon", "tue", "wed", "thu", "fri"]}},
         })
+    }
+
+    #[test]
+    fn the_failed_memory_pass_is_worded_only_while_a_source_is_on() {
+        let (mut form, host) = form();
+        let set = |form: &mut SettingsForm, error: Option<Value>, reflect: bool| {
+            let mut values = sample();
+            values["memory"]["reflect"] = json!(reflect);
+            if let Some(error) = error {
+                values["memory"]["lastError"] = error;
+            }
+            *host.settings.borrow_mut() = values;
+            form.load(&host);
+        };
+        set(&mut form, None, true);
+        assert_eq!(form.memory_failure(), None, "missing");
+        set(&mut form, Some(Value::Null), true);
+        assert_eq!(form.memory_failure(), None, "null");
+        set(&mut form, Some(json!("")), true);
+        assert_eq!(form.memory_failure(), None, "empty");
+        set(&mut form, Some(json!("agent missing")), true);
+        assert_eq!(form.memory_failure().as_deref(), Some("The last pass failed: agent missing"));
+        set(&mut form, Some(json!("agent missing")), false);
+        assert_eq!(form.memory_failure(), None, "no source on");
     }
 
     fn form() -> (SettingsForm, FakePages) {

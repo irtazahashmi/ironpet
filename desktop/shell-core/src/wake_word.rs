@@ -47,6 +47,20 @@ impl Status {
     }
 }
 
+/// The line under "Show what the wake word heard": the last text the model transcribed, matched or not.
+pub fn heard_line(last: Option<&str>) -> String {
+    match last {
+        Some(text) => format!("Last heard: {text}"),
+        None => "Nothing heard yet.".to_string(),
+    }
+}
+
+/// Which of the two rows after the start phrase the Voice group shows: the switch (only with the start phrase on) and the line (only
+/// while the switch is on too).
+pub fn heard_rows(wake_on: bool, show_heard: bool) -> (bool, bool) {
+    (wake_on, wake_on && show_heard)
+}
+
 /// What the app must do after an event.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -272,6 +286,20 @@ impl Listener {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_heard_line_names_the_text_or_says_nothing_came_yet() {
+        assert_eq!(heard_line(None), "Nothing heard yet.");
+        assert_eq!(heard_line(Some("hey there")), "Last heard: hey there");
+    }
+
+    #[test]
+    fn the_heard_rows_need_the_start_phrase_and_the_line_needs_the_switch() {
+        assert_eq!(heard_rows(false, false), (false, false));
+        assert_eq!(heard_rows(false, true), (false, false), "no switch and no text with the start phrase off");
+        assert_eq!(heard_rows(true, false), (true, false));
+        assert_eq!(heard_rows(true, true), (true, true));
+    }
+
     use super::*;
 
     fn ready() -> Listener {

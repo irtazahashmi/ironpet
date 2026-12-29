@@ -27,6 +27,8 @@ Once an hour (`memory.digestMinutes`, 60 by default), ironpet reads what is new 
 - with **Learn from meetings** on (`memory.learnFromMeetings`, on by default), a meeting summary written since the last pass goes to the summary agent,
 - with **Learn from the screen** on (`memory.learnFromScreen`, off by default, needs screen capture on), the text of new screen captures goes to the learning agent too.
 
+When the last pass failed, Settings → Memory → Learning shows "The last pass failed:" with the reason, while at least one of the sources is on. The line goes away after a pass that works. A run that had nothing to read leaves it as it was.
+
 With several Macs paired, the pass runs on the [job host](/docs/iphone/#job-host) only. Chats from your other devices, such as a message you wrote on the iPhone, reach it after the next sync and are read in its next pass. The other Macs and the phone run no pass of their own.
 
 Merging long pages and the one-time re-sort run while any of the three is on.

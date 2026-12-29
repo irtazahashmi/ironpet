@@ -124,6 +124,8 @@ package final class MemoryReflector {
     package private(set) var queue: [Job] = []
     package private(set) var running: Job?
     package private(set) var lastOutcome: Outcome?
+    /// Why the last pass that read something failed, nil after one that worked. A skipped run leaves it as it was.
+    package private(set) var lastError: String?
     /// When the last digest ran. Nil until one has.
     private var lastDigest: Date?
     /// Meeting summaries written since the last digest, and the agent that wrote each.
@@ -277,6 +279,7 @@ package final class MemoryReflector {
             let outcome = await self.perform(job, generation: generation)
             // A re-sort with nothing to do must not hide the outcome of the last read.
             if !(outcome.skipped && job.isResort) { self.lastOutcome = outcome }
+            if !outcome.skipped { self.lastError = outcome.error }
             self.running = nil
             // A meeting summary's cursor did not move, so the next digest must queue it again; it is not in `pendingMeetings` any more.
             // Not while "Learn from meetings" is off.

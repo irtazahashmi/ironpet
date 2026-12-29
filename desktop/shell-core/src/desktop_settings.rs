@@ -46,6 +46,9 @@ pub struct DesktopSettings {
     /// host, because the microphone and the speech model belong to this computer.
     #[serde(default)]
     pub wake_word: bool,
+    /// Voice shows the last text the start phrase listener heard. The text itself is never saved. Off until the person turns it on.
+    #[serde(default)]
+    pub wake_heard_shown: bool,
     /// The address phones are told to use, when the person picked one. None uses the address found on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_address: Option<String>,

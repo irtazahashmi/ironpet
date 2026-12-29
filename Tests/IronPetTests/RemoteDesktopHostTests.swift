@@ -459,11 +459,24 @@ final class RemoteDesktopHostTests: XCTestCase {
             let reply = try await patch(bad, as: desktop)
             XCTAssertEqual(reply.status, 400, "\(bad)")
         }
-        for forbidden: [String: Any] in [["pet": ["sprite": "../../etc/passwd"]], ["remote": ["port": 2000]], ["integrations": ["trackAgents": false]], ["telegram": ["allowedUsers": []]]] {
+        for forbidden: [String: Any] in [["pet": ["sprite": "../../etc/passwd"]], ["remote": ["port": 2000]], ["integrations": ["trackAgents": false]], ["telegram": ["allowedUsers": []]], ["memory": ["lastError": "x"]]] {
             let reply = try await patch(forbidden, as: desktop)
             XCTAssertEqual(reply.status, 403, "\(forbidden)")
         }
         XCTAssertEqual(h.api.settings.config, before)
+    }
+
+    func testTheMemorySectionCarriesTheReasonTheLastPassFailedAndNullWhenNone() async throws {
+        let host = RemoteDesktopHost(api: h.api, desktop: true, sameMachine: true)
+        h.api.attach(memory: { nil })
+        let memory = try XCTUnwrap(h.api.memory)
+        func lastError() -> Any? { (host.settingsSections(voiceKeySet: false)["memory"] as? [String: Any])?["lastError"] }
+        XCTAssertTrue(lastError() is NSNull)
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: host.settingsSections(voiceKeySet: false)), "a nil reason must write as JSON null")
+        memory.lastPassError = { "agent missing" }
+        XCTAssertEqual(lastError() as? String, "agent missing")
+        memory.lastPassError = { nil }
+        XCTAssertTrue(lastError() is NSNull)
     }
 
     func testNoSettingsAnswerCarriesASecret() async throws {
