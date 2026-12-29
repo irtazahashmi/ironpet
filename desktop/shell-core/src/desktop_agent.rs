@@ -414,6 +414,25 @@ impl AgentModel {
         matches!(self.view.mode, Mode::Working | Mode::Asking | Mode::Paused)
     }
 
+    /// What one Esc does, after the Mac's `escapePressed`. `recording` is whether this app holds an open recording. A recording is
+    /// dropped. Else marks with no running task are cleared and nothing else happens. Else a running, asking or paused request stops.
+    pub fn on_esc(&self, recording: bool) -> EscAction {
+        if recording {
+            EscAction::DropRecording
+        } else if self.busy() {
+            EscAction::Stop
+        } else if self.ink().is_some() {
+            EscAction::ClearInk
+        } else {
+            EscAction::Ignore
+        }
+    }
+
+    /// Whether Esc has anything to do now. While it has not, the key is not watched at all.
+    pub fn esc_wanted(&self, recording: bool) -> bool {
+        self.on_esc(recording) != EscAction::Ignore
+    }
+
     /// What the shortcut asks when a press arrives: idle and finished states start a recording, a paused agent resumes, a running
     /// one stops.
     pub fn on_press(&self) -> OnPress {
@@ -424,6 +443,19 @@ impl AgentModel {
             Mode::Idle | Mode::Finished | Mode::Failed => OnPress::Record,
         }
     }
+}
+
+/// What one press of Esc does to the voice agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscAction {
+    /// Throw the open recording away and send nothing.
+    DropRecording,
+    /// Fade the drawing out. Listening and tasks stay as they are.
+    ClearInk,
+    /// End the running, asking or paused request.
+    Stop,
+    /// Nothing to do, so the app in front keeps the key.
+    Ignore,
 }
 
 /// What a press of the Desktop agent shortcut does.
@@ -478,6 +510,11 @@ impl Client {
     /// `POST /v1/desktop-agent/ink/clear`: the x on the big message. With `message_only` and marks left, only the message goes.
     pub fn desktop_agent_clear_ink(&self, message_only: bool) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/desktop-agent/ink/clear", json!({ "message_only": message_only })).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/stop` with `{"by":"esc"}`, so the server records that Esc ended the task.
+    pub fn desktop_agent_stop_by_esc(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/desktop-agent/stop", json!({ "by": "esc" })).map(|_| ())
     }
 
     /// `POST /v1/desktop-agent/task/stop`: the x on the task chip.
@@ -791,5 +828,50 @@ mod tests {
         assert!(is_quiet_failure(&client.desktop_agent().unwrap_err()));
         assert!(is_quiet_failure(&client.desktop_agent().unwrap_err()));
         assert!(!is_quiet_failure(&ClientError::Transport("down".into())));
+    }
+
+    #[test]
+    fn esc_drops_a_recording_stops_a_task_clears_ink_and_otherwise_leaves_the_key_alone() {
+        let ink = r#""ink":{"id":1,"shapes":[{"kind":"box","rect":{"x":1,"y":1,"width":5,"height":5}}]}"#;
+        let model = |mode: &str, with_ink: bool| {
+            let mut m = AgentModel::new();
+            let extra = if with_ink { format!(",{ink}") } else { String::new() };
+            m.apply(view(&format!(r#"{{"revision":1,"mode":"{mode}"{extra}}}"#)));
+            m
+        };
+        // A recording is dropped first, whatever else shows.
+        assert_eq!(model("listening", false).on_esc(true), EscAction::DropRecording);
+        assert_eq!(model("working", true).on_esc(true), EscAction::DropRecording);
+        // A running, asking or paused request is stopped.
+        for mode in ["working", "asking", "paused"] {
+            assert_eq!(model(mode, false).on_esc(false), EscAction::Stop, "{mode}");
+            assert_eq!(model(mode, true).on_esc(false), EscAction::Stop, "{mode} with ink");
+        }
+        // Ink with nothing running only fades.
+        for mode in ["idle", "finished", "failed"] {
+            assert_eq!(model(mode, true).on_esc(false), EscAction::ClearInk, "{mode}");
+        }
+        // Nothing to do: the key is not watched, so the app in front keeps it.
+        for mode in ["idle", "finished", "failed", "listening"] {
+            let m = model(mode, false);
+            assert_eq!(m.on_esc(false), EscAction::Ignore, "{mode}");
+            assert!(!m.esc_wanted(false), "{mode}");
+        }
+        assert!(model("working", false).esc_wanted(false));
+        assert!(model("idle", false).esc_wanted(true));
+    }
+
+    #[test]
+    fn a_stop_by_esc_goes_to_the_stop_route_with_its_reason_and_a_dropped_recording_never_starts() {
+        let fake = serve(vec![(200, r#"{"stopped":true}"#), (200, r#"{"stopped":true}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.desktop_agent_stop_by_esc().unwrap();
+        client.desktop_agent_act(Action::Stop).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/desktop-agent/stop HTTP/1.1");
+        assert!(seen[0].body.contains(r#""by":"esc""#));
+        assert_eq!(seen[1].line, "POST /v1/desktop-agent/stop HTTP/1.1");
+        assert!(!seen[1].body.contains("esc"), "the x and the shortcut stay without a reason");
+        assert!(seen.iter().all(|r| !r.line.contains("/start")));
     }
 }

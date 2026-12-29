@@ -122,7 +122,8 @@ package final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput,
 
     private static func filter(display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
         let own = Bundle.main.bundleIdentifier
-        let apps = content.applications.filter { $0.bundleIdentifier == own }
+        // The desktop app draws the flame, the card and the ink for this server, and none of it is part of a picture.
+        let apps = content.applications.filter { $0.bundleIdentifier == own || DesktopOverlayWindows.isDesktopApp(bundleId: $0.bundleIdentifier) }
         return SCContentFilter(display: display, excludingApplications: apps, exceptingWindows: [])
     }
 

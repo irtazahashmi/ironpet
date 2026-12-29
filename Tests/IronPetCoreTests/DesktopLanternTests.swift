@@ -305,6 +305,17 @@ final class DesktopLanternTests: XCTestCase {
 
     // MARK: Limits
 
+    func testTheDesktopAppsWindowsAreExcludedToo() async {
+        let windows: [(id: UInt32, pid: Int32, bundleId: String?)] = [
+            (1, 100, "com.apple.Notes"), (2, 4242, "ai.ironpet.mac"), (3, 300, "ai.ironpet.desktop"), (4, 301, "ai.ironpet.desktop.dev"), (5, 302, nil),
+        ]
+        XCTAssertEqual(DesktopOverlayWindows.excluded(windows: windows, ownPid: 4242), [2, 3, 4])
+        XCTAssertTrue(DesktopOverlayWindows.isDesktopApp(bundleId: "ai.ironpet.desktop"))
+        XCTAssertFalse(DesktopOverlayWindows.isDesktopApp(bundleId: "ai.ironpet.mac"))
+        XCTAssertFalse(DesktopOverlayWindows.isDesktopApp(bundleId: nil))
+        XCTAssertEqual(DesktopRecordingGeometry.excludedWindows(all: windows, ownPid: 4242, refused: [1, 9]), [2, 3, 4, 1])
+    }
+
     func testOverlayWindowsAreExcludedFromTheScreenshotFilter() async {
         let windows: [(id: UInt32, pid: Int32)] = [(1, 100), (2, 4242), (3, 4242), (4, 200)]
         XCTAssertEqual(DesktopOverlayWindows.excluded(windows: windows, ownPid: 4242), [2, 3])

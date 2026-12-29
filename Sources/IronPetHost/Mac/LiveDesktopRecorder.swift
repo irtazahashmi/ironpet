@@ -52,7 +52,7 @@ package final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutp
             filter = SCContentFilter(desktopIndependentWindow: window)
         case .display(let id):
             guard let display = content.displays.first(where: { $0.displayID == id }) else { return false }
-            let ids = Set(Self.excludedWindowIDs(content.windows.map { (id: $0.windowID, pid: $0.owningApplication?.processID ?? -1) },
+            let ids = Set(Self.excludedWindowIDs(content.windows.map { (id: $0.windowID, pid: $0.owningApplication?.processID ?? -1, bundleId: $0.owningApplication?.bundleIdentifier) },
                                                  ownPid: ProcessInfo.processInfo.processIdentifier, refused: job.refusedWindows))
             filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { ids.contains($0.windowID) })
         }
@@ -114,6 +114,10 @@ package final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutp
     }
 
     /// The window ids a display recording leaves out. ironpet's own windows come from `DesktopOverlayWindows.excluded`.
+    package static func excludedWindowIDs(_ windows: [(id: UInt32, pid: Int32, bundleId: String?)], ownPid: Int32, refused: [UInt32]) -> [UInt32] {
+        DesktopRecordingGeometry.excludedWindows(all: windows, ownPid: ownPid, refused: refused)
+    }
+
     package static func excludedWindowIDs(_ windows: [(id: UInt32, pid: Int32)], ownPid: Int32, refused: [UInt32]) -> [UInt32] {
         DesktopRecordingGeometry.excludedWindows(all: windows, ownPid: ownPid, refused: refused)
     }

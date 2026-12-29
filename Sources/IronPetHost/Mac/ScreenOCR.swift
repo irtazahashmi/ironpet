@@ -104,7 +104,7 @@ package enum ScreenOCR {
 
     /// This app's own windows (the pet, the capsule, the agent's flame and outline) are never part of a picture of a display.
     private static func ownOverlayWindows(in content: SCShareableContent) -> [SCWindow] {
-        let ids = Set(DesktopOverlayWindows.excluded(windows: content.windows.map { (id: $0.windowID, pid: $0.owningApplication?.processID ?? -1) },
+        let ids = Set(DesktopOverlayWindows.excluded(windows: content.windows.map { (id: $0.windowID, pid: $0.owningApplication?.processID ?? -1, bundleId: $0.owningApplication?.bundleIdentifier) },
                                                       ownPid: ProcessInfo.processInfo.processIdentifier))
         return content.windows.filter { ids.contains($0.windowID) }
     }

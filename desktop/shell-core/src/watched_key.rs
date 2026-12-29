@@ -13,6 +13,8 @@ use serde_json::Value;
 pub const SPOKEN_ID: &str = "listening.cancelSpokenMessage";
 /// The row of the reply draft.
 pub const REPLY_DRAFT_ID: &str = "listening.cancelReplyDraft";
+/// The row that stops the voice agent's task and clears its drawing.
+pub const STOP_DESKTOP_AGENT_ID: &str = "listening.stopDesktopAgent";
 /// What the rows hold when the settings do not name them.
 pub const DEFAULT: &str = "escape";
 

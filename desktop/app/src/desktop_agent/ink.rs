@@ -181,6 +181,8 @@ pub struct InkView {
     pub shown_at: Instant,
     /// The pointer is on the message, so the window takes the click on the x.
     pub hover: bool,
+    /// Set when the drawing ended: the window fades out from then.
+    pub fading_since: Option<Instant>,
 }
 
 impl InkView {
@@ -268,6 +270,7 @@ impl Render for InkView {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let agent = self.agent.clone();
         let on_x: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| agent.update(cx, |a, cx| a.message_closed(cx)));
-        layer(&self.ink, &self.shown, &self.frame, self.shown_at.elapsed().as_secs_f64(), self.hover, on_x)
+        let opacity = self.fading_since.map(|since| ironpet_shell_core::desktop_agent_ui::ink_fade_opacity(since.elapsed().as_secs_f64())).unwrap_or(1.0);
+        layer(&self.ink, &self.shown, &self.frame, self.shown_at.elapsed().as_secs_f64(), self.hover, on_x).opacity(opacity)
     }
 }

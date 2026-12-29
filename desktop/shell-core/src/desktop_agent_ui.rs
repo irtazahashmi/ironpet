@@ -225,6 +225,141 @@ pub fn stack_beside(avatar: &Rect, display: &Rect, sizes: &[(f64, f64)], gap: f6
         .collect()
 }
 
+/// Which side of the pet the resting flame is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// The size of the resting flame's frame, its gap to the pet's edge, how far above the pet's bottom its centre is, its margin to the
+/// display and how far past the display's middle the pet goes before the flame changes side. After `DesktopHelperPlacement`.
+const REST_SIZE: f64 = 40.0;
+const REST_GAP: f64 = 4.0;
+const REST_LIFT: f64 = 18.0;
+const REST_MARGIN: f64 = 4.0;
+const REST_HYSTERESIS: f64 = 24.0;
+
+fn overlap(a: &Rect, b: &Rect) -> f64 {
+    let w = (a.x + a.width).min(b.x + b.width) - a.x.max(b.x);
+    let h = (a.y + a.height).min(b.y + b.height) - a.y.max(b.y);
+    if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
+}
+
+/// The display the pet overlaps most, else the one whose centre is nearest the pet's centre.
+fn display_of_pet<'a>(pet: &Rect, displays: &'a [Rect]) -> Option<&'a Rect> {
+    let best = displays.iter().max_by(|a, b| overlap(a, pet).total_cmp(&overlap(b, pet)))?;
+    if overlap(best, pet) > 0.0 {
+        return Some(best);
+    }
+    let (px, py) = (pet.x + pet.width / 2.0, pet.y + pet.height / 2.0);
+    let distance = |d: &Rect| (d.x + d.width / 2.0 - px).powi(2) + (d.y + d.height / 2.0 - py).powi(2);
+    displays.iter().min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+/// Where the flame rests beside the pet, after `DesktopHelperPlacement.place`, in y-down points. It returns the flame's centre and its
+/// side. The flame is on the side of the pet that faces the middle of the pet's display, and keeps its side until the pet is 24 points
+/// past the middle. Without displays the flame sits beside the pet, unclamped.
+pub fn rest_spot(pet: Rect, displays: &[Rect], current: Option<Side>) -> (Point, Side) {
+    let screen = display_of_pet(&pet, displays);
+    let pet_mid = pet.x + pet.width / 2.0;
+    let mut side = Side::Right;
+    if let Some(s) = screen {
+        let middle = s.x + s.width / 2.0;
+        side = match current {
+            Some(Side::Left) => if pet_mid < middle - REST_HYSTERESIS { Side::Right } else { Side::Left },
+            Some(Side::Right) => if pet_mid > middle + REST_HYSTERESIS { Side::Left } else { Side::Right },
+            None => if pet_mid >= middle { Side::Left } else { Side::Right },
+        };
+    } else if let Some(c) = current {
+        side = c;
+    }
+    let mut x = if side == Side::Right { pet.x + pet.width + REST_GAP } else { pet.x - REST_GAP } - REST_SIZE / 2.0;
+    // AppKit puts the centre 18 above the pet's bottom edge, which is 18 up from the bottom in y-down.
+    let mut y = pet.y + pet.height - REST_LIFT - REST_SIZE / 2.0;
+    if let Some(s) = screen {
+        let bottom = s.y + s.height;
+        // The frame's bottom edge, measured up from the display's bottom, keeps room for the label under the flame (28 high, centred).
+        let up = bottom - (y + REST_SIZE);
+        let room = LABEL_ROOM + 14.0 - REST_SIZE / 2.0;
+        let lowest = REST_MARGIN.max(room.min(s.height - REST_MARGIN - REST_SIZE));
+        let highest = (s.height - REST_MARGIN - REST_SIZE).max(lowest);
+        y = bottom - up.clamp(lowest, highest) - REST_SIZE;
+        let min_x = s.x + REST_MARGIN;
+        x = x.clamp(min_x, (s.x + s.width - REST_MARGIN - REST_SIZE).max(min_x));
+    }
+    (Point { x: x + REST_SIZE / 2.0, y: y + REST_SIZE / 2.0 }, side)
+}
+
+/// Where the flame rests: its saved spot whatever the pet does, else beside the pet, else `None` (the caller's default spot). The
+/// side is kept for the next call.
+pub fn rest_center(home: Option<Point>, pet: Option<Rect>, displays: &[Rect], side: &mut Option<Side>) -> Option<Point> {
+    if home.is_some() {
+        return home;
+    }
+    let (spot, now) = rest_spot(pet?, displays, *side);
+    *side = Some(now);
+    Some(spot)
+}
+
+/// Where the flame's centre goes to reach the point the server named: 14 points right and 14 up from it (the Mac's `flameFlies`),
+/// kept inside the display that holds it (else the first).
+pub fn flame_target(flame: Point, displays: &[Rect]) -> Point {
+    let target = Point { x: flame.x + 14.0, y: flame.y - 14.0 };
+    match displays.iter().find(|d| d.contains(target.x, target.y)).or(displays.first()) {
+        Some(display) => clamp_flame(target, display),
+        None => target,
+    }
+}
+
+/// Seconds the flame takes to fly to an element.
+pub const FLY_SECONDS: f64 = 0.2;
+/// The points of one flight, each its own step of `FLY_SECONDS / FLY_STEPS`.
+pub const FLY_STEPS: usize = 12;
+
+/// The points the flame passes from `from` to `to`, the last being `to`. With Reduce Motion it is one step.
+pub fn flight(from: Point, to: Point, reduce_motion: bool) -> Vec<Point> {
+    if reduce_motion || from == to {
+        return vec![to];
+    }
+    (1..=FLY_STEPS)
+        .map(|i| {
+            let t = i as f64 / FLY_STEPS as f64;
+            // Ease in and out.
+            let e = t * t * (3.0 - 2.0 * t);
+            Point { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e }
+        })
+        .collect()
+}
+
+/// The drawing's opacity `elapsed` seconds after it began to fade: 1 down to 0 over `FADE_OUT`, ease in (slow first).
+pub fn ink_fade_opacity(elapsed: f64) -> f32 {
+    let t = (elapsed / FADE_OUT).clamp(0.0, 1.0);
+    (1.0 - t * t) as f32
+}
+
+/// What happens to the drawing's windows when the ink the server shows changes from `before` to `after` (id and whether it has a
+/// message). The drawing ending fades them out. Any other change, a new drawing or one without its message, replaces them at once.
+pub fn ink_change_fades(before: Option<(i64, bool)>, after: Option<(i64, bool)>, has_windows: bool) -> bool {
+    before.is_some() && after.is_none() && has_windows
+}
+
+/// The circle's side and the grow of its hit area.
+const CIRCLE_SIZE: f64 = 56.0;
+const HIT_GROW: f64 = 8.0;
+
+/// Whether the avatar window takes the mouse at `at` (window coordinates): on the circle's 56 by 56 frame grown by 8, or on the x.
+/// `circle_at` is the circle's centre in the window, and `x_button` the x's frame.
+pub fn avatar_hit(at: Point, circle_at: (f64, f64), x_button: &Rect) -> bool {
+    let circle = Rect { x: circle_at.0 - CIRCLE_SIZE / 2.0, y: circle_at.1 - CIRCLE_SIZE / 2.0, width: CIRCLE_SIZE, height: CIRCLE_SIZE };
+    circle.grown(HIT_GROW).contains(at.x, at.y) || x_button.contains(at.x, at.y)
+}
+
+/// The circle's frame at its centre: what the agent's clicks must not land on while the flame is away from rest.
+pub fn circle_frame(center: Point) -> Rect {
+    Rect { x: center.x - CIRCLE_SIZE / 2.0, y: center.y - CIRCLE_SIZE / 2.0, width: CIRCLE_SIZE, height: CIRCLE_SIZE }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,5 +514,133 @@ mod tests {
         // A window that would pass the left edge is pushed in.
         let left = stack_beside(&rect(0.0, 600.0, 220.0, 100.0), &display, &[(330.0, 50.0)], 10.0);
         assert_eq!(left[0].x, 0.0);
+    }
+
+    fn displays2() -> Vec<Rect> {
+        vec![rect(0.0, 0.0, 1440.0, 900.0), rect(1440.0, 0.0, 1920.0, 1080.0)]
+    }
+
+    #[test]
+    fn the_flame_rests_on_the_side_of_the_pet_that_faces_the_middle_of_its_display() {
+        let d = displays2();
+        let (spot, side) = rest_spot(rect(200.0, 700.0, 120.0, 120.0), &d, None);
+        assert_eq!(side, Side::Right, "a pet left of the middle");
+        assert_eq!(spot.x, 200.0 + 120.0 + 4.0);
+        assert_eq!(spot.y, 700.0 + 120.0 - 18.0, "18 above the pet's bottom edge");
+        let (spot, side) = rest_spot(rect(1100.0, 700.0, 120.0, 120.0), &d, None);
+        assert_eq!(side, Side::Left);
+        assert_eq!(spot.x, 1100.0 - 4.0);
+    }
+
+    #[test]
+    fn the_flame_keeps_its_side_until_the_pet_is_24_points_past_the_middle() {
+        let d = displays2();
+        // The pet's middle is 720 + 10 on a 1440 wide display.
+        let pet = |mid: f64| rect(mid - 60.0, 700.0, 120.0, 120.0);
+        assert_eq!(rest_spot(pet(730.0), &d, Some(Side::Right)).1, Side::Right);
+        assert_eq!(rest_spot(pet(745.0), &d, Some(Side::Right)).1, Side::Left);
+        assert_eq!(rest_spot(pet(710.0), &d, Some(Side::Left)).1, Side::Left);
+        assert_eq!(rest_spot(pet(695.0), &d, Some(Side::Left)).1, Side::Right);
+        assert_eq!(rest_spot(pet(720.0), &d, None).1, Side::Left, "no side yet: on the middle or past it is left");
+    }
+
+    #[test]
+    fn a_pet_on_the_second_display_gives_a_spot_on_that_display() {
+        let d = displays2();
+        let (spot, _) = rest_spot(rect(2000.0, 800.0, 120.0, 120.0), &d, None);
+        assert!(d[1].contains(spot.x, spot.y));
+        // A pet half on the first display counts for the one it overlaps most.
+        let (spot, _) = rest_spot(rect(1400.0, 500.0, 120.0, 120.0), &d, None);
+        assert!(d[1].contains(spot.x, spot.y));
+    }
+
+    #[test]
+    fn the_flame_stays_inside_its_display_with_room_for_its_label() {
+        let d = displays2();
+        // A pet at the very bottom: the flame lifts off the edge by the label's room, 48 up from the bottom.
+        let (spot, _) = rest_spot(rect(200.0, 780.0, 120.0, 120.0), &d, None);
+        assert_eq!(spot.y, 900.0 - 48.0);
+        // A pet off the left edge: the frame keeps 4 points from it.
+        let (spot, _) = rest_spot(rect(-100.0, 400.0, 120.0, 120.0), &d, Some(Side::Left));
+        assert_eq!(spot.x, 4.0 + 20.0);
+        // No displays: beside the pet, unclamped.
+        let (spot, side) = rest_spot(rect(10.0, 10.0, 100.0, 100.0), &[], None);
+        assert_eq!((spot.x, side), (114.0, Side::Right));
+    }
+
+    #[test]
+    fn the_flame_target_is_the_point_plus_its_offset_clamped_to_its_display() {
+        let d = displays2();
+        assert_eq!(flame_target(pt(500.0, 400.0), &d), pt(514.0, 386.0));
+        assert_eq!(flame_target(pt(1500.0, 400.0), &d), pt(1514.0, 386.0), "on the second display");
+        let corner = flame_target(pt(1420.0, 895.0), &d);
+        assert!(corner.x <= 1440.0 - 16.0 && corner.y <= 900.0 - 48.0, "{corner:?}");
+    }
+
+    #[test]
+    fn a_flight_has_about_twelve_eased_steps_and_one_with_reduce_motion() {
+        let (a, b) = (pt(0.0, 0.0), pt(120.0, 60.0));
+        let steps = flight(a, b, false);
+        assert_eq!(steps.len(), FLY_STEPS);
+        assert_eq!(*steps.last().unwrap(), b);
+        assert!(steps.windows(2).all(|w| w[1].x >= w[0].x), "it only moves forward");
+        assert!(steps[0].x < 120.0 / FLY_STEPS as f64, "it starts slowly");
+        assert_eq!(FLY_SECONDS, 0.2);
+        assert_eq!(flight(a, b, true), vec![b], "Reduce Motion: no animation");
+        assert_eq!(flight(b, b, false), vec![b]);
+    }
+
+    #[test]
+    fn a_task_that_clicks_two_elements_sends_the_flame_to_each_and_home_at_the_end() {
+        let d = displays2();
+        let home = rest_spot(rect(200.0, 700.0, 120.0, 120.0), &d, None).0;
+        let views = [Some(pt(300.0, 200.0)), Some(pt(900.0, 500.0)), None];
+        let at = |flame: Option<Point>| flame.map(|p| flame_target(p, &d)).unwrap_or(home);
+        let seen: Vec<Point> = views.into_iter().map(at).collect();
+        assert_eq!(seen, [pt(314.0, 186.0), pt(914.0, 486.0), home]);
+    }
+
+    #[test]
+    fn the_drawing_fades_from_1_to_0_over_0_8_seconds_slowly_at_first() {
+        assert_eq!(ink_fade_opacity(0.0), 1.0);
+        assert!(ink_fade_opacity(0.2) > 0.9, "ease in: slow at the start");
+        assert!((ink_fade_opacity(0.4) - 0.75).abs() < 1e-6);
+        assert_eq!(ink_fade_opacity(0.8), 0.0);
+        assert_eq!(ink_fade_opacity(5.0), 0.0);
+        assert_eq!(ink_fade_opacity(-1.0), 1.0);
+    }
+
+    #[test]
+    fn the_avatar_takes_the_mouse_on_the_circle_grown_by_8_and_on_the_x() {
+        let circle = (100.0, 40.0);
+        let x = rect(190.0, 0.0, 22.0, 22.0);
+        assert!(avatar_hit(pt(100.0, 40.0), circle, &x));
+        assert!(avatar_hit(pt(100.0 - 36.0, 40.0), circle, &x), "8 outside the 56 wide circle");
+        assert!(!avatar_hit(pt(100.0 - 37.0, 40.0), circle, &x));
+        assert!(!avatar_hit(pt(100.0, 40.0 + 37.0), circle, &x), "the label under the flame passes clicks");
+        assert!(avatar_hit(pt(200.0, 10.0), circle, &x));
+        assert_eq!(circle_frame(pt(100.0, 40.0)), rect(72.0, 12.0, 56.0, 56.0));
+    }
+
+    #[test]
+    fn a_saved_spot_rests_where_it_is_whatever_the_pet_does_and_without_one_the_flame_follows_the_pet() {
+        let d = displays2();
+        let mut side = None;
+        let saved = pt(500.0, 300.0);
+        assert_eq!(rest_center(Some(saved), Some(rect(2000.0, 800.0, 120.0, 120.0)), &d, &mut side), Some(saved));
+        assert_eq!(side, None);
+        let beside = rest_center(None, Some(rect(2000.0, 800.0, 120.0, 120.0)), &d, &mut side).unwrap();
+        assert!(d[1].contains(beside.x, beside.y));
+        assert!(side.is_some());
+        assert_eq!(rest_center(None, None, &d, &mut side), None, "no pet window: the caller's spot");
+    }
+
+    #[test]
+    fn a_drawing_that_ends_fades_and_a_new_one_replaces_the_old_at_once() {
+        assert!(ink_change_fades(Some((1, true)), None, true));
+        assert!(!ink_change_fades(Some((1, true)), Some((2, false)), true), "a new drawing: no fade");
+        assert!(!ink_change_fades(Some((1, true)), Some((1, false)), true), "the message went, the marks stay: no fade");
+        assert!(!ink_change_fades(None, None, true));
+        assert!(!ink_change_fades(Some((1, true)), None, false), "no window, nothing to fade");
     }
 }

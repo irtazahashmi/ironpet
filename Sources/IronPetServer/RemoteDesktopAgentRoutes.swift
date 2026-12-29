@@ -47,10 +47,13 @@ extension RemoteServer {
             let mime = type.isEmpty ? "audio/wav" : String(type.split(separator: ";").first ?? "audio/wav")
             return await Self.reply(202) { try Self.agent(api).start(clip: bytes, mime: mime); return ["started": true] }
         }
-        router.post("/v1/desktop-agent/stop") { [self] _, context in
+        router.post("/v1/desktop-agent/stop") { [self] request, context in
             if let refused = gate(context) { return refused }
             let api = api
-            return await Self.reply(200) { try Self.agent(api).stop(); return ["stopped": true] }
+            // The body is optional: `{"by":"esc"}` says that Esc stopped the task.
+            let body = (try? await Self.object(request, context)) ?? [:]
+            let by = body["by"] as? String
+            return await Self.reply(200) { try Self.agent(api).stop(by: by); return ["stopped": true] }
         }
         router.post("/v1/desktop-agent/approve") { [self] _, context in
             if let refused = gate(context) { return refused }

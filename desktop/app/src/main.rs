@@ -230,7 +230,7 @@ fn main() {
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let desktop_agent = {
                 let (state, windows) = (state.clone(), windows.clone());
-                desktop_agent::make(&state.clone(), Rc::new(move |cx| open_target(cx, &state, &windows, ironpet_shell_core::notify::Target::Integrations)), cx)
+                desktop_agent::make(&state.clone(), windows.clone(), Rc::new(move |cx| open_target(cx, &state, &windows, ironpet_shell_core::notify::Target::Integrations)), cx)
             };
             let mut wake_controller = wake::Controller::new();
             wake_controller.start(
