@@ -101,7 +101,9 @@ package enum BubbleBuilders {
         let lifetime = request.comparison == nil ? RemoteService.codeLifetime : RemoteService.askLifetime
         // A phone that asked from its own screen shows the same six digits. Without them matching, Allow would trust whoever asked first.
         let body: String
-        if let digits = request.comparison {
+        if let digits = request.comparison, request.kind == .windows {
+            body = "Code \(digits). Allow only if \(request.deviceName) shows the same six digits and you just asked to connect it yourself. Allow gives that computer Full control of this server."
+        } else if let digits = request.comparison {
             body = "Code \(digits). Allow only if this phone shows the same six digits and you just asked to pair it yourself. Allow gives it a token that reads and changes tasks on this Mac."
         } else if mac {
             body = "This Mac asked to pair and sync with this one. It gets the same access as a paired phone. Only allow it if you just pasted the pairing link into it yourself."

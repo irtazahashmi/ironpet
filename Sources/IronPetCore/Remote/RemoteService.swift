@@ -68,6 +68,8 @@ package struct RemoteAskAccepted: Equatable {
     package var secret: String
     package var expiresIn: Int
     package var macNonce: String
+    /// The kind the device gets when allowed, so a client can tell a server that ignores `device_kind` from one that took it.
+    package var kind: SyncPeerKind = .phone
 }
 
 package enum RemoteAskResult: Equatable {
@@ -342,9 +344,11 @@ package final class RemoteService: @unchecked Sendable {
     /// that makes both screens show the same digits.
     ///
     /// The bubble shows after the reveal. With `shortCode` (the fallback) it also waits until the same code is typed on this Mac
-    /// (`submitShortCode`). A request nobody finishes is dropped after `askLifetime`. Only a phone asks: a Mac pairs with a link.
-    package func askPairing(deviceName: String, nodeID: String?, nonceCommit: String, shortCode: String?) -> RemoteAskResult {
+    /// (`submitShortCode`). A request nobody finishes is dropped after `askLifetime`. Only a phone or a desktop app asks: a Mac pairs with a link.
+    package func askPairing(deviceName: String, nodeID: String?, nonceCommit: String, shortCode: String?, kind: SyncPeerKind = .phone) -> RemoteAskResult {
         let at = now()
+        // The kind is the client's word. Only a phone or a desktop app asks: a Mac pairs with a link, and a watch pairs through its phone.
+        guard kind == .phone || kind == .windows else { return .invalid("device_kind must be phone or windows") }
         lock.lock()
         let allowed = askWindow.hit(at: at, limit: Self.asksPerMinute, span: 60)
         lock.unlock()
@@ -372,14 +376,14 @@ package final class RemoteService: @unchecked Sendable {
             lock.unlock()
             return .limited(retryAfter: 30)
         }
-        var request = Pending(id: id, name: name, secretHash: RemoteHash.hex(secret), publicKey: nil, nodeID: nodeID, kind: .phone, peer: nil, created: at,
+        var request = Pending(id: id, name: name, secretHash: RemoteHash.hex(secret), publicKey: nil, nodeID: nodeID, kind: kind, peer: nil, created: at,
                               state: .hidden, comparison: nil, phoneStarted: true)
         request.phoneCommit = nonceCommit.lowercased()
         request.macNonce = macNonce
         request.codeHash = hash
         pending[id] = request
         lock.unlock()
-        return .accepted(RemoteAskAccepted(pairingID: id, secret: secret, expiresIn: Int(Self.askLifetime), macNonce: macNonce))
+        return .accepted(RemoteAskAccepted(pairingID: id, secret: secret, expiresIn: Int(Self.askLifetime), macNonce: macNonce, kind: kind))
     }
 
     /// The phone reveals the nonce it committed to. A nonce that does not match the commitment ends the request, so only one try exists.
@@ -407,7 +411,7 @@ package final class RemoteService: @unchecked Sendable {
         let shown = showIfReady(&next, at: at)
         pending[id] = next
         lock.unlock()
-        if shown { onPairingRequest?(RemotePairingRequest(id: next.id, deviceName: next.name, created: at, kind: .phone, comparison: next.comparison)) }
+        if shown { onPairingRequest?(RemotePairingRequest(id: next.id, deviceName: next.name, created: at, kind: next.kind, comparison: next.comparison)) }
         return .revealed
     }
 
@@ -463,7 +467,7 @@ package final class RemoteService: @unchecked Sendable {
         }
         lock.unlock()
         guard let matched else { return .wrong }
-        if shown { onPairingRequest?(RemotePairingRequest(id: matched.id, deviceName: matched.name, created: at, kind: .phone, comparison: matched.comparison)) }
+        if shown { onPairingRequest?(RemotePairingRequest(id: matched.id, deviceName: matched.name, created: at, kind: matched.kind, comparison: matched.comparison)) }
         return .matched(deviceName: matched.name)
     }
 
@@ -513,7 +517,8 @@ package final class RemoteService: @unchecked Sendable {
         // it too would make a second connection for the pair (decision 3).
         let pairedOut = request.nodeID.map { store.peers.peer(nodeID: $0)?.direction == .outbound } ?? false
         if allow && !pairedOut {
-            admitLocked(&request, at: at)
+            // A desktop app that asked gets Full control, as one that paired with a code does. Allow on a connected device is the check.
+            admitLocked(&request, at: at, scopes: request.kind == .windows ? [RemoteScope.desktop] : [])
         } else {
             request.state = .denied
         }
