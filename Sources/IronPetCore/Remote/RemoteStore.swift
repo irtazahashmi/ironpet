@@ -204,9 +204,9 @@ package final class RemoteStore: @unchecked Sendable {
 
     package func add(_ device: RemoteDevice, tokenHash: String) throws {
         try database.write {
-            try $0.execute("INSERT INTO remote_devices(id, name, token_hash, created, last_seen, origin, public_key, node_id, kind, local_pairing) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
+            try $0.execute("INSERT INTO remote_devices(id, name, token_hash, created, last_seen, origin, public_key, node_id, kind, local_pairing, scopes) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
                            [device.id, device.name, tokenHash, device.created.timeIntervalSince1970, device.origin, device.publicKey, device.nodeID,
-                            device.kind.rawValue, device.localPairing ? 1 : 0])
+                            device.kind.rawValue, device.localPairing ? 1 : 0, device.scopes.sorted().joined(separator: ",")])
         }
     }
 

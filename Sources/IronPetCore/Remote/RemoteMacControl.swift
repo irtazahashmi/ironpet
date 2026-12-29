@@ -15,8 +15,10 @@ package enum RemoteMacControl {
 
     private final class StartedFlag: @unchecked Sendable { var value = false } // Set by the start hook on the calling task before any await, read after.
 
-    /// True for a Mac or a phone that holds the control scope. A watch never does, even with the scope written to the store.
-    package static func allowed(_ device: RemoteDevice) -> Bool { (device.kind == .mac || device.kind == .phone) && device.has(RemoteScope.control) }
+    /// True for a Mac or a phone that holds the control scope, and for a desktop app that holds Full control. A watch never does, even with the scope written to the store.
+    package static func allowed(_ device: RemoteDevice) -> Bool {
+        ((device.kind == .mac || device.kind == .phone) && device.has(RemoteScope.control)) || (device.kind == .windows && device.has(RemoteScope.desktop))
+    }
 
     package static let offMessage = "Run commands and change files is off for this device on this Mac. Turn on \"Run commands and change files on this Mac\" for it in Settings → Devices on this Mac."
 

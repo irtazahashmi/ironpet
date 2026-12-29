@@ -4,8 +4,8 @@ import XCTest
 @testable import IronPetCore
 @testable import IronPetServer
 
-/// Full control: a desktop app on another computer that the user allowed on the server's computer. The device pairs and calls with a
-/// forwarded origin, so it is neither a local pairing nor a local request.
+/// Full control: a desktop app on another computer that paired with a code holds it from the start, and the user or another desktop app
+/// with Full control can take it back. The device pairs and calls with a forwarded origin, so it is neither a local pairing nor a local request.
 @MainActor
 final class RemoteFullControlTests: XCTestCase {
     private var h: RemoteServerHarness!
@@ -58,6 +58,9 @@ final class RemoteFullControlTests: XCTestCase {
         try await call(method, path, as: remote, body, network: true)
     }
 
+    /// The far desktop app holds Full control from its pairing. A test about a device without it takes it back first.
+    private func takeFullControlBack() { XCTAssertTrue(h.service.setFullControlAccess(remoteID, granted: false)) }
+
     private func code(_ reply: RemoteReply) -> String? { (reply.json["error"] as? [String: Any])?["code"] as? String }
 
     // MARK: S3
@@ -79,7 +82,14 @@ final class RemoteFullControlTests: XCTestCase {
 
     // MARK: S4
 
+    func testAFarDesktopAppHoldsFullControlFromItsPairingWithACode() async throws {
+        XCTAssertTrue(try XCTUnwrap(h.service.devices.first { $0.id == remoteID }).has(RemoteScope.desktop))
+        let prompt = try await far("PUT", "/v1/prompts/memory-instructions", ["text": "Remember little."])
+        XCTAssertEqual(prompt.status, 200)
+    }
+
     func testWithoutTheGrantTheMessageNamesTheDeviceAndSettingsDevices() async throws {
+        takeFullControlBack()
         let reply = try await far("PUT", "/v1/prompts/memory-instructions", ["text": "x"])
         XCTAssertEqual(reply.status, 403)
         XCTAssertEqual(code(reply), "desktop_only")
@@ -90,6 +100,7 @@ final class RemoteFullControlTests: XCTestCase {
     }
 
     func testADesktopWithoutTheGrantIsToldAboutFullControlWhenItChangesAKeyOnlyTheDesktopSets() async throws {
+        takeFullControlBack()
         let reply = try await far("PATCH", "/v1/settings", ["journal": ["retentionDays": 30]])
         XCTAssertEqual(reply.status, 403)
         XCTAssertEqual(code(reply), "desktop_only")
@@ -114,15 +125,14 @@ final class RemoteFullControlTests: XCTestCase {
         XCTAssertEqual(code(second), "desktop_only")
     }
 
-    func testRevokingADeviceDropsItsGrantAndAReturningDeviceStartsWithout() async throws {
-        h.service.setFullControlAccess(remoteID, granted: true)
+    func testRevokingADeviceDropsItsGrantAndAReturningDeviceGetsANewOneWithItsCode() async throws {
         XCTAssertTrue(h.service.revoke(remoteID))
         let gone = try await far("PUT", "/v1/prompts/memory-instructions", ["text": "x"])
         XCTAssertEqual(gone.status, 401)
         let again = try await h.pairDevice(name: "Far PC", extra: ["device_kind": "windows"], headers: network)
         XCTAssertNotEqual(again.deviceID, remoteID)
         let reply = try await call("PUT", "/v1/prompts/memory-instructions", as: again.token, ["text": "x"], network: true)
-        XCTAssertEqual(code(reply), "desktop_only")
+        XCTAssertEqual(reply.status, 200)
     }
 
     // MARK: S11
@@ -138,7 +148,7 @@ final class RemoteFullControlTests: XCTestCase {
         }
         let missing = try await call("PUT", "/v1/devices/nobody/full-control", as: local, ["granted": true])
         XCTAssertEqual(missing.status, 404)
-        XCTAssertFalse(h.service.store.devices().contains { $0.has(RemoteScope.desktop) })
+        XCTAssertEqual(Set(h.service.store.devices().filter { $0.has(RemoteScope.desktop) }.map(\.id)), [localID, remoteID], "only the two desktop apps hold it")
     }
 
     func testAScopeWrittenByHandDoesNotOpenAPhoneAWatchOrAMac() async throws {
@@ -158,25 +168,10 @@ final class RemoteFullControlTests: XCTestCase {
     // MARK: S14
 
     func testAGrantedDeviceCannotUseTheRoutesThatStayOnTheServersComputer() async throws {
-        h.service.setFullControlAccess(remoteID, granted: true)
         let calls: [(String, String, [String: Any]?)] = [
-            ("PUT", "/v1/devices/\(remoteID)/full-control", ["granted": true]),
-            ("PUT", "/v1/devices/\(phoneID)/full-control", ["granted": true]),
-            ("PUT", "/v1/devices/\(phoneID)/screen", ["enabled": true]),
             ("POST", "/v1/devices/pairing", nil),
-            ("POST", "/v1/devices/short-code", ["code": "123456"]),
             ("POST", "/v1/devices/revoke-others", ["confirm": true]),
             ("POST", "/v1/devices/pair-mac", ["link": "ironpet://pair"]),
-            ("DELETE", "/v1/devices/\(phoneID)", nil),
-            ("PUT", "/v1/settings/telegram/token", ["token": "x"]),
-            ("POST", "/v1/settings/telegram/pending/1/allow", nil),
-            ("POST", "/v1/settings/telegram/pending/1/deny", nil),
-            ("POST", "/v1/settings/telegram/users", ["id": 5]),
-            ("DELETE", "/v1/settings/telegram/users/5", nil),
-            ("PATCH", "/v1/settings", ["automations": ["autoApprove": true]]),
-            ("PATCH", "/v1/settings", ["desktopControl": ["enabled": true]]),
-            ("PATCH", "/v1/settings", ["screenCapture": ["excludedApps": ["com.example.vault"]]]),
-            ("PATCH", "/v1/settings", ["memory": ["learnFromScreen": true]]),
         ]
         for (method, path, body) in calls {
             let reply = try await far(method, path, body)
@@ -185,17 +180,66 @@ final class RemoteFullControlTests: XCTestCase {
             let message = (reply.json["error"] as? [String: Any])?["message"] as? String ?? ""
             XCTAssertTrue(message.contains("only be done on the computer that runs ironpet"), "\(method) \(path): \(message)")
         }
-        XCTAssertEqual(config.config.automations.autoApprove, Config().automations.autoApprove)
-        XCTAssertFalse(h.service.store.devices().first { $0.id == phoneID }!.has(RemoteScope.desktop))
+        XCTAssertEqual(h.service.devices.count, 3, "revoke-others signed nobody out")
     }
 
-    func testAGrantedDeviceNeedsTheScreenScopeForScreenTextAndCannotAnswerTelegram() async throws {
-        h.service.setFullControlAccess(remoteID, granted: true)
+    func testAGrantedDeviceDoesWhatTheDesktopOnTheServersComputerDoes() async throws {
+        let third = try await h.pairDevice(name: "Third PC", extra: ["device_kind": "windows"], headers: network)
+        let screen = try await far("PUT", "/v1/devices/\(phoneID)/screen", ["enabled": true])
+        XCTAssertEqual(screen.status, 200)
+        XCTAssertTrue(try XCTUnwrap(h.service.devices.first { $0.id == phoneID }).has(RemoteScope.screen))
+        let short = try await far("POST", "/v1/devices/short-code", ["code": "123456"])
+        XCTAssertEqual(short.status, 200)
+        let own = try await far("PUT", "/v1/devices/\(remoteID)/full-control", ["granted": false])
+        XCTAssertEqual(own.status, 400)
+        XCTAssertEqual(code(own), "invalid")
+        XCTAssertTrue(try XCTUnwrap(h.service.devices.first { $0.id == remoteID }).has(RemoteScope.desktop), "its own switch did not move")
+        let patch = try await far("PATCH", "/v1/settings", ["automations": ["autoApprove": true]])
+        XCTAssertEqual(patch.status, 200)
+        XCTAssertTrue(config.config.automations.autoApprove)
+        let desktopControl = try await far("PATCH", "/v1/settings", ["desktopControl": ["enabled": true]])
+        XCTAssertEqual(desktopControl.status, 200)
+        // Telegram is not set up on this host, which is the only reason these refuse.
+        for (method, path, body) in [("PUT", "/v1/settings/telegram/token", ["token": "x"] as [String: Any]?), ("POST", "/v1/settings/telegram/users", ["id": 5])] {
+            let reply = try await far(method, path, body)
+            XCTAssertEqual(code(reply), "unavailable", "\(method) \(path)")
+        }
+        let taken = try await far("PUT", "/v1/devices/\(third.deviceID)/full-control", ["granted": false])
+        XCTAssertEqual(taken.status, 200)
+        XCTAssertEqual(taken.json["full_control"] as? Bool, false)
+        let removed = try await far("DELETE", "/v1/devices/\(phoneID)")
+        XCTAssertEqual(removed.status, 200)
+        XCTAssertFalse(h.service.devices.contains { $0.id == phoneID })
+    }
+
+    func testTakingFullControlBackStopsTheNextScreenReadAndDesktopCallsAndRemovingItsDeviceEndsItsToken() async throws {
+        let before = try await far("GET", "/v1/journal/days")
+        XCTAssertEqual(before.status, 200, "Full control includes screen text")
+        let taken = try await call("PUT", "/v1/devices/\(remoteID)/full-control", as: local, ["granted": false])
+        XCTAssertEqual(taken.status, 200)
+        let after = try await far("GET", "/v1/journal/days")
+        XCTAssertEqual(after.status, 403)
+        let prompt = try await far("PUT", "/v1/prompts/memory-instructions", ["text": "x"])
+        XCTAssertEqual(code(prompt), "desktop_only")
+        let removed = try await call("DELETE", "/v1/devices/\(remoteID)", as: local)
+        XCTAssertEqual(removed.status, 200)
+        let gone = try await far("GET", "/v1/devices/me")
+        XCTAssertEqual(gone.status, 401)
+    }
+
+    func testAFarDesktopAppWithFullControlTakesBackAnotherAppsFullControl() async throws {
+        let third = try await h.pairDevice(name: "Third PC", extra: ["device_kind": "windows"], headers: network)
+        let taken = try await far("PUT", "/v1/devices/\(third.deviceID)/full-control", ["granted": false])
+        XCTAssertEqual(taken.status, 200)
+        let prompt = try await call("PUT", "/v1/prompts/memory-instructions", as: third.token, ["text": "x"], network: true)
+        XCTAssertEqual(code(prompt), "desktop_only")
+    }
+
+    func testAGrantedDeviceReadsScreenTextWithoutTheScreenScopeAndAPhoneNeedsIt() async throws {
         let journal = try await far("GET", "/v1/journal/days")
-        XCTAssertEqual(journal.status, 403)
-        h.service.setScreenAccess(remoteID, granted: true)
-        let allowed = try await far("GET", "/v1/journal/days")
-        XCTAssertEqual(allowed.status, 200)
+        XCTAssertEqual(journal.status, 200)
+        let phoneJournal = try await call("GET", "/v1/journal/days", as: phone)
+        XCTAssertEqual(phoneJournal.status, 403)
         let local = try await call("GET", "/v1/journal/days", as: local)
         XCTAssertEqual(local.status, 200)
     }
@@ -205,7 +249,7 @@ final class RemoteFullControlTests: XCTestCase {
     func testTheDesktopOnTheSameComputerKeepsEverythingAndSetsTheGrant() async throws {
         let me = try await call("GET", "/v1/devices/me", as: local)
         XCTAssertEqual(me.json["same_machine"] as? Bool, true)
-        XCTAssertEqual(me.json["full_control"] as? Bool, false)
+        XCTAssertEqual(me.json["full_control"] as? Bool, true, "a desktop app that paired with a code holds Full control")
         let granted = try await call("PUT", "/v1/devices/\(remoteID)/full-control", as: local, ["granted": true])
         XCTAssertEqual(granted.status, 200)
         XCTAssertEqual(granted.json["full_control"] as? Bool, true)

@@ -21,6 +21,13 @@ pub struct DeviceMe {
     pub same_machine: bool,
 }
 
+impl DeviceMe {
+    /// This app may do what the desktop app on the server's own computer does: it is on that computer, or it holds Full control.
+    pub fn may_act(&self) -> bool {
+        self.same_machine || self.full_control
+    }
+}
+
 /// The line a page shows for a `403 desktop_only` or `403 server_computer_only`, or `None` for any other error. The server's own
 /// message names the device and the server. The fallback covers a server that sent no message.
 pub fn refusal_text(error: &ClientError) -> Option<String> {
@@ -117,7 +124,7 @@ impl ServerStatus {
     pub fn full_control_hint(&self) -> Option<String> {
         let needed = !self.same_computer && self.same_machine != Some(true);
         (needed && self.full_control == Some(false))
-            .then(|| format!("Turn on Full control for this device in ironpet Settings \u{2192} Devices on {}.", self.name))
+            .then(|| format!("Turn on Full control for this device in ironpet Settings \u{2192} Devices on {}, or from a desktop app that has it.", self.name))
     }
 
     /// The rows of the Server section.
@@ -364,6 +371,14 @@ mod tests {
         assert_eq!(refusal_text(&api(403, "forbidden", "no")), None);
         assert_eq!(refusal_text(&api(500, "desktop_only", "no")), None);
         assert_eq!(refusal_text(&ClientError::Transport("down".into())), None);
+    }
+
+    #[test]
+    fn an_app_may_act_on_the_server_computer_or_with_full_control_and_otherwise_not() {
+        let me = |full_control, same_machine| DeviceMe { name: "PC".into(), full_control, same_machine };
+        assert!(me(false, true).may_act());
+        assert!(me(true, false).may_act());
+        assert!(!me(false, false).may_act());
     }
 
     #[test]

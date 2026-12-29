@@ -88,8 +88,10 @@ pub struct DeviceRow {
     pub detail: String,
     pub screen: bool,
     pub full_control: bool,
-    /// The row has a Full control switch: this app is on the server's computer and the device is another desktop device.
+    /// The row has a Full control switch: this app may act on the server and the device is another desktop device.
     pub full_control_switch: bool,
+    /// The row has a Screen text switch. A desktop app has none: its Full control includes screen text.
+    pub screen_switch: bool,
     /// "Paired 2. Dec 2026 at 9:43, last seen 14. Dec 2026 at 9:42, from 100.101.102.103", as the Mac's rows say it.
     pub lines: Vec<String>,
 }
@@ -141,6 +143,7 @@ impl Device {
             screen: self.screen,
             full_control: self.full_control,
             full_control_switch: false,
+            screen_switch: self.kind != "windows",
         }
     }
 }
@@ -153,7 +156,7 @@ pub struct DevicesModel {
     loaded: bool,
     /// The loopback link of the current pairing code, which the app turns into the link a phone scans.
     pub loopback: Option<String>,
-    /// This app runs on the server's own computer, so it may give and take back Full control. Read with the list.
+    /// This app runs on the server's own computer or holds Full control, so it may give and take back Full control. Read with the list.
     same_machine: bool,
     pub pairing_error: Option<String>,
     /// The machines the Background jobs picker lists, or the host's refusal.
@@ -591,6 +594,19 @@ mod tests {
         model.finish_full_control("d4", previous, Err("This can only be done on the computer that runs ironpet.".into()));
         assert!(model.rows(NOW).iter().find(|r| r.id == "d4").unwrap().full_control);
         assert_eq!(model.message(), Some("This can only be done on the computer that runs ironpet."));
+    }
+
+    #[test]
+    fn a_desktop_row_has_no_screen_text_switch_and_a_phone_row_has_one() {
+        let host = host_with_two_pcs();
+        host.same_machine.set(true);
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        let switches: Vec<(String, bool)> = model.rows(NOW).into_iter().map(|r| (r.title, r.screen_switch)).collect();
+        assert_eq!(
+            switches,
+            [("This PC".to_string(), false), ("Ana's iPhone".into(), true), ("LAPTOP".into(), false), ("Work iPhone".into(), true)]
+        );
     }
 
     #[test]

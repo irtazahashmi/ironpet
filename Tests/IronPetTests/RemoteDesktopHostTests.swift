@@ -531,9 +531,14 @@ final class RemoteDesktopHostTests: XCTestCase {
     func testTheJournalNeedsTheScreenScopeButTheLocalDesktopHasItImplicitly() async throws {
         let owner = try await call("GET", "/v1/journal/days", as: desktop)
         XCTAssertEqual(owner.status, 200)
-        // The implicit scope is for the local desktop only: the same device through a front is a stranger.
+        // A desktop app that paired with a code holds Full control, which includes screen text, wherever it calls from. A device that lost it
+        // is a stranger through a front.
         let forwarded = try await call("GET", "/v1/journal/days", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
-        XCTAssertEqual(forwarded.status, 403)
+        XCTAssertEqual(forwarded.status, 200)
+        h.service.setFullControlAccess(desktopID, granted: false)
+        let withoutIt = try await call("GET", "/v1/journal/days", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
+        XCTAssertEqual(withoutIt.status, 403)
+        h.service.setFullControlAccess(desktopID, granted: true)
         let one = try await call("GET", "/v1/journal/2026-12-12", as: phone)
         XCTAssertEqual(one.status, 403)
         h.service.store.setScope(RemoteScope.screen, granted: true, device: phoneID)
@@ -550,21 +555,37 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertTrue(code == "desktop_only" || code == "mac_only", "\(String(describing: code))", file: file, line: line)
     }
 
-    func testAWindowsDevicePairedThroughAFrontIsNotTheDesktop() async throws {
+    func testAWindowsDevicePairedThroughAFrontHasFullControlButIsNotTheDesktopOnThisComputer() async throws {
         let front = try await h.pairDevice(name: "Front PC", extra: ["device_kind": "windows"], headers: ["X-Forwarded-For": "100.64.0.9"])
+        let saved = try await call("PUT", "/v1/prompts/memory-instructions", as: front.token, ["text": "x"])
+        XCTAssertEqual(saved.status, 200)
+        let me = try await call("GET", "/v1/devices/me", as: front.token)
+        XCTAssertEqual(me.json["full_control"] as? Bool, true)
+        XCTAssertEqual(me.json["same_machine"] as? Bool, false)
+        // The routes that start something on this computer's own browser or keys stay with the desktop app on this computer.
+        let pairing = try await call("POST", "/v1/devices/pairing", as: front.token)
+        XCTAssertEqual(pairing.status, 403)
+        XCTAssertEqual((pairing.json["error"] as? [String: Any])?["code"] as? String, "server_computer_only")
+        // Without Full control its settings go the phone's way: a key only the desktop may set is refused, and a read has no desktop sections.
+        h.service.setFullControlAccess(front.deviceID, granted: false)
         assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: front.token, ["text": "x"]))
         assertDesktopOnly(try await call("POST", "/v1/memory/forget-all", as: front.token, ["confirm": true]))
         assertDesktopOnly(try await call("GET", "/v1/composio", as: front.token))
         assertDesktopOnly(try await call("POST", "/v1/chat/runtime", as: front.token, ["action": "decline"]))
-        // Its settings go the phone's way: a key only the desktop may set is refused, and a read has no desktop sections.
         let patch = try await call("PATCH", "/v1/settings", as: front.token, ["journal": ["retentionDays": 3]])
         XCTAssertNotEqual(patch.status, 200)
         let read = try await call("GET", "/v1/settings", as: front.token)
         XCTAssertNil(read.json["memory"])
     }
 
-    func testAForwardedRequestFromTheLocalDesktopIsRefused() async throws {
+    func testAForwardedRequestFromTheLocalDesktopKeepsFullControlButLosesTheSameComputerRoutes() async throws {
         let front = ["X-Forwarded-For": "100.64.0.9"]
+        let forwarded = try await call("PUT", "/v1/prompts/memory-instructions", as: desktop, ["text": "x"], headers: front)
+        XCTAssertEqual(forwarded.status, 200, "it holds Full control from its pairing")
+        let pairing = try await call("POST", "/v1/devices/pairing", as: desktop, headers: front)
+        XCTAssertEqual(pairing.status, 403)
+        // Without Full control a forwarded request is a stranger's.
+        h.service.setFullControlAccess(desktopID, granted: false)
         assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: desktop, ["text": "x"], headers: front))
         assertDesktopOnly(try await call("POST", "/v1/chat/runtime", as: desktop, ["action": "decline"], headers: front))
         let read = try await call("GET", "/v1/settings", as: desktop, headers: ["Forwarded": "for=100.64.0.9"])
@@ -639,8 +660,10 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(host.calls, ["view work", "click work h0", "back work", "answer work", "close work", "approve work", "deny work"])
     }
 
-    func testAForwardedDashboardRequestIsNeverRelayed() async throws {
+    func testAForwardedDashboardRequestOfADeviceWithoutFullControlIsNeverRelayed() async throws {
         let host = try hostedElsewhere()
+        // A desktop app that paired with a code holds Full control and relays from anywhere. One without it is a stranger.
+        h.service.setFullControlAccess(desktopID, granted: false)
         let view = try await call("GET", "/v1/dashboards/work/view", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
         XCTAssertEqual(view.json["notice"] as? String, "Runs on Mac A, not reachable")
         _ = try await dashboardCalls(as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
@@ -660,8 +683,9 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(host.calls, [], "only the local desktop app relays, not a phone on the same machine")
     }
 
-    func testARequestFromANonLoopbackAddressIsNeverRelayed() async throws {
+    func testARequestFromANonLoopbackAddressIsNeverRelayedWithoutFullControl() async throws {
         let host = try hostedElsewhere()
+        h.service.setFullControlAccess(desktopID, granted: false)
         let router = try XCTUnwrap(h.controller.server).makeRouter()
         var fields = HTTPFields()
         fields.append(HTTPField(name: .authorization, value: "Bearer \(desktop)"))
@@ -692,20 +716,29 @@ final class RemoteDesktopHostTests: XCTestCase {
         return RemoteReply(status: http.statusCode, data: data, headers: [:])
     }
 
-    func testAWindowsDevicePairedThroughTheFrontListenerIsNotTheDesktop() async throws {
+    func testAWindowsDevicePairedThroughTheFrontListenerHasFullControlButNeverPairedLocally() async throws {
         let code = h.service.newPairingCode().code
         let reply = try await viaFront("POST", "/v1/pair", ["code": code, "device_name": "Phone as PC", "device_kind": "windows"])
         XCTAssertEqual(reply.status, 202)
         let id = reply.json["pairing_id"] as! String, secret = reply.json["secret"] as! String
-        try h.pressBubble(id, "Allow")
+        // No Allow: the code was enough.
         let poll = try await h.request("GET", "/v1/pair/\(id)", headers: ["X-Pairing-Secret": secret])
         let token = try XCTUnwrap(poll.json["token"] as? String)
-        // On the front listener and on the direct one: it never paired locally.
-        assertDesktopOnly(try await viaFront("PUT", "/v1/prompts/memory-instructions", token: token, ["text": "x"]))
-        assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: token, ["text": "x"]))
-        assertDesktopOnly(try await call("GET", "/v1/devices", as: token))
-        // The local desktop's own token on the front listener is refused too, since every connection there is forwarded.
-        assertDesktopOnly(try await viaFront("PUT", "/v1/prompts/memory-instructions", token: desktop, ["text": "x"]))
+        let device = try XCTUnwrap(h.service.devices.first { $0.name == "Phone as PC" })
+        XCTAssertFalse(device.localPairing)
+        XCTAssertTrue(device.has(RemoteScope.desktop))
+        // On the front listener and on the direct one it holds Full control, and the routes of this computer's own desktop stay closed.
+        let viaFrontSave = try await viaFront("PUT", "/v1/prompts/memory-instructions", token: token, ["text": "x"])
+        XCTAssertEqual(viaFrontSave.status, 200)
+        let direct = try await call("PUT", "/v1/prompts/memory-instructions", as: token, ["text": "x"])
+        XCTAssertEqual(direct.status, 200)
+        let pairing = try await viaFront("POST", "/v1/devices/pairing", token: token)
+        XCTAssertEqual(pairing.status, 403)
+        // The local desktop's own token on the front listener: every connection there is forwarded, so only its Full control counts.
+        let localSave = try await viaFront("PUT", "/v1/prompts/memory-instructions", token: desktop, ["text": "x"])
+        XCTAssertEqual(localSave.status, 200)
+        let localPairing = try await viaFront("POST", "/v1/devices/pairing", token: desktop)
+        XCTAssertEqual(localPairing.status, 403)
     }
 
     func testTheDesktopTurnsScreenTextOnAndOffPerDevice() async throws {
@@ -730,9 +763,12 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(unknown.status, 404)
     }
 
-    func testOnlyTheLocalDesktopListsDevicesAndChangesScreenText() async throws {
+    func testOnlyADesktopAppListsDevicesAndChangesScreenText() async throws {
         assertDesktopOnly(try await call("GET", "/v1/devices", as: phone))
         assertDesktopOnly(try await call("PUT", "/v1/devices/\(phoneID)/screen", as: phone, ["enabled": true]))
+        let forwarded = try await call("GET", "/v1/devices", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
+        XCTAssertEqual(forwarded.status, 200, "a desktop app that paired with a code holds Full control from anywhere")
+        h.service.setFullControlAccess(desktopID, granted: false)
         assertDesktopOnly(try await call("GET", "/v1/devices", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"]))
         assertDesktopOnly(try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": true], headers: ["Forwarded": "for=1.2.3.4"]))
     }

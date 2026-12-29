@@ -97,15 +97,14 @@ final class SyncThreeDeviceTests: XCTestCase {
         XCTAssertNil(loop.lastError)
     }
 
-    /// The phone scans `mac`'s code from standalone Settings, the user allows it on the Mac, and the phone keeps the pairing and starts
+    /// The phone scans `mac`'s code from standalone Settings, the Mac lets it in at once, and the phone keeps the pairing and starts
     /// its loop, as `StandaloneSync.add` does. Returns once that loop's first sync finished.
     @discardableResult
     private func pairPhone(with mac: RemoteServerHarness) async throws -> PairedDevice {
         let flow = PairingFlow(link: try PairingLink(parsing: try link(mac)), deviceName: "Ana's phone", nodeID: phone.nodeID, kind: .phone,
                                pollInterval: .milliseconds(20))
-        let pairing = Task { try await flow.run() }
-        try await allow(on: mac)
-        let device = try await pairing.value
+        // A phone with a valid code is in at once. Only a Mac waits for Allow.
+        let device = try await flow.run()
         pairings.append(device)
         follow()
         let loop = try XCTUnwrap(loops.loop(deviceID: device.deviceID))

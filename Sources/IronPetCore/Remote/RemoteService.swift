@@ -168,6 +168,10 @@ package final class RemoteService: @unchecked Sendable {
 
     /// A valid code arrived. The Mac shows Allow and Deny and calls `decide`.
     package var onPairingRequest: (@Sendable (RemotePairingRequest) -> Void)?
+    /// A phone or a desktop app paired with a valid code and was admitted at once, with no Allow. `local` is true when it paired on this
+    /// computer's loopback listener, so the Mac shows no notice for its own desktop app. A Mac pairing and a request that starts on a
+    /// phone still go through `onPairingRequest`.
+    package var onDevicePaired: (@Sendable (RemoteDevice, _ local: Bool) -> Void)?
     /// A request was decided or expired, so its bubble can go.
     package var onPairingResolved: (@Sendable (String) -> Void)?
     /// Five wrong codes closed the pairing screen.
@@ -307,6 +311,18 @@ package final class RemoteService: @unchecked Sendable {
         var request = Pending(id: id, name: name, secretHash: RemoteHash.hex(secret), publicKey: publicKey.map { String($0.prefix(256)) }, nodeID: nodeID,
                               kind: deviceKind, peer: peer, created: at, state: .waiting)
         request.local = local
+        // The code is the only check for a phone or a desktop app, so a valid one admits it at once. A Mac still waits for Allow.
+        if deviceKind != .mac {
+            lock.lock()
+            let device = admitLocked(&request, at: at, scopes: deviceKind == .windows ? [RemoteScope.desktop] : [])
+            pending[id] = request
+            lock.unlock()
+            activity?(ActivityEvent(at: at, kind: ActivityEvent.Kind(device != nil ? "remote.paired" : "remote.denied"), ref: id,
+                                    title: device != nil ? "Paired \(name)" : "Refused pairing with \(name)"))
+            onDevicesChanged?()
+            if let device { onDevicePaired?(device, local) }
+            return .accepted(RemotePairAccepted(pairingID: id, secret: secret, expiresIn: Int(Self.codeLifetime)))
+        }
         lock.lock()
         pending[id] = request
         lock.unlock()
@@ -457,6 +473,33 @@ package final class RemoteService: @unchecked Sendable {
         return String(String.UnicodeScalarView(printable)).trimmingCharacters(in: .whitespaces).prefix(60).description
     }
 
+    /// Makes the token, the device row and the peer record of an allowed request, and sets its state to `.allowed`, or to `.denied` when
+    /// the row cannot be saved. Call it with the lock held. Returns the device when it was saved.
+    @discardableResult
+    private func admitLocked(_ request: inout Pending, at: Date, scopes: Set<String> = []) -> RemoteDevice? {
+        let token = "ipt_" + RemoteHash.random(32)
+        var device = RemoteDevice(id: UUID().uuidString.lowercased(), name: request.name, created: at, lastSeen: nil, origin: nil, publicKey: request.publicKey,
+                                  nodeID: request.nodeID, kind: request.kind, localPairing: request.local)
+        device.scopes = scopes
+        do {
+            try store.add(device, tokenHash: RemoteHash.hex(token))
+            request.state = .allowed(token: token, deviceID: device.id)
+            // The device connects to this Mac, so it is an inbound peer. One paired before sync step 3 is added at its first sync.
+            if let record = Self.peerRecord(device) {
+                do { try store.peers.upsert(record, now: at) } catch { NSLog("ironpet: the paired device could not be added to the peers: \(error.localizedDescription)") }
+            }
+            // A Mac's token for itself: this Mac can now send into its sessions too.
+            if let peer = request.peer, let node = request.nodeID {
+                do { try peerTokens?.save(peer, nodeID: node) } catch { NSLog("ironpet: the token of %@ could not be kept: %@", request.name, error.localizedDescription) }
+            }
+            return device
+        } catch {
+            NSLog("ironpet: remote device could not be saved: \(error.localizedDescription)")
+            request.state = .denied
+            return nil
+        }
+    }
+
     /// The user pressed Allow or Deny. A request that is not waiting any more is ignored.
     package func decide(_ id: String, allow: Bool) {
         let at = now()
@@ -470,24 +513,7 @@ package final class RemoteService: @unchecked Sendable {
         // it too would make a second connection for the pair (decision 3).
         let pairedOut = request.nodeID.map { store.peers.peer(nodeID: $0)?.direction == .outbound } ?? false
         if allow && !pairedOut {
-            let token = "ipt_" + RemoteHash.random(32)
-            let device = RemoteDevice(id: UUID().uuidString.lowercased(), name: request.name, created: at, lastSeen: nil, origin: nil, publicKey: request.publicKey,
-                                      nodeID: request.nodeID, kind: request.kind, localPairing: request.local)
-            do {
-                try store.add(device, tokenHash: RemoteHash.hex(token))
-                request.state = .allowed(token: token, deviceID: device.id)
-                // The device connects to this Mac, so it is an inbound peer. One paired before sync step 3 is added at its first sync.
-                if let record = Self.peerRecord(device) {
-                    do { try store.peers.upsert(record, now: at) } catch { NSLog("ironpet: the paired device could not be added to the peers: \(error.localizedDescription)") }
-                }
-                // A Mac's token for itself: this Mac can now send into its sessions too.
-                if let peer = request.peer, let node = request.nodeID {
-                    do { try peerTokens?.save(peer, nodeID: node) } catch { NSLog("ironpet: the token of %@ could not be kept: %@", request.name, error.localizedDescription) }
-                }
-            } catch {
-                NSLog("ironpet: remote device could not be saved: \(error.localizedDescription)")
-                request.state = .denied
-            }
+            admitLocked(&request, at: at)
         } else {
             request.state = .denied
         }
@@ -769,8 +795,8 @@ package final class RemoteService: @unchecked Sendable {
     // MARK: Screen scope
 
     /// Checks the scope first, then counts the request against the hourly limit. A refused request does not count.
-    /// `implicit` is true for the desktop app on the server's own computer (`RemoteDesktopHost.isSameMachineDesktop`), which needs no grant. A desktop
-    /// app with Full control is not implicit: it needs the Screen text scope like a phone. The hourly limit still applies.
+    /// `implicit` is true for the desktop app on the server's own computer and for one that holds Full control (`RemoteDesktopHost.isLocalDesktop`),
+    /// which need no grant. A phone needs the Screen text scope. The hourly limit applies to all of them.
     package func authorizeScreen(_ device: RemoteDevice, implicit: Bool = false) -> RemoteScreenGate {
         guard implicit || device.has(RemoteScope.screen) else { return .forbidden }
         let at = now()
@@ -814,12 +840,21 @@ package final class RemoteService: @unchecked Sendable {
     }
 
     /// Grants or takes back Full control for a device: the desktop-only routes, for a desktop app on another computer. Only a device of kind
-    /// `.windows` can hold it. This returns false for a phone, a watch or a Mac, and for a device that is gone. Callers must be on the
-    /// server's own computer: the Mac's Settings → Devices, or `PUT /v1/devices/:id/full-control` for the same-machine desktop app.
+    /// `.windows` can hold it. This returns false for a phone, a watch or a Mac, and for a device that is gone. The caller is the Mac's
+    /// Settings → Devices, or `PUT /v1/devices/:id/full-control` from a desktop app that has Full control. Taking it back also clears the
+    /// screen and control scopes and stops what the device started, since Full control included both.
     @discardableResult
     package func setFullControlAccess(_ id: String, granted: Bool) -> Bool {
         guard let device = store.devices().first(where: { $0.id == id }), device.kind == .windows else { return false }
         guard store.setScope(RemoteScope.desktop, granted: granted, device: id) else { return false }
+        if !granted {
+            _ = store.setScope(RemoteScope.screen, granted: false, device: id)
+            _ = store.setScope(RemoteScope.control, granted: false, device: id)
+            lock.lock()
+            screenWindows[id] = nil
+            lock.unlock()
+            onControlRevoked?(id)
+        }
         activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind(granted ? "remote.full_control_granted" : "remote.full_control_revoked"), ref: id,
                                 title: "\(granted ? "Allowed" : "Stopped") full control for \(device.name)"))
         onDevicesChanged?()

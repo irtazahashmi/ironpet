@@ -98,8 +98,8 @@ package struct RemoteConnections {
 
     private let connections: ConnectionsAPI?
     private let desktop: Bool
-    /// `RemoteDesktopHost.isSameMachineDesktop(_:local:)`. A custom server that runs a command starts a program on this computer, so it
-    /// stays here. A browser sign-in from another computer is relayed (`RemoteRedirects`).
+    /// `RemoteDesktopHost.isSameMachineDesktop(_:local:)`. The desktop app on this computer gets the host's own browser sign-in listener.
+    /// A browser sign-in from another computer is relayed (`RemoteRedirects`).
     private let sameMachine: Bool
     private let signIns: RemoteSignIns
     private let redirects: RemoteRedirects
@@ -262,9 +262,6 @@ package struct RemoteConnections {
         var token = try Self.text(body, "token")
         var headerValue = try Self.text(body, "header_value")
         let isCommand = !(command ?? "").isEmpty || (command != nil && rawURL == nil)
-        if isCommand, !sameMachine {
-            throw RemoteDesktopHost.serverComputerOnly(reason: "a custom server that runs a command starts a program on this computer. Full control does not include running commands.")
-        }
         if let existing {
             guard let stored = api.editableDraft(existing) else { throw Self.notFound("no custom server \"\(existing)\"") }
             // A stored secret goes only to the address and sign-in it was saved for, so a changed URL cannot send it elsewhere.

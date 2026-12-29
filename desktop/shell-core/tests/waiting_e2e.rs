@@ -1,9 +1,10 @@
-//! A phone's pairing request against a real `IronPetHost`: the desktop client on the host's own computer reads it as a waiting
-//! bubble with Allow and Deny, Allow pairs the phone once, and the list is empty after it. It needs the Swift product, so it is ignored
-//! in a plain `cargo test`. Set `IRONPET_HOST_EXE` to `IronPetHost`. The host runs on a free port with a temporary data folder.
+//! Pairing against a real `IronPetHost`. A valid code pairs a second desktop client at once with Full control, and the desktop client
+//! on the host's own computer sees the notice "<device> paired with <host>" with Remove, which signs the second client out. A pairing of
+//! kind `mac` still waits as a bubble with Allow and Deny. It needs the Swift product, so it is ignored in a plain `cargo test`. Set
+//! `IRONPET_HOST_EXE` to `IronPetHost`. The host runs on a free port with a temporary data folder.
 //!
 //! The first run uses `--auto-allow` to pair the desktop client. The second run, on the same folder and port, has no auto-allow, so
-//! the phone's request waits for an Allow.
+//! only what needs Allow waits.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -81,7 +82,7 @@ fn wait_for_line(host: &Host, prefix: &str) -> String {
 
 #[test]
 #[ignore = "needs IronPetHost, see the file comment"]
-fn a_phones_pairing_request_is_answered_from_the_waiting_list() {
+fn a_valid_code_pairs_a_desktop_app_without_allow_and_the_paired_notice_removes_it() {
     let work = tempfile::tempdir().unwrap();
     let data = work.path().join("data");
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -94,39 +95,87 @@ fn a_phones_pairing_request_is_answered_from_the_waiting_list() {
     let me = pair(&link, "Test PC", &store, Duration::from_millis(200), || {}).expect("this app pairs");
     drop(first);
 
-    // Second run, same folder and port, no auto-allow.
+    // Second run, same folder and port, no auto-allow. The host prints the front listener's port, which counts every connection as
+    // forwarded, so a client that pairs there is a desktop app on another computer.
+    let second = start(&data, port, false);
+    let listening = wait_for_line(&second, "ironpet host listening");
+    let front: u16 = listening.split("front=").nth(1).and_then(|f| f.split_whitespace().next()).and_then(|f| f.parse().ok()).expect("the host has a front listener");
+    let loopback = PairingLink::parse(&wait_for_line(&second, "pairing loopback ")).expect("a new link parses");
+    let far_link = PairingLink::parse(&format!("ironpet://pair?u=http://127.0.0.1:{front}&c={}", loopback.code)).expect("the front link parses");
+    let client = Client::for_pairing(&me);
+    assert!(waiting::read(&client).unwrap().is_empty(), "nothing waits before the second app pairs");
+
+    // S1: a valid code is enough. `pair` returns at the first poll, with no Allow pressed anywhere.
+    let far_store = PairingStore::with_store(work.path().join("config/far-pairing.json"), Box::new(MemoryStore::new()));
+    let started = Instant::now();
+    let far = pair(&far_link, "Second PC", &far_store, Duration::from_millis(200), || {}).expect("a valid code pairs without Allow");
+    assert!(started.elapsed() < Duration::from_secs(10), "pairing took {:?}", started.elapsed());
+    assert!(!far.token.is_empty());
+    let far_client = Client::for_pairing(&far);
+    let me_far = far_client.device_me().unwrap();
+    assert!(me_far.full_control && !me_far.same_machine, "{me_far:?}");
+    far_client.save_prompt("memory-instructions", "Remember little.").expect("a desktop-only route answers 200 with Full control");
+    wait_for_line(&second, "paired Second PC");
+
+    // S7: the paired notice is in the list with Remove, for this app and for the second one.
+    let banner = waiting::read(&client).unwrap().banner().expect("the paired notice shows");
+    assert!(banner.item.title.contains("Second PC paired with"), "{}", banner.item.title);
+    let labels: Vec<_> = banner.item.buttons.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(labels, ["Remove"]);
+    let seen_by_far = waiting::read(&far_client).unwrap().banner().expect("an app with Full control sees it too");
+    assert_eq!(seen_by_far.item.id, banner.item.id);
+
+    // Remove signs the device out: its next call is 401.
+    let (sent, after) = waiting::press_and_read(&client, &banner.item.buttons[0].press);
+    sent.expect("Remove is accepted");
+    assert!(after.unwrap().is_empty(), "the notice goes after Remove");
+    let gone = far_client.device_me().expect_err("a removed device is refused");
+    assert!(gone.is_unauthorized(), "{gone:?}");
+}
+
+#[test]
+#[ignore = "needs IronPetHost, see the file comment"]
+fn a_pairing_request_without_a_code_still_waits_for_allow() {
+    let work = tempfile::tempdir().unwrap();
+    let data = work.path().join("data");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let first = start(&data, port, true);
+    wait_for_line(&first, "ironpet host listening");
+    let link = PairingLink::parse(&wait_for_line(&first, "pairing loopback ")).expect("the loopback link parses");
+    let store = PairingStore::with_store(work.path().join("config/desktop-pairing.json"), Box::new(MemoryStore::new()));
+    let me = pair(&link, "Test PC", &store, Duration::from_millis(200), || {}).expect("this app pairs");
+    drop(first);
+
+    // A pairing of kind `mac` is the request that still waits: it needs Allow on the host.
     let second = start(&data, port, false);
     wait_for_line(&second, "ironpet host listening");
-    let phone_link = PairingLink::parse(&wait_for_line(&second, "pairing loopback ")).expect("a new link parses");
+    let mac_link = PairingLink::parse(&wait_for_line(&second, "pairing loopback ")).expect("a new link parses");
     let client = Client::for_pairing(&me);
-    assert!(waiting::read(&client).unwrap().is_empty(), "nothing waits before the phone asks");
-
-    // The phone asks. `pair` blocks until someone allows it, so it runs on its own thread.
-    let phone_store = PairingStore::with_store(work.path().join("config/phone-pairing.json"), Box::new(MemoryStore::new()));
-    let phone = std::thread::spawn(move || pair(&phone_link, "Ann's phone", &phone_store, Duration::from_millis(200), || {}));
-
+    let request = std::thread::spawn(move || {
+        Client::with_trust(&mac_link.base_url, None, mac_link.trust())
+            .pair(&ironpet_shell_core::models::PairRequest { code: mac_link.code.clone(), device_name: "Studio Mac".into(), node_id: None, device_kind: "mac".into() })
+            .map(|accepted| (Client::with_trust(&mac_link.base_url, None, mac_link.trust()), accepted))
+    });
     let started = Instant::now();
-    let mut shown_after = None;
     let banner = loop {
         if let Some(banner) = waiting::read(&client).unwrap().banner() {
-            shown_after = Some(started.elapsed());
             break banner;
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "the pairing request never showed in the waiting list: bubbles {:?}, phone finished {}", client.bubbles(), phone.is_finished());
+        assert!(started.elapsed() < Duration::from_secs(20), "the pairing request never showed in the waiting list: bubbles {:?}", client.bubbles());
         std::thread::sleep(Duration::from_millis(50));
     };
-    // S1: the request is in the list within a second of the phone asking (a read of the list, as the app does on `bubble.shown`).
-    assert!(shown_after.unwrap() < Duration::from_secs(1), "the banner took {:?}", shown_after);
     assert_eq!(banner.item.kind, Kind::Bubble);
-    assert!(banner.item.title.contains("Ann's phone"), "{}", banner.item.title);
+    assert!(banner.item.title.contains("Studio Mac"), "{}", banner.item.title);
     let labels: Vec<_> = banner.item.buttons.iter().map(|b| b.label.as_str()).collect();
     assert_eq!(labels, ["Allow", "Deny"]);
-
+    let (waiting_client, accepted) = request.join().unwrap().expect("the code is accepted");
+    let pending = waiting_client.poll_pairing(&accepted.pairing_id, &accepted.secret).unwrap();
+    assert_eq!(pending.status, ironpet_shell_core::models::PairStatus::Pending, "no token before Allow");
     let (sent, after) = waiting::press_and_read(&client, &banner.item.buttons[0].press);
     sent.expect("Allow is accepted");
     assert!(after.unwrap().is_empty(), "the banner goes after Allow");
-    let paired = phone.join().unwrap().expect("the phone is paired once");
-    assert!(!paired.token.is_empty());
+    let allowed = waiting_client.poll_pairing(&accepted.pairing_id, &accepted.secret).unwrap();
+    assert!(allowed.token.is_some_and(|t| !t.is_empty()));
 }
 
 /// A host with the stub agent as its chat agent and this app paired on loopback.

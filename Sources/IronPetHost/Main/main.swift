@@ -100,7 +100,8 @@ struct IronPetHostMain {
     }
 }
 
-/// Without `--auto-allow`, a pairing request waits for a yes on standard input. The desktop shell asks the same of its user.
+/// Without `--auto-allow`, a pairing request of a Mac or a phone's ask waits for a yes on standard input, and a device that paired with a code
+/// is named with a line to remove it. The desktop shell asks the same of its user.
 @MainActor
 enum Prompt {
     static func watch(_ host: HostApp) {
@@ -111,11 +112,21 @@ enum Prompt {
             print("pairing request \(request.id) from \(request.deviceName). Type: allow \(request.id)  or  deny \(request.id)")
             fflush(stdout)
         }
+        let paired = host.service.onDevicePaired
+        host.service.onDevicePaired = { device, local in
+            paired?(device, local)
+            print("paired \(device.name) (\(device.id)). Type: remove \(device.id)")
+            fflush(stdout)
+        }
         Thread.detachNewThread {
             while let line = readLine() {
                 let words = line.split(separator: " ").map(String.init)
-                guard words.count == 2, ["allow", "deny"].contains(words[0]) else { continue }
+                guard words.count == 2, ["allow", "deny", "remove"].contains(words[0]) else { continue }
                 let id = words[1], allow = words[0] == "allow"
+                if words[0] == "remove" {
+                    Task { @MainActor in host.service.revoke(id) }
+                    continue
+                }
                 Task { @MainActor in host.service.decide(id, allow: allow) }
             }
         }

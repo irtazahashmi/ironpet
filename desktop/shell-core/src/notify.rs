@@ -208,7 +208,7 @@ pub(crate) fn bubble_button(bubble: &str, action: &BubbleAction) -> NotifyButton
 }
 
 /// An automation that needs approval becomes a notification that opens the automations screen. `on_server_computer` is true when this
-/// app runs on the server's own computer: the notification then has Approve and Reject, and says nothing about going to the host.
+/// app runs on the server's own computer or holds Full control: the notification then has Approve and Reject, and says nothing about going to the host.
 pub fn request_for_approval(automation: &Automation, on_server_computer: bool) -> NotificationRequest {
     let name = non_empty_or(automation.name.trim(), "An automation");
     let (body, buttons) = if on_server_computer {
@@ -416,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn an_approval_has_approve_and_reject_on_the_server_computer_only() {
+    fn an_approval_has_approve_and_reject_on_the_server_computer_or_with_full_control() {
         let here = request_for_approval(&waiting(), true);
         assert_eq!(here.buttons.iter().map(|b| b.press.clone()).collect::<Vec<_>>(), [Press::Approve("a5".into()), Press::Reject("a5".into())]);
         assert!(!here.body.contains("on the host"));

@@ -102,10 +102,13 @@ final class RemoteSignInRelayTests: XCTestCase {
         let second = try await h.pairDevice(name: "Second PC", extra: ["device_kind": "windows"], headers: network)
         other = second.token
         otherID = second.deviceID
-        plain = try await h.pairDevice(name: "Plain PC", extra: ["device_kind": "windows"], headers: network).token
+        let plainPaired = try await h.pairDevice(name: "Plain PC", extra: ["device_kind": "windows"], headers: network)
+        plain = plainPaired.token
         phone = try await h.pairDevice(name: "Phone").token
         XCTAssertTrue(h.service.setFullControlAccess(farID, granted: true))
         XCTAssertTrue(h.service.setFullControlAccess(otherID, granted: true))
+        // A desktop app that pairs with a code holds Full control from the start, so this one has it taken away.
+        XCTAssertTrue(h.service.setFullControlAccess(plainPaired.deviceID, granted: false))
     }
 
     override func tearDown() async throws {

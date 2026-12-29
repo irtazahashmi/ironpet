@@ -55,7 +55,6 @@ final class RemoteAPITests: XCTestCase {
         let (data, _) = try await h.session.data(for: request)
         let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
         let id = json["pairing_id"] as! String, secret = json["secret"] as! String
-        try h.pressBubble(id, "Allow")
         var poll = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/pair/\(id)")!)
         poll.setValue(secret, forHTTPHeaderField: "X-Pairing-Secret")
         let (pollData, _) = try await h.session.data(for: poll)
@@ -84,9 +83,8 @@ final class RemoteAPITests: XCTestCase {
     }
 
     func testDenyGivesNoDevice() async throws {
-        let code = h.service.newPairingCode().code
-        let reply = try await h.request("POST", "/v1/pair", body: ["code": code, "device_name": "Stranger"])
-        let id = reply.json["pairing_id"] as! String, secret = reply.json["secret"] as! String
+        // A request without a code waits for Allow. A pairing with a valid code does not.
+        let (id, secret) = try await h.askToPair(name: "Stranger")
         let bubble = try XCTUnwrap(h.api.bubbles.list().first { $0.id == Announcer.remotePairingID(id) })
         XCTAssertTrue(bubble.title.contains("Stranger"))
         try h.pressBubble(id, "Deny")
@@ -99,12 +97,14 @@ final class RemoteAPITests: XCTestCase {
     func testUsedAndExpiredCodesAreRefusedWithoutABubble() async throws {
         let used = try await h.pairDevice()
         h.api.bubbles.list().forEach { try? h.api.bubbles.dismiss($0.id) }
+        XCTAssertEqual(h.service.devices.count, 1)
         var reply = try await h.request("POST", "/v1/pair", body: ["code": used.code, "device_name": "Again"])
         XCTAssertEqual(reply.status, 401)
         let old = h.service.newPairingCode().code
         h.clock.advance(RemoteService.codeLifetime + 1)
         reply = try await h.request("POST", "/v1/pair", body: ["code": old, "device_name": "Late"])
         XCTAssertEqual(reply.status, 401)
+        XCTAssertEqual(h.service.devices.count, 1, "neither the used nor the old code added a device")
         XCTAssertTrue(h.api.bubbles.list().isEmpty)
     }
 

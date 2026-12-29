@@ -224,7 +224,7 @@ private struct RemoteSettingsBody: View {
                 Text(Self.detail(device)).font(.caption).foregroundStyle(.secondary)
                 statusLine(state, id: device.id)
                 summaryLines(summary, peer: name)
-                if device.has(RemoteScope.screen) {
+                if device.kind != .windows, device.has(RemoteScope.screen) {
                     let reads = remote.screenReadsToday(device.id)
                     Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("screen-reads-\(device.id)")
@@ -233,9 +233,12 @@ private struct RemoteSettingsBody: View {
                 fullControlSwitch(fullControl)
             }
             Spacer()
-            Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
-                .toggleStyle(.switch).controlSize(.small)
-                .help("Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.")
+            // A desktop app's Full control includes screen text, so it has no switch of its own.
+            if device.kind != .windows {
+                Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
+                    .toggleStyle(.switch).controlSize(.small)
+                    .help("Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.")
+            }
             Button("Revoke", role: .destructive) { remote.revoke(device.id) }
         }
     }
@@ -257,9 +260,9 @@ private struct RemoteSettingsBody: View {
             Toggle("Full control",
                    isOn: Binding(get: { remote.devices.first { $0.id == id }?.has(RemoteScope.desktop) ?? false }, set: { remote.setFullControlAccess(id, granted: $0) }))
                 .toggleStyle(.switch).controlSize(.small)
-                .help("Lets this desktop app change settings, prompts and automations on this Mac from another computer. Off until you turn it on here.")
+                .help("Lets this desktop app do what ironpet can do on this Mac: change settings, prompts and automations, approve what waits, and read screen text and run commands. On for a desktop app that paired with a code. Turn it off to keep it paired without access.")
                 .accessibilityIdentifier("full-control-switch-\(id)")
-            Text("Lets this desktop app change settings, prompts and automations on this Mac from another computer. Off until you turn it on here.")
+            Text("Lets this desktop app do what ironpet can do on this Mac: change settings, prompts and automations, approve what waits, and read screen text and run commands. On for a desktop app that paired with a code. Turn it off to keep it paired without access.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

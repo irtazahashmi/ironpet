@@ -114,6 +114,20 @@ package enum BubbleBuilders {
                expires: request.created.addingTimeInterval(lifetime), macOnly: true)
     }
 
+    package static func remotePairedID(_ id: String) -> String { "remote-paired:\(id)" }
+
+    /// The notice for a phone or desktop app that paired with a valid code and was let in at once. Remove signs it out. The notice is
+    /// Mac-only, so a phone sees its text without the button, and it stays for the time a pairing code lives.
+    package static func remotePairedBubble(_ device: RemoteDevice, machine: String, remove: @escaping () -> Void, now: Date = Date()) -> BubbleDraft {
+        let desktop = device.kind == .windows
+        return BubbleDraft(id: remotePairedID(device.id), symbol: desktop ? SharedSymbols.sourceComputer : SharedSymbols.sourceIPhone, tint: .blue,
+                           title: "\(device.name) paired with \(machine)",
+                           body: desktop ? "It paired with a pairing code and has Full control. Remove it if you did not pair it yourself."
+                                         : "It paired with a pairing code and reads and changes tasks on this Mac. Remove it if you did not pair it yourself.",
+                           actions: [.init("remove", "Remove", style: .destructive, run: remove)],
+                           expires: now.addingTimeInterval(RemoteService.codeLifetime), macOnly: true)
+    }
+
     /// Too many requests without a valid token. One bubble per lockout, replaced if it comes again.
     package static func remoteBlockedBubble() -> BubbleDraft {
         BubbleDraft(id: "remote:blocked", symbol: "exclamationmark.shield", tint: .orange, title: "Remote API: blocked requests",
