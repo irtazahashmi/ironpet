@@ -67,6 +67,25 @@ final class MockSyncLog: @unchecked Sendable {
         }
     }
 
+    /// A fact on a memory page the Mac has, as the Mac logs one: an append to the page's `claims` and the fact's own record.
+    func addMemoryFact(page: String, ref: String, text: String) {
+        lock.lock(); defer { lock.unlock() }
+        let object: [String: Any] = ["entity": page, "date": "2026-12-01", "sources": "", "pinned": 0, "work": 0, "text": text]
+        let value = String(data: (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8), encoding: .utf8) ?? "{}"
+        changes.append(make("memory_entity", page, "claims", .append, entry: ref, value: value, agent: "\(node)/agent_default"))
+        for (field, value) in [("entity", json(page)), ("date", json("2026-12-01")), ("sources", json("")), ("pinned", "0"), ("work", "0")] {
+            changes.append(make("memory_claim", ref, field, .set, value: value, agent: "\(node)/agent_default"))
+        }
+    }
+
+    /// A meeting the Mac recorded and processed, as it logs one. The phone lists it with its title once it has synced.
+    func addMeeting(ref: String, title: String, transcript: String, summary: String) {
+        lock.lock(); defer { lock.unlock() }
+        let fields = [("recorder", json(node)), ("started_at", "1799990000"), ("duration", "600"), ("title", json(title)),
+                      ("transcript", json(transcript)), ("summary", json(summary))]
+        for (field, value) in fields { changes.append(make("meeting", ref, field, .set, value: value, agent: "\(node)/agent_default")) }
+    }
+
     /// The coding sessions the Mac lists, as it logs them: a record `<node>/<id>` for each, with the fields the Agents tab draws, only for
     /// what changed since the last call, and a delete for a session that left the list. A session that comes back is logged whole again.
     func setSessions(_ agents: [RemoteAgent]) {
