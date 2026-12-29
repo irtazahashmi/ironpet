@@ -69,6 +69,10 @@ The recordings are yours, so ironpet never deletes them. Remove a folder when yo
 
 A chunk that fails to transcribe stays on disk and is retried with a growing delay while recording continues. The timeline ends with "transcribing…" while chunks wait, and the transcribing bubble shows how many. A chunk that still fails when you stop gets a line like `[14:02:00–14:04:05] (not transcribed: <reason>)`. **Retry** in the panel tries it again.
 
+One try of a chunk ends after 10 minutes without an answer. The chunk then counts as failed with the reason "transcription did not finish within 10 minutes", so a server that never answers cannot keep the meeting in the transcribing state.
+
+If ironpet quits or crashes during a recording or before its transcript and summary are done, the folder keeps a hidden `.unfinished` file. At the next launch the Mac that makes meeting text transcribes the saved chunks again when the transcript is incomplete, or only writes the summary when the transcript is complete, and then removes the file. A meeting that already has a summary is not changed. If the rebuild fails, the file is removed anyway and the reason shows in the meeting's Regenerate error.
+
 ## Notes
 
 Type what mattered to you while a meeting records: in the recording bubble on the Mac, or on the Meetings screen while the iPhone records. On the iPhone the text is saved as you type, so it is still there if the app quits before you stop. On the Mac the bubble has a one-line field, and a note you have not sent is not saved. Return or the arrow button adds the note with the time of day as a `[HH:mm:ss] text` line in `notes.md` in the meeting's folder, and the note appears in the timeline as "Note m:ss". The arrow stays grey while the field is empty. The field takes the keyboard only when you click it.

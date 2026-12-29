@@ -79,7 +79,7 @@ package enum MeetingAudioCompaction {
 
     /// The transcript has at least one speech line and no `(not transcribed: ...)` line. A summary that failed does not matter: it can
     /// be rebuilt from the transcript.
-    static func isFinished(_ folder: URL) -> Bool {
+    package static func isFinished(_ folder: URL) -> Bool {
         guard let text = MeetingStore.readTranscript(folder) else { return false }
         let lines = text.components(separatedBy: "\n")
         return !lines.contains { $0.contains("(not transcribed:") } && lines.contains { $0.hasPrefix("[") }
