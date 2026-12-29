@@ -72,6 +72,8 @@ struct ListScreen<Trailing: View, Content: View>: View {
     var detailOpen = false
     /// Replaces the title text, such as Memory's trail of open pages. Nil draws `title`.
     var titleView: AnyView?
+    /// A narrow list column: the search field is shorter.
+    var compact = false
     /// The search field's placeholder.
     var searchPrompt = "Search"
     /// Lets a section focus the search field, such as ⌘F.
@@ -102,7 +104,7 @@ struct ListScreen<Trailing: View, Content: View>: View {
         if !detailOpen {
             HStack(spacing: 10) {
                 trailing()
-                if let search { ListSearchField(text: search, label: title, prompt: searchPrompt, focus: searchFocus) }
+                if let search { ListSearchField(text: search, label: title, prompt: searchPrompt, focus: searchFocus, width: compact ? 100 : 170) }
             }
         }
     }
@@ -128,6 +130,7 @@ struct ListSearchField: View {
     let label: String
     var prompt = "Search"
     var focus: FocusState<Bool>.Binding?
+    var width: CGFloat = 170
 
     var body: some View {
         HStack(spacing: 5) {
@@ -150,7 +153,7 @@ struct ListSearchField: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .frame(width: 170)
+        .frame(width: width)
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }

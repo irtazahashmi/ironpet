@@ -161,6 +161,8 @@ final class IronPetWindowModel: ObservableObject {
     @Published var focusMeeting: String?
     /// An inbox item a memory page's Inbox list opened. The Inbox page opens it, then clears this.
     @Published var focusInboxItem: String?
+    /// Counts window closes. The Inbox ends its visit when it changes.
+    @Published var closeCount = 0
     /// True when the sidebar shows only the section icons. Saved, so it survives closing the window and restarting.
     @Published var sidebarCollapsed: Bool {
         didSet {
@@ -843,7 +845,7 @@ struct IronPetWindowView: View {
                 case .notifications:
                     NotificationsSection(model: notifications, focus: $model.focusNotification)
                 case .inbox:
-                    InboxView(tasks: tasks, review: review, needsYou: needsYou, focus: $model.focusInboxItem, onOpenMeeting: { folder in
+                    InboxView(tasks: tasks, review: review, needsYou: needsYou, focus: $model.focusInboxItem, closeCount: model.closeCount, onOpenMeeting: { folder in
                         model.focusMeeting = folder
                         model.section = .transcripts
                     }, onOpenChat: actions.onOpenThread)
