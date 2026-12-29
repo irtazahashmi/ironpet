@@ -19,6 +19,19 @@ private final class OneSentenceStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// A transcription server that fails every request, so the regenerator reports a failure.
+private final class FailingStub: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("{}".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 /// Sync step 7e (#766): every meeting is transcribed and summarised once, on the device the user chose. Two Macs and a standalone
 /// phone exchange their change logs as the sync loops do. The audio is always "there" (synced by #764 in the app) and the transcriber and
 /// summariser are fakes that count their runs.
@@ -188,6 +201,46 @@ final class MeetingProcessingTests: XCTestCase {
         XCTAssertEqual(meeting.summary, "## Summary\nShip on Friday.\n")
         let again = await host.runPending()
         XCTAssertEqual(again, [], "it is not processed a second time")
+    }
+
+    /// #1285: the audio is decoded and the chunks are written and removed off the main thread, after success and after a failed run.
+    func testTheChunksAreDecodedAndRemovedOffTheMainThread() async throws {
+        for fails in [false, true] {
+            let mac = try mac(fails ? "fails" : "works")
+            let phone = phone()
+            let macNode = mac.node
+            try mac.database.write { try JobHost.record($0, node: macNode) }
+            try sync(mac, to: phone)
+            let store = LocalMeetingStore(database: phone)
+            store.save(waitingMeeting())
+            try sync(phone, to: mac)
+            let ref = try XCTUnwrap(store.meetings().first?.ref)
+            let folder = try XCTUnwrap(MeetingProcessingMac.folder(ref: ref, root: mac.root))
+            try Data([1, 2, 3]).write(to: folder.appendingPathComponent(MeetingProcessingMac.audioName))
+
+            let regenerator = stubbedRegenerator()
+            if fails {
+                regenerator.makeTranscriber = {
+                    let configuration = URLSessionConfiguration.ephemeral
+                    configuration.protocolClasses = [FailingStub.self]
+                    return Transcriber(baseURL: "http://stub.test/v1", model: "m", apiKey: nil, session: URLSession(configuration: configuration))
+                }
+            }
+            let threads = Runs()
+            let processing = MeetingProcessingMac(root: mac.root, regenerator: regenerator, log: mac.log, decode: { _ in
+                threads.add(Thread.isMainThread ? "main" : "background")
+                return [Float](repeating: 0.3, count: 16_000 * 65)
+            })
+            do {
+                _ = try await processing.process(ref: ref)
+                XCTAssertFalse(fails)
+            } catch {
+                XCTAssertTrue(fails, "\(error)")
+            }
+            XCTAssertEqual(threads.all, ["background"])
+            let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("room-") }
+            XCTAssertEqual(left, [], "no chunk is left after \(fails ? "a failed" : "a successful") run")
+        }
     }
 
     /// A Mac that recorded a meeting while it was not the host keeps the recording only. When it becomes the host it processes the meeting

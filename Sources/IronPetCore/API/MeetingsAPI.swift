@@ -484,12 +484,14 @@ package final class MeetingsAPI {
                 let name = (request.fileName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { throw APIError.invalid("fileName is needed with body, for example \"standup.m4a\"") }
                 // The bytes have no creation date of their own, so the meeting is dated when they arrive.
-                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-import-\(UUID().uuidString)")
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                defer { try? FileManager.default.removeItem(at: folder) }
-                let file = folder.appendingPathComponent((name as NSString).lastPathComponent)
-                try body.write(to: file)
-                record = try await library.importer.importAudio(file: file, date: library.importer.now())
+                let (folder, file) = try await Task.detached { try MeetingImportFile.write(body, named: name) }.value
+                do {
+                    record = try await library.importer.importAudio(file: file, date: library.importer.now())
+                } catch {
+                    await MeetingImportFile.remove(folder)
+                    throw error
+                }
+                await MeetingImportFile.remove(folder)
             default:
                 throw APIError.invalid("give either path or body, not both and not neither")
             }

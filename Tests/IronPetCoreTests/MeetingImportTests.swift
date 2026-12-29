@@ -139,6 +139,44 @@ final class MeetingImportTests: XCTestCase {
         XCTAssertNoThrow(try library.importer.validate(file("exact.wav")))
     }
 
+    /// A WAV chunk of `seconds` of silence: the 44-byte header, then a sparse body, so four hours cost no disk.
+    private func sparseChunk(_ name: String, seconds: Int) throws -> URL {
+        let url = file(name)
+        let header = WAV.encode([])
+        try header.write(to: url)
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(44 + seconds * WAV.sampleRate * 2))
+        return url
+    }
+
+    // #1285: the length of a recording comes from the chunk headers, as before.
+    func testTheChunkLengthsMatchWhatTheWAVHeaderSays() throws {
+        let whole = file("whole.wav")
+        try WAV.encode([Int16](repeating: 100, count: WAV.sampleRate * 3)).write(to: whole)
+        XCTAssertEqual(MeetingChunkLengths.seconds(of: [whole, whole]), 6, accuracy: 0.001)
+        XCTAssertEqual(MeetingChunkLengths.seconds(of: [file("missing.wav")]), 0)
+        try Data(repeating: 1, count: 100).write(to: file("junk.wav"))
+        XCTAssertEqual(MeetingChunkLengths.seconds(of: [file("junk.wav")]), 0)
+    }
+
+    // #1285
+    func testARecordingOverFourHoursIsRefusedAndAShorterOneIsBuilt() async throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let long = [try sparseChunk("a.wav", seconds: 2 * 3600), try sparseChunk("b.wav", seconds: 2 * 3600 + 1)]
+        do {
+            _ = try await library.importer.importRecording(chunks: long, date: Self.date(2026, 11, 28, 9, 30))
+            XCTFail("over four hours")
+        } catch let error as MeetingImportError {
+            XCTAssertEqual(error.message, MeetingUploadLimits.tooLong("The recording"))
+        }
+        XCTAssertEqual(folders(), [], "no meeting folder is left")
+        let short = file("short.wav")
+        try WAV.encode([Int16](repeating: 8000, count: WAV.sampleRate * 3)).write(to: short)
+        let record = try await library.importer.importRecording(chunks: [short], date: Self.date(2026, 11, 28, 9, 30))
+        XCTAssertEqual(record.id, "2026-11-28-0930")
+    }
+
     // S4
     func testAFileOverFourHoursIsRefusedWithTheLimit() async {
         library.importer.transcoder = StubTranscoder(reportedSeconds: 4 * 3600 + 1)
@@ -200,6 +238,21 @@ final class MeetingImportTests: XCTestCase {
         let info = try await api.importAudio(ImportMeetingRequest(body: Data([1, 2, 3]), fileName: "standup.mp3"))
         XCTAssertEqual(info.id, "2026-11-28-0930")
         XCTAssertTrue(info.hasSummary)
+        let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? [])
+            .filter { $0.hasPrefix("ironpet-import-") && $0 != dir.lastPathComponent }
+        XCTAssertEqual(leftovers, [], "the temporary folder is removed")
+    }
+
+    // S6
+    func testAFileBodyThatIsRefusedLeavesNoTemporaryFolder() async {
+        let api = MeetingsAPI(recorder: UnsupportedMeetingRecorder(), library: library)
+        do {
+            _ = try await api.importAudio(ImportMeetingRequest(body: Data([1]), fileName: "notes.flac"))
+            XCTFail("an unsupported file")
+        } catch let error as APIError { XCTAssertEqual(error.code, .invalid) } catch { XCTFail("\(error)") }
+        let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? [])
+            .filter { $0.hasPrefix("ironpet-import-") && $0 != dir.lastPathComponent }
+        XCTAssertEqual(leftovers, [])
     }
 
     // S6

@@ -69,39 +69,31 @@ package final class MeetingProcessingMac {
         // it also holds an `audio.m4a` made for a device that asked: decoding that too would transcribe the meeting twice.
         let audio = folder.appendingPathComponent(Self.audioName)
         let ownChunks = !MeetingAudioChunks.groups(in: folder).isEmpty
-        let chunks = !ownChunks && FileManager.default.fileExists(atPath: audio.path) ? try writeChunks(from: audio, into: folder) : []
-        defer { for chunk in chunks { try? FileManager.default.removeItem(at: chunk) } }
+        var chunks: [URL] = []
+        if !ownChunks && FileManager.default.fileExists(atPath: audio.path) {
+            let decode = decode
+            chunks = try await Task.detached { try MeetingProcessingChunks.write(from: audio, into: folder, decode: decode) }.value
+        }
+        let output: MeetingProcessing.Output
+        do {
+            output = try await regenerate(folder: folder, chunked: !chunks.isEmpty)
+        } catch {
+            await MeetingProcessingChunks.remove(chunks)
+            throw error
+        }
+        await MeetingProcessingChunks.remove(chunks)
+        return output
+    }
+
+    private func regenerate(folder: URL, chunked: Bool) async throws -> MeetingProcessing.Output {
         guard let record = MeetingLibrary.record(folder) else { throw RegenerationError(message: "The meeting folder could not be read.") }
         // Room meetings are asked for a title and speaker names too, as the iPhone's recordings are rooms.
         // The iPhone's recordings are rooms. A meeting this Mac recorded has no transcript header to take the app from.
-        guard await regenerator.regenerate(record, mode: .full, appName: chunks.isEmpty ? "Meeting" : AudioApps.roomMeetingName) else {
+        guard await regenerator.regenerate(record, mode: .full, appName: !chunked ? "Meeting" : AudioApps.roomMeetingName) else {
             throw RegenerationError(message: regenerator.errors[record.id] ?? "The meeting could not be processed.")
         }
         let transcript = (try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)) ?? ""
         let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8)
         return MeetingProcessing.Output(transcript: transcript, summary: summary)
-    }
-
-    /// Decodes the audio into `room-NNN.wav` files of one chunk length each.
-    private func writeChunks(from audio: URL, into folder: URL) throws -> [URL] {
-        let samples = try decode(audio)
-        let size = MeetingRecordingFormat.chunkSeconds * WAV.sampleRate
-        var urls: [URL] = []
-        var index = 1
-        var start = 0
-        do {
-            while start < samples.count {
-                let piece = samples[start..<min(start + size, samples.count)].map { Int16(max(-1, min(1, $0)) * Float(Int16.max)) }
-                let url = folder.appendingPathComponent(String(format: "room-%03d.wav", index))
-                try WAV.encode(piece).write(to: url, options: .atomic)
-                urls.append(url)
-                index += 1
-                start += size
-            }
-        } catch {
-            for url in urls { try? FileManager.default.removeItem(at: url) }
-            throw error
-        }
-        return urls
     }
 }
