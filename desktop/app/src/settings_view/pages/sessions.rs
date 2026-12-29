@@ -9,7 +9,7 @@ use crate::ui;
 
 impl SettingsView {
     /// The server's name and whether it is on this computer. An unknown server counts as this computer.
-    pub(super) fn server_place(&self) -> (String, bool) {
+    pub(in crate::settings_view) fn server_place(&self) -> (String, bool) {
         match self.server.status.as_ref() {
             Some(status) => (status.name.clone(), status.same_computer),
             None => (String::new(), true),

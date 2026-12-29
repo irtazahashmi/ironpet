@@ -1586,7 +1586,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
                   "inboxReview": INBOX_ON, "inboxReviewMinutes": 60, "meetingSuggestions": true, "meetingSuggestionBubbles": true},
         "screenCapture": {"enabled": CAPTURE_ON, "ocr": false, "retentionDays": 30,
                           "excludedApps": ["com.1password.1password", "com.apple.keychainaccess"]},
-        "desktopControl": {"enabled": false},
+        "desktopControl": DESKTOP_CONTROL,
         "review": {"enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": []},
         "voiceMode": {"silenceSeconds": 20, "endPauseSeconds": 2.5, "speakJobUpdates": true, "wakeWord": false},
         "chat": {"background": "paws", "pasteAttachmentChars": 4000, "pasteAttachmentLines": 60},
@@ -1595,7 +1595,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         "journal": {"enabled": true, "retentionDays": 365},
         "meetings": {"enabled": true, "autoSummary": true, "offerToRecordCalls": true, "suggestRoomRecordings": false,
                      "recogniseSpeakers": true, "summaryAgent": "claude", "summaryModel": null, "transcriptCharacters": 200000},
-        "voice": {"enabled": true, "baseUrl": "http://localhost:8000/v1", "model": "whisper-1", "holdToTalk": true,
+        "voice": {"enabled": VOICE_ON, "baseUrl": "http://localhost:8000/v1", "model": "whisper-1", "holdToTalk": true,
                   "provider": "server", "key_set": true},
         "host": {"memory": true, "journal": true, "screen": HAS_CAPTURE, "meeting_recording": HAS_CAPTURE}
     }"#
@@ -1608,6 +1608,8 @@ fn sample_pages(case: PagesCase) -> PagesModel {
             r#""replyDraft": {"agent": null, "model": null, "myNames": ["Sam", "Sam R."]},"#
         },
     )
+    .replace("DESKTOP_CONTROL", &desktop_control_json(case))
+    .replace("VOICE_ON", if matches!(case, PagesCase::DesktopAgentOff) { "false" } else { "true" })
     .replace("HAS_CAPTURE", if matches!(case, PagesCase::NoCapture) { "false" } else { "true" })
     .replace("CAPTURE_ON", if matches!(case, PagesCase::ScreenOff) { "false" } else { "true" })
     .replace("INBOX_ON", if matches!(case, PagesCase::InboxOff) { "false" } else { "true" }),
@@ -1895,7 +1897,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     }, memory_summary: None, screen: Some(Ok(ironpet_shell_core::screen::Status { running: true, accessibility: false, screen_recording: true, capture_count: 3, ..Default::default() })), screen_apps: {
         let app = |id: &str, name: &str, captures: i64| ironpet_shell_core::screen::SeenApp { id: id.into(), name: name.into(), captures };
         vec![app("com.tinyspeck.slackmacgap", "Slack", 12), app("com.apple.Safari", "Safari", 9), app("com.apple.dt.Xcode", "Xcode", 4), app("com.1password.1password", "1Password", 1)]
-    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), models_page: sample_models_page(case), agent_setup: sample_agent_setup(case), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default(), api_keys: sample_api_keys(case) }
+    }, telegram: Default::default(), sessions: sample_sessions(), voice: Default::default(), models: Default::default(), models_page: sample_models_page(case), agent_setup: sample_agent_setup(case), desktop_agent: sample_desktop_agent(case), meetings: sample_meetings(case), live: Default::default(), screen_extras: sample_screen_extras(), skills: sample_skills(), reply_models: Default::default(), api_keys: sample_api_keys(case) }
 }
 
 /// The three agent groups of General in the states the previews show. Names, accounts and paths are made up.
@@ -2049,6 +2051,121 @@ fn sample_sessions() -> ironpet_shell_core::watch_sessions::SessionsModel {
     }
 }
 
+
+/// The `desktopControl` object of the sample settings: off on every page but the Desktop agent ones and the Screen page with its link.
+fn desktop_control_json(case: PagesCase) -> String {
+    let full = |enabled: bool, provider: &str, model: &str, default_model: &str, extra: &str| {
+        format!(
+            r#"{{"enabled": {enabled}, "agentProvider": "{provider}", "agentModel": "{model}", "defaultModel": "{default_model}", "companion": "flame",
+                "elementList": true, "showStatusLabel": true, "showTaskTime": false, "agentEffort": "low", "agentEffortMax": "high",
+                "taskLimit": {{"enabled": true, "dollars": 10.0}}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "flameHome": null{extra}}}"#
+        )
+    };
+    match case {
+        PagesCase::DesktopAgent | PagesCase::DesktopAgentLog | PagesCase::DesktopAgentLogEmpty => {
+            full(
+                true,
+                "openai",
+                "gpt-sample-2",
+                "gpt-6.1-terra",
+                r#", "companion": "star", "showTaskTime": true, "agentEffort": "medium", "agentEffortMax": "high"
+               , "taskLimit": {"enabled": true, "dollars": 2.5}, "agentEndPauseSeconds": 1.6, "saveFramesFolder": "~/.ironpet/helper-frames",
+               "flameHome": {"displayId": "display-1", "x": 0.8, "y": 0.2}"#,
+            )
+        }
+        PagesCase::DesktopAgentOff => full(false, "anthropic", "", "claude-sonnet-5-5", ""),
+        PagesCase::DesktopAgentPermissions | PagesCase::DesktopLink => {
+            full(true, "anthropic", "", "claude-sonnet-5-5", "")
+        }
+        // An older server publishes only the switch.
+        PagesCase::DesktopAgentOld => r#"{"enabled": true}"#.to_string(),
+        _ => r#"{"enabled": false}"#.to_string(),
+    }
+}
+
+/// The Desktop agent page's state for each preview: ready with a Helper log of made-up requests, or the line of the server it names.
+fn sample_desktop_agent(
+    case: PagesCase,
+) -> ironpet_shell_core::desktop_agent_settings::DesktopAgentModel {
+    use ironpet_shell_core::desktop_agent_settings::{DesktopAgentModel, LogRow, LogState, Place};
+    let row = |id: &str,
+               source: &str,
+               time: &str,
+               ago: &str,
+               words: &str,
+               actions: &[&str],
+               steps: &[&str],
+               cost: Option<&str>,
+               ending: &str,
+               answer: Option<&str>| LogRow {
+        id: id.into(),
+        source: source.into(),
+        time: time.into(),
+        ago: ago.into(),
+        words: words.into(),
+        actions: actions.iter().map(|s| s.to_string()).collect(),
+        steps: steps.iter().map(|s| s.to_string()).collect(),
+        cost: cost.map(String::from),
+        ending: ending.into(),
+        answer: answer.map(String::from),
+    };
+    let rows = vec![
+        row(
+            "1",
+            "Spoken",
+            "2:41 PM",
+            "just now",
+            "Rename the three photos on the desktop",
+            &["Pressed \u{201C}Rename\u{201D}", "Typed in Name"],
+            &["Step 1: 1.8 s, 2,400 tokens", "Step 2: 1.1 s, 2,700 tokens"],
+            Some("Cost about $0.08 (estimate)"),
+            "Stopped",
+            Some("Stopped with Esc."),
+        ),
+        row(
+            "2",
+            "Sent by the main agent",
+            "2:30 PM",
+            "11 min ago",
+            "Open the notes app and add a list for Friday",
+            &["Opened Notes", "Pressed \u{201C}New Note\u{201D}"],
+            &["Step 1: 1.3 s, 2,100 tokens"],
+            Some("Cost about $0.03 (estimate)"),
+            "Done",
+            Some("Added the list to a new note."),
+        ),
+        row(
+            "gate-1",
+            "Spoken",
+            "2:29 PM",
+            "12 min ago",
+            "mm-hm",
+            &[],
+            &[],
+            None,
+            "Dropped by the voice gate",
+            None,
+        ),
+    ];
+    let model = |place: Place, name: &str| DesktopAgentModel::with_place(place, name);
+    match case {
+        PagesCase::DesktopAgentOld => model(Place::TooOld, "this computer"),
+        PagesCase::DesktopAgentOther => model(Place::OtherComputer, "Office Mac"),
+        PagesCase::DesktopAgentMacApp => model(Place::MacApp, "this computer"),
+        PagesCase::DesktopAgentLogEmpty => DesktopAgentModel::ready(Vec::new()).with_log_open(true),
+        PagesCase::DesktopAgentLog => DesktopAgentModel::ready(rows).with_log_open(true),
+        PagesCase::DesktopAgentLogOld => DesktopAgentModel::ready(Vec::new()).with_log(
+            LogState::Unavailable(ironpet_shell_core::desktop_agent_settings::log_reason(
+                &ironpet_shell_core::desktop_agent_settings::LogError::Status(404),
+                "this computer",
+            )),
+        ),
+        PagesCase::DesktopAgent
+        | PagesCase::DesktopAgentOff
+        | PagesCase::DesktopAgentPermissions => DesktopAgentModel::ready(rows),
+        _ => DesktopAgentModel::default(),
+    }
+}
 
 /// The saved API keys of the API keys page and of the drop-downs. Sample names only: no value exists.
 fn sample_api_keys(case: PagesCase) -> ironpet_shell_core::api_keys::ApiKeysModel {
@@ -2645,6 +2762,19 @@ enum PagesCase {
     ApiKeysAdd,
     ApiKeysRemove,
     ApiKeysOld,
+    /// Settings, Desktop agent: ready with values, with Desktop control and Voice notes off, with missing permissions, on an older server,
+    /// on a server on another computer, on the Mac app's own server, with the Helper log open (rows, empty) and with a log route that is too old.
+    DesktopAgent,
+    DesktopAgentOff,
+    DesktopAgentPermissions,
+    DesktopAgentOld,
+    DesktopAgentOther,
+    DesktopAgentMacApp,
+    DesktopAgentLog,
+    DesktopAgentLogEmpty,
+    DesktopAgentLogOld,
+    /// The Screen page with Desktop control on, scrolled to the link to the Desktop agent page.
+    DesktopLink,
     /// Voice with the key drop-down, and with its Add new key form open.
     VoicePicker,
     VoicePickerAdd,
@@ -3707,6 +3837,136 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::ApiKeys,
         pages: PagesCase::ApiKeysOld,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgent,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-off",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentOff,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-permissions",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentPermissions,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-old-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentOld,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-other-computer",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentOther,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-mac-app",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentMacApp,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-log",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentLog,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-log-empty",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentLogEmpty,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-log-old-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentLogOld,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-screen-desktop-agent-link",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Screen,
+        pages: PagesCase::DesktopLink,
         panel: PanelCase::None,
     },
     Shot {
@@ -5555,6 +5815,15 @@ fn open_shot(
                         view.preview_server(ServerStatus::from_parts(Some("Office Mac"), if other { "https://192.168.1.20:47800" } else { "http://127.0.0.1:47800" }));
                         view.preview_scroll(SESSIONS_SCROLL);
                     }
+                    PagesCase::DesktopAgentPermissions => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::Mac, Status::NotAllowed);
+                    }
+                    PagesCase::DesktopAgentOther => {
+                        use ironpet_shell_core::server::ServerStatus;
+                        view.preview_server(ServerStatus::from_parts(Some("Office Mac"), "https://192.168.1.20:47800"));
+                    }
+                    PagesCase::DesktopLink => view.preview_scroll(5000.0),
                     PagesCase::SignedOutKey => view.preview_composio_key(),
                     PagesCase::ConnectGrid => view.preview_scroll(240.0),
                     PagesCase::ConnectSearch => view.preview_apps_search("a", cx),

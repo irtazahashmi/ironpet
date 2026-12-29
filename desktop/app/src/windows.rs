@@ -293,6 +293,7 @@ mod tests {
             (Target::Automations, NavItem::Automations),
             (Target::Notifications, NavItem::Notifications),
             (Target::Integrations, NavItem::Settings),
+            (Target::DesktopAgent, NavItem::Settings),
             (Target::Tasks, NavItem::Tasks),
         ] {
             cx.update(|cx| open_target(cx, &state, &windows, target));

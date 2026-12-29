@@ -173,6 +173,8 @@ pub struct SettingsView {
     agent_poll: bool,
     /// A once-a-second read of the wake listener runs, while the Voice page shows what it heard.
     heard_poll: bool,
+    /// A once-a-second read of the Helper log runs while its view shows.
+    log_poll: bool,
     /// The "Use my own API key" disclosure of Connections is open, and the sign-in is being waited for.
     composio_key_open: bool,
     composio_poll: bool,
@@ -250,6 +252,7 @@ struct PageInputs {
     api_keys: pages::ApiKeyInputs,
     /// One field for each agent program of the General page.
     programs: HashMap<String, Synced>,
+    desktop_agent: pages::DesktopAgentInputs,
     /// The Connect apps search field. Its text goes to the host's catalogue search.
     apps_search: Entity<TextInput>,
     pet_name: Entity<TextInput>,
@@ -396,6 +399,7 @@ impl SettingsView {
             models_poll: false,
             agent_poll: false,
             heard_poll: false,
+            log_poll: false,
             composio_key_open: false,
             composio_poll: false,
             local_poll: false,
@@ -469,6 +473,7 @@ impl SettingsView {
             models_poll: false,
             agent_poll: false,
             heard_poll: false,
+            log_poll: false,
             composio_key_open: false,
             composio_poll: false,
             local_poll: false,
@@ -632,6 +637,11 @@ impl SettingsView {
     pub fn open_integrations_tab(&mut self, cx: &mut Context<Self>) {
         self.tg_open = true;
         self.open_tab(SettingsTab::Integrations, cx);
+    }
+
+    /// Shows the Desktop agent tab, where the agent's failure card sends the person.
+    pub fn open_desktop_agent_tab(&mut self, cx: &mut Context<Self>) {
+        self.open_tab(SettingsTab::DesktopAgent, cx);
     }
 
     /// The system's permission states. Tests and previews do not read the computer's real ones.
@@ -904,6 +914,37 @@ impl SettingsView {
         .detach();
     }
 
+    /// While the Helper log shows, reads it once a second. It stops when the log closes, the tab changes or Settings closes.
+    pub(super) fn poll_helper_log(&mut self, cx: &mut Context<Self>) {
+        let showing = |this: &Self| {
+            this.tab == SettingsTab::DesktopAgent && this.pages.desktop_agent.wants_reload()
+        };
+        if self.log_poll || !showing(self) {
+            return;
+        }
+        self.log_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    let keep = showing(this);
+                    if keep {
+                        this.reload_helper_log(cx);
+                    } else {
+                        this.log_poll = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
     /// While the Connections tab shows the group "On this computer", reads the states of its servers every two seconds, so Starting
     /// becomes Running and a server that stopped shows why.
     fn poll_local(&mut self, cx: &mut Context<Self>) {
@@ -991,8 +1032,14 @@ impl SettingsView {
     fn load_tab(&mut self, cx: &mut Context<Self>) {
         let tab = self.tab;
         let chat_agent = self.chat_agent();
+        let (place, same) = self.server_place();
+        let place = ironpet_shell_core::watch_sessions::place(&place, same);
         self.run_pages(cx, move |pages, client| {
             pages.load_tab(tab, client);
+            if tab == SettingsTab::DesktopAgent {
+                let ironpet_shell_core::pages::PagesModel { form, desktop_agent, .. } = pages;
+                desktop_agent.load(form, client, client, &place, same);
+            }
             if tab == SettingsTab::General && reply_draft_settings::offered() && pages.form.has_reply_draft() {
                 let agent = pages.form.text("replyDraft.agent").map_or(chat_agent, str::to_string);
                 pages.load_reply_models(client, &agent);
@@ -1067,6 +1114,7 @@ impl SettingsView {
                 this.poll_models(cx);
                 this.poll_agent_setup(cx);
                 this.poll_heard(cx);
+                this.poll_helper_log(cx);
                 this.poll_composio(cx);
                 this.poll_local(cx);
                 this.ensure_pairing(cx);
@@ -1179,7 +1227,7 @@ impl Render for SettingsView {
             .gap_0p5()
             .border_r_1()
             .border_color(ui::divider());
-        for tab in SettingsTab::ALL {
+        for tab in SettingsTab::for_platform(ironpet_shell_core::setup::Platform::current()) {
             let selected = tab == self.tab;
             list = list.child(
                 div()

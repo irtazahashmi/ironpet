@@ -1,0 +1,589 @@
+//! Settings, Desktop agent (macOS): the Mac's page for the agent that works on the screen, and its Helper log. Which rows show, their
+//! values and every text are in `ironpet_shell_core::desktop_agent_settings`. This file draws them and wires the clicks. A field that
+//! takes text saves on Return or when it loses focus.
+
+use gpui::{div, prelude::*, px, rgb, Context, Div, SharedString};
+use ironpet_shell_core::desktop_agent_settings::{
+    self as da, DesktopAgentModel, LogRow, LogState, Notice, Row,
+};
+use ironpet_shell_core::shortcuts::Shortcut;
+
+use super::{button, framed, group, group_with, id, line, muted, text_line};
+use crate::settings_view::{Effect, SettingsView, Synced};
+use crate::text_input::{InputEvent, TextInput};
+use crate::ui;
+
+/// The three fields of the page.
+pub(in crate::settings_view) struct DesktopAgentInputs {
+    model: Synced,
+    folder: Synced,
+    dollars: Synced,
+}
+
+impl DesktopAgentInputs {
+    pub(in crate::settings_view) fn new(cx: &mut Context<SettingsView>) -> Self {
+        let plain = |placeholder: &'static str, cx: &mut Context<SettingsView>| {
+            cx.new(|cx| TextInput::new(placeholder, cx).commit_on_blur())
+        };
+        let model = plain("", cx);
+        let folder = plain(da::SUGGESTED_FOLDER, cx);
+        let dollars = plain("10.00", cx);
+        cx.subscribe(&model, |this, _, _: &InputEvent, cx| {
+            this.commit_agent_model(cx)
+        })
+        .detach();
+        cx.subscribe(&folder, |this, _, _: &InputEvent, cx| {
+            this.commit_agent_folder(cx)
+        })
+        .detach();
+        cx.subscribe(&dollars, |this, _, _: &InputEvent, cx| {
+            this.commit_agent_dollars(cx)
+        })
+        .detach();
+        Self {
+            model: Synced::new(model),
+            folder: Synced::new(folder),
+            dollars: Synced::new(dollars),
+        }
+    }
+}
+
+impl SettingsView {
+    /// Puts the host's values into the page's fields, and the provider's default model as the placeholder of the model name.
+    pub(in crate::settings_view) fn sync_desktop_agent_inputs(&mut self, cx: &mut Context<Self>) {
+        let force = self.pages.form.error().is_some();
+        let form = &self.pages.form;
+        let model = form
+            .text("desktopControl.agentModel")
+            .unwrap_or("")
+            .to_string();
+        let folder = form
+            .text("desktopControl.saveFramesFolder")
+            .unwrap_or("")
+            .to_string();
+        let dollars = da::dollars_text(
+            form.float("desktopControl.taskLimit.dollars")
+                .unwrap_or(da::DEFAULT_DOLLARS),
+        );
+        let placeholder = form
+            .text("desktopControl.defaultModel")
+            .unwrap_or("")
+            .to_string();
+        let inputs = &mut self.inputs.desktop_agent;
+        inputs.model.sync(&model, force, cx);
+        inputs.folder.sync(&folder, force, cx);
+        inputs.dollars.sync(&dollars, force, cx);
+        inputs
+            .model
+            .input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+    }
+
+    fn commit_agent_model(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .inputs
+            .desktop_agent
+            .model
+            .input
+            .read(cx)
+            .text()
+            .to_string();
+        self.run_pages(cx, move |pages, client| {
+            da::set_model_name(&mut pages.form, client, &text);
+            Effect::None
+        });
+    }
+
+    fn commit_agent_folder(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .inputs
+            .desktop_agent
+            .folder
+            .input
+            .read(cx)
+            .text()
+            .to_string();
+        self.run_pages(cx, move |pages, client| {
+            da::set_frames_folder(&mut pages.form, client, &text);
+            Effect::None
+        });
+    }
+
+    /// Saves the dollar field. Text that is not an amount puts the last amount back in the field at once.
+    fn commit_agent_dollars(&mut self, cx: &mut Context<Self>) {
+        let text = self
+            .inputs
+            .desktop_agent
+            .dollars
+            .input
+            .read(cx)
+            .text()
+            .to_string();
+        let previous = self
+            .pages
+            .form
+            .float("desktopControl.taskLimit.dollars")
+            .unwrap_or(da::DEFAULT_DOLLARS);
+        let shown = da::dollars_text(da::accept_dollars(&text, previous));
+        self.inputs.desktop_agent.dollars.last = shown.clone();
+        self.inputs
+            .desktop_agent
+            .dollars
+            .input
+            .update(cx, |input, cx| input.set_text(&shown, cx));
+        self.run_pages(cx, move |pages, client| {
+            da::commit_dollars(&mut pages.form, client, &text);
+            Effect::None
+        });
+    }
+
+    fn set_frame_saving(&mut self, on: bool, cx: &mut Context<Self>) {
+        let typed = self
+            .inputs
+            .desktop_agent
+            .folder
+            .input
+            .read(cx)
+            .text()
+            .to_string();
+        self.run_pages(cx, move |pages, client| {
+            da::set_frame_saving(&mut pages.form, client, on, &typed);
+            Effect::None
+        });
+    }
+
+    fn open_helper_log(&mut self, cx: &mut Context<Self>) {
+        self.pages.desktop_agent.open_log();
+        self.reload_helper_log(cx);
+        self.poll_helper_log(cx);
+        cx.notify();
+    }
+
+    fn close_helper_log(&mut self, cx: &mut Context<Self>) {
+        self.pages.desktop_agent.close_log();
+        cx.notify();
+    }
+
+    /// Reads the log again from the server.
+    pub(in crate::settings_view) fn reload_helper_log(&mut self, cx: &mut Context<Self>) {
+        self.run_pages(cx, |pages, client| {
+            pages.desktop_agent.reload_log(client);
+            Effect::None
+        });
+    }
+
+    fn press_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        match notice {
+            // The switch is the same one the Screen page has. The server applies it at once.
+            Notice::DesktopControlOff => self.run_pages(cx, |pages, client| {
+                da::turn_on_desktop_control(&mut pages.form, client);
+                Effect::None
+            }),
+            Notice::VoiceOff => self.run_pages(cx, |pages, client| {
+                da::turn_on_voice(&mut pages.form, client);
+                Effect::None
+            }),
+            Notice::Permission(line) => crate::paste::open_system_settings(line.url),
+        }
+    }
+
+    // MARK: Page
+
+    pub(super) fn desktop_agent_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let model = &self.pages.desktop_agent;
+        if let Some(text) = model.line() {
+            return vec![group(None, vec![text_line(text)], None)];
+        }
+        if *model.place() == da::Place::Loading {
+            return vec![muted("Loading\u{2026}")];
+        }
+        if model.log_open() {
+            return vec![self.helper_log_view(model, cx)];
+        }
+        let form = &self.pages.form;
+        let mut sections = Vec::new();
+        let notices = da::notices(form, &da::permission_lines(&self.permissions));
+        if !notices.is_empty() {
+            let rows = notices
+                .into_iter()
+                .enumerate()
+                .map(|(ix, notice)| {
+                    let label = notice.button();
+                    let text = notice.text().to_string();
+                    let button = button(("agent-notice", ix), label, ui::palette().text).on_click(
+                        cx.listener(move |this, _, _, cx| this.press_notice(notice.clone(), cx)),
+                    );
+                    line(text, None, button)
+                })
+                .collect();
+            sections.push(group(None, rows, None));
+        }
+        let rows = da::rows(form, &model.log_summary());
+        let mut agent_rows = Vec::new();
+        let mut log_row = None;
+        for row in &rows {
+            if matches!(row, Row::HelperLog { .. }) {
+                log_row = Some(self.helper_log_row(row, model, cx));
+            } else if let Some(rendered) = self.desktop_row(row, cx) {
+                agent_rows.push(rendered);
+            }
+        }
+        sections.push(group_with(
+            Some(SharedString::from(da::TITLE)),
+            agent_rows,
+            Some(da::FOOTER.to_string()),
+        ));
+        if let Some(row) = log_row {
+            sections.push(group(None, vec![row], Some(da::LOG_HELP.to_string())));
+        }
+        sections
+    }
+
+    /// A row with the Mac's caption under it.
+    fn captioned(row: &Row, body: Div) -> Div {
+        match row.help() {
+            Some(help) if !matches!(row, Row::HelperLog { .. }) => div()
+                .flex()
+                .flex_col()
+                .pb_2()
+                .child(body)
+                .child(muted(help)),
+            _ => body,
+        }
+    }
+
+    fn desktop_row(&self, row: &Row, cx: &mut Context<Self>) -> Option<Div> {
+        let form = &self.pages.form;
+        let label = row.label();
+        let body = match row {
+            Row::Shortcut => self.shortcut_link_row(Shortcut::DesktopAgent, cx),
+            Row::Provider { chosen } => {
+                let options = da::PROVIDERS
+                    .iter()
+                    .map(|(v, l)| (v.to_string(), l.to_string()))
+                    .collect();
+                let select = self.select(
+                    id("select", "agent-provider"),
+                    chosen,
+                    options,
+                    true,
+                    cx,
+                    |this, value, cx| {
+                        this.run_pages(cx, move |pages, client| {
+                            da::choose_provider(&mut pages.form, client, &value);
+                            Effect::None
+                        });
+                    },
+                );
+                line(label, None, select)
+            }
+            // The picker is the same one the other pages use. An older server has no key list, so the row stays out.
+            Row::ApiKey => return self.api_key_picker("desktopAgent", "API key", cx),
+            Row::ModelName { .. } => line(
+                label,
+                None,
+                div()
+                    .w(px(280.0))
+                    .child(framed(self.inputs.desktop_agent.model.input.clone())),
+            ),
+            Row::Companion { chosen } => {
+                let items = da::COMPANIONS
+                    .iter()
+                    .map(|(value, name)| {
+                        let value = value.to_string();
+                        let pick = value.clone();
+                        super::segment(id("agent-companion", &value), *name, *chosen == value, true)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let pick = pick.clone();
+                                this.run_pages(cx, move |pages, client| {
+                                    da::choose_companion(&mut pages.form, client, &pick);
+                                    Effect::None
+                                });
+                            }))
+                    })
+                    .collect();
+                line(label, None, super::segmented(items))
+            }
+            Row::ElementList { on } => {
+                self.agent_switch("desktopControl.elementList", label, *on, cx)
+            }
+            Row::StatusLabel { on } => {
+                self.agent_switch("desktopControl.showStatusLabel", label, *on, cx)
+            }
+            Row::TaskTime { on } => {
+                self.agent_switch("desktopControl.showTaskTime", label, *on, cx)
+            }
+            Row::FrameSaving { folder } => {
+                let on = !folder.is_empty();
+                let switch = ui::switch("switch-agent-frames", on, true)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_frame_saving(!on, cx)));
+                let mut body = div().flex().flex_col().child(line(label, None, switch));
+                if on {
+                    body = body.child(line(
+                        "Folder",
+                        None,
+                        div()
+                            .w(px(280.0))
+                            .child(framed(self.inputs.desktop_agent.folder.input.clone())),
+                    ));
+                }
+                body
+            }
+            Row::FlameReset => {
+                let reset = button("agent-flame-reset", label, ui::palette().text).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.run_pages(cx, |pages, client| {
+                            // The route the flame's drop uses: `clear` sends it back beside the pet.
+                            if let Err(e) = client.desktop_agent_set_flame_home(None) {
+                                pages
+                                    .form
+                                    .set_error(ironpet_shell_core::client::host_message(&e));
+                            }
+                            pages.form.load(client);
+                            Effect::None
+                        });
+                    }),
+                );
+                line("Flame", None, reset)
+            }
+            Row::EffortStart { chosen } => {
+                self.level_select("agent-effort-start", label, chosen, true, cx)
+            }
+            Row::EffortMax { chosen } => {
+                self.level_select("agent-effort-max", label, chosen, false, cx)
+            }
+            Row::TaskLimit { enabled, .. } => {
+                let on = *enabled;
+                let switch = ui::switch("switch-agent-limit", on, true).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.run_pages(cx, |pages, client| {
+                            da::toggle_money_limit(&mut pages.form, client);
+                            Effect::None
+                        });
+                    },
+                ));
+                let amount = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .opacity(if on { 1.0 } else { 0.4 })
+                    .child("Stop a task at")
+                    .child("$")
+                    .child(
+                        div()
+                            .w(px(90.0))
+                            .child(framed(self.inputs.desktop_agent.dollars.input.clone())),
+                    );
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(line(label, None, switch))
+                    .child(line("", None, amount))
+            }
+            Row::EndPause { seconds } => {
+                let up = cx.listener(|this, _, _, cx| this.step_agent_pause(true, cx));
+                let down = cx.listener(|this, _, _, cx| this.step_agent_pause(false, cx));
+                line(
+                    da::pause_text(*seconds),
+                    None,
+                    super::stepper(id("stepper", "agent-pause"), true, up, down),
+                )
+            }
+            Row::HelperLog { .. } => return None,
+        };
+        let _ = form;
+        Some(Self::captioned(row, body))
+    }
+
+    fn agent_switch(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let switch = ui::switch(id("switch", key), on, true)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(key, cx)));
+        line(label, None, switch)
+    }
+
+    fn level_select(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        chosen: &str,
+        start: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let options = da::LEVELS
+            .iter()
+            .map(|(v, l)| (v.to_string(), l.to_string()))
+            .collect();
+        let select = self.select(
+            id("select", key),
+            chosen,
+            options,
+            true,
+            cx,
+            move |this, value, cx| {
+                this.run_pages(cx, move |pages, client| {
+                    if start {
+                        da::choose_start_effort(&mut pages.form, client, &value);
+                    } else {
+                        da::choose_max_effort(&mut pages.form, client, &value);
+                    }
+                    Effect::None
+                });
+            },
+        );
+        line(label, None, select)
+    }
+
+    fn step_agent_pause(&mut self, up: bool, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            da::step_pause(&mut pages.form, client, up);
+            Effect::None
+        });
+    }
+
+    // MARK: Helper log
+
+    /// "What the helper did in the last hour", its summary and the button that opens the log.
+    fn helper_log_row(&self, row: &Row, model: &DesktopAgentModel, cx: &mut Context<Self>) -> Div {
+        let Row::HelperLog { summary } = row else {
+            return div();
+        };
+        let open = button("agent-helper-log", da::LOG_BUTTON, ui::palette().text)
+            .on_click(cx.listener(|this, _, _, cx| this.open_helper_log(cx)));
+        let mut body = div().flex().flex_col().child(line(da::LOG_ROW, None, open));
+        if !summary.is_empty() {
+            let unavailable = matches!(model.log(), LogState::Unavailable(_));
+            let colour = if unavailable {
+                ui::palette().warn
+            } else {
+                ui::palette().muted
+            };
+            body = body.child(
+                div()
+                    .pb_2()
+                    .text_size(crate::ui::tpx(11.0))
+                    .text_color(rgb(colour))
+                    .child(summary.clone()),
+            );
+        }
+        body
+    }
+
+    /// The Helper log as a view of the page: a Back link, one card per request, and the Mac's two texts.
+    fn helper_log_view(&self, model: &DesktopAgentModel, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let back = div()
+            .id("agent-log-back")
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_size(crate::ui::tpx(12.0))
+            .text_color(rgb(p.muted))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.close_helper_log(cx)))
+            .child(super::glyph("icons/chevron-left.svg", 12.0, p.muted))
+            .child(da::TITLE);
+        let mut view = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(back)
+            .child(ui::heading("Helper log"));
+        match model.log() {
+            LogState::Unavailable(reason) => {
+                view = view.child(group(None, vec![text_line(reason.clone())], None))
+            }
+            LogState::Loading => view = view.child(muted("Loading\u{2026}")),
+            LogState::Rows(rows) if rows.is_empty() => {
+                view = view.child(group(None, vec![text_line(da::LOG_EMPTY)], None))
+            }
+            LogState::Rows(rows) => {
+                for row in rows {
+                    view = view.child(Self::log_card(row));
+                }
+            }
+        }
+        view.child(muted(da::LOG_FOOTER))
+    }
+
+    fn log_card(row: &LogRow) -> Div {
+        let p = ui::palette();
+        let small = |text: String, colour: u32| {
+            div()
+                .text_size(crate::ui::tpx(11.0))
+                .text_color(rgb(colour))
+                .child(text)
+        };
+        let colour = if row.ending.starts_with("Dropped") {
+            p.muted
+        } else {
+            p.text
+        };
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .rounded_md()
+            .bg(crate::ui::card_fill())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(small(
+                        format!("{} \u{b7} {}", row.time, row.source),
+                        p.muted,
+                    ))
+                    .child(div().flex_1())
+                    .child(small(row.ago.clone(), p.muted)),
+            )
+            .child(
+                div()
+                    .text_size(crate::ui::tpx(12.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(row.words.clone()),
+            )
+            .child(small(row.ending.clone(), colour));
+        for action in &row.actions {
+            card = card.child(small(action.clone(), p.text));
+        }
+        for step in &row.steps {
+            card = card.child(small(step.clone(), p.muted));
+        }
+        if let Some(cost) = &row.cost {
+            card = card.child(small(cost.clone(), p.muted));
+        }
+        if let Some(answer) = &row.answer {
+            if !answer.is_empty() {
+                card = card.child(small(answer.clone(), p.text));
+            }
+        }
+        card
+    }
+
+    /// The group of the Screen page that opens this page, after the Desktop control group. macOS only, and only while Desktop control is on.
+    pub(super) fn desktop_agent_link_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        use ironpet_shell_core::setup::Platform;
+        let tab = da::screen_link(
+            Platform::current(),
+            self.pages.form.bool("desktopControl.enabled"),
+        )?;
+        let open = button(
+            "open-desktop-agent-settings",
+            da::LINK_LABEL,
+            ui::palette().text,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.open_tab(tab, cx)));
+        Some(group(
+            None,
+            vec![div().py_2().flex().child(open)],
+            Some(da::LINK_FOOTER.to_string()),
+        ))
+    }
+}

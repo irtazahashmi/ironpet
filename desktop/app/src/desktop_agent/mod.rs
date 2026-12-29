@@ -388,7 +388,7 @@ impl Agent {
     fn failure_text(error: &ClientError) -> String {
         match error {
             ClientError::Api { status: 503 | 404, .. } => {
-                "The desktop agent needs the IronPet server on this Mac, with Desktop control turned on in Settings.".to_string()
+                "The desktop agent needs the IronPet server on this Mac, with Desktop control turned on in Settings, Desktop agent.".to_string()
             }
             other => other.to_string(),
         }

@@ -249,6 +249,110 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual((read.json["voice"] as? [String: Any])?["key_set"] as? Bool, false)
     }
 
+    // MARK: Settings, Desktop agent (feat 1325)
+
+    private struct NoTransport: DesktopModelTransport {
+        func stream(_ request: DesktopHTTPRequest) async throws -> DesktopHTTPStream { throw CancellationError() }
+        func warm(_ url: URL) async {}
+    }
+
+    func testTheDesktopAgentPageKeysAreAcceptedStoredPublishedAndUsedByTheNextTask() async throws {
+        let ok = try await patch(["desktopControl": ["agentProvider": "openai", "agentModel": "made-up-model", "agentEffort": "medium", "agentEffortMax": "high",
+                                                      "companion": "star", "elementList": false, "showStatusLabel": false, "showTaskTime": true,
+                                                      "saveFramesFolder": "~/frames", "agentEndPauseSeconds": 2.0,
+                                                      "taskLimit": ["enabled": true, "dollars": 2]]], as: desktop)
+        XCTAssertEqual(ok.status, 200, "\(ok.json)")
+        let stored = h.api.settings.config.desktopControl
+        XCTAssertEqual(stored.agentProvider, .openai)
+        XCTAssertEqual(stored.agentModel, "made-up-model")
+        XCTAssertEqual(stored.agentEffort, .medium)
+        XCTAssertEqual(stored.agentEffortMax, .high)
+        XCTAssertEqual(stored.companion, .star)
+        XCTAssertFalse(stored.elementList)
+        XCTAssertFalse(stored.showStatusLabel)
+        XCTAssertTrue(stored.showTaskTime)
+        XCTAssertEqual(stored.saveFramesFolder, "~/frames")
+        XCTAssertEqual(stored.taskLimit, DesktopTaskLimit(enabled: true, dollars: 2))
+        // The runner reads this closure at each step, so the next task stops at 2.00.
+        XCTAssertEqual(h.api.settings.config.desktopControl.taskLimit.amount, 2)
+
+        let read = try await call("GET", "/v1/settings", as: desktop)
+        let section = try XCTUnwrap(read.json["desktopControl"] as? [String: Any])
+        XCTAssertEqual(section["agentProvider"] as? String, "openai")
+        XCTAssertEqual(section["agentModel"] as? String, "made-up-model")
+        XCTAssertEqual(section["agentEffort"] as? String, "medium")
+        XCTAssertEqual(section["agentEndPauseSeconds"] as? Double, 2.0)
+        XCTAssertEqual((section["taskLimit"] as? [String: Any])?["dollars"] as? Double, 2)
+        XCTAssertEqual(section["showStatusLabel"] as? Bool, false)
+
+        let keys = BuiltinAgentKeys(store: InMemorySecretStore())
+        keys.save("sk-fake", for: .openai)
+        let choice = DesktopProviders(keys: keys, transport: NoTransport(), codex: nil).resolve(stored)
+        guard case .ready(let provider) = choice else { return XCTFail("expected a provider") }
+        XCTAssertTrue(provider is OpenAIDesktopProvider)
+        XCTAssertEqual(provider.name, "OpenAI made-up-model")
+        XCTAssertEqual(min(stored.agentEffort, stored.agentEffortMax), .medium)
+    }
+
+    func testTheDesktopAgentPageRefusesAValueOutsideItsChoicesAndWritesNothing() async throws {
+        let before = h.api.settings.config
+        for bad: [String: Any] in [
+            ["desktopControl": ["agentProvider": "gemini"]], ["desktopControl": ["agentModel": String(repeating: "x", count: 129)]],
+            ["desktopControl": ["agentModel": NSNull()]], ["desktopControl": ["companion": "dragon"]],
+            ["desktopControl": ["agentEffort": "extreme"]], ["desktopControl": ["agentEffortMax": 3]],
+            ["desktopControl": ["taskLimit": ["dollars": 0]]], ["desktopControl": ["taskLimit": ["dollars": 1_000.5]]],
+            ["desktopControl": ["taskLimit": ["enabled": "yes"]]], ["desktopControl": ["agentEndPauseSeconds": 0.1]],
+            ["desktopControl": ["agentEndPauseSeconds": 6]], ["desktopControl": ["saveFramesFolder": String(repeating: "x", count: 1025)]],
+            ["desktopControl": ["elementList": 1, "showTaskTime": true]],
+        ] {
+            let reply = try await patch(bad, as: desktop)
+            XCTAssertEqual(reply.status, 400, "\(bad)")
+        }
+        for readOnly: [String: Any] in [["desktopControl": ["stopWords": ["halt"]]], ["desktopControl": ["waitWords": []]], ["desktopControl": ["speakReplies": true]],
+                                        ["desktopControl": ["flameHome": NSNull()]]] {
+            let reply = try await patch(readOnly, as: desktop)
+            XCTAssertEqual(reply.status, 403, "\(readOnly)")
+        }
+        let phoneReply = try await patch(["desktopControl": ["agentModel": "x"]], as: phone)
+        XCTAssertEqual(phoneReply.status, 403)
+        XCTAssertEqual(h.api.settings.config, before)
+        let blank = try await patch(["desktopControl": ["agentModel": "", "saveFramesFolder": ""]], as: desktop)
+        XCTAssertEqual(blank.status, 200, "an empty model name and folder are allowed")
+    }
+
+    func testAConfigTheMacAppWroteShowsItsDesktopAgentValuesInTheSettings() async throws {
+        let json = #"""
+        {"desktopControl": {"enabled": true, "agentProvider": "chatgpt", "agentModel": "gpt-x", "companion": "heart", "elementList": false,
+          "showStatusLabel": false, "speakReplies": true, "showTaskTime": true, "saveFramesFolder": "/tmp/f",
+          "stopWords": ["halt"], "waitWords": ["hold on"], "agentEffort": "high", "agentEffortMax": "high",
+          "taskLimit": {"enabled": false, "dollars": 3.5}, "agentEndPauseSeconds": 2.5,
+          "flameHome": {"displayID": "D1", "x": 0.25, "y": 0.5}}}
+        """#
+        // A config.json holds more than the desktop agent; this is the part the test is about.
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let control = try JSONDecoder().decode(Config.DesktopControl.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(file["desktopControl"])))
+        h.api.settings.update { $0.desktopControl = control }
+        let host = RemoteDesktopHost(api: h.api, desktop: true, sameMachine: true)
+        let section = try XCTUnwrap(host.settingsSections(voiceKeySet: false)["desktopControl"] as? [String: Any])
+        XCTAssertEqual(section["agentProvider"] as? String, "chatgpt")
+        XCTAssertEqual(section["agentModel"] as? String, "gpt-x")
+        XCTAssertEqual(section["companion"] as? String, "heart")
+        XCTAssertEqual(section["elementList"] as? Bool, false)
+        XCTAssertEqual(section["showStatusLabel"] as? Bool, false)
+        XCTAssertEqual(section["speakReplies"] as? Bool, true)
+        XCTAssertEqual(section["showTaskTime"] as? Bool, true)
+        XCTAssertEqual(section["saveFramesFolder"] as? String, "/tmp/f")
+        XCTAssertEqual(section["stopWords"] as? [String], ["halt"])
+        XCTAssertEqual(section["waitWords"] as? [String], ["hold on"])
+        XCTAssertEqual(section["agentEffort"] as? String, "high")
+        XCTAssertEqual(section["agentEndPauseSeconds"] as? Double, 2.5)
+        let limit = try XCTUnwrap(section["taskLimit"] as? [String: Any])
+        XCTAssertEqual(limit["enabled"] as? Bool, false)
+        XCTAssertEqual(limit["dollars"] as? Double, 3.5)
+        XCTAssertEqual((section["flameHome"] as? [String: Any])?["displayId"] as? String, "D1")
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: ["desktopControl": section]))
+    }
+
     func testTheDesktopSetsTheGeneralAutomationAndVoiceKeysAndFindsConfigJSON() async throws {
         let ok = try await patch(["chat": ["pasteAttachmentChars": 8000, "pasteAttachmentLines": 90], "speech": ["speed": 1.5],
                                 "voice": ["removeFillerWords": false], "automations": ["autoFix": false, "autoApproveBubbles": false, "logRetentionDays": 30]],

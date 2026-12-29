@@ -15,6 +15,19 @@ pub enum Target {
     Notifications,
     /// Settings, Integrations, where a Telegram pairing request waits for Allow or Deny.
     Integrations,
+    /// Settings, Desktop agent, where the failure card of the desktop agent sends the person.
+    DesktopAgent,
+}
+
+impl Target {
+    /// The Settings tab this target opens, for the targets that open one.
+    pub fn settings_tab(self) -> Option<crate::setup::SettingsTab> {
+        match self {
+            Self::Integrations => Some(crate::setup::SettingsTab::Integrations),
+            Self::DesktopAgent => Some(crate::setup::SettingsTab::DesktopAgent),
+            _ => None,
+        }
+    }
 }
 
 /// A click on a toast: the window it opens, the notification to open in it, and the pet whose chat it opens.
