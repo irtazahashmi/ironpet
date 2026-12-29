@@ -129,7 +129,10 @@ struct AppTabs: View {
             inbox.focusItem = id
             tab = .tasks
         })
-        .onChange(of: tab) { _, next in model.lastTab = next }
+        .onChange(of: tab) { previous, next in
+            model.lastTab = next
+            if previous == .tasks { Task { await inbox.endVisit() } }
+        }
         // A sync run may have brought new rows, so the tabs that read the phone's database read it again.
         .onChange(of: phone.sync.revision) { _, _ in
             Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload(); await alerts.reload(); await today.reload(); await live?.pet.reload() }

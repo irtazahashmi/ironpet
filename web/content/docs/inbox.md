@@ -5,7 +5,7 @@ section: Features
 order: 10
 ---
 
-The Inbox holds things that need a decision from you: action items from your meetings, and things your watchers or agents found, such as an email that needs a reply or an issue. Click your pet, then **Inbox** in the sidebar. The iPhone's Inbox tab shows the same groups. Swiping a row offers Remove, and tapping it opens the same page.
+The Inbox holds things that need a decision from you: action items from your meetings, and things your watchers or agents found, such as an email that needs a reply or an issue. Click your pet, then **Inbox** in the sidebar. The iPhone's Inbox tab shows the same items as a task list (see [On the iPhone](#on-the-iphone)).
 
 **Systems.** The Inbox and its scan of new chat messages run in the server on macOS, Linux and Windows. The scan also reads screen text on macOS only, because screen capture exists only there.
 
@@ -171,13 +171,20 @@ See [Automations](/docs/automations/).
 
 ## On the iPhone
 
-The iPhone's Inbox tab shows the same list, with each item's due date and labels under its title. The **+** button in the top right corner opens the same form as the Mac's **Add task**: a title (required, so **Save** stays disabled while it is empty), a description, a due date that can be set, changed and cleared, and labels. Typing in the label field suggests the labels already in use. Swiping a row left offers **Edit** next to **Remove**, and an item's page has an **Edit** button. Any open item can be edited, with its sources staying as they are. A row of chips above the list shows only the items with one label, and appears once an item has a label.
+The iPhone's Inbox tab is a task list. The header says "Inbox" and "N open". The button at the top left changes the grouping, and it opens By date until you pick another one.
 
-The form saves through the Mac, so it needs the Mac to be reachable and up to date. A Mac that is too old to take it makes the form say so, and the form stays open. The phone's agent lists an item with its edited title, description, due date and labels.
+- **Checkbox.** Each open item has a round checkbox. Tapping it marks the item done and crosses it out in place, with a check, and "N open" and its group's count drop by one. A second tap reopens it in the same place with its due date, labels, description and sources. The item goes to Resolved today when you switch to another tab, and from then on it can't be reopened on the phone.
+- **Rows.** A row shows the title (two lines at most), the due date (red when overdue) and the source, the first label as a capsule, and **Open** for an item with a link. By date leaves out the due date when the heading already says it (Today, Tomorrow). By source shows when the item arrived instead of the source name.
+- **Add a task.** The **Add a task** bar above the tab bar opens a short form over the keyboard with a title, notes, **Today**, **Tomorrow**, **Pick a date** and **Label**. Nothing is picked when it opens, and a second tap on a date chip clears it. **Add task** stays disabled while the title is empty, and **Cancel** adds nothing.
+- **Details.** A tap on a row opens a sheet with where the item came from and how long ago, the checkbox, the title and the description (both editable, saved when you leave the field), and **Due**, **Labels** and **Source** (**Open source** for an item with a link). More than one source are listed under them. **Done** and **Remove** are at the bottom. A description can end with "Changed on <device> while apart: ...", which the sheet shows as it is.
+- **Swipe.** Swiping a row left offers **Date** and **Remove**. **Date** asks for Today, Tomorrow, Pick a date or No due date and changes the date without opening the item.
+- **Resolved today.** The end of the list has a collapsible **Resolved today** section with what was marked done today and the time. A phone that keeps its own list shows what you finished on the phone. A phone that reads a Mac's list shows what that Mac reports as resolved today. A removed item does not show here.
+
+A row of chips above the list shows only the items with one label, and appears once an item has a label. Any open item can be edited, with its sources staying as they are, and the phone's agent lists an item with its edited title, description, due date and labels. With a Mac paired the phone changes its own copy and syncs it, so the list works the same when the Mac is away. A phone with no computer paired uses the same screen on its own data.
 
 A name in an item's title or notes that is a memory page shows as a link on the iPhone too, and a tap opens that page. A memory page lists the open items that name it under **Inbox**, and a tap opens the item. The Mac finds the names, so a Mac that is too old to send them shows plain text and no list.
 
-Labels sync with the other fields of an item, and a Mac or phone that doesn't know labels yet ignores the field. When the Mac runs an older version that doesn't serve the Inbox, the tab is empty instead of showing an error. See [iPhone](/docs/iphone/).
+Labels sync with the other fields of an item, and a Mac or phone that doesn't know labels yet ignores the field. See [iPhone](/docs/iphone/).
 
 ## Where items are kept
 

@@ -173,10 +173,10 @@ public final class LocalInboxRemote: InboxRemote, @unchecked Sendable {
         if let reason = database.unavailableReason { throw AgentError("The phone's database is unavailable: \(reason)") }
         let values = try form.validated()
         let id = "inbox_" + UUID().uuidString.lowercased()
-        try database.write { db in
+        return try database.write { db in
             try Self.insert(LocalInboxRecord(id: id, title: values.title, notes: values.notes, due: values.due, labels: values.labels), db, agent: nil)
+            return try Self.stored(id, db) ?? InboxEntry(id: id, title: values.title, due: values.due, notes: values.notes, labels: values.labels)
         }
-        return InboxEntry(id: id, title: values.title, due: values.due, notes: values.notes, labels: values.labels)
     }
 
     /// Replaces an open item's title, description, due date and labels with what the form holds, and logs the fields that changed so
@@ -193,8 +193,17 @@ public final class LocalInboxRemote: InboxRemote, @unchecked Sendable {
             try db.execute("UPDATE standalone_inbox SET title = ?, notes = ?, due = ?, labels = ? WHERE id = ?",
                            [values.title, values.notes, values.due, Self.storedLabels(values.labels, hadLabels: hadLabels), id])
             try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.inboxItem, id: id, fields: Self.fields(values, hadLabels: hadLabels)), agent: nil)
-            return InboxEntry(id: id, title: values.title, due: values.due, notes: values.notes, labels: values.labels)
+            // The answer keeps the item's created time, sources, link and origin, so the list does not reorder or lose its Open button.
+            return try Self.stored(id, db) ?? InboxEntry(id: id, title: values.title, due: values.due, notes: values.notes, labels: values.labels)
         }
+    }
+
+    /// The row of `id` with everything `entries()` reads, whether it is open or done.
+    private static func stored(_ id: String, _ db: Database.Connection) throws -> InboxEntry? {
+        try db.rows("""
+            SELECT id, title, due, notes, labels, created, url, sources, meeting, automation, automation_name, waiting_on, source_ref, done_at
+            FROM standalone_inbox WHERE id = ?
+            """, [id]).first.flatMap(Self.entry)
     }
 
     private static func require(_ id: String, _ db: Database.Connection) throws {

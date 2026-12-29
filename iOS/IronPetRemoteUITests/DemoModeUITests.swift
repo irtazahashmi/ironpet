@@ -298,8 +298,30 @@ final class DemoModeUITests: XCTestCase {
         let done = app.buttons["done-demo-in-1"]
         XCTAssertTrue(done.appears(timeout: 10))
         attach("inbox")
+        XCTAssertEqual(done.label, "Mark done")
         done.tap()
-        XCTAssertTrue(done.vanishes(timeout: 10), "Done takes the item off the list")
+        XCTAssertTrue(done.labelContains("Reopen", timeout: 10), "the item is crossed out in place and offers Reopen")
+        XCTAssertTrue(done.exists, "a ticked item stays in the list until the person leaves the tab")
+        attach("inbox-ticked")
+        // Swipe left, Date offers the four choices, Tomorrow changes the date without opening the details.
+        any("inbox-demo-in-2").swipeLeft()
+        XCTAssertTrue(app.buttons["date-demo-in-2"].appears(timeout: 5), "the swipe offers Date")
+        app.buttons["date-demo-in-2"].tap()
+        XCTAssertTrue(app.buttons["date-tomorrow"].firstMatch.appears(timeout: 5), "Date offers Tomorrow")
+        app.buttons["date-tomorrow"].firstMatch.tap()
+        XCTAssertFalse(any("inbox-details").exists, "the details did not open")
+        // The Add a task bar opens the short form, and Cancel adds nothing.
+        app.buttons["inbox-add-bar"].tap()
+        XCTAssertTrue(app.textFields["inbox-add-title"].appears(timeout: 10), "the short form opens")
+        app.buttons["inbox-add-cancel"].tap()
+        XCTAssertTrue(app.buttons["inbox-add-bar"].appears(timeout: 5), "Cancel closes the form")
+        // Switching to another tab and back ends the visit. The ticked item is then under Resolved today.
+        openTab("Pet")
+        openTab("Inbox")
+        XCTAssertTrue(done.vanishes(timeout: 10), "the ticked row is gone after the tab switch")
+        var resolvedSwipes = 0
+        while !any("inbox-resolved").exists, resolvedSwipes < 6 { app.swipeUp(); resolvedSwipes += 1 }
+        XCTAssertTrue(any("inbox-resolved").appears(timeout: 10), "Resolved today lists it")
 
         // Agents
         openTab("Agents")

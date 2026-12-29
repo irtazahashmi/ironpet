@@ -124,8 +124,13 @@ class ChatSendStatesUITests: XCTestCase {
             // A first send that has not failed yet cannot be deleted, so the menu has no Delete until the message waits for the Mac.
             // The strip can show before that, so wait for the bubble to say it waits before opening the menu.
             XCTAssertTrue(pollUntil(timeout: 30) { (self.bubble("typed while away").value as? String) == "Waiting to send" }, "the message waits for the Mac")
-            bubble("typed while away").press(forDuration: 1.2)
-            XCTAssertTrue(app.buttons["outgoing-delete"].appears(timeout: 10), "the menu offers Delete for a waiting message")
+            // The strip and the bubble's state change relayout the chat, and a press that lands during it opens no menu. Press again, at most three times.
+            var attempts = 0
+            repeat {
+                bubble("typed while away").press(forDuration: 1.2)
+                attempts += 1
+            } while !app.buttons["outgoing-delete"].appears(timeout: 8) && attempts < 3
+            XCTAssertTrue(app.buttons["outgoing-delete"].exists, "the menu offers Delete for a waiting message")
             app.buttons["outgoing-delete"].tap()
             XCTAssertTrue(bubble("typed while away").vanishes(timeout: 10), "the waiting message is deleted")
         }

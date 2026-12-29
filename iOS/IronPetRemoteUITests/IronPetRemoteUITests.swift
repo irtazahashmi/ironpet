@@ -48,11 +48,15 @@ final class IronPetRemoteUITests: XCTestCase {
         XCTAssertFalse(app.buttons["section-done"].exists, "there is no task list")
 
         app.buttons["done-s-1"].tap()
-        XCTAssertTrue(app.staticTexts["Send the notes to Bo"].vanishes(timeout: 10), "Done takes the item off the list")
+        XCTAssertTrue(app.buttons["done-s-1"].labelContains("Reopen", timeout: 10), "Done crosses the item out in place")
+        XCTAssertTrue(app.staticTexts["Send the notes to Bo"].exists)
         app.descendants(matching: .any)["inbox-s-2"].swipeLeft()
+        XCTAssertTrue(app.buttons["date-s-2"].appears(timeout: 5), "the swipe offers Date")
         app.buttons["remove-s-2"].tap()
         XCTAssertTrue(app.staticTexts["Check the flaky build"].vanishes(timeout: 10), "Remove takes the item off the list")
-        XCTAssertTrue(app.staticTexts["Inbox is empty"].appears(timeout: 10))
+        openTab("Pet")
+        openTab("Inbox")
+        XCTAssertTrue(app.staticTexts["Inbox is empty"].appears(timeout: 10), "the ticked item left the list with the visit")
     }
 
     /// Phase 2: the Pet tab with Today, Agents and Alerts, against the mock. The screenshots go to the test results.
@@ -131,7 +135,7 @@ final class IronPetRemoteUITests: XCTestCase {
         shot.name = "before-add"
         shot.lifetime = .keepAlways
         doneButton.tap()
-        XCTAssertTrue(doneButton.vanishes(timeout: 20), "the finished item left the Inbox")
+        XCTAssertTrue(doneButton.labelContains("Reopen", timeout: 20), "the finished item is crossed out in the Inbox")
         let after = XCTAttachment(screenshot: app.screenshot())
         after.name = "after-add"
         after.lifetime = .keepAlways
