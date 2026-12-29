@@ -152,6 +152,26 @@ pub trait PagesHost {
     fn upload_background(&self, _bytes: &[u8]) -> Result<serde_json::Value, String> {
         Err("The background cannot be changed on this host.".into())
     }
+    /// The gallery as one pet sees it. `agent` is `None` for the first pet.
+    fn pet_gallery(&self, _agent: Option<&str>) -> Result<crate::models::PetChoiceList, String> {
+        Err("Pet images are not available on this host.".into())
+    }
+    /// Makes the sheet of this id the image of that pet.
+    fn pet_choose(&self, _id: &str, _agent: Option<&str>) -> Result<(), String> {
+        Err("Pet images are not available on this host.".into())
+    }
+    /// Puts the pet back on its default image.
+    fn pet_reset(&self, _agent: Option<&str>) -> Result<(), String> {
+        Err("Pet images are not available on this host.".into())
+    }
+    /// Sends the bytes of a sheet to the host, which adds it to its pets folder and makes it the pet's image.
+    fn pet_upload(&self, _name: &str, _bytes: &[u8], _agent: Option<&str>) -> Result<(), String> {
+        Err("Pet images are not available on this host.".into())
+    }
+    /// The message that asks the chat to draw a pet.
+    fn pet_build_prompt(&self, _description: &str) -> Result<String, String> {
+        Err("Pet images are not available on this host.".into())
+    }
     /// How many facts and pages the pet's memory holds.
     fn memory_counts(&self) -> Result<(usize, usize), String> {
         Err("Memory is not available on this host.".into())
@@ -427,6 +447,21 @@ impl PagesHost for Client {
     fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, String> {
         Client::upload_background(self, bytes).map_err(|e| host_message(&e))
     }
+    fn pet_gallery(&self, agent: Option<&str>) -> Result<crate::models::PetChoiceList, String> {
+        Client::pets_for(self, agent).map_err(|e| host_message(&e))
+    }
+    fn pet_choose(&self, id: &str, agent: Option<&str>) -> Result<(), String> {
+        Client::select_pet_for(self, id, agent).map_err(|e| host_message(&e))
+    }
+    fn pet_reset(&self, agent: Option<&str>) -> Result<(), String> {
+        Client::reset_pet(self, agent).map_err(|e| host_message(&e))
+    }
+    fn pet_upload(&self, name: &str, bytes: &[u8], agent: Option<&str>) -> Result<(), String> {
+        Client::upload_pet(self, name, bytes, agent).map_err(|e| host_message(&e))
+    }
+    fn pet_build_prompt(&self, description: &str) -> Result<String, String> {
+        Client::pet_build_prompt(self, description).map_err(|e| host_message(&e))
+    }
     fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, String> {
         Client::voice_voices(self).map_err(|e| host_message(&e))
     }
@@ -519,6 +554,8 @@ pub struct PagesModel {
     pub data: DataModel,
     pub devices: DevicesModel,
     pub pets: PetRecordsModel,
+    /// The image gallery of the pet whose details are open.
+    pub gallery: crate::pet_gallery::PetGalleryModel,
     /// "6 facts on 4 pages", once the Memory tab has read it.
     pub memory_summary: Option<String>,
     pub telegram: crate::telegram::TelegramModel,
@@ -670,6 +707,8 @@ pub(crate) mod fake {
         /// Whether the fake app is on the server's computer.
         pub same_machine: std::cell::Cell<bool>,
         pub pet_records: RefCell<Vec<PetRecord>>,
+        /// What the pet image gallery answers.
+        pub gallery: RefCell<Option<crate::models::PetChoiceList>>,
         pub meeting: RefCell<crate::meeting_page::MeetingState>,
         /// What the group "On this computer" shows, and the drafts that went to this computer's own store.
         pub local: RefCell<crate::connections::LocalSnapshot>,
@@ -701,6 +740,7 @@ pub(crate) mod fake {
                 devices: RefCell::new(Vec::new()),
                 same_machine: std::cell::Cell::new(false),
                 pet_records: RefCell::new(Vec::new()),
+                gallery: RefCell::new(None),
                 meeting: RefCell::new(crate::meeting_page::MeetingState::default()),
                 local: RefCell::new(crate::connections::LocalSnapshot::default()),
                 local_drafts: RefCell::new(Vec::new()),
@@ -1049,6 +1089,23 @@ pub(crate) mod fake {
             self.check(format!("delete_pet_record {id}"))?;
             self.pet_records.borrow_mut().retain(|r| r.id != id);
             Ok(())
+        }
+        fn pet_gallery(&self, agent: Option<&str>) -> Result<crate::models::PetChoiceList, String> {
+            self.check(format!("gallery {}", agent.unwrap_or("-")))?;
+            Ok(self.gallery.borrow().clone().unwrap_or(crate::models::PetChoiceList { pets: Vec::new(), formats: Vec::new(), has_image: false }))
+        }
+        fn pet_choose(&self, id: &str, agent: Option<&str>) -> Result<(), String> {
+            self.check(format!("choose {id} {}", agent.unwrap_or("-")))
+        }
+        fn pet_reset(&self, agent: Option<&str>) -> Result<(), String> {
+            self.check(format!("reset {}", agent.unwrap_or("-")))
+        }
+        fn pet_upload(&self, name: &str, bytes: &[u8], agent: Option<&str>) -> Result<(), String> {
+            self.check(format!("upload {name} {} {}", bytes.len(), agent.unwrap_or("-")))
+        }
+        fn pet_build_prompt(&self, description: &str) -> Result<String, String> {
+            self.check("build_prompt".into())?;
+            Ok(format!("/ironpet-pets {description}"))
         }
         fn upload_background(&self, bytes: &[u8]) -> Result<Value, String> {
             self.check(format!("upload_background {}", bytes.len()))?;

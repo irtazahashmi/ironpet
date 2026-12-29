@@ -53,12 +53,12 @@ final class RemoteServerHarness {
     /// `interfaces` is what the controller sees as the Mac's addresses. Empty by default, so a controller test binds loopback only.
     init(eventCapacity: Int = 500, interfaces: [InterfaceAddress] = [], sessions: SessionStore? = nil, signals: SignalStore? = nil,
          chat: ChatSession? = nil, petAssets: PetAssets? = nil, uploads: URL? = nil, automations: [Automation] = [],
-         meeting: MeetingRecorder? = nil, meetingLibrary: MeetingLibrary? = nil, config: ConfigStore? = nil, usage: UsageStore? = nil, notifications: NotificationStore? = nil,
+         meeting: MeetingRecorder? = nil, meetingLibrary: MeetingLibrary? = nil, config: ConfigStore? = nil, usage: UsageStore? = nil, notifications: NotificationStore? = nil, agents: AgentRegistry? = nil,
          configureAutomations: ((AutomationService) -> Void)? = nil) {
         events = APIEventBus(capacity: eventCapacity)
         database = APITestSupport.memoryDatabase()
         api = APITestSupport.makeAPI(events: events, database: database, automations: automations, signals: signals, bubbles: bubbles, notifications: notifications, sessions: sessions, chat: chat,
-                                     meeting: meeting, meetingLibrary: meetingLibrary, config: config, petAssets: petAssets, usage: usage,
+                                     meeting: meeting, meetingLibrary: meetingLibrary, config: config, petAssets: petAssets, usage: usage, agents: agents,
                                      configureAutomations: configureAutomations)
         api.attach(sync: database)
         let clock = clock

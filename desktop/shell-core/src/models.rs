@@ -76,11 +76,20 @@ pub struct PetChoice {
     pub built_in: bool,
     #[serde(default)]
     pub selected: bool,
+    /// The hash of the sheet's file, the key of `GET /v1/assets/:sha256`. An older host leaves it out.
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct PetChoiceList {
+pub struct PetChoiceList {
     pub pets: Vec<PetChoice>,
+    /// The sheet formats the host reads, as `["PNG", "WebP"]`. An older host leaves it out.
+    #[serde(default)]
+    pub formats: Vec<String>,
+    /// Whether the pet has an image of its own that Reset can drop.
+    #[serde(default)]
+    pub has_image: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

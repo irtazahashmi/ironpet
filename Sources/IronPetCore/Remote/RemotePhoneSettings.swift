@@ -123,23 +123,9 @@ package struct RemotePhoneSettings {
 
     // MARK: Pets
 
-    /// The gallery. A pet's id is a hash of its sheet's path, so the Mac's folder names stay on the Mac.
-    package func pets() async -> [String: Any] {
-        ["pets": RemoteWire.array(await api.pet.pets().map {
-            RemotePetChoice(id: Self.opaque($0.id), name: $0.name, builtIn: $0.builtIn, selected: $0.selected)
-        })]
-    }
+    // The gallery routes are in RemotePetGallery.swift.
 
-    package func selectPet(_ args: [String: Any]) async throws -> [String: Any] {
-        guard let id = args["id"] as? String, !id.isEmpty else { throw RemoteFailure.invalid("id is missing") }
-        guard let match = await api.pet.pets().first(where: { Self.opaque($0.id) == id }) else {
-            throw RemoteFailure(status: 404, code: "not_found", message: "no pet with id \"\(id)\"")
-        }
-        try await api.pet.selectPet(SelectPetRequest(id: match.id))
-        return ["selected": id]
-    }
-
-    private static func opaque(_ path: String) -> String {
+    package static func opaque(_ path: String) -> String {
         SHA256.hash(data: Data(path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 

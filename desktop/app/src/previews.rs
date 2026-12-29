@@ -54,6 +54,21 @@ use crate::state::AppState;
 use crate::tasks_view::TasksView;
 use crate::timeline_view::TimelineView;
 
+/// The sample sheet with its colour channels turned, so the tiles of the pet gallery do not all look the same.
+pub(crate) fn tinted_sheet(variant: usize) -> Option<Sheet> {
+    let real = image::load_from_memory_with_format(include_bytes!("../../../web/public/pet/ghost.webp"), image::ImageFormat::WebP).ok()?;
+    let mut rgba = real.to_rgba8();
+    for pixel in rgba.pixels_mut() {
+        let [r, g, b, a] = pixel.0;
+        pixel.0 = match variant % 3 {
+            0 => [r, g, b, a],
+            1 => [g, b, r, a],
+            _ => [b, r, g, a],
+        };
+    }
+    Sheet::from_rgba(&rgba).ok()
+}
+
 /// A made-up sprite sheet in the atlas layout: one round ghost per cell that bobs and blinks with the frame number.
 pub(crate) fn sample_sheet() -> Sheet {
     // The site's Ghost sheet is the pet's real atlas, so every pet tile and the pet window show the real idle frame.
@@ -1336,6 +1351,7 @@ impl HostSetup for SampleHost {
             name: name.into(),
             built_in: true,
             selected,
+            sha256: None,
         };
         Ok(["Ghost", "Mochi", "Hamster", "Panda", "Bunny", "Cat"]
             .iter()
@@ -1838,7 +1854,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         device_list.push(device("d-desk", "DESK-2", "windows", false, false, "2026-12-14T07:10:00Z"));
     }
     let devices = DevicesModel::with_devices(device_list).with_same_machine(matches!(case, PagesCase::ServerLocal));
-    PagesModel { form, prompts, writing, connections, usage, data, devices, pets: {
+    PagesModel { form, prompts, writing, connections, usage, data, devices, gallery: Default::default(), pets: {
         use ironpet_shell_core::pet_records::{PetRecord, PetRecordsModel};
         let pet = |id: &str, number: i64, name: &str, pet: Option<&str>, agent: &str, enabled: bool| PetRecord {
             id: id.into(),
@@ -2138,6 +2154,10 @@ enum PagesCase {
     ServerMoveFailed,
     /// The Keyboard shortcuts page with a changed row, an Off row and a system warning.
     Shortcuts,
+    /// A pet's details with the image gallery: the first pet, a second pet, and a second pet with the Describe field open.
+    PetImagesFirst,
+    PetImagesSecond,
+    PetImagesBuild,
     /// Windows with the microphone off, for Voice and Permissions.
     MicDenied,
     /// Permissions on a Mac with the server on this computer: the group "Server on this computer" with the four folder rows.
@@ -2246,7 +2266,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 165] = [
+const SHOTS: [Shot; 168] = [
     Shot {
         name: "main-waiting-one",
         item: NavItem::Chat,
@@ -3064,6 +3084,45 @@ const SHOTS: [Shot; 165] = [
         open_tools: &[],
         settings_tab: SettingsTab::Meetings,
         pages: PagesCase::MeetingsBottom,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-pet-images",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::PetImagesFirst,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-pet-images-second",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::PetImagesSecond,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-pet-images-build",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::PetImagesBuild,
         panel: PanelCase::None,
     },
     Shot {
@@ -4469,6 +4528,9 @@ fn open_shot(
                 view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
                     PagesCase::Shortcuts => view.preview_shortcuts(cx),
+                    PagesCase::PetImagesFirst => view.preview_pet_images("pet-1", 0, false, None, cx),
+                    PagesCase::PetImagesSecond => view.preview_pet_images("pet-2", 4, true, None, cx),
+                    PagesCase::PetImagesBuild => view.preview_pet_images("pet-2", 4, true, Some("a red fox with a scarf"), cx),
                     PagesCase::ServerFolders => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Mac, Status::Allowed);

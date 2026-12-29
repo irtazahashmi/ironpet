@@ -99,6 +99,11 @@ pub struct OpenMemory;
 
 impl gpui::EventEmitter<OpenMemory> for SettingsView {}
 
+/// A pet's "Build a new pet" was sent: the main window shows the chat of the pet with this id.
+pub struct OpenPetChat(pub String);
+
+impl gpui::EventEmitter<OpenPetChat> for SettingsView {}
+
 /// The person pressed Open Screen: the main window shows the Screen view.
 pub struct OpenScreen;
 
@@ -198,6 +203,8 @@ pub struct SettingsView {
     thumb_of: HashMap<String, String>,
     /// A download of the thumbnails is running.
     thumbs_busy: bool,
+    /// The state of a pet's image gallery: the open Describe field and the pictures that are being fetched.
+    gallery_ui: pages::GalleryUi,
     /// The destructive data button whose question is open (Forget Everything, Delete all captures, Delete the journal).
     confirm: Pending,
     /// A problem of the screen itself, such as a website that is not one.
@@ -336,7 +343,15 @@ impl SettingsView {
     }
 
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&state, |this, state, cx| {
+            let epoch = state.read(cx).images_epoch;
+            if epoch != this.gallery_ui.epoch() {
+                this.gallery_ui.set_epoch(epoch);
+                this.images_changed(cx);
+            }
+            cx.notify();
+        })
+        .detach();
         let (host, hotkey) = match &state.read(cx).setup {
             Some(setup) => (setup.host_name.clone(), setup.settings.load().hotkey),
             None => (String::new(), None),
@@ -388,6 +403,7 @@ impl SettingsView {
             thumbs: HashMap::new(),
             thumb_of: HashMap::new(),
             thumbs_busy: false,
+            gallery_ui: Default::default(),
             local_error: None,
             launch_at_login: Self::read_login(),
             permissions: Self::read_permissions(),
@@ -457,6 +473,7 @@ impl SettingsView {
             thumbs: HashMap::new(),
             thumb_of: HashMap::new(),
             thumbs_busy: false,
+            gallery_ui: Default::default(),
             local_error: None,
             launch_at_login: Self::read_login(),
             permissions: Self::read_permissions(),
@@ -956,6 +973,7 @@ impl SettingsView {
                 this.busy = false;
                 this.sync_inputs(cx);
                 this.load_thumbs(cx);
+                this.load_gallery_thumbs(cx);
                 match effect {
                     Effect::None => {}
                     Effect::Open(url) => crate::tasks_view::open_in_browser(&url),

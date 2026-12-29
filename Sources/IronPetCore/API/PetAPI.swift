@@ -169,6 +169,39 @@ package final class PetAPI {
         }
     }
 
+    /// The gallery as it looks for a pet whose sheet is `sprite` (nil is the default image): each entry with its file and the SHA-256 of
+    /// the file, the hash `manifest()` gives the same sheet. Reads and hashes every sheet off the main thread, so do not poll it.
+    package func gallery(sprite: String?) async -> [(info: PetInfo, url: URL, sha256: String)] {
+        let assets = assets
+        let current = settings.config.pet.sprite
+        let entries = await Task.detached { (try? assets.entries(current: current)) ?? [] }.value
+        let selected = assets.selectedID(in: entries, sprite: sprite)
+        return await Task.detached {
+            entries.map { entry in
+                let data = (try? Self.read(entry.url)) ?? Data()
+                let info = PetInfo(id: entry.id, name: entry.name, builtIn: assets.builtInNames.contains(entry.url.deletingPathExtension().lastPathComponent.lowercased()),
+                                   selected: entry.id == selected)
+                return (info, entry.url, SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+            }
+        }.value
+    }
+
+    /// Copies a sprite sheet into the pet library without selecting it, for a pet other than the first.
+    @discardableResult
+    package func importSheet(_ source: URL) throws -> PetEntry {
+        let entry: PetEntry
+        do { entry = try assets.importSheet(source) } catch { throw APIError.invalid(error.localizedDescription) }
+        checkAssets()
+        return entry
+    }
+
+    /// Puts the first pet back on the default image.
+    package func resetSprite() {
+        guard settings.config.pet.sprite != nil else { return }
+        settings.update { $0.pet.sprite = nil }
+        events?.publish(.assetsChanged)
+    }
+
     package func selectPet(_ request: SelectPetRequest) async throws {
         let (assets, current) = (assets, settings.config.pet.sprite)
         let entries = await Task.detached { (try? assets.entries(current: current)) ?? [] }.value

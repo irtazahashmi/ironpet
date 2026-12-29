@@ -1251,6 +1251,7 @@ pub(crate) mod fake {
             name: name.into(),
             built_in: true,
             selected,
+            sha256: None,
         }
     }
 
