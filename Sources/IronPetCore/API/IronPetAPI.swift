@@ -421,9 +421,11 @@ package final class IronPetAPI {
     package func runMeetingProcessing() {
         guard let host = processingHost, !processingRunning else { return }
         processingRunning = true
+        meetings.isProcessing = true
         Task { [weak self] in
             await host.runPending()
             self?.processingRunning = false
+            self?.meetings.isProcessing = false
         }
     }
 

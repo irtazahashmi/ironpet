@@ -3,8 +3,8 @@ import IronPetKit
 
 /// The audio of the meetings on this Mac (sync step 7c): the storage `MeetingAudioSync` reads and writes, and what the remote routes
 /// answer. Each meeting folder holds at most one compressed file, `audio.m4a`, either made from the recording's WAV chunks the first time
-/// a device asks for it, or received from the device that recorded the meeting. The WAV chunks stay, so the meeting can be transcribed
-/// again.
+/// a device asks for it, or received from the device that recorded the meeting. Once a meeting has a finished transcript, the clean-up
+/// (`MeetingAudioCompaction`) keeps `audio.m4a` only and deletes the WAV chunks; Transcribe again then decodes the file.
 ///
 /// The record sync writes a meeting another device recorded as a folder with no audio (`SyncedMeetings`); the folder is where the audio
 /// lands, so a meeting whose audio has not come yet is a folder with no `audio.m4a`.
@@ -101,7 +101,8 @@ package final class MacMeetingAudio: MeetingAudioExpiring, @unchecked Sendable {
             try? manager.removeItem(at: folder.appendingPathComponent(name))
         }
         let file = folder.appendingPathComponent(Self.fileName)
-        for url in [file, MeetingAudioReceiver.part(of: file), folder.appendingPathComponent(Self.markerName)] { try? manager.removeItem(at: url) }
+        MeetingAudioReceiver.removePart(of: file)
+        for url in [file, folder.appendingPathComponent(Self.markerName)] { try? manager.removeItem(at: url) }
         try? Data().write(to: folder.appendingPathComponent(Self.removedName))
     }
 

@@ -171,8 +171,14 @@ package final class MeetingsAPI {
         recorderForwarding = observe(recorder)
         forwarding = [
             library.changes.observe { [weak self] in self?.changes.send() },
-            library.regenerator.changes.observe { [weak self] in self?.changes.send() },
-            library.importer.changes.observe { [weak self] in self?.changes.send() },
+            library.regenerator.changes.observe { [weak self] in
+                self?.changes.send()
+                self?.settleAfterChange()
+            },
+            library.importer.changes.observe { [weak self] in
+                self?.changes.send()
+                self?.settleAfterChange()
+            },
         ]
     }
 
@@ -180,7 +186,85 @@ package final class MeetingsAPI {
         [recorder.changes.observe { [weak self] in
             self?.audio.activeFolder = self?.activeFolder
             self?.changes.send()
+            self?.settleAfterChange()
         }]
+    }
+
+    // MARK: Compressed recordings
+
+    /// The folders the clean-up must leave alone, as of the last change, for the thread it runs on.
+    private final class CompactionBusy: @unchecked Sendable {
+        private let lock = NSLock()
+        private var paths: Set<String> = []
+        private var everything = false
+
+        func set(_ folders: [URL], everything: Bool) {
+            lock.withLock {
+                paths = Set(folders.map { $0.standardizedFileURL.path })
+                self.everything = everything
+            }
+        }
+
+        func contains(_ folder: URL) -> Bool { lock.withLock { everything || paths.contains(folder.standardizedFileURL.path) } }
+    }
+
+    private let compactionBusy = CompactionBusy()
+    /// A processing job (`MeetingProcessingMac`, step 7e) is running. It writes decoded chunks into a meeting folder, so the clean-up
+    /// waits. The API owner sets it around each pass, and the end of a pass starts the clean-up.
+    package var isProcessing = false {
+        didSet { if oldValue, !isProcessing { compactAudio() } }
+    }
+    private var compacting = false
+    private var compactAgain = false
+    private var lastActiveFolder: URL?
+    private var lastCompleted = 0
+    private var lastImporting = false
+
+    /// Runs after a change has been applied (the signals fire before it): refreshes what the clean-up must skip, and starts it when a
+    /// recording, a regeneration or an import has just ended.
+    private func settleAfterChange() {
+        Task { [weak self] in
+            guard let self else { return }
+            let active = activeFolder
+            audio.activeFolder = active
+            refreshCompactionBusy()
+            let ended = (lastActiveFolder != nil && active == nil) || library.regenerator.completed != lastCompleted
+                || (lastImporting && !library.importer.isImporting)
+            lastActiveFolder = active
+            lastCompleted = library.regenerator.completed
+            lastImporting = library.importer.isImporting
+            if ended { compactAudio() }
+        }
+    }
+
+    private func refreshCompactionBusy() {
+        let rebuilt = library.regenerator.activeID.map { library.root.appendingPathComponent($0) }
+        compactionBusy.set([activeFolder, rebuilt].compactMap { $0 }, everything: library.importer.isImporting || isProcessing)
+    }
+
+    /// Replaces the WAV chunks of finished meetings with one compressed recording (`MeetingAudioCompaction`), in the background and one
+    /// run at a time. A meeting that is being recorded, rebuilt or imported is left for the next run. Does nothing without an encoder.
+    /// Called at launch, daily, after a sync, and when a recording, a regeneration or an import ends.
+    @discardableResult
+    package func compactAudio() -> Task<Void, Never>? {
+        guard let encoder = audio.encoder else { return nil }
+        guard !compacting else { compactAgain = true; return nil }
+        compacting = true
+        refreshCompactionBusy()
+        let root = library.root, busy = compactionBusy, audio = audio
+        return Task.detached(priority: .utility) { [weak self] in
+            let done = MeetingAudioCompaction.run(root: root, encoder: encoder) { busy.contains($0) || audio.activeFolder?.standardizedFileURL.path == $0.standardizedFileURL.path }
+            await self?.compactionFinished(deleted: !done.isEmpty)
+        }
+    }
+
+    private func compactionFinished(deleted: Bool) {
+        compacting = false
+        if deleted { library.reload() }
+        if compactAgain {
+            compactAgain = false
+            compactAudio()
+        }
     }
 
     /// Replaces the recorder a host started with. The Mac server does it once, to put the Mac's recorder in place of the one that records nothing.
@@ -297,6 +381,7 @@ package final class MeetingsAPI {
     package func removeExpiredAudio(now: Date = Date()) -> Int {
         let removed = MeetingAudioCleanup.run(audio, keep: keepRecordings, now: now)
         if !removed.isEmpty { library.reload() }
+        compactAudio()
         return removed.count
     }
 

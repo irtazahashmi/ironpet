@@ -45,7 +45,8 @@ In the desktop app, **Start meeting transcript** and **Record meeting in the roo
 
 Each meeting gets a folder in `~/.ironpet/meetings/<YYYY-MM-DD-HHmm>/` with:
 
-- 16 kHz mono WAV chunks, `mic-001.wav` and `them-001.wav`, or `room-001.wav` for a room meeting
+- 16 kHz mono WAV chunks, `mic-001.wav` and `them-001.wav`, or `room-001.wav` for a room meeting, while the meeting is recorded and transcribed
+- `audio.m4a`, the compressed recording that replaces the WAV chunks once the transcript is done (see [Compressed recording](#compressed-recording))
 - `transcript.md`
 - `summary.md`
 - `notes.md`, if you typed [notes](#notes)
@@ -116,9 +117,9 @@ On iOS 18 and later, **Start IronPet recording** starts the same recording witho
 
 ### Regenerate
 
-**Regenerate**, the circular arrow next to **Ask**, rebuilds a past meeting from its saved audio, for example after you named a voice or changed the transcription model. It has two choices:
+**Regenerate**, the circular arrow next to **Ask**, rebuilds a past meeting from its saved audio (the WAV chunks, or the compressed `audio.m4a` that replaces them), for example after you named a voice or changed the transcription model. It has two choices:
 
-- **Transcript and summary**, the default click, transcribes every `mic-NNN.wav` and `them-NNN.wav` chunk (or `room-NNN.wav` chunk for a room or imported meeting) again with the server and model from Settings → Voice, names the voices from the voice store when speaker recognition is on, and runs the summary agent and model from Settings → Meetings.
+- **Transcript and summary**, the default click, transcribes every `mic-NNN.wav` and `them-NNN.wav` chunk (or `room-NNN.wav` chunk for a room or imported meeting) again, decoding them from `audio.m4a` first when the clean-up already deleted them, with the server and model from Settings → Voice, names the voices from the voice store when speaker recognition is on, and runs the summary agent and model from Settings → Meetings.
 - **Summary only** skips the audio and summarises the current `transcript.md` again, which is what you want after naming a speaker or editing the notes.
 
 Both choices read `notes.md` as it is now and leave it unchanged. Nothing in the folder changes until the whole run has succeeded. The files it replaces stay as `transcript.prev.md` and `summary.prev.md`. Only one generation is kept, so a second regeneration overwrites them. A failure leaves the old files and shows the error under the toolbar.
@@ -141,13 +142,19 @@ A meeting that existed before you paired shows the device you recorded it on.
 
 ### Audio on every device
 
-The audio of a meeting syncs too, in both directions, after the transcript and the summary. It is compressed first (AAC, about 14 MB an hour instead of 115 MB for each track, with a call's two tracks mixed into one), so every device can play every meeting. Open a meeting and press play. Until the audio has arrived, the meeting shows its transcript and summary and says "The audio has not synced yet from" and the name of the device that recorded it. A transfer that is cut off goes on from where it stopped the next time the devices sync, and the file is stored once. The device that recorded the meeting keeps its original recording, so you can still make the transcript again there. To sync, pair the devices as [Several devices](/docs/iphone/#several-devices) describes.
+The audio of a meeting syncs too, in both directions, after the transcript and the summary. It is compressed first (AAC, about 14 MB an hour for a room meeting and about 21 MB for a call, instead of 115 MB of WAV for each track; a call's two sides stay on the left and right channel), so every device can play every meeting. Open a meeting and press play. Until the audio has arrived, the meeting shows its transcript and summary and says "The audio has not synced yet from" and the name of the device that recorded it. A transfer that is cut off goes on from where it stopped the next time the devices sync, and the file is stored once. The device that recorded the meeting keeps the compressed file as its recording, so you can still make the transcript again there. To sync, pair the devices as [Several devices](/docs/iphone/#several-devices) describes.
+
+### Compressed recording
+
+When a meeting is done, ironpet keeps one file, `audio.m4a`, and deletes the WAV chunks. A call is stored as stereo AAC at 16 kHz and 48 kbit/s, about 21 MB an hour, with your microphone on the left channel and the other side on the right. A room or imported meeting is mono at 32 kbit/s, about 14 MB an hour. Because the two sides stay on separate channels, **Regenerate** can still tell Me and Them apart, and room meetings still get speaker recognition. The players on the Mac, the iPhone and the desktop app mix the two channels to the middle, so every voice plays in both ears.
+
+The clean-up runs at launch, once a day, after a sync and when a recording, a regeneration or an import ends. It deletes the chunks of a meeting only when the transcript has speech and no `(not transcribed: ...)` line, and the compressed file opens, reads to its end, has the right number of channels and is as long as the recording. If any of that fails, the chunks stay. A meeting that is recording, regenerating or importing is left alone until the next run. An older call that has only a mixed mono `audio.m4a` next to its chunks gets a stereo file first, and its chunks go after that. A mono file that has no chunks next to it stays as it is, and its two sides cannot be told apart again.
 
 ### Keep recordings
 
 **Keep recordings** (Settings → Meetings on the Mac, Settings → Meetings on the iPhone) sets how long a device keeps the audio of a meeting: 7 days, 30 days, 90 days or Forever. The default is 30 days. The time counts from when the meeting started.
 
-Each device deletes its own audio once a meeting is older than that, at launch and then once a day. On a Mac that is the compressed file and the WAV chunks in the meeting's folder. On an iPhone it is the compressed file. The meeting, its transcript and its summary stay, and the meeting shows "The recording was removed after the time set in Keep recordings" where the player was. After the audio is deleted, **Regenerate** with the audio is no longer available for that meeting.
+Each device deletes its own audio once a meeting is older than that, at launch and then once a day. On a Mac that is the compressed file and any WAV chunks still in the meeting's folder. On an iPhone it is the compressed file. The meeting, its transcript and its summary stay, and the meeting shows "The recording was removed after the time set in Keep recordings" where the player was. After the audio is deleted, **Regenerate** with the audio is no longer available for that meeting.
 
 The choice syncs, so changing it on one device changes it on all of them, and each device applies it to its own audio. A device does not fetch the audio of a meeting that is already older than the limit. A meeting that has no transcript yet keeps its audio, whatever its age, because the transcript is made from it. Forever deletes nothing. If you choose a longer time later, a device fetches again the audio it still lacks from a device that has it, but audio that every device deleted is gone.
 

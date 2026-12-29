@@ -205,6 +205,20 @@ mod tests {
         assert!(resample(&[], 8_000, 48_000).is_empty());
     }
 
+    /// A made-up call, 1 s of tone in the left channel only, then 1 s in the right channel only. The player mixes the channels to one,
+    /// so both voices are heard and both ears get the same signal.
+    #[test]
+    fn a_stereo_recording_is_mixed_to_the_middle() {
+        let decoded = decode(include_bytes!("testdata/stereo-left-then-right.m4a").to_vec()).expect("decodes");
+        assert_eq!(decoded.rate, 16_000);
+        let level = |part: &[f32]| (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt();
+        let left_only = level(&decoded.samples[2_000..14_000]);
+        let right_only = level(&decoded.samples[18_000..30_000]);
+        assert!(left_only > 0.05, "the left-only voice is heard: {left_only}");
+        assert!(right_only > 0.05, "the right-only voice is heard: {right_only}");
+        assert!((left_only - right_only).abs() < 0.03, "both sides at the same level: {left_only} and {right_only}");
+    }
+
     #[test]
     fn bytes_that_are_not_audio_fail_with_a_message() {
         let error = decode(b"not really audio".to_vec()).err().expect("an error");

@@ -96,6 +96,8 @@ package enum MacServerMeetings {
         api.meetings.importer.transcoder = MacAudioTranscoder()
         // `startSync` attached the sync clients with no encoder, so the audio of a meeting could not be compressed.
         api.meetings.audio.encoder = AACMeetingAudio()
+        regenerator.decodeAudio = { try AACMeetingAudio.writeChunks(from: $0, into: $1) }
+        api.meetings.compactAudio()
         api.attach(meetingProcessing: database, decode: { try AACMeetingAudio.decode($0) })
     }
 }

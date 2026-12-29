@@ -310,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         meetings.regenerator.spawner = platform.processes
         meetings.regenerator.keyCache = keyCache
         meetings.regenerator.diarizer = meeting.diarizer
+        meetings.regenerator.decodeAudio = { try AACMeetingAudio.writeChunks(from: $0, into: $1) }
         meetings.regenerator.speakerModelsReady = { MainActor.assumeIsolated { SpeakerModels.shared.isReady } }
         meetings.regenerator.voiceStore = voiceStore
         meetings.importer.transcoder = platform.audio

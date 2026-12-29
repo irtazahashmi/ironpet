@@ -28,7 +28,8 @@ package struct MeetingRecord: Identifiable, Equatable {
     package let preview: String
     package let hasSummary: Bool
     package let hasTranscript: Bool
-    /// The folder still has `mic-NNN.wav` or `them-NNN.wav` chunks, so it can be transcribed again.
+    /// The meeting can be transcribed again: the folder has WAV chunks, or it has the compressed recording (`audio.m4a`) and this device
+    /// recorded the meeting, which is all the clean-up keeps of a finished one.
     package var hasAudio = false
     /// Recorded in a room: the microphone alone, with the voices told apart by speaker recognition.
     package var isRoom = false
@@ -47,6 +48,9 @@ package struct MeetingRecord: Identifiable, Equatable {
     package var hasChatFiles = false
     /// The meeting's public `meeting_` id, assigned by the load. Nil in a library with no `records`.
     package var ref: String? = nil
+
+    /// This device recorded the meeting and holds its compressed recording, which Transcribe again decodes.
+    var canTranscribeFromFile: Bool { hasCompressedAudio && !recordedElsewhere }
 
     package var audioURL: URL { folder.appendingPathComponent(MacMeetingAudio.fileName) }
     package var id: String { folder.lastPathComponent }

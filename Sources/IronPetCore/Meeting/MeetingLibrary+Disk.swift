@@ -54,6 +54,7 @@ struct MeetingDisk: Sendable {
             var record = record
             record.device = deviceLabels[record.id]
             record.recordedElsewhere = elsewhereIDs.contains(record.id)
+            record.hasAudio = record.hasAudio || record.canTranscribeFromFile
             if let recordRefs { record.ref = MeetingIdentity.ref(folder: record.folder, stored: refs[record.id], records: recordRefs) }
             return record
         }, suggestions: suggestions)
@@ -126,6 +127,13 @@ struct MeetingDisk: Sendable {
 
     /// One meeting from the database row or, with no row, from its folder.
     static func record(_ folder: URL) -> MeetingRecord? {
+        guard var record = single(folder) else { return nil }
+        // Who recorded the meeting is not known here, so the compressed file counts, as for a meeting recorded on this device.
+        record.hasAudio = record.hasAudio || record.canTranscribeFromFile
+        return record
+    }
+
+    private static func single(_ folder: URL) -> MeetingRecord? {
         let disk = MeetingDisk(root: folder.deletingLastPathComponent(), database: MeetingStore.database)
         guard disk.database != nil, let row = MeetingStore.row(id: folder.lastPathComponent) else { return disk.fileRecord(folder) }
         let text = row.summary ?? row.transcript
