@@ -34,6 +34,18 @@ extension StandaloneDatabase {
     }
 }
 
+extension StandaloneDatabase {
+    /// Fills the sources, link, created time and origin of every inbox item from the merged fields in the log. Migration 661 runs it.
+    static func backfillInbox(_ db: Database.Connection) throws {
+        guard let node = NodeIdentity.nodeID(db) else { return }
+        let tables = StandaloneTables(db: db, node: node, outcome: SyncMerge.Outcome(clock: HybridClock(node: node)), at: Date().timeIntervalSince1970)
+        for row in try db.rows("SELECT id FROM standalone_inbox WHERE done = 0") {
+            guard let id = row[0] as? String else { continue }
+            try tables.inboxDetails(id, try tables.fields(SyncLog.inboxItem, id).values)
+        }
+    }
+}
+
 /// One apply: writes each record the merge touched into the phone's tables, from its merged fields in `sync_versions`, so the result
 /// is the same whatever order the changes came in. It mirrors the Mac's `SyncTables` for the record types the phone keeps.
 private struct StandaloneTables {
@@ -91,16 +103,24 @@ private struct StandaloneTables {
     }
 
     /// The merged fields of a record as column values, and whether it is deleted (`SyncLog.deleted`).
-    private func fields(_ type: String, _ id: String) throws -> (values: [String: Database.Value], deleted: Bool) {
+    fileprivate func fields(_ type: String, _ id: String) throws -> (values: [String: Database.Value], deleted: Bool) {
         let record = try merged(type, id)
         return (record.values, SyncLog.deleted(type, tombstone: record.tombstone) { record.versions[$0] })
     }
 
-    private func exists(_ table: String, _ column: String, _ id: String) throws -> Bool {
+    fileprivate func exists(_ table: String, _ column: String, _ id: String) throws -> Bool {
         try !db.rows("SELECT 1 FROM \(table) WHERE \(column) = ? LIMIT 1", [id]).isEmpty
     }
 
     private static func text(_ value: Database.Value) -> String? { value as? String }
+
+    private static func real(_ value: Database.Value) -> Double? {
+        switch value {
+        case let v as Double: return v
+        case let v as Int64: return Double(v)
+        default: return nil
+        }
+    }
 
     private static func integer(_ value: Database.Value) -> Int64? {
         switch value {
@@ -126,12 +146,44 @@ private struct StandaloneTables {
             if values.keys.contains("notes") { sets.append("notes = ?"); args.append(Self.text(values["notes"] ?? nil) ?? "") }
             if values.keys.contains("due") { sets.append("due = ?"); args.append(Self.text(values["due"] ?? nil)) }
             if let labels = Self.labels(values) { sets.append("labels = ?"); args.append(labels) }
-            guard !sets.isEmpty else { return }
-            try db.execute("UPDATE standalone_inbox SET \(sets.joined(separator: ", ")) WHERE id = ?", args + [id])
+            if !sets.isEmpty { try db.execute("UPDATE standalone_inbox SET \(sets.joined(separator: ", ")) WHERE id = ?", args + [id]) }
         } else if let title = Self.text(values["title"] ?? nil) {
             try db.execute("INSERT INTO standalone_inbox(id, title, notes, due, done, labels) VALUES(?, ?, ?, ?, 0, ?)",
                            [id, title, Self.text(values["notes"] ?? nil) ?? "", Self.text(values["due"] ?? nil), Self.labels(values)])
         }
+        try inboxDetails(id, values)
+    }
+
+    private static let inboxDetailFields = [("url", "url"), ("meeting", "meeting"), ("automation", "automation"), ("automation_name", "automation_name"),
+                                            ("waiting_on", "waiting_on"), ("source_ref", "source_ref")]
+
+    /// The columns an item keeps besides its text, from the merged fields and the sources the log lists (as the Mac's `SyncApply.inboxItem`
+    /// reads them). A field no device logged keeps what the row has. The sources are every `sources` entry of the log at its newest
+    /// version, in the order the log first had them.
+    func inboxDetails(_ id: String, _ values: [String: Database.Value]) throws {
+        guard try exists("standalone_inbox", "id", id) else { return }
+        var sets: [String] = [], args: [Database.Value] = []
+        if values.keys.contains("created"), let created = Self.real(values["created"] ?? nil) { sets.append("created = ?"); args.append(created) }
+        for (field, column) in Self.inboxDetailFields where values.keys.contains(field) {
+            sets.append("\(column) = ?"); args.append(Self.text(values[field] ?? nil))
+        }
+        var order: [String] = [], newest: [String: (version: String, value: String)] = [:]
+        for row in try db.rows("""
+            SELECT entry, value, version FROM sync_changes
+            WHERE record_type = ? AND record_id = ? AND field = 'sources' AND op = 'append' ORDER BY version
+            """, [SyncLog.inboxItem, id]) {
+            guard let entry = row[0] as? String, let value = row[1] as? String, let version = row[2] as? String else { continue }
+            if newest[entry] == nil { order.append(entry) }
+            newest[entry] = (version, value)
+        }
+        let sources: [(source: RemoteSource, entry: String?)] = order.compactMap { entry in
+            let object = SyncLog.object(newest[entry]?.value ?? "{}")
+            guard let kind = object["kind"] as? String, let ref = object["ref"] as? String else { return nil }
+            return (RemoteSource(kind: kind, ref: ref, url: object["url"] as? String, label: object["label"] as? String), entry)
+        }
+        if !sources.isEmpty { sets.append("sources = ?"); args.append(InboxSources.encode(sources)) }
+        guard !sets.isEmpty else { return }
+        try db.execute("UPDATE standalone_inbox SET \(sets.joined(separator: ", ")) WHERE id = ?", args + [id])
     }
 
     /// The labels column for a merged `labels` field: the cleaned JSON array text, or nil when no device has logged the field. A Mac that

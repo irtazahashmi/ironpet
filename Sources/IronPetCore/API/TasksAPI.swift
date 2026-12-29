@@ -169,6 +169,20 @@ package final class TasksAPI {
         try run { try store.done(id, by: agent, resolvedBy: resolvedBy) }
     }
 
+    /// Puts an item that was marked done in this run of the app back in the list. It comes back under a new id,
+    /// `InboxReopen.id(after:)`, with everything it had. Fails with "This task can't be reopened any more." when the app does not
+    /// remember the item. `agent` nil is the user, in the app.
+    @discardableResult
+    package func reopen(_ id: String, agent: AgentID? = nil) throws -> TaskSuggestion {
+        do {
+            return try store.reopen(id, by: agent)
+        } catch let error as TaskError {
+            throw error.message == InboxReopen.unavailable ? APIError.conflict(error.message) : APIError.invalid(error.message)
+        } catch {
+            throw APIError.wrap(error)
+        }
+    }
+
     /// Takes a wrong or duplicate item off the list. `agent` nil is the user, in the app.
     package func remove(_ request: RemoveSuggestionRequest, agent: AgentID? = .default) throws {
         try run { try store.remove(request.id, note: request.note, by: agent) }

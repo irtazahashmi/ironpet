@@ -86,8 +86,8 @@ public enum InboxGroupingMode: String, CaseIterable, Sendable {
     /// Whether the list shows group headings.
     public var showsHeadings: Bool { self != .none }
 
-    /// By source, the Inbox as it has always been.
-    public static let standard = InboxGroupingMode.source
+    /// What the Inbox shows when the person never picked a grouping: By date.
+    public static let standard = InboxGroupingMode.date
 }
 
 /// Keeps the chosen mode in `UserDefaults` under one key. The Mac and the phone each pass their own defaults, so each remembers its own.
@@ -102,7 +102,7 @@ public struct InboxGroupingStore {
         self.defaults = defaults; self.key = key
     }
 
-    /// The saved mode. A missing or unknown value is By source.
+    /// The saved mode. A missing or unknown value is By date.
     public var mode: InboxGroupingMode {
         get { defaults.string(forKey: key).flatMap(InboxGroupingMode.init(rawValue:)) ?? .standard }
         nonmutating set { defaults.set(newValue.rawValue, forKey: key) }

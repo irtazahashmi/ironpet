@@ -44,6 +44,7 @@ package final class RPCDispatcher {
     package init(api: IronPetAPI) {
         self.api = api
         registerInbox()
+        registerNeedsYou()
         registerAlerts()
         registerAgents()
         registerAgentRecords()
@@ -249,8 +250,22 @@ package final class RPCDispatcher {
         add("inbox.list", "GET /v1/suggestions", result: "[TaskSuggestion]") { inbox.suggestions }
         add("inbox.add", "none", params: "SuggestTaskRequest", result: "[TaskSuggestion]") { (p: SuggestTaskRequest) in inbox.suggest(p) }
         addVoid("inbox.done", "POST /v1/suggestions/:id/accept", params: "ID") { (p: ID) in try inbox.done(p.id, agent: nil) }
+        add("inbox.reopen", "POST /v1/suggestions/:id/reopen", params: "ID", result: "TaskSuggestion") { (p: ID) in try inbox.reopen(p.id) }
+        add("inbox.resolvedToday", "GET /v1/suggestions/resolved", result: "[ResolvedSuggestion]") { inbox.resolvedToday() }
         add("inbox.resolve", "none", params: "ResolveSuggestionRequest", result: "ResolvedSuggestion") { (p: ResolveSuggestionRequest) in try inbox.resolve(p) }
         addVoid("inbox.remove", "POST /v1/suggestions/:id/reject", params: "RemoveSuggestionRequest") { (p: RemoveSuggestionRequest) in try inbox.remove(p, agent: nil) }
+    }
+
+    private func registerNeedsYou() {
+        let needs = api.needsYou
+        add("needsYou.list", "GET /v1/needs-you", result: "[RemoteNeedsYou]") { () -> [RemoteNeedsYou] in
+            await needs.refresh()
+            return needs.entries.map(RemoteNeedsYou.init)
+        }
+        addVoid("needsYou.focus", "POST /v1/needs-you/:id/focus", params: "ID") { (p: ID) in
+            guard let entry = needs.entries.first(where: { $0.id == p.id }) else { throw APIError.notFound("no needs-you entry \"\(p.id)\"") }
+            needs.focus(entry)
+        }
     }
 
     private func registerAlerts() {

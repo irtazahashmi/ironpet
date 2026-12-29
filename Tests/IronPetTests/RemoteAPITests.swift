@@ -193,6 +193,54 @@ final class RemoteAPITests: XCTestCase {
         XCTAssertTrue(h.api.tasks.suggestions.isEmpty, "the item is gone from the Mac too")
     }
 
+    // S12: reopen follows an accept of the same id, with the same access as accept.
+    func testReopeningAnItemMarkedDoneThroughTheRouteBringsItBackUnderANewId() async throws {
+        let paired = try await h.pairDevice()
+        h.api.tasks.suggest(SuggestTaskRequest(draft: .init(key: "k", title: "Review PR", due: "2026-12-30"), kind: .pr, sourceRef: "pr:1"))
+        let item = try XCTUnwrap(h.api.tasks.suggestions.first)
+        let denied = try await h.request("POST", "/v1/suggestions/\(item.id)/reopen", token: "ipt_wrong", body: [:])
+        XCTAssertEqual(denied.status, 401, "the same access as accept")
+
+        _ = try await h.request("POST", "/v1/suggestions/\(item.id)/accept", token: paired.token, body: [:])
+        let resolved = try await h.request("GET", "/v1/suggestions/resolved", token: paired.token)
+        XCTAssertEqual(resolved.status, 200)
+        let rows = try XCTUnwrap(resolved.json["resolved"] as? [[String: Any]])
+        XCTAssertEqual(rows.first?["id"] as? String, item.id)
+        XCTAssertEqual(rows.first?["title"] as? String, "Review PR")
+        XCTAssertEqual(rows.first?["reason"] as? String, TaskStore.doneReason)
+        XCTAssertEqual(rows.first?["resolved_by"] as? String, "You")
+        XCTAssertEqual(rows.first?["due"] as? String, "2026-12-30")
+        XCTAssertNotNil(rows.first?["resolved"] as? String, "ISO 8601")
+        XCTAssertNotNil(rows.first?["created"] as? String)
+        XCTAssertEqual((rows.first?["sources"] as? [[String: Any]])?.first?["kind"] as? String, "pr")
+
+        let reopened = try await h.request("POST", "/v1/suggestions/\(item.id)/reopen", token: paired.token, body: [:])
+        XCTAssertEqual(reopened.status, 200)
+        XCTAssertEqual(reopened.json["id"] as? String, InboxReopen.id(after: item.id))
+        XCTAssertEqual(reopened.json["title"] as? String, "Review PR")
+        XCTAssertEqual(h.api.tasks.suggestions.map(\.id), [InboxReopen.id(after: item.id)])
+        let after = try await h.request("GET", "/v1/suggestions/resolved", token: paired.token)
+        XCTAssertEqual((after.json["resolved"] as? [[String: Any]])?.count, 0)
+    }
+
+    func testReopeningWithoutASnapshotAnswers409WithTheErrorText() async throws {
+        let paired = try await h.pairDevice()
+        let missing = try await h.request("POST", "/v1/suggestions/inbox_unknown/reopen", token: paired.token, body: [:])
+        XCTAssertEqual(missing.status, 409)
+        XCTAssertEqual((missing.json["error"] as? [String: Any])?["message"] as? String, "This task can't be reopened any more.")
+    }
+
+    func testNeedsYouRoutesAnswerTheListAndFocusAndRefuseAnUnpairedClient() async throws {
+        let paired = try await h.pairDevice()
+        let denied = try await h.request("GET", "/v1/needs-you", token: "ipt_wrong")
+        XCTAssertEqual(denied.status, 401)
+        let list = try await h.request("GET", "/v1/needs-you", token: paired.token)
+        XCTAssertEqual(list.status, 200)
+        XCTAssertEqual((list.json["entries"] as? [[String: Any]])?.count, 0, "empty where hc and gh are missing")
+        let focus = try await h.request("POST", "/v1/needs-you/nothing/focus", token: paired.token, body: [:])
+        XCTAssertEqual(focus.status, 404)
+    }
+
     func testRemovingAnItemTakesItOffTheList() async throws {
         let paired = try await h.pairDevice()
         h.api.tasks.suggest(SuggestTaskRequest(draft: .init(key: "k", title: "Wrong item", due: nil), kind: .pr, sourceRef: "pr:1"))

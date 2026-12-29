@@ -89,6 +89,25 @@ public final class StandaloneDatabase: @unchecked Sendable {
         .init(649, "phone: the notes typed about a meeting") { db in
             try db.script("ALTER TABLE standalone_meetings ADD COLUMN notes TEXT;")
         },
+        // What an inbox item keeps besides its text: the sources (JSON), the link, when it was filed, the origin and when this phone marked
+        // it done. They come from the change log, so items already here get them without a new sync: each is applied again from its log.
+        // `created` starts from the first change the log has for the item. Nothing existing changes.
+        .init(661, "phone: sources, link, created time, origin and done time of inbox items") { db in
+            try db.script("""
+                ALTER TABLE standalone_inbox ADD COLUMN sources TEXT;
+                ALTER TABLE standalone_inbox ADD COLUMN url TEXT;
+                ALTER TABLE standalone_inbox ADD COLUMN created REAL;
+                ALTER TABLE standalone_inbox ADD COLUMN meeting TEXT;
+                ALTER TABLE standalone_inbox ADD COLUMN automation TEXT;
+                ALTER TABLE standalone_inbox ADD COLUMN automation_name TEXT;
+                ALTER TABLE standalone_inbox ADD COLUMN waiting_on TEXT;
+                ALTER TABLE standalone_inbox ADD COLUMN source_ref TEXT;
+                ALTER TABLE standalone_inbox ADD COLUMN done_at REAL;
+                UPDATE standalone_inbox SET created = (SELECT MIN(at) FROM sync_changes
+                                                       WHERE record_type = 'inbox_item' AND record_id = standalone_inbox.id);
+                """)
+            try backfillInbox(db)
+        },
     ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the

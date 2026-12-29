@@ -36,4 +36,50 @@ final class RemoteInboxEditTests: XCTestCase {
         XCTAssertThrowsError(try route.addByHand(["title": "x", "labels": "car"])) { XCTAssertEqual(($0 as? RemoteFailure)?.status, 400) }
         XCTAssertThrowsError(try route.edit("nope", ["title": "x"])) { XCTAssertEqual(($0 as? RemoteFailure)?.status, 404) }
     }
+
+    // S12: the reopen, resolved and needs-you reads, as the desktop app uses them.
+    func testReopenAnswersTheItemUnderItsNewIdAndRefusesWithoutASnapshot() async throws {
+        let api = APITestSupport.makeAPI()
+        let route = RemoteTasks(api: api)
+        let id = try XCTUnwrap(try route.addByHand(["title": "Call Anna", "due": "2026-12-07", "labels": ["work"]])["id"] as? String)
+        _ = try route.accept(id)
+        let answer = try route.reopen(id)
+        XCTAssertEqual(answer["id"] as? String, InboxReopen.id(after: id))
+        XCTAssertEqual(answer["title"] as? String, "Call Anna")
+        XCTAssertEqual(answer["labels"] as? [String], ["work"])
+        XCTAssertThrowsError(try route.reopen(id)) {
+            let failure = RemoteFailure($0)
+            XCTAssertEqual(failure.status, 409)
+            XCTAssertEqual(failure.message, "This task can't be reopened any more.")
+        }
+    }
+
+    func testTheResolvedRouteListsTodaysDoneItemsNewestFirst() async throws {
+        let api = APITestSupport.makeAPI()
+        let route = RemoteTasks(api: api)
+        let first = try XCTUnwrap(try route.addByHand(["title": "First"])["id"] as? String)
+        let second = try XCTUnwrap(try route.addByHand(["title": "Second"])["id"] as? String)
+        _ = try route.accept(first)
+        _ = try route.accept(second)
+        let rows = try XCTUnwrap(try route.resolvedToday()["resolved"] as? [[String: Any]])
+        XCTAssertEqual(Set(rows.compactMap { $0["title"] as? String }), ["First", "Second"])
+        XCTAssertEqual(Set(rows.first?.keys.map { $0 } ?? []), ["id", "title", "reason", "resolved", "resolved_by", "created", "sources"])
+    }
+
+    func testNeedsYouListsAnAgentWaitingForTheUserAndFocusFindsItById() async throws {
+        let sessions = SessionStore()
+        sessions.loadPreview([AgentSession(id: "session-1", source: .claude, status: .needsInput, prompt: "Fix the build",
+                                           updatedAt: Date(timeIntervalSince1970: 1_800_000_000), turnStartedAt: Date(timeIntervalSince1970: 1_800_000_000))])
+        let api = APITestSupport.makeAPI(sessions: sessions)
+        let route = RemoteTasks(api: api)
+        let answer = try await route.needsYou()
+        let entries = try XCTUnwrap(answer["entries"] as? [[String: Any]])
+        let entry = try XCTUnwrap(entries.first)
+        XCTAssertEqual(entry["kind"] as? String, "agent_prompt")
+        XCTAssertNotNil(entry["title"] as? String)
+        XCTAssertNotNil(entry["detail"] as? String)
+        let id = try XCTUnwrap(entry["id"] as? String)
+        XCTAssertEqual(try route.focusNeedsYou(id)["focused"] as? String, id)
+        XCTAssertThrowsError(try route.focusNeedsYou("nothing")) { XCTAssertEqual(RemoteFailure($0).status, 404) }
+    }
 }
