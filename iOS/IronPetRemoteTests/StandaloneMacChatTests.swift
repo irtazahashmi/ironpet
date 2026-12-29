@@ -91,13 +91,16 @@ final class StandaloneMacChatTests: XCTestCase {
         XCTAssertNil(health.failingSince, "no run yet changes nothing")
     }
 
-    /// With two Macs, one answering is enough: the strip is for the phone that reaches none.
-    func testOneMacAnsweringKeepsTheStripAway() async throws {
-        let (agent, model) = phone()
+    /// A leaving Mac that cannot be reached does not show the strip: the strip is for the server, the one computer the phone is paired with.
+    func testALeavingMacThatIsAwayKeepsTheStripAway() async throws {
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         let away = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_away", deviceID: "away",
                                 nodeID: "node_00000000000000aa", name: "Away Mac")
+        let store = MemoryCredentialStore(away)
+        try store.save(pairing)
+        let model = AppModel(store: store, resumeDefaults: defaults)
+        XCTAssertEqual(model.leaving.map(\.deviceID), ["away"])
         let sync = StandaloneSync(model: model, database: agent.database)
-        try sync.add(away)
         sync.health.stripDelay = .milliseconds(10)
         sync.start()
         defer { sync.stop() }

@@ -21,12 +21,14 @@ final class PhoneCore {
         }
         let agent = agent ?? StandaloneAgentModel()
         self.agent = agent
-        agent.macDevices = { [weak model] in model?.syncDevices ?? [] }
+        // The computer tools, the tool channel and the phone agent's targets reach the server only. A leaving computer syncs and goes.
+        agent.macDevices = { [weak model] in model?.server.map { [$0] } ?? [] }
         let audio = MeetingAudioSync(storage: agent.meetingAudio)
         // Read at each pass, so a limit another device set reaches the next fetch.
         audio.limit = { [database = agent.database] in database.keepRecordings.maxAge }
         audio.onFetched = { [weak agent] in Task { @MainActor in agent?.meetingsModel.reload() } }
-        sync = StandaloneSync(model: model, database: agent.database, audio: audio, applied: { [weak agent] in
+        sync = StandaloneSync(model: model, database: agent.database, audio: audio,
+                              waitingScopes: { [weak agent] in agent?.sessionChats.waitingScopes($0) ?? [] }, applied: { [weak agent] in
             agent?.refreshInboxCount()
             agent?.refreshSyncedSession()
             agent?.mergeLegacyPet()
@@ -48,7 +50,7 @@ final class PhoneCore {
         toolLinks = PhoneToolLinks(host: PhoneToolHost(tools: { [weak agent] in await agent?.makeTools() ?? [] })) { device in
             IronPetClient(endpoint: device.endpoint, token: device.token, node: nodeID).openToolChannel()
         }
-        toolLinks.follow(model.syncDevices)
+        toolLinks.follow(model.server.map { [$0] } ?? [])
         // The same voice code the tabs of a computer run, with a socket that runs the speech models on this phone.
         voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })

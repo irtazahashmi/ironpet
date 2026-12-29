@@ -36,6 +36,7 @@ struct PhoneSettingsSections: View {
         Group {
             Section("This device") { DeviceNameRow { sync.rename($0) } }
             PairedDevicesSection(rows: sync.rows(thisDevice: PhoneDeviceName().current, now: now),
+                                 serverName: app.server?.displayName,
                                  remove: { id in Task { await sync.remove(deviceID: id) } },
                                  pair: {},
                                  pairSheet: { [database = agent.database, sync] in
