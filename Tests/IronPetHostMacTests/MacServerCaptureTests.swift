@@ -41,13 +41,14 @@ final class MacServerCaptureTests: XCTestCase {
         return root
     }()
 
-    /// Noon today, so a capture and the journal of today agree whatever time the test runs.
+    /// Noon today. This is the default clock, so a capture and the journal of today agree whatever time the test runs.
     private static let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
 
     private var host: HostApp?
     private var capture: MacServerCapture?
     private let source = FakeSource()
     private var uptime: TimeInterval = 0
+    private var clock = MacServerCaptureTests.noon
 
     override func setUp() async throws {
         _ = Self.root
@@ -78,7 +79,7 @@ final class MacServerCaptureTests: XCTestCase {
         deps.screenRecordingGranted = { false }
         deps.screenLocked = { false }
         deps.keepsDisplayAwake = { false }
-        deps.now = { Self.noon }
+        deps.now = { [unowned self] in clock }
         deps.uptime = { [unowned self] in uptime }
         return deps
     }
@@ -125,6 +126,8 @@ final class MacServerCaptureTests: XCTestCase {
     // MARK: S2
 
     func testAChangedWindowIsStoredRedactedAndFoundByTheScreenRoutes() async throws {
+        // The screen routes and the pause route read the real clock, so these captures must be stamped with it.
+        clock = Date()
         let app = try await start()
         let service = try XCTUnwrap(capture?.service)
         service.queue.sync {}
@@ -185,6 +188,8 @@ final class MacServerCaptureTests: XCTestCase {
     }
 
     func testAPausedCaptureStoresNothingUntilItIsResumed() async throws {
+        // The screen routes and the pause route read the real clock, so these captures must be stamped with it.
+        clock = Date()
         let app = try await start()
         let service = try XCTUnwrap(capture?.service)
         let token = try await desktopToken(app)
@@ -197,7 +202,7 @@ final class MacServerCaptureTests: XCTestCase {
         request.httpBody = Data(#"{"minutes":30}"#.utf8)
         let (_, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertTrue(service.privacy.isPaused(now: Self.noon))
+        XCTAssertTrue(service.privacy.isPaused(now: clock))
         takeCapture(service)
         XCTAssertEqual(service.store.captureCount, 0, "paused")
         try service.resume()
