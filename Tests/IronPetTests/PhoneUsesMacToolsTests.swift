@@ -134,7 +134,7 @@ final class PhoneUsesMacToolsTests: XCTestCase {
         let tools = await macTools(approver: Approver(allow: true, performedSoFar: { 0 }))
         let name = try XCTUnwrap(tools.tools.first { $0.name.hasSuffix("__files_read") }?.name)
         let macName = try XCTUnwrap(tools.macName(forToolNamed: name))
-        XCTAssertTrue(name.hasPrefix(macName.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(3)), "the tool name starts with the Mac's name: \(name) for \(macName)")
+        XCTAssertEqual(name, "\(MacTools.prefixBase(for: macName))__files_read", "the tool name starts with the Mac's name, \(macName)")
         XCTAssertEqual(tools.run(forToolNamed: name)?.name, "files_read")
 
         let model = ScriptedModel([Self.toolCall(name, "{\"path\":\"\(file.path)\"}"), Self.finalText])
@@ -144,6 +144,17 @@ final class PhoneUsesMacToolsTests: XCTestCase {
         XCTAssertEqual(results[0].name, name)
         XCTAssertEqual(results[0].text, "the plan is a lighthouse\n", "the answer holds the file's text")
         XCTAssertFalse(results[0].isError)
+    }
+
+    /// Fixed names, so every computer checks a hyphen, an apostrophe and a plain name, whatever it is called itself.
+    func testAToolCarriesTheMacsNameWhateverTheMacIsCalled() async throws {
+        for (macName, prefix) in [("M-4 Pro", "m_4_pro"), ("Al's Mac", "al_s_mac"), ("Studio2", "studio2")] {
+            h.service.hostName = { macName }
+            let tools = await macTools(approver: Approver(allow: true, performedSoFar: { 0 }))
+            let name = try XCTUnwrap(tools.tools.first { $0.name.hasSuffix("__files_read") }?.name)
+            XCTAssertEqual(name, "\(prefix)__files_read")
+            XCTAssertEqual(tools.macName(forToolNamed: name), macName)
+        }
     }
 
     func testAFileTheMacRefusesIsARefusalTheAgentSeesAndThePhoneDoesNotBypass() async throws {
