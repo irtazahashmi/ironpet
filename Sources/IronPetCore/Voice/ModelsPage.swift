@@ -29,10 +29,11 @@ package enum ModelGroup: String, CaseIterable, Equatable {
         }
     }
 
-    /// The line under the group on a Windows or Linux server. The wake word and the desktop agent run on the Mac, so they are not named.
+    /// The line under the group on a Windows or Linux server. The wake word runs on the Mac, so it is not named. The desktop agent is, because
+    /// it transcribes its recordings with the model picked here.
     package var hostFooter: String {
         switch self {
-        case .speechToText: "Dictation, voice notes, voice mode and meetings share one speech-to-text model. Deleting the model you use turns these off until you download it again or pick another. The models run on this computer's processor."
+        case .speechToText: "Dictation, voice notes, voice mode, meetings and the desktop agent share one speech-to-text model. Deleting the model you use turns these off until you download it again or pick another. The models run on this computer's processor."
         case .textToSpeech: "Spoken replies use Supertonic-3, which is released under the BigScience OpenRAIL-M license with use restrictions. Read them before you download it: https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE"
         case .speakerLabels: "Splits the other side of a call into speakers. Turn it on under Meetings."
         }

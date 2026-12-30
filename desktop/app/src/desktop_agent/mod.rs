@@ -1,7 +1,7 @@
 //! The voice agent that controls the Mac, on the desktop app's side. The Mac server runs the agent and publishes its state. This
 //! module records the request when the Desktop agent shortcut is pressed, sends it, and draws what the server says: the avatar, the
-//! card that asks before a risky step, and the marker where the agent acts. Nothing opens on Linux or Windows, whose servers have no
-//! voice agent.
+//! card that asks before a risky step, and the marker where the agent acts. A Mac, Windows or Linux server runs the agent. Nothing
+//! opens in the desktop app on Linux, which has no voice agent of its own.
 //!
 //! The flame rests beside the pet (or where the person dropped it) and flies to the element the agent works on and back. Esc is read
 //! from the keyboard state, as the spoken conversation does, and only while there is a recording to drop, a task to stop or a drawing

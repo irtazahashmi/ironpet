@@ -1,7 +1,7 @@
 {
   "groups" : [
     {
-      "footer" : "Dictation, voice notes, voice mode and meetings share one speech-to-text model. Deleting the model you use turns these off until you download it again or pick another. The models run on this computer's processor.",
+      "footer" : "Dictation, voice notes, voice mode, meetings and the desktop agent share one speech-to-text model. Deleting the model you use turns these off until you download it again or pick another. The models run on this computer's processor.",
       "id" : "speechToText",
       "in_use_text" : null,
       "rows" : [
