@@ -12,9 +12,12 @@ enum DashboardHostRoute: Equatable {
     /// The dashboard has no host (a Mac older than hosts), so it is read the way it was before: from the saved copy.
     case unknown
 
-    static func resolve(host: String?, hostName: String?, pairings: [PairedDevice]) -> DashboardHostRoute {
+    /// Pairings can share a node id: a server that moved to a new computer keeps its id, and the phone still holds the old pairing.
+    /// `current` is the `deviceID` of the pairing the phone uses now. It wins among the pairings of the host, else the last one does.
+    static func resolve(host: String?, hostName: String?, pairings: [PairedDevice], current: String? = nil) -> DashboardHostRoute {
         guard let host else { return .unknown }
-        if let pairing = pairings.first(where: { $0.nodeID == host }) { return .direct(pairing) }
+        let matching = pairings.filter { $0.nodeID == host }
+        if let pairing = matching.first(where: { $0.deviceID == current }) ?? matching.last { return .direct(pairing) }
         return .notPaired(hostName: hostName)
     }
 

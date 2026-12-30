@@ -68,6 +68,24 @@ final class HostSmokeTests: XCTestCase {
         XCTAssertNil(app.api.dashboards.store.pollInterval)
     }
 
+    /// `SyncFiles.shared` is process-wide. The host sets it for its change log, and a later test must not write to a stopped host's log.
+    func testStoppingTheHostLeavesNoChangeLogOfItBehind() async throws {
+        let app = try await startHost(bind: "none")
+        XCTAssertNotNil(SyncFiles.shared, "the host logs its files like the Mac app")
+        XCTAssertTrue(SyncFiles.shared?.database === app.database)
+        host = nil
+        await app.stop()
+        XCTAssertNil(SyncFiles.shared)
+        // A log another owner set meanwhile is not the stopped host's, and stopping leaves it.
+        let other = SyncFiles(database: app.database)
+        let second = try await startHost(bind: "none")
+        SyncFiles.shared = other
+        defer { SyncFiles.shared = nil }
+        host = nil
+        await second.stop()
+        XCTAssertTrue(SyncFiles.shared === other)
+    }
+
     private func pair(_ app: HostApp) async throws -> PairedDevice {
         let link = try XCTUnwrap(app.pairingLink())
         return try await PairingFlow(link: link, deviceName: "Smoke client", nodeID: nil, kind: .windows, pollInterval: .milliseconds(50)).run()
