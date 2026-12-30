@@ -433,8 +433,11 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                     *VOICE_LAST.lock().unwrap() = Some(json!({ "decision": format!("{decision:?}"), "note": note, "answer": answer }));
                 }
                 Command::DumpVoice(name) => {
-                    let (view, rows) = cx
-                        .update(|cx| (state.read(cx).desktop_agent.view().clone(), ironpet_shell_core::device_tools::service::global().snapshot(1000).rows.len()));
+                    let (view, tools) = cx.update(|cx| {
+                        let rows = ironpet_shell_core::device_tools::service::global().snapshot(1000).rows;
+                        (state.read(cx).desktop_agent.view().clone(), rows.into_iter().map(|r| r.tool).collect::<Vec<_>>())
+                    });
+                    let rows = tools.len();
                     let rect = |r: &ironpet_shell_core::desktop_agent::Rect| json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height});
                     let json = json!({
                         "last": VOICE_LAST.lock().unwrap().clone(),
@@ -443,6 +446,7 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         "target": view.target.as_ref().map(|t| json!({"shape": t.shape, "frame": t.frame.as_ref().map(rect), "label": t.label})),
                         "ink": view.ink.as_ref().map(|i| json!({"window": i.window.as_ref().map(rect), "shapes": i.shapes.iter().map(|s| json!({"rect": s.rect.as_ref().map(rect), "label": s.label})).collect::<Vec<_>>()})),
                         "tool_log_rows": rows,
+                        "tool_log_tools": tools,
                     });
                     let path = out.join(format!("{}.json", name.as_deref().unwrap_or("voice")));
                     match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {

@@ -240,8 +240,8 @@ fn scaled(rgb: &RgbImage, long: u32) -> RgbImage {
 
 /// The sizes to try, as the longest side: at most 1920, then three quarters of the last one, down to 640. A picture that is smaller to
 /// begin with is tried at its own size only.
-fn sizes(source_long: u32) -> Vec<u32> {
-    let mut size = source_long.min(MAX_SIDE);
+fn sizes(source_long: u32, max_side: u32) -> Vec<u32> {
+    let mut size = source_long.min(max_side.max(MIN_SIDE));
     let mut out = vec![size];
     while size > MIN_SIDE {
         size = (size * 3 / 4).max(MIN_SIDE);
@@ -257,13 +257,19 @@ pub fn encode(image: &RgbaImage) -> Result<Encoded, String> {
 }
 
 pub fn encode_within(image: &RgbaImage, limit: usize) -> Result<Encoded, String> {
+    encode_sized(image, MAX_SIDE, limit)
+}
+
+/// As `encode_within`, with a first size of at most `max_side` pixels on the longest side (not below `MIN_SIDE`). The voice agent asks for
+/// a smaller one when its model takes smaller pictures.
+pub fn encode_sized(image: &RgbaImage, max_side: u32, limit: usize) -> Result<Encoded, String> {
     let (w, h) = image.dimensions();
     if w == 0 || h == 0 {
         return Err("the picture is empty".into());
     }
     let rgb = image::DynamicImage::ImageRgba8(image.clone()).to_rgb8();
     let mut current = rgb;
-    for long in sizes(w.max(h)) {
+    for long in sizes(w.max(h), max_side) {
         current = scaled(&current, long);
         for quality in QUALITIES {
             let jpeg = encode_jpeg(&current, quality)?;
@@ -634,9 +640,10 @@ mod tests {
 
     #[test]
     fn the_sizes_go_from_1920_down_by_three_quarters_to_640() {
-        assert_eq!(sizes(5120), [1920, 1440, 1080, 810, 640]);
-        assert_eq!(sizes(1000), [1000, 750, 640]);
-        assert_eq!(sizes(500), [500]);
+        assert_eq!(sizes(5120, MAX_SIDE), [1920, 1440, 1080, 810, 640]);
+        assert_eq!(sizes(5120, 1568), [1568, 1176, 882, 661, 640]);
+        assert_eq!(sizes(1000, MAX_SIDE), [1000, 750, 640]);
+        assert_eq!(sizes(500, MAX_SIDE), [500]);
         assert_eq!(QUALITIES, [80, 70, 60, 50]);
     }
 

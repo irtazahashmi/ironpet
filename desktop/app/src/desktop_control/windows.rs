@@ -560,7 +560,7 @@ impl DesktopSource for WindowsDesktop {
             }
             let pid = pid_of_window(hwnd);
             let focused = !found.iter().any(|w| w.pid == pid);
-            found.push(DesktopWindow { app: app_name(hwnd), title, id: hwnd as usize as u64, pid, focused, frame });
+            found.push(DesktopWindow { app: app_name(hwnd), title, id: hwnd as usize as u64, pid, focused, frame, ..Default::default() });
             TRUE
         }
         aware();

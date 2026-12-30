@@ -32,7 +32,7 @@ fn display_ids() -> Result<Vec<u32>, String> {
 }
 
 /// A CoreGraphics image as an opaque RGBA picture. Display and window images are 8 bits a channel in blue, green, red, alpha order.
-fn to_rgba(image: &core_graphics::image::CGImage) -> Result<RgbaImage, String> {
+pub(crate) fn to_rgba(image: &core_graphics::image::CGImage) -> Result<RgbaImage, String> {
     if image.bits_per_pixel() != 32 || image.bits_per_component() != 8 {
         return Err(format!("macOS gave a picture of {} bits a pixel, which ironpet cannot read", image.bits_per_pixel()));
     }

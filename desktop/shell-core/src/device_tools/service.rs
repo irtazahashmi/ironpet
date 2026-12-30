@@ -348,6 +348,7 @@ impl ToolService {
 
     fn desktop_group(&self, context: &Context, stop: &Arc<AtomicBool>) -> DesktopGroup {
         DesktopGroup::new(self.switch(Group::Desktop), self.log.clone(), context.clone(), Platform::current(), self.desktop.get().cloned())
+            .with_voice_switch(crate::voice_agent_here::default_store().unwrap_or_else(SwitchStore::never_on))
             .with_retired(stop.clone())
             .with_asked(self.desktop_asked.clone())
             .with_refs(self.desktop_refs.clone())

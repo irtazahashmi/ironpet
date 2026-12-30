@@ -48,6 +48,11 @@ pub fn switch_footer(server_name: &str) -> String {
 /// The footer while Desktop control is off: the switch cannot go on.
 pub const NEEDS_DESKTOP_CONTROL: &str = "Turn on Desktop control in Settings, Permissions first.";
 
+/// The line under the switch while Screen Recording is not allowed on this computer: the voice agent then reads the screen as text only.
+pub fn screen_recording_note(server_name: &str) -> String {
+    format!("Screen Recording: not allowed. {server_name} reads this computer's screen as text only, with no picture, until you allow it.")
+}
+
 /// What the shortcut does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
@@ -108,6 +113,13 @@ pub fn failure_note(status: u16, server_name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_screen_recording_note_names_the_permission_and_the_server_and_what_is_lost() {
+        let text = screen_recording_note("Studio");
+        assert!(text.starts_with("Screen Recording: not allowed."));
+        assert!(text.contains("Studio") && text.contains("text only"));
+    }
+
     use super::*;
 
     fn inputs() -> Inputs {
