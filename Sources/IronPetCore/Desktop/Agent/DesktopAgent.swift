@@ -1204,7 +1204,7 @@ package final class DesktopAgent {
             }
             if stopped { return ending(.stopped, path: path, lastText: lastText) }
             let messages = history.messages
-            largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: systemPrompt(effort: effort.offered), tools: DesktopAgentTools.tools(effort: effort.offered, hiding: hiddenTools)))
+            largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: systemPrompt(effort: effort.offered), tools: DesktopAgentTools.tools(effort: effort.offered, hiding: hiddenTools.union(screen.hiddenTools))))
             if effort.offered { writeLog(effort.stepLine(turn)) }
             lastScreenEstimate = DesktopCompaction.screenEstimate(block, limit: imageLimit)
             let started = now()
@@ -1523,7 +1523,7 @@ package final class DesktopAgent {
             let offered = effort.offered
             let request = Task { () throws -> DesktopTurn in
                 try await provider.turn(history: messages, screen: sent, system: systemPrompt(effort: offered),
-                                        tools: DesktopAgentTools.tools(effort: offered, hiding: hiddenTools)) { [weak self] call in
+                                        tools: DesktopAgentTools.tools(effort: offered, hiding: hiddenTools.union(screen.hiddenTools))) { [weak self] call in
                     guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
                     await self.noteCall()
                     return await self.handle(call)

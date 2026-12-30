@@ -351,7 +351,19 @@ impl SettingsView {
             ui::switch("voice-agent-here", inputs.voice_switch_on && enabled, enabled)
                 .on_click(cx.listener(move |this, _, _, cx| if enabled { this.toggle_voice_here(cx) })),
         );
-        Some(group(Some("On this computer"), vec![row], Some(footer)))
+        let mut rows = vec![row];
+        // With the switch on and no Screen Recording here, the agent reads text only. The line says which permission is missing.
+        if inputs.voice_switch_on && enabled {
+            if let Some(missing) = da::permission_lines(&self.permissions).into_iter().find(|l| l.text.starts_with("Screen Recording")) {
+                let note = ironpet_shell_core::voice_agent_here::screen_recording_note(server_name);
+                let label = missing.button;
+                let notice = da::Notice::Permission(missing);
+                let open = button("voice-here-screen-recording", label, ui::palette().text)
+                    .on_click(cx.listener(move |this, _, _, cx| this.press_notice(notice.clone(), cx)));
+                rows.push(line(note, None, open));
+            }
+        }
+        Some(group(Some("On this computer"), rows, Some(footer)))
     }
 
     /// The switch "Use the voice agent on this computer". It writes `device-voice-agent.json` for the current pairing.

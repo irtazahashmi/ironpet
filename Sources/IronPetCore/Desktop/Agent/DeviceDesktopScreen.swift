@@ -72,16 +72,26 @@ package final class ChannelDeviceCalls: DeviceDesktopCalls {
 @MainActor
 package final class DeviceDesktopScreen: DesktopScreen {
     private let device: DeviceDesktopCalls
-    private let registry = DesktopIdRegistry()
-    private var items: [Int: DesktopTreeText.Item] = [:]
-    private var frames: [String: DesktopRect] = [:]
-    private var focusedRef: String?
-    private var lastApp = ""
-    private var lastBundle = ""
-    private var lastWindow = ""
-    private var windowFrame: DesktopRect?
-    private var listing: [Int: (app: String, title: String)] = [:]
+    let registry = DesktopIdRegistry()
+    var items: [Int: DesktopTreeText.Item] = [:]
+    var frames: [String: DesktopRect] = [:]
+    var focusedRef: String?
+    var lastApp = ""
+    var lastBundle = ""
+    var lastWindow = ""
+    var windowFrame: DesktopRect?
+    var listing: [Int: (app: String, title: String)] = [:]
     private var lostText: String?
+    /// What the last read said about Screen Recording on that computer. Nil before the first read: the pixel tools stay hidden until it says yes.
+    var pictureAllowed: Bool?
+    /// Where the pixels of the latest picture go on that computer's display. Nil without one.
+    var pictureMap: DesktopPictureMap?
+    var pictureFailure: String?
+    var pictureLimit = DesktopImageLimits.claudeStandard
+    var pointerPoint: DesktopPoint?
+    var elementsOfLastRead: Set<Int> = []
+    var hovering = false
+    var menuOpen = false
 
     /// Shows the shapes of the `draw` tool, as `ServiceDesktopScreen.drawSink` does.
     package var drawSink: (([DesktopDrawShape]?, String?, DesktopRect?, String) -> Void)?
@@ -97,9 +107,33 @@ package final class DeviceDesktopScreen: DesktopScreen {
     package var unavailable: String? { nil }
     package var hasLostConnection: Bool { lostText != nil }
 
-    /// Tools the model must not be offered on a remote run: the app cannot do them, or they act on the server's own computer.
-    package static let unsupportedTools: Set<String> = ["system_key", "hover", "show_menu", "click_at", "drag", "element_at", "menu_bar",
-                                                        "capture", "read_text", "edit_text", "screenshot", "trigger_rule"]
+    /// Tools the model is never offered on a remote run: they save a recording on the server's computer, read with the server's own OCR
+    /// or belong to the server's rules.
+    package static let unsupportedTools: Set<String> = ["capture", "read_text", "edit_text", "trigger_rule"]
+    /// The tools that need a picture of that computer's screen. They are offered only while it allows Screen Recording.
+    package static let pictureTools: Set<String> = ["click_at", "element_at", "screenshot"]
+    package var hiddenTools: Set<String> { pictureAllowed == true ? [] : Self.pictureTools }
+
+    /// What the app answers for a window the privacy rules refuse. A remote run says what a local run says.
+    package static let refusalText = "That window is private, so ironpet reads and operates nothing in it."
+
+    /// The request ended: a hover gives the pointer back and an open menu is closed, on that computer.
+    package func finish() async {
+        if hovering {
+            hovering = false
+            _ = await send("desktop_pointer_back", [:])
+        }
+        if menuOpen {
+            menuOpen = false
+            _ = await send("desktop_close_menu", [:])
+        }
+    }
+
+    package func userTookMouse() {
+        guard hovering else { return }
+        hovering = false
+        Task { _ = await send("desktop_pointer_back", [:]) }
+    }
 
     package func appExists(_ name: String) -> Bool { false }
     package func appNameContinues(_ name: String) -> Bool { false }
@@ -110,12 +144,15 @@ package final class DeviceDesktopScreen: DesktopScreen {
         focusedRef = nil
         listing = [:]
         windowFrame = nil
+        pictureMap = nil
+        pointerPoint = nil
+        elementsOfLastRead = []
     }
 
     // MARK: Calls
 
     /// One call. A lost connection is told once and ends every later call at once.
-    private func send(_ name: String, _ arguments: [String: Any]) async -> DeviceDesktopReply {
+    func send(_ name: String, _ arguments: [String: Any]) async -> DeviceDesktopReply {
         if let lostText { return DeviceDesktopReply(text: lostText, isError: true) }
         do {
             return try await device.call(name, arguments)
@@ -132,8 +169,9 @@ package final class DeviceDesktopScreen: DesktopScreen {
         }
     }
 
-    private func result(_ reply: DeviceDesktopReply, how: String = "") -> DesktopToolResult {
-        DesktopToolResult(text: reply.isError ? "error: \(reply.text)" : reply.text, isError: reply.isError, how: how)
+    func result(_ reply: DeviceDesktopReply, how: String = "") -> DesktopToolResult {
+        if reply.isError, reply.text == Self.refusalText { return DesktopToolResult(text: "error: " + ServiceDesktopScreen.privateWindowText, isError: true, how: how) }
+        return DesktopToolResult(text: reply.isError ? "error: \(reply.text)" : reply.text, isError: reply.isError, how: how)
     }
 
     // MARK: Reading
@@ -148,6 +186,8 @@ package final class DeviceDesktopScreen: DesktopScreen {
         package var frames: [String: DesktopRect]
         package var focused: String?
         package var truncated: Bool
+        /// Whether ironpet may take a picture of that computer's screen. Nil when the app does not say.
+        package var screenRecording: Bool?
     }
 
     /// Parses the text of `desktop_read`. Nil when it is not that text.
@@ -185,13 +225,17 @@ package final class DeviceDesktopScreen: DesktopScreen {
         let root = build(&index)
         return Read(app: object["app"] as? String ?? "", bundle: object["bundle"] as? String ?? "", window: object["window"] as? String ?? "",
                     frame: rect(object["frame"]), displays: (object["displays"] as? [Any] ?? []).compactMap(rect), tree: root, frames: frames,
-                    focused: focused, truncated: object["truncated"] as? Bool == true)
+                    focused: focused, truncated: object["truncated"] as? Bool == true, screenRecording: object["screen_recording"] as? Bool)
     }
 
     package func readTree() async -> DesktopTree {
         let reply = await send("desktop_read", [:])
         if reply.isError {
             if lostText != nil { return DesktopTree(text: reply.text, failure: reply.text) }
+            if reply.text == Self.refusalText {
+                pictureMap = nil
+                return DesktopTree(text: ServiceDesktopScreen.privateWindowText, failure: ServiceDesktopScreen.privateWindowText, noApp: true)
+            }
             // No app in front, no access, a private window: the client says which, in its own words.
             return DesktopTree(text: reply.text, failure: reply.text)
         }
@@ -200,6 +244,8 @@ package final class DeviceDesktopScreen: DesktopScreen {
         }
         let rendered = DesktopTreeText.render(read.tree, app: read.app, window: read.window, registry: registry)
         for (id, item) in rendered.items { items[id] = item }
+        elementsOfLastRead = Set(rendered.items.keys)
+        pictureAllowed = read.screenRecording == true
         frames.merge(read.frames) { _, new in new }
         focusedRef = read.focused
         lastApp = read.app
@@ -215,7 +261,9 @@ package final class DeviceDesktopScreen: DesktopScreen {
     package func readChange() async -> DesktopChangeSnapshot? {
         let reply = await send("desktop_read", [:])
         guard !reply.isError, let read = Self.parse(reply.text) else { return nil }
-        return DesktopChangeSnapshot(app: read.bundle.isEmpty ? read.app : read.bundle, lines: DesktopWaitWatch.treeLines(in: read.tree), pixels: nil)
+        pictureAllowed = read.screenRecording == true
+        let pixels = pictureAllowed == true ? await print() : nil
+        return DesktopChangeSnapshot(app: read.bundle.isEmpty ? read.app : read.bundle, lines: DesktopWaitWatch.treeLines(in: read.tree), pixels: pixels)
     }
 
     package func frontWindowProbe() async -> DesktopFrontProbe? {
@@ -254,7 +302,7 @@ package final class DeviceDesktopScreen: DesktopScreen {
 
     // MARK: Actions
 
-    private func ref(_ call: DesktopToolCall, _ key: String = "id") -> String? { DesktopToolCall.int(call.args[key]).flatMap { items[$0]?.ref } }
+    func ref(_ call: DesktopToolCall, _ key: String = "id") -> String? { DesktopToolCall.int(call.args[key]).flatMap { items[$0]?.ref } }
 
     /// Whether a key combination types a character: no command, control or option held, and not a key that only moves or confirms.
     private static func typesACharacter(_ combo: String) -> Bool {
@@ -360,12 +408,14 @@ package final class DeviceDesktopScreen: DesktopScreen {
             return result(await send("desktop_focus_window", ["app": named.app, "window": named.title]), how: "focused window")
         case "draw":
             return draw(call, app: app)
+        case "click_at", "hover", "drag", "element_at", "show_menu", "menu_bar", "system_key", "screenshot":
+            return await performPicture(call)
         default:
             return fail("\(call.name) is not available on this computer.")
         }
     }
 
-    private func windowNamed(_ value: Any?) -> (app: String, title: String)? {
+    func windowNamed(_ value: Any?) -> (app: String, title: String)? {
         let text = (value as? String)?.lowercased().trimmingCharacters(in: .whitespaces) ?? ""
         guard text.hasPrefix("w"), let number = Int(text.dropFirst()) else { return nil }
         return listing[number]
@@ -397,7 +447,7 @@ package final class DeviceDesktopScreen: DesktopScreen {
             if item.secure { secure.insert(id) }
             if let frame = frames[item.ref] { framesByID[id] = frame }
         }
-        let place = DesktopDraw.Place(frames: framesByID, secure: secure, pixel: { _, _ in nil }, avoid: drawAvoid())
+        let place = DesktopDraw.Place(frames: framesByID, secure: secure, pixel: { [pictureMap] x, y in pictureMap?.point(x: x, y: y) }, avoid: drawAvoid())
         switch DesktopDraw.resolve(call.args, in: place) {
         case .clear:
             drawSink?(nil, nil, windowFrame, app)

@@ -273,7 +273,7 @@ impl DesktopSource for FakeDesktop {
         1
     }
     fn windows(&self) -> Result<Vec<DesktopWindow>, SourceError> {
-        Ok(vec![DesktopWindow { app: "Notes".into(), title: "Shopping list".into(), id: 7, pid: 50, focused: true, frame: Rect::new(0.0, 0.0, 800.0, 600.0) }])
+        Ok(vec![DesktopWindow { app: "Notes".into(), title: "Shopping list".into(), id: 7, pid: 50, focused: true, frame: Rect::new(0.0, 0.0, 800.0, 600.0), bundle_id: String::new() }])
     }
     fn frontmost_pid(&self) -> Option<u32> {
         Some(50)

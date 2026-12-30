@@ -215,7 +215,7 @@ impl ScreenSource for WindowsScreenSource {
             return None;
         }
         let title = window_title(hwnd);
-        let window = DesktopWindow { app: app.name.clone(), title: title.clone(), id: hwnd as usize as u64, pid, focused: true, frame: frame_of_window(hwnd) };
+        let window = DesktopWindow { app: app.name.clone(), title: title.clone(), id: hwnd as usize as u64, pid, focused: true, frame: frame_of_window(hwnd), ..Default::default() };
         let budget = Budget::new(ELEMENTS, TIME);
         let tree = match self.desktop.tree(&Root::Window(window), DEPTH, &budget) {
             Ok(tree) => tree,

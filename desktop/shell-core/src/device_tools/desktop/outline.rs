@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn the_windows_list_marks_the_shown_and_the_focused_window() {
-        let w = |title: &str, id, focused| DesktopWindow { app: "Notes".into(), title: title.into(), id, pid: 5, focused, frame: Default::default() };
+        let w = |title: &str, id, focused| DesktopWindow { app: "Notes".into(), title: title.into(), id, pid: 5, focused, frame: Default::default(), bundle_id: String::new() };
         let (a, b, c) = (w("Shopping list", 1, true), w("Recipes", 2, false), w("", 3, false));
         let text = windows_text("Notes", &[&a, &b, &c], &b);
         assert_eq!(text, "Notes has 3 windows:\n  window \"Shopping list\" (focused)\n  window \"Recipes\" (shown below)\n  window (no title)");

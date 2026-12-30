@@ -68,8 +68,12 @@ impl Bounded {
                     self.0.fetch_sub(1, Ordering::SeqCst);
                 }
             }
-            let _release = Release(stuck);
-            let _ = tx.send(work());
+            let release = Release(stuck);
+            let result = work();
+            // Counted out before the result goes, because the caller starts its next call as soon as it has the result and must not see
+            // this finished thread as stuck. A panic in `work` still counts out through the drop of `release` while unwinding.
+            drop(release);
+            let _ = tx.send(result);
         });
         if spawned.is_err() {
             self.stuck.fetch_sub(1, Ordering::SeqCst);
@@ -87,14 +91,39 @@ mod tests {
     fn work_that_returns_gives_its_result_and_is_not_counted_as_stuck() {
         let bounded = Bounded::new(Duration::from_secs(5), 2);
         assert_eq!(bounded.run("test", || 7), Ok(7));
-        // The thread counts itself out just after it sends.
-        for _ in 0..100 {
-            if bounded.stuck() == 0 {
+        // The thread counts itself out before it sends.
+        assert_eq!(bounded.stuck(), 0);
+    }
+
+    /// The caller wakes on the result and starts the next call at once. The thread of the earlier call must already be counted out, or
+    /// the next call sees a stuck thread that is not stuck and fails with no wait.
+    #[test]
+    fn quick_calls_in_a_row_never_fail_while_nothing_is_stuck() {
+        let bounded = Bounded::new(Duration::from_secs(30), 1);
+        // Two threads that keep yielding load the machine without starving a small runner, so a worker that has sent its result is slow to run its next line.
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let burners: Vec<_> = (0..2)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::thread::yield_now();
+                    }
+                })
+            })
+            .collect();
+        let mut failed = None;
+        for n in 0..1500 {
+            if let Err(error) = bounded.run("test", move || n) {
+                failed = Some((n, error));
                 break;
             }
-            std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(bounded.stuck(), 0);
+        stop.store(true, Ordering::Relaxed);
+        for burner in burners {
+            let _ = burner.join();
+        }
+        assert_eq!(failed, None, "a call failed while no work was stuck");
     }
 
     #[test]

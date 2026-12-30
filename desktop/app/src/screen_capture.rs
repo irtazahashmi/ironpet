@@ -45,6 +45,12 @@ pub(crate) fn macos_window_records() -> Result<Vec<macos::WindowRecord>, String>
     macos::window_records()
 }
 
+/// A CoreGraphics image as an opaque RGBA picture (macOS).
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_to_rgba(image: &core_graphics::image::CGImage) -> Result<RgbaImage, String> {
+    macos::to_rgba(image)
+}
+
 /// Reads whether this program may record the screen, for the Permissions page. Only a Mac asks for that.
 pub fn screen_recording_probe() -> Option<fn() -> bool> {
     #[cfg(target_os = "macos")]

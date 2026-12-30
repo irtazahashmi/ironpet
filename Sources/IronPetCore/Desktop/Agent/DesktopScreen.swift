@@ -121,6 +121,8 @@ package protocol DesktopScreen: AnyObject {
     func clearWorkingRegion()
     /// The image limit of the model that reads the next picture, and whether a very large display may be cut in tiles (part AZ).
     func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool)
+    /// Tools this screen cannot do now, on top of the agent's own hidden set. Read at each model call.
+    var hiddenTools: Set<String> { get }
 }
 
 extension DesktopScreen {
@@ -134,6 +136,7 @@ extension DesktopScreen {
     package func openEditStillOpen(id: Int?) async -> Bool { false }
     package func clearWorkingRegion() {}
     package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
+    package var hiddenTools: Set<String> { [] }
 }
 
 package enum DesktopFoundControl: Equatable {

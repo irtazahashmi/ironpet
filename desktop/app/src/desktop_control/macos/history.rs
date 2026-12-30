@@ -81,7 +81,7 @@ impl Default for MacScreenSource {
     }
 }
 
-fn bundle_id(pid: u32) -> Option<String> {
+pub(super) fn bundle_id(pid: u32) -> Option<String> {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use objc2_foundation::NSString;

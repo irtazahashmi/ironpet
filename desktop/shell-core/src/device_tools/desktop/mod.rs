@@ -14,6 +14,8 @@
 
 pub mod keys;
 pub mod outline;
+pub mod picture;
+pub mod privacy;
 pub mod refs;
 pub mod source;
 pub mod typing;
@@ -23,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
 use self::refs::{Entry, Refs};
@@ -31,7 +34,7 @@ use super::bounded::{Bounded, Unfinished};
 use super::groups::Group;
 use super::host::{os_name, Answer, Context, Handler};
 use super::log::{Log, Row};
-use super::screen::{pick_window, ScreenPermission, WindowInfo};
+use super::screen::{self, pick_window, ScreenPermission, WindowInfo};
 use super::switch::SwitchStore;
 use super::text;
 use crate::setup::Platform;
@@ -57,7 +60,26 @@ pub const DESKTOP_WINDOWS: &str = "desktop_windows";
 pub const DESKTOP_FOCUS_WINDOW: &str = "desktop_focus_window";
 pub const DESKTOP_OPEN_APP: &str = "desktop_open_app";
 pub const DESKTOP_OPEN_URL: &str = "desktop_open_url";
-pub const AGENT_TOOL_NAMES: [&str; 6] = [DESKTOP_READ, DESKTOP_FRONT, DESKTOP_WINDOWS, DESKTOP_FOCUS_WINDOW, DESKTOP_OPEN_APP, DESKTOP_OPEN_URL];
+// The tools only the voice agent of a server on another computer calls: the picture, the pointer, the system keys and the menu bar.
+pub const DESKTOP_SCREEN: &str = "desktop_screen";
+pub const DESKTOP_PRINT: &str = "desktop_print";
+pub const DESKTOP_HOVER: &str = "desktop_hover";
+pub const DESKTOP_POINTER_BACK: &str = "desktop_pointer_back";
+pub const DESKTOP_DRAG: &str = "desktop_drag";
+pub const DESKTOP_SYSTEM_KEY: &str = "desktop_system_key";
+pub const DESKTOP_SHOW_MENU: &str = "desktop_show_menu";
+pub const DESKTOP_MENU_BAR: &str = "desktop_menu_bar";
+pub const DESKTOP_CLOSE_MENU: &str = "desktop_close_menu";
+pub const DESKTOP_ELEMENT_AT: &str = "desktop_element_at";
+pub const AGENT_TOOL_NAMES: [&str; 16] = [
+    DESKTOP_READ, DESKTOP_FRONT, DESKTOP_WINDOWS, DESKTOP_FOCUS_WINDOW, DESKTOP_OPEN_APP, DESKTOP_OPEN_URL, DESKTOP_SCREEN, DESKTOP_PRINT,
+    DESKTOP_HOVER, DESKTOP_POINTER_BACK, DESKTOP_DRAG, DESKTOP_SYSTEM_KEY, DESKTOP_SHOW_MENU, DESKTOP_MENU_BAR, DESKTOP_CLOSE_MENU,
+    DESKTOP_ELEMENT_AT,
+];
+/// The two tools that send a picture of the screen off this computer. They also need the voice agent switch, not only Desktop control.
+pub const PICTURE_TOOL_NAMES: [&str; 2] = [DESKTOP_SCREEN, DESKTOP_PRINT];
+/// The most points of a drag's path.
+pub const MAX_DRAG_POINTS: usize = 202;
 
 /// The most elements a `desktop_read` returns, so its answer stays well under the channel's 1 MiB frame.
 pub const READ_MAX_ELEMENTS: usize = 1_200;
@@ -204,6 +226,8 @@ impl Calls {
 #[derive(Debug, Clone, PartialEq)]
 enum Aim {
     Ref(String),
+    /// A point of the screen, in the points of the displays (a pixel of the picture the voice agent reads, already mapped).
+    Screen(Point),
     Window { app: String, window: Option<String>, x: Option<f64>, y: Option<f64> },
 }
 
@@ -224,6 +248,16 @@ enum Request {
     FocusWindow { app: String, window: Option<String> },
     OpenApp { name: String },
     OpenUrl { url: String, browser: Option<String> },
+    Screen { target: ShotTarget, long_edge: Option<u32> },
+    Print,
+    Hover { aim: Aim },
+    PointerBack,
+    Drag { path: Vec<Point> },
+    SystemKey { key: SystemKey, count: Option<i64> },
+    ShowMenu { reference: String },
+    MenuBar { name: Option<String> },
+    CloseMenu,
+    ElementAt { point: Point },
 }
 
 struct Args<'a>(&'a Map<String, Value>);
@@ -282,9 +316,25 @@ impl Args<'_> {
     }
 }
 
+/// `screen_x` and `screen_y`: a point of the screen, in display points.
+fn parse_screen_point(args: &Args) -> Result<Option<Point>, String> {
+    let (x, y) = (args.number("screen_x")?, args.number("screen_y")?);
+    match (x, y) {
+        (None, None) => Ok(None),
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Ok(Some(Point { x, y })),
+        _ => Err("Give both screen_x and screen_y as numbers.".into()),
+    }
+}
+
 fn parse_aim(args: &Args, point_needed: bool) -> Result<Aim, String> {
     let reference = args.string("ref")?;
     let app = args.string("app")?;
+    if let Some(point) = parse_screen_point(args)? {
+        if reference.is_some() || app.is_some() {
+            return Err("Give either ref, app with x and y, or screen_x and screen_y.".into());
+        }
+        return Ok(Aim::Screen(point));
+    }
     if let Some(reference) = reference {
         if app.is_some() {
             return Err("Give either ref, or app with x and y, not both.".into());
@@ -379,6 +429,64 @@ fn parse(name: &str, arguments: &Map<String, Value>) -> Result<Request, String> 
             }
             Request::OpenUrl { url, browser: args.string("browser")? }
         }
+        DESKTOP_SCREEN => {
+            let long_edge = args.integer("long_edge")?.map(|v| v.clamp(screen::MIN_SIDE as i64, screen::MAX_SIDE as i64) as u32);
+            let region = match arguments.get("region") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(r)) => {
+                    let get = |key: &str| r.get(key).and_then(Value::as_f64).filter(|v| v.is_finite()).ok_or_else(|| "region needs x, y, width and height.".to_string());
+                    let rect = Rect::new(get("x")?, get("y")?, get("width")?, get("height")?);
+                    if rect.width <= 0.0 || rect.height <= 0.0 {
+                        return Err("region needs a width and a height above 0.".into());
+                    }
+                    Some(rect)
+                }
+                Some(_) => return Err("region is an object with x, y, width and height.".into()),
+            };
+            let (display, app, window) = (args.integer("display")?, args.string("app")?, args.string("window")?);
+            let target = match (region, display, app.is_some() || window.is_some()) {
+                (Some(rect), _, _) => ShotTarget::Region(rect),
+                (None, Some(n), false) if n >= 1 => ShotTarget::Display(n as usize),
+                (None, Some(_), false) => return Err("display counts from 1.".into()),
+                (None, None, true) => ShotTarget::Window { app, title: window },
+                (None, None, false) => ShotTarget::Front,
+                (None, Some(_), true) => return Err("Give display, or app and window, not both.".into()),
+            };
+            Request::Screen { target, long_edge }
+        }
+        DESKTOP_PRINT => Request::Print,
+        DESKTOP_HOVER => Request::Hover { aim: parse_aim(&args, true).and_then(|aim| if matches!(aim, Aim::Window { .. }) { Err("Give ref, or screen_x and screen_y.".to_string()) } else { Ok(aim) })? },
+        DESKTOP_POINTER_BACK => Request::PointerBack,
+        DESKTOP_DRAG => {
+            let Some(Value::Array(items)) = arguments.get("path") else { return Err("path is a list of [x, y] points of the screen.".into()) };
+            if items.len() < 2 || items.len() > MAX_DRAG_POINTS {
+                return Err(format!("path takes 2 to {MAX_DRAG_POINTS} points."));
+            }
+            let mut path = Vec::new();
+            for item in items {
+                let pair = item.as_array().filter(|p| p.len() == 2).and_then(|p| Some((p[0].as_f64()?, p[1].as_f64()?)));
+                match pair {
+                    Some((x, y)) if x.abs() < 100_000.0 && y.abs() < 100_000.0 => path.push(Point { x, y }),
+                    _ => return Err("path is a list of [x, y] points of the screen.".into()),
+                }
+            }
+            Request::Drag { path }
+        }
+        DESKTOP_SYSTEM_KEY => {
+            let name = args.required("name")?;
+            let key = SystemKey::parse(&name).ok_or_else(|| {
+                let names: Vec<&str> = SystemKey::ALL.iter().map(|k| k.name()).collect();
+                format!("{} is not a system key. Use one of: {}.", shown(&name, 40), names.join(", "))
+            })?;
+            Request::SystemKey { key, count: args.integer("count")? }
+        }
+        DESKTOP_SHOW_MENU => Request::ShowMenu { reference: args.required("ref")? },
+        DESKTOP_MENU_BAR => Request::MenuBar { name: args.string("name")?.filter(|n| !n.trim().is_empty()) },
+        DESKTOP_CLOSE_MENU => Request::CloseMenu,
+        DESKTOP_ELEMENT_AT => match parse_screen_point(&args)? {
+            Some(point) => Request::ElementAt { point },
+            None => return Err("Give screen_x and screen_y.".into()),
+        },
         other => return Err(format!("this computer has no tool named {}", text::clean(other))),
     })
 }
@@ -391,15 +499,22 @@ struct Outcome {
     ok: bool,
     /// The log row's detail. Never a typed text or a value.
     detail: String,
+    /// The answer as content blocks (text and a picture), when it has a picture.
+    blocks: Option<Vec<Value>>,
 }
 
 impl Outcome {
     fn done(text: String, detail: String) -> Self {
-        Self { text, ok: true, detail }
+        Self { text, ok: true, detail, blocks: None }
     }
 
     fn failed(text: String, detail: String) -> Self {
-        Self { text, ok: false, detail }
+        Self { text, ok: false, detail, blocks: None }
+    }
+
+    fn with_blocks(mut self, blocks: Vec<Value>) -> Self {
+        self.blocks = Some(blocks);
+        self
     }
 }
 
@@ -427,6 +542,50 @@ fn collect_handles(node: &Node, out: &mut Vec<u64>) {
 impl Engine {
     fn own(&self) -> String {
         own_window_text(&self.device)
+    }
+
+    /// Whether the privacy rules refuse this window. The address is read only for a browser.
+    fn window_refused(&self, window: &DesktopWindow) -> bool {
+        let bundle = if window.bundle_id.is_empty() { self.source.bundle_id(window.pid) } else { window.bundle_id.clone() };
+        let url = if privacy::is_browser(&bundle) { self.source.window_url(window) } else { None };
+        privacy::refused(&privacy::never_capture(), &bundle, &window.app, &window.title, url.as_deref())
+    }
+
+    fn refusal(&self, detail: &str) -> Outcome {
+        Outcome::failed(privacy::REFUSAL.to_string(), format!("{detail}, refused: private window"))
+    }
+
+    fn deny_window(&self, window: &DesktopWindow, detail: &str) -> Option<Outcome> {
+        self.window_refused(window).then(|| self.refusal(detail))
+    }
+
+    /// The window of an element, by its process and the title it had when it was read. An element with no window (a menu) goes by its app.
+    fn deny_entry(&self, entry: &Entry, detail: &str) -> Option<Outcome> {
+        let windows = self.visible().unwrap_or_default();
+        let same: Vec<&DesktopWindow> = windows.iter().filter(|w| w.pid == entry.pid).collect();
+        let refused = match same.iter().find(|w| w.title == entry.window).or(same.first()) {
+            Some(window) => self.window_refused(window),
+            None => privacy::refused(&privacy::never_capture(), &self.source.bundle_id(entry.pid), &entry.app, &entry.window, None),
+        };
+        refused.then(|| self.refusal(detail))
+    }
+
+    /// The topmost window of another app at a point of the screen.
+    fn window_at_point(&self, point: Point) -> Option<DesktopWindow> {
+        self.visible().ok()?.into_iter().find(|w| w.frame.contains(point))
+    }
+
+    fn deny_point(&self, point: Point, detail: &str) -> Option<Outcome> {
+        self.window_at_point(point).and_then(|w| self.deny_window(&w, detail))
+    }
+
+    fn deny_front(&self, detail: &str) -> Option<Outcome> {
+        self.front_window().ok().and_then(|w| self.deny_window(&w, detail))
+    }
+
+    /// Keys and typed text go to the element with the keyboard focus, which must not be a password field.
+    fn deny_secure_focus(&self, detail: &str) -> Option<Outcome> {
+        self.source.focused_secure().then(|| Outcome::failed("The keyboard focus is in a password field. ironpet never types into one. Ask the user to type it.".into(), format!("{detail}, refused: password field")))
     }
 
     fn describe_error(&self, error: SourceError, app: &str) -> String {
@@ -548,6 +707,24 @@ impl Engine {
             Request::FocusWindow { app, window } => self.focus_window(&app, window.as_deref()),
             Request::OpenApp { name } => self.open_app(&name),
             Request::OpenUrl { url, browser } => self.open_url(&url, browser.as_deref()),
+            Request::Screen { target, long_edge } => self.screen(&target, long_edge),
+            Request::Print => self.print(),
+            Request::Hover { aim } => self.hover(&aim),
+            Request::PointerBack => {
+                self.source.restore_pointer();
+                Outcome::done("The pointer is back where it was.".into(), "pointer back".into())
+            }
+            Request::Drag { path } => self.drag(&path),
+            Request::SystemKey { key, count } => self.system_key(key, count),
+            Request::ShowMenu { reference } => {
+                self.element(&reference, |source, entry| source.show_menu(entry.handle, &self.cancel).map(|what| format!("{what} {}.", Self::label(entry))), None)
+            }
+            Request::MenuBar { name } => self.menu_bar(name.as_deref()),
+            Request::CloseMenu => {
+                self.source.close_menu(&self.cancel);
+                Outcome::done("The menu is closed.".into(), "close menu".into())
+            }
+            Request::ElementAt { point } => self.element_at(point),
         }
     }
 
@@ -589,11 +766,27 @@ impl Engine {
             Err(message) => return Outcome::failed(message, format!("{}", shown(app.unwrap_or("front window"), 60))),
         };
         let detail = format!("{}: {}", shown(&chosen.app, 60), shown(&chosen.title, 100));
+        if let Some(refused) = self.deny_window(&chosen, &detail) {
+            return refused;
+        }
         let budget = Budget::new(READ_MAX_ELEMENTS, Duration::from_secs(outline::MAX_SECONDS));
         let tree = match self.source.tree(&Root::Window(chosen.clone()), READ_DEPTH, &budget) {
             Ok(tree) => tree,
             Err(error) => return Outcome::failed(self.describe_error(error, &chosen.app), detail),
         };
+        let elements = self.elements_json(&tree, &chosen.app, &chosen.title, chosen.pid);
+        let displays: Vec<Value> = self.source.displays().iter().map(Self::rect_json).collect();
+        let answer = json!({
+            "app": chosen.app, "window": chosen.title, "pid": chosen.pid, "frame": Self::rect_json(&chosen.frame),
+            "displays": displays, "truncated": budget.stopped(), "screen_recording": self.source.picture_permission() == ScreenPermission::Allowed,
+            "elements": elements,
+        });
+        Outcome::done(answer.to_string(), detail)
+    }
+
+    /// The elements of a tree as a flat list in pre-order, each with a ref, and lets go of the elements that got no ref.
+    fn elements_json(&self, tree: &Node, app: &str, title: &str, pid: u32) -> Vec<Value> {
+        let chosen = DesktopWindow { app: app.to_string(), title: title.to_string(), pid, focused: true, ..Default::default() };
         let mut dropped = Vec::new();
         let mut kept: HashSet<u64> = HashSet::new();
         let mut elements: Vec<Value> = Vec::new();
@@ -620,22 +813,18 @@ impl Engine {
                 walk(child, depth + 1, engine, chosen, kept, dropped, out);
             }
         }
-        walk(&tree, 0, self, &chosen, &mut kept, &mut dropped, &mut elements);
+        walk(tree, 0, self, &chosen, &mut kept, &mut dropped, &mut elements);
         let mut all = Vec::new();
-        collect_handles(&tree, &mut all);
+        collect_handles(tree, &mut all);
         let unused: Vec<u64> = all.into_iter().filter(|h| !kept.contains(h)).chain(dropped).collect();
         self.source.release(&unused);
-        let displays: Vec<Value> = self.source.displays().iter().map(Self::rect_json).collect();
-        let answer = json!({
-            "app": chosen.app, "window": chosen.title, "pid": chosen.pid, "frame": Self::rect_json(&chosen.frame),
-            "displays": displays, "truncated": budget.stopped(), "elements": elements,
-        });
-        Outcome::done(answer.to_string(), detail)
+        elements
     }
 
     /// `desktop_front`: the app and window in front and the window's frame, so the voice agent can tell that a drawing's window moved.
     fn front(&self) -> Outcome {
         match self.front_window() {
+            Ok(window) if self.window_refused(&window) => self.refusal("front window"),
             Ok(window) => Outcome::done(json!({"app": window.app, "window": window.title, "frame": Self::rect_json(&window.frame)}).to_string(), shown(&window.app, 60)),
             Err(message) => Outcome::failed(message, "front window".into()),
         }
@@ -655,7 +844,9 @@ impl Engine {
             .map(|w| {
                 let is_front = !seen_front && Some(w.pid) == front && w.focused;
                 seen_front |= is_front;
-                json!({"app": w.app, "title": text::clean_to(&w.title, 100), "front": is_front, "frame": Self::rect_json(&w.frame)})
+                // A refused window is listed with no title, so its name is not read from the list.
+                let title = if self.window_refused(w) { String::new() } else { text::clean_to(&w.title, 100) };
+                json!({"app": w.app, "title": title, "front": is_front, "frame": Self::rect_json(&w.frame)})
             })
             .collect();
         Outcome::done(Value::Array(list).to_string(), format!("{} windows", windows.len()))
@@ -708,6 +899,14 @@ impl Engine {
             },
         };
         let detail = detail_of(&app_name, &title);
+        let refused = match (&root, &list) {
+            (_, Some((_, chosen))) => self.deny_window(chosen, &detail),
+            (Some(reference), None) => self.entry(reference).ok().and_then(|entry| self.deny_entry(&entry, &detail)),
+            _ => None,
+        };
+        if let Some(refused) = refused {
+            return refused;
+        }
         let depth = if role.is_some() { outline::MAX_DEPTH } else { depth.unwrap_or(default_depth) };
         let budget = Budget::new(outline::MAX_ELEMENTS, Duration::from_secs(outline::MAX_SECONDS));
         let tree = match self.source.tree(&read_root, depth, &budget) {
@@ -765,6 +964,9 @@ impl Engine {
             Err(message) => return Outcome::failed(message, format!("{}: {}", shown(app, 60), shown(window.unwrap_or(""), 100))),
         };
         let detail = format!("{}: {}", shown(&chosen.app, 60), shown(&chosen.title, 100));
+        if let Some(refused) = self.deny_window(&chosen, &detail) {
+            return refused;
+        }
         let budget = Budget::new(outline::MAX_ELEMENTS, Duration::from_secs(outline::MAX_SECONDS));
         let tree = match self.source.tree(&Root::Window(chosen.clone()), outline::MAX_DEPTH, &budget) {
             Ok(tree) => tree,
@@ -800,6 +1002,9 @@ impl Engine {
         if let Some(extra) = extra {
             detail = format!("{detail}, {extra}");
         }
+        if let Some(refused) = self.deny_entry(&entry, &detail) {
+            return refused;
+        }
         if let Err(error) = self.cancel.check() {
             return Outcome::failed(self.describe_error(error, &entry.app), detail);
         }
@@ -816,6 +1021,12 @@ impl Engine {
         };
         let count = text.chars().count();
         let detail = format!("{}, {count} characters", Self::log_label(&entry));
+        if let Some(refused) = self.deny_entry(&entry, &detail) {
+            return refused;
+        }
+        if let Some(refused) = self.deny_secure_focus(&detail) {
+            return refused;
+        }
         if let Err(error) = self.cancel.check() {
             return Outcome::failed(self.describe_error(error, &entry.app), detail);
         }
@@ -853,8 +1064,15 @@ impl Engine {
             Err(message) => return Outcome::failed(message, format!("{} in {}", shown(&stroke.label, 40), shown(app, 60))),
         };
         let detail = format!("{} in {}", stroke.label, shown(&chosen.app, 60));
+        if let Some(refused) = self.deny_window(&chosen, &detail) {
+            return refused;
+        }
         if let Err(error) = self.cancel.check().and_then(|()| self.source.bring_to_front(&chosen)) {
             return Outcome::failed(self.describe_error(error, &chosen.app), detail);
+        }
+        // The key goes to what is in front now and to the element with the focus: neither may be private or a password field.
+        if let Some(refused) = self.deny_front(&detail).or_else(|| self.deny_secure_focus(&detail)) {
+            return refused;
         }
         // The key goes to what is in front now. If that is ironpet, nothing is sent.
         if self.source.frontmost_pid() == Some(self.source.own_pid()) {
@@ -879,8 +1097,12 @@ impl Engine {
             Pointer::Click { button, count, .. } => format!("{} click{}", if *button == MouseButton::Left { "left" } else { "right" }, if *count == 2 { " x2" } else { "" }),
             Pointer::Scroll { direction, amount } => format!("scroll {} {amount}", format!("{direction:?}").to_lowercase()),
         };
+        if let Aim::Screen(point) = aim {
+            return self.screen_pointer(*point, &what, &verb);
+        }
         // Where, and in which window.
         let (window, point, app, reference) = match aim {
+            Aim::Screen(_) => unreachable!("handled above"),
             Aim::Ref(reference) => {
                 let entry = match self.entry(reference) {
                     Ok(entry) => entry,
@@ -930,6 +1152,9 @@ impl Engine {
         if self.source.window_at(point) == Some(own) {
             return Outcome::failed(self.own(), detail);
         }
+        if let Some(refused) = self.deny_window(&window, &detail).or_else(|| self.deny_point(point, &detail)) {
+            return refused;
+        }
         if let Err(error) = self.cancel.check().and_then(|()| self.source.bring_to_front(&window)) {
             return Outcome::failed(self.describe_error(error, &app), detail);
         }
@@ -963,6 +1188,322 @@ impl Engine {
     }
 }
 
+/// The text of a volume key's answer: the level the system reports after the key, so the agent never says it worked when nothing moved.
+fn volume_text(key: SystemKey, presses: u32, before: Option<(f64, bool)>, after: Option<(f64, bool)>) -> (String, bool) {
+    let percent = |level: f64| (level * 100.0).round() as i64;
+    let Some((level, muted)) = after else {
+        return (format!("Pressed {} {}. The output device does not report its volume, so the level is unknown.", key.spoken(), if presses == 1 { "once".to_string() } else { format!("{presses} times") }), true);
+    };
+    let now = percent(level);
+    if key == SystemKey::Mute {
+        if before.is_some_and(|(_, was)| was == muted) {
+            return ("The mute state stayed the same. The key did not reach the system, or the output device has no mute.".into(), false);
+        }
+        return if muted { (format!("Sound is muted. The volume under it is {now}%."), true) } else { (format!("Sound is on at {now}%."), true) };
+    }
+    let Some((was, _)) = before else { return (format!("Volume is {now}% now."), true) };
+    if (level - was).abs() > 0.0005 {
+        return (format!("Volume is {now}% now (was {}%).", percent(was)), true);
+    }
+    if key == SystemKey::VolumeDown && level <= 0.005 {
+        return ("Volume is already at 0%.".into(), true);
+    }
+    if key == SystemKey::VolumeUp && level >= 0.995 {
+        return ("Volume is already at 100%.".into(), true);
+    }
+    (format!("The volume stayed at {now}%. The key did not reach the system, or the output device ignores volume keys."), false)
+}
+
+impl Engine {
+    fn permission_text(&self) -> String {
+        screen_recording_text(&self.device)
+    }
+
+    /// `desktop_screen`: a picture of this computer's screen without ironpet's own windows, as a JPEG with the facts the server needs to
+    /// map a pixel of it to a point of the screen. One picture, scaled to fit one frame of the channel.
+    fn screen(&self, target: &ShotTarget, long_edge: Option<u32>) -> Outcome {
+        let detail = match target {
+            ShotTarget::Front => "front display".to_string(),
+            ShotTarget::Display(n) => format!("display {n}"),
+            ShotTarget::Window { app, title } => format!("window {}: {}", shown(app.as_deref().unwrap_or(""), 60), shown(title.as_deref().unwrap_or(""), 100)),
+            ShotTarget::Region(_) => "region".to_string(),
+        };
+        if self.source.picture_permission() == ScreenPermission::NotAllowed {
+            return Outcome::failed(self.permission_text(), detail);
+        }
+        if let Err(message) = self.cancel.check().map_err(|_| format!("Stopped: {}.", self.cancel.reason())) {
+            return Outcome::failed(message, detail);
+        }
+        let refused = match target {
+            ShotTarget::Front => self.deny_front(&detail),
+            ShotTarget::Window { app, title } => self.window(app.as_deref(), title.as_deref()).ok().and_then(|(w, _)| self.deny_window(&w, &detail)),
+            _ => None,
+        };
+        if let Some(refused) = refused {
+            return refused;
+        }
+        let mut shot = match self.source.capture(target, false) {
+            Ok(shot) => shot,
+            Err(error) => return Outcome::failed(self.describe_error(error, "the screen"), detail),
+        };
+        // A refused window that shows in the picture is painted flat grey where it shows, so nothing of it leaves this computer.
+        if !matches!(target, ShotTarget::Window { .. }) {
+            if let Ok(windows) = self.visible() {
+                let mut above: Vec<Rect> = Vec::new();
+                let mut hidden: Vec<Rect> = Vec::new();
+                for window in &windows {
+                    if self.window_refused(window) {
+                        hidden.extend(picture::visible_parts(window.frame, &above));
+                    }
+                    above.push(window.frame);
+                }
+                picture::fill_hidden(&mut shot.image, shot.frame, &hidden);
+            }
+        }
+        let original = shot.image.dimensions();
+        let encoded = match screen::encode_sized(&shot.image, long_edge.unwrap_or(screen::MAX_SIDE), screen::MAX_JPEG_BYTES) {
+            Ok(encoded) => encoded,
+            Err(message) => return Outcome::failed(message, detail),
+        };
+        let kind = match target {
+            ShotTarget::Front | ShotTarget::Display(_) => "display",
+            ShotTarget::Window { .. } => "window",
+            ShotTarget::Region(_) => "region",
+        };
+        let front = self.front_window().ok().map(|w| json!({"app": w.app, "window": w.title, "frame": Self::rect_json(&w.frame)}));
+        let facts = json!({
+            "kind": kind, "display_number": shot.display_number, "display_count": shot.display_count, "display": Self::rect_json(&shot.display),
+            "frame": Self::rect_json(&shot.frame), "width": encoded.width, "height": encoded.height, "source_width": original.0, "source_height": original.1,
+            "scaled": (encoded.width, encoded.height) != original, "jpeg_bytes": encoded.jpeg.len(),
+            "pointer": shot.pointer.map(|p| json!({"x": p.x, "y": p.y})), "front": front,
+        });
+        let data = base64::engine::general_purpose::STANDARD.encode(&encoded.jpeg);
+        let text = facts.to_string();
+        Outcome::done(text.clone(), detail).with_blocks(vec![json!({"type": "text", "text": text}), json!({"type": "image", "data": data, "mimeType": "image/jpeg"})])
+    }
+
+    /// `desktop_print`: the display of the front window as a 32 by 32 grey grid, for the voice agent to tell whether the screen moved.
+    fn print(&self) -> Outcome {
+        let detail = "grey print".to_string();
+        if self.source.picture_permission() == ScreenPermission::NotAllowed {
+            return Outcome::failed(self.permission_text(), detail);
+        }
+        if let Some(refused) = self.deny_front(&detail) {
+            return refused;
+        }
+        match self.source.capture(&ShotTarget::Front, true) {
+            Ok(shot) => {
+                let cells = picture::grey_print(&shot.image);
+                let data = base64::engine::general_purpose::STANDARD.encode(cells);
+                Outcome::done(json!({"width": picture::PRINT_SIDE, "height": picture::PRINT_SIDE, "cells": data, "display_number": shot.display_number}).to_string(), detail)
+            }
+            Err(error) => Outcome::failed(self.describe_error(error, "the screen"), detail),
+        }
+    }
+
+    /// The point of a ref's element or a screen point where a pointer call goes, refused over ironpet's own windows.
+    fn aim_point(&self, aim: &Aim, verb: &str) -> Result<Point, Outcome> {
+        match aim {
+            Aim::Screen(point) => Ok(*point),
+            Aim::Ref(reference) => {
+                let entry = self.entry(reference).map_err(|m| Outcome::failed(m, format!("{verb}, ref {}", shown(reference, 40))))?;
+                let frame = self.source.frame(entry.handle).map_err(|e| Outcome::failed(self.element_error(e, reference, &entry), format!("{verb} on {}", Self::log_label(&entry))))?;
+                let window = self.window_of(&entry).map_err(|m| Outcome::failed(m, format!("{verb} on {}", Self::log_label(&entry))))?;
+                if frame.width <= 0.0 || frame.height <= 0.0 || !window.frame.contains(frame.center()) {
+                    return Err(Outcome::failed(
+                        format!("{} is not visible in its window, so there is nowhere to aim. Scroll it into view and take a new desktop_snapshot.", Self::label(&entry)),
+                        format!("{verb} on {}", Self::log_label(&entry)),
+                    ));
+                }
+                Ok(frame.center())
+            }
+            Aim::Window { .. } => Err(Outcome::failed("Give ref, or screen_x and screen_y.".into(), verb.to_string())),
+        }
+    }
+
+    fn hover(&self, aim: &Aim) -> Outcome {
+        let point = match self.aim_point(aim, "hover") {
+            Ok(point) => point,
+            Err(outcome) => return outcome,
+        };
+        let detail = format!("hover at ({:.0}, {:.0})", point.x, point.y);
+        if self.source.window_at(point) == Some(self.source.own_pid()) {
+            return Outcome::failed(self.own(), detail);
+        }
+        if let Some(refused) = self.deny_point(point, &detail) {
+            return refused;
+        }
+        match self.source.move_pointer(point, &self.cancel) {
+            Ok(_) => Outcome::done(format!("The pointer is at screen point ({:.0}, {:.0}).", point.x, point.y), detail),
+            Err(error) => Outcome::failed(self.describe_error(error, "the pointer"), detail),
+        }
+    }
+
+    /// A click or a scroll at a point of the screen. No window is brought to the front: the system gives the focus to what is clicked.
+    fn screen_pointer(&self, point: Point, what: &Pointer, verb: &str) -> Outcome {
+        let detail = format!("{verb} at ({:.0}, {:.0}) on the screen", point.x, point.y);
+        if self.source.window_at(point) == Some(self.source.own_pid()) {
+            return Outcome::failed(self.own(), detail);
+        }
+        if let Some(refused) = self.deny_point(point, &detail) {
+            return refused;
+        }
+        let kind = match what {
+            Pointer::Click { button, count, modifiers } => match keys::parse_modifiers(modifiers, self.platform) {
+                Ok(modifiers) => MouseKind::Click { button: *button, count: *count, modifiers },
+                Err(message) => return Outcome::failed(message, detail),
+            },
+            Pointer::Scroll { direction, amount } => MouseKind::Scroll { direction: *direction, lines: *amount },
+        };
+        match self.source.send_mouse(point, &kind, &self.cancel) {
+            Ok(_) => {
+                let done = match what {
+                    Pointer::Click { button, count, .. } => format!("Clicked {} {} at screen point ({:.0}, {:.0}).", if *button == MouseButton::Left { "left" } else { "right" }, if *count == 2 { "twice" } else { "once" }, point.x, point.y),
+                    Pointer::Scroll { direction, amount } => format!("Scrolled {} {amount} lines at screen point ({:.0}, {:.0}). Refs may be stale now: take a new desktop_snapshot.", format!("{direction:?}").to_lowercase(), point.x, point.y),
+                };
+                Outcome::done(done, detail)
+            }
+            Err(error) => Outcome::failed(self.describe_error(error, "the screen"), detail),
+        }
+    }
+
+    fn drag(&self, path: &[Point]) -> Outcome {
+        let (from, to) = (path[0], path[path.len() - 1]);
+        let detail = format!("drag from ({:.0}, {:.0}) to ({:.0}, {:.0}), {} points", from.x, from.y, to.x, to.y, path.len());
+        let own = self.source.own_pid();
+        if self.source.window_at(from) == Some(own) || self.source.window_at(to) == Some(own) {
+            return Outcome::failed(self.own(), detail);
+        }
+        if let Some(refused) = path.iter().find_map(|p| self.deny_point(*p, &detail)) {
+            return refused;
+        }
+        match self.source.drag(path, &self.cancel) {
+            Ok(_) => Outcome::done("Drag sent. It is not confirmed that the app took it. Look at the screen that follows.".into(), detail),
+            Err(error) => Outcome::failed(self.describe_error(error, "the screen"), detail),
+        }
+    }
+
+    fn system_key(&self, key: SystemKey, count: Option<i64>) -> Outcome {
+        let presses = key.presses(count);
+        let detail = format!("system key {} x{presses}", key.name());
+        let reads = key.reads_volume();
+        let before = if reads { self.source.output_volume() } else { None };
+        if let Err(error) = self.source.system_key(key, presses, &self.cancel) {
+            return Outcome::failed(self.describe_error(error, "the system"), detail);
+        }
+        if !reads {
+            let text = match key {
+                SystemKey::BrightnessUp | SystemKey::BrightnessDown => format!("Pressed {} {}. ironpet cannot read the brightness back.", key.spoken(), if presses == 1 { "once".to_string() } else { format!("{presses} times") }),
+                SystemKey::PlayPause | SystemKey::NextTrack | SystemKey::PreviousTrack => format!("Sent {} to the media controls.", key.spoken()),
+                _ => format!("Sent {}. Sent to the whole system, so another app may be in front now. The next action reads the front app first.", key.spoken()),
+            };
+            return Outcome::done(text, detail);
+        }
+        // The level settles shortly after the last press: read every 50 ms for at most 0.6 s, and stop at the first read that moved.
+        let moved = |a: Option<(f64, bool)>, b: Option<(f64, bool)>| match (a, b) {
+            (Some((x, m)), Some((y, n))) => if key == SystemKey::Mute { m != n } else { (x - y).abs() > 0.0005 },
+            _ => true,
+        };
+        let mut after = self.source.output_volume();
+        let mut waited = 0;
+        while before.is_some() && !moved(before, after) && waited < 12 {
+            std::thread::sleep(Duration::from_millis(50));
+            waited += 1;
+            after = self.source.output_volume();
+        }
+        let (text, ok) = volume_text(key, presses, before, after);
+        if ok { Outcome::done(text, detail) } else { Outcome::failed(text, detail) }
+    }
+
+    /// `desktop_menu_bar`: the menus of the front app and the status items, or, with a name, the menu of the one item that name picks.
+    fn menu_bar(&self, name: Option<&str>) -> Outcome {
+        let entries = match self.source.menu_bar() {
+            Ok(entries) => entries,
+            Err(error) => return Outcome::failed(self.describe_error(error, "the menu bar"), "menu bar".into()),
+        };
+        // The menus of a refused app are not listed, so none can be opened or read.
+        let never = privacy::never_capture();
+        // The source opens an item by its place in its own list, so each kept entry remembers that place.
+        let (origin, entries): (Vec<usize>, Vec<MenuBarEntry>) = entries.into_iter().enumerate().filter(|(_, e)| !privacy::refused_app(&never, &self.source.bundle_id(e.pid), &e.app)).unzip();
+        let line = |e: &MenuBarEntry| format!("{} - {}", e.app, e.name);
+        let Some(query) = name else {
+            let list: Vec<Value> = entries.iter().map(|e| json!({"app": shown(&e.app, 60), "name": shown(&e.name, 60), "status_item": e.status_item})).collect();
+            return Outcome::done(json!({"items": list}).to_string(), format!("{} items", entries.len()));
+        };
+        let wanted = query.trim().to_lowercase();
+        let candidates: Vec<String> = entries.iter().map(|e| format!("{} {}", e.app, e.name).to_lowercase()).collect();
+        let exact: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| e.name.to_lowercase() == wanted || e.app.to_lowercase() == wanted || line(e).to_lowercase() == wanted).map(|(i, _)| i).collect();
+        let picks = if exact.is_empty() { candidates.iter().enumerate().filter(|(_, c)| c.contains(&wanted)).map(|(i, _)| i).collect() } else { exact };
+        let detail = format!("menu {}", shown(query, 60));
+        let index = match picks.as_slice() {
+            [one] => *one,
+            [] => {
+                let found: Vec<String> = entries.iter().take(30).map(&line).collect();
+                return Outcome::failed(format!("No menu bar item matches \"{}\". Found: {}.", shown(query, 60), found.join(", ")), detail);
+            }
+            many => {
+                let found: Vec<String> = many.iter().map(|i| line(&entries[*i])).collect();
+                return Outcome::failed(format!("Several menu bar items match \"{}\": {}. Ask the user which one.", shown(query, 60), found.join(", ")), detail);
+            }
+        };
+        let budget = Budget::new(READ_MAX_ELEMENTS, Duration::from_secs(outline::MAX_SECONDS));
+        let opened = match self.source.open_menu_bar_item(origin[index], 4, &budget, &self.cancel) {
+            Ok(opened) => opened,
+            Err(error) => return Outcome::failed(self.describe_error(error, &entries[index].app), detail),
+        };
+        let elements = self.elements_json(&opened.tree, &opened.app, &opened.name, opened.pid);
+        let frame = opened.frame.as_ref().map(Self::rect_json);
+        let answer = json!({
+            "app": opened.app, "window": opened.name, "pid": opened.pid, "frame": frame, "displays": self.source.displays().iter().map(Self::rect_json).collect::<Vec<_>>(),
+            "truncated": budget.stopped(), "elements": elements,
+        });
+        Outcome::done(answer.to_string(), detail)
+    }
+
+    /// `desktop_element_at`: the element under a point of the screen, with a ref for it.
+    fn element_at(&self, point: Point) -> Outcome {
+        let detail = format!("element at ({:.0}, {:.0})", point.x, point.y);
+        if self.source.window_at(point) == Some(self.source.own_pid()) {
+            return Outcome::failed(self.own(), detail);
+        }
+        if let Some(refused) = self.deny_point(point, &detail) {
+            return refused;
+        }
+        match self.source.element_at(point) {
+            Ok(Some((pid, node))) => {
+                if pid == self.source.own_pid() {
+                    return Outcome::failed(self.own(), detail);
+                }
+                // The element can belong to an app with no window at that point (a status item, a popover).
+                let owner = self.visible().ok().and_then(|w| w.into_iter().find(|w| w.pid == pid).map(|w| w.app)).unwrap_or_default();
+                if privacy::refused_app(&privacy::never_capture(), &self.source.bundle_id(pid), &owner) {
+                    return self.refusal(&detail);
+                }
+                let app = self.visible().ok().and_then(|w| w.into_iter().find(|w| w.pid == pid).map(|w| w.app)).unwrap_or_default();
+                let mut dropped = Vec::new();
+                let reference = self.make_ref(&node, &app, "", &mut dropped, pid);
+                self.source.release(&dropped);
+                let role = node.role.strip_prefix("AX").unwrap_or(&node.role).to_string();
+                let mut item = json!({"ref": reference, "app": app, "role": role, "secure": node.secure});
+                if let Some(name) = outline::name_text(&node, false) {
+                    item["name"] = json!(name);
+                }
+                if let Some(frame) = &node.frame {
+                    item["frame"] = Self::rect_json(frame);
+                }
+                Outcome::done(item.to_string(), detail)
+            }
+            Ok(None) => Outcome::failed("There is no element at that point.".into(), detail),
+            Err(error) => Outcome::failed(self.describe_error(error, "the screen"), detail),
+        }
+    }
+}
+
+/// What the agent reads when Screen Recording is not allowed for ironpet on this computer.
+pub fn screen_recording_text(device: &str) -> String {
+    format!("Screen Recording is not allowed for ironpet on {device}. Someone at {device} has to allow it in System Settings, Privacy & Security, Screen Recording, and then restart ironpet.")
+}
+
 enum Pointer {
     Click { button: MouseButton, count: u8, modifiers: Vec<String> },
     Scroll { direction: Direction, amount: u32 },
@@ -986,6 +1527,11 @@ pub struct DesktopGroup {
     gate: Arc<Gate>,
     timeout: Duration,
     calls: Arc<Calls>,
+    /// The voice agent switch of this pairing. The picture tools need it as well as Desktop control, so a server that is not the voice
+    /// agent's cannot take a picture of this screen with Desktop control alone. None: the pictures are refused.
+    voice_switch: Option<SwitchStore>,
+    /// Set once this run of the app asked the system for Screen Recording, so it asks once.
+    asked_screen: Arc<AtomicBool>,
 }
 
 impl DesktopGroup {
@@ -1003,7 +1549,19 @@ impl DesktopGroup {
             gate: Arc::default(),
             timeout: CALL_TIMEOUT,
             calls: Arc::default(),
+            voice_switch: None,
+            asked_screen: Arc::default(),
         }
+    }
+
+    /// The voice agent switch of this pairing (`voice_agent_here::switch_store`).
+    pub fn with_voice_switch(mut self, voice_switch: SwitchStore) -> Self {
+        self.voice_switch = Some(voice_switch);
+        self
+    }
+
+    fn voice_on(&self) -> bool {
+        self.voice_switch.as_ref().is_some_and(|s| s.is_on(&self.context.key))
     }
 
     /// A shorter time for a call, for tests.
@@ -1042,6 +1600,10 @@ impl DesktopGroup {
     /// Forgets every ref of this pairing and lets go of their elements.
     pub fn forget(&self) {
         self.calls.stop("Desktop control turned off");
+        // A hovered pointer goes back, and an open menu closes, whatever ended the run.
+        if let Some(source) = &self.source {
+            source.restore_pointer();
+        }
         let handles = self.refs.forget(&self.context.key);
         if let (Some(source), false) = (&self.source, handles.is_empty()) {
             source.release(&handles);
@@ -1126,7 +1688,10 @@ impl DesktopGroup {
                     row = row.refused(&note);
                 }
                 self.log.append(&row);
-                Answer::Result { text: outcome.text, is_error: !outcome.ok }
+                match outcome.blocks {
+                    Some(content) if outcome.ok => Answer::Blocks { content, is_error: false },
+                    _ => Answer::Result { text: outcome.text, is_error: !outcome.ok },
+                }
             }
             Err(Unfinished::Hung) => {
                 // The agent is told the call timed out, so the worker sends nothing more from here on.
@@ -1196,6 +1761,19 @@ impl Handler for DesktopGroup {
             Ok(request) => request,
             Err(message) => return self.refuse(agent, name, &target, message.clone(), &message),
         };
+        if PICTURE_TOOL_NAMES.contains(&name) {
+            if !self.voice_on() {
+                let text = format!("The voice agent is turned off for {device}, so no picture of the screen was taken. To allow it, open ironpet on {device}, go to Settings, then Desktop agent, and turn on \"{}\".", crate::voice_agent_here::SWITCH_LABEL);
+                return self.refuse(agent, name, &target, text, "the voice agent is off on this computer");
+            }
+            if source.picture_permission() == ScreenPermission::NotAllowed {
+                // The system's dialog shows once for a run of the app. The call asks and takes nothing.
+                if !self.asked_screen.swap(true, Ordering::SeqCst) {
+                    source.request_picture_permission();
+                }
+                return self.refuse(agent, name, &target, screen_recording_text(device), "Screen Recording is not allowed");
+            }
+        }
         self.run(source, name, request, agent, &target)
     }
 }
@@ -1352,6 +1930,62 @@ pub fn agent_definitions(platform: Platform, device_name: &str) -> Vec<Value> {
             "description": format!("Opens a web address (https or http) on {computer}, in the browser named or the default one.\n\n{GUIDE}"),
             "inputSchema": schema(json!({"url": text("The address"), "browser": text("The browser's name. Default: the default browser")}), &["url"]),
         }),
+        json!({
+            "name": DESKTOP_SCREEN,
+            "description": format!("A picture of the screen of {computer} as a JPEG, without ironpet's own windows, and the facts that map a pixel of it to a point of the screen. By default the display that holds the window in front. Needs Screen Recording and the voice agent switch on {device}.\n\n{GUIDE}", device = device_name),
+            "inputSchema": schema(json!({
+                "display": json!({"type": "integer", "description": "A display, counted from 1"}),
+                "app": text("An app, for a picture of one of its windows"),
+                "window": text("A part of the window title"),
+                "region": json!({"type": "object", "description": "A part of a display in screen points", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}}}),
+                "long_edge": json!({"type": "integer", "description": "The longest side of the picture in pixels, at most 1920"}),
+            }), &[]),
+        }),
+        json!({
+            "name": DESKTOP_PRINT,
+            "description": format!("A grey 32 by 32 print of the display of the window in front on {computer}, as JSON, to tell whether the screen moved. Needs Screen Recording and the voice agent switch on {device}.\n\n{GUIDE}", device = device_name),
+            "inputSchema": schema(json!({}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_HOVER,
+            "description": format!("Moves the pointer on {computer} to an element or a point of the screen and leaves it there. Use desktop_pointer_back to put it back.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"ref": text("An element's ref"), "screen_x": json!({"type": "number", "description": "x in screen points"}), "screen_y": json!({"type": "number", "description": "y in screen points"})}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_POINTER_BACK,
+            "description": format!("Puts the pointer on {computer} back where desktop_hover found it, unless the user moved it since.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_DRAG,
+            "description": format!("Presses the left button on {computer} at the first point of the path, moves along it and lets go at the last point. Points are screen points.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"path": json!({"type": "array", "description": "Two to 202 points, each [x, y]", "items": {"type": "array", "items": {"type": "number"}}})}), &["path"]),
+        }),
+        json!({
+            "name": DESKTOP_SYSTEM_KEY,
+            "description": format!("Presses a system key on {computer}: volume_up, volume_down, mute, brightness_up, brightness_down, play_pause, next_track, previous_track, app_switcher, spotlight or mission_control.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"name": text("The key"), "count": json!({"type": "integer", "description": "Presses for volume and brightness, 1 to 16"})}), &["name"]),
+        }),
+        json!({
+            "name": DESKTOP_SHOW_MENU,
+            "description": format!("Opens the context menu of an element on {computer}.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"ref": text("An element's ref")}), &["ref"]),
+        }),
+        json!({
+            "name": DESKTOP_MENU_BAR,
+            "description": format!("Lists the menus of the app in front and the status items of the menu bar on {computer}, or with a name opens that one and reads its menu like desktop_read.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"name": text("A menu or status item. Without it the items are listed")}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_CLOSE_MENU,
+            "description": format!("Closes the menu desktop_menu_bar opened on {computer}.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_ELEMENT_AT,
+            "description": format!("The element under a point of the screen on {computer}, with a ref.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"screen_x": json!({"type": "number"}), "screen_y": json!({"type": "number"})}), &["screen_x", "screen_y"]),
+        }),
     ]
 }
 
@@ -1389,6 +2023,13 @@ mod tests {
         /// A text typed as this many runs, each checking the cancel flag, as a real source does.
         type_runs: AtomicUsize,
         frames: Mutex<HashMap<u64, Rect>>,
+        /// Screen Recording, for the picture tools.
+        picture_allowed: AtomicBool,
+        picture_requests: AtomicUsize,
+        pointer: Mutex<picture::PointerMemory>,
+        pointer_at: Mutex<Point>,
+        volume: Mutex<(f64, bool)>,
+        secure_focus: AtomicBool,
     }
 
     fn node(handle: u64, role: &str, name: &str, children: Vec<Node>) -> Node {
@@ -1396,7 +2037,7 @@ mod tests {
     }
 
     fn window(app: &str, title: &str, id: u64, pid: u32) -> DesktopWindow {
-        DesktopWindow { app: app.into(), title: title.into(), id, pid, focused: id == 1, frame: Rect::new(100.0, 200.0, 800.0, 600.0) }
+        DesktopWindow { app: app.into(), title: title.into(), id, pid, focused: id == 1, frame: Rect::new(100.0, 200.0, 800.0, 600.0), bundle_id: String::new() }
     }
 
     impl Fake {
@@ -1424,6 +2065,12 @@ mod tests {
                 press_ms: Default::default(),
                 type_runs: AtomicUsize::new(0),
                 frames: Mutex::new(HashMap::new()),
+                picture_allowed: AtomicBool::new(true),
+                picture_requests: AtomicUsize::new(0),
+                pointer: Mutex::default(),
+                pointer_at: Mutex::new(Point { x: 5.0, y: 6.0 }),
+                volume: Mutex::new((0.5, false)),
+                secure_focus: AtomicBool::new(false),
             }
         }
 
@@ -1555,6 +2202,69 @@ mod tests {
         }
         fn release(&self, handles: &[u64]) {
             self.released.lock().unwrap().extend_from_slice(handles);
+        }
+        fn focused_secure(&self) -> bool {
+            self.secure_focus.load(Ordering::SeqCst)
+        }
+        fn picture_permission(&self) -> ScreenPermission {
+            if self.picture_allowed.load(Ordering::SeqCst) { ScreenPermission::Allowed } else { ScreenPermission::NotAllowed }
+        }
+        fn request_picture_permission(&self) {
+            self.picture_requests.fetch_add(1, Ordering::SeqCst);
+        }
+        fn capture(&self, target: &ShotTarget, nominal: bool) -> Result<Shot, SourceError> {
+            self.log(format!("capture {target:?} nominal={nominal}"));
+            let image = image::RgbaImage::from_pixel(2560, 1440, image::Rgba([30, 90, 160, 255]));
+            Ok(Shot { image, frame: Rect::new(-1280.0, 0.0, 1280.0, 720.0), display: Rect::new(-1280.0, 0.0, 1280.0, 720.0), display_number: 2, display_count: 2, pointer: Some(Point { x: -100.0, y: 50.0 }) })
+        }
+        fn move_pointer(&self, point: Point, _: &Cancel) -> Result<String, SourceError> {
+            let mut at = self.pointer_at.lock().unwrap();
+            self.pointer.lock().unwrap().moved(*at, point);
+            *at = point;
+            self.log(format!("hover {:.0},{:.0}", point.x, point.y));
+            Ok("moved".into())
+        }
+        fn restore_pointer(&self) {
+            let mut at = self.pointer_at.lock().unwrap();
+            if let Some(back) = self.pointer.lock().unwrap().restore(*at) {
+                *at = back;
+                self.log(format!("pointer back {:.0},{:.0}", back.x, back.y));
+            }
+        }
+        fn drag(&self, path: &[Point], _: &Cancel) -> Result<String, SourceError> {
+            self.log(format!("drag {}", path.iter().map(|p| format!("{:.0},{:.0}", p.x, p.y)).collect::<Vec<_>>().join(" ")));
+            Ok("sent".into())
+        }
+        fn system_key(&self, key: SystemKey, count: u32, _: &Cancel) -> Result<String, SourceError> {
+            self.log(format!("system key {} x{count} {:?}", key.name(), key.event()));
+            let mut volume = self.volume.lock().unwrap();
+            match key {
+                SystemKey::VolumeUp => volume.0 = (volume.0 + 0.0625 * count as f64).min(1.0),
+                SystemKey::Mute => volume.1 = !volume.1,
+                _ => {}
+            }
+            Ok("sent".into())
+        }
+        fn output_volume(&self) -> Option<(f64, bool)> {
+            Some(*self.volume.lock().unwrap())
+        }
+        fn show_menu(&self, handle: u64, _: &Cancel) -> Result<String, SourceError> {
+            self.log(format!("show menu {handle}"));
+            Ok("Opened the menu of".into())
+        }
+        fn menu_bar(&self) -> Result<Vec<MenuBarEntry>, SourceError> {
+            Ok(vec![
+                MenuBarEntry { pid: 10, app: "Notes".into(), name: "File".into(), status_item: false },
+                MenuBarEntry { pid: 10, app: "Notes".into(), name: "Edit".into(), status_item: false },
+                MenuBarEntry { pid: 12, app: "Clock".into(), name: "Time".into(), status_item: true },
+            ])
+        }
+        fn open_menu_bar_item(&self, index: usize, _: usize, _: &Budget, _: &Cancel) -> Result<OpenedMenu, SourceError> {
+            self.log(format!("open menu bar item {index}"));
+            Ok(OpenedMenu { app: "Notes".into(), pid: 10, name: "File".into(), frame: None, tree: node(70, "AXMenu", "File", vec![node(71, "AXMenuItem", "New Note", vec![]), node(72, "AXMenuItem", "Close", vec![])]) })
+        }
+        fn close_menu(&self, _: &Cancel) {
+            self.log("close menu");
         }
     }
 
@@ -2424,5 +3134,278 @@ mod tests {
             let (text, is_error) = call(&off, name, json!({"app": "Notes", "name": "Notes", "url": "https://example.com"}));
             assert!(is_error && text.contains("Desktop control"), "{name}: {text}");
         }
+    }
+
+    fn setup_voice(voice_on: bool) -> (tempfile::TempDir, Arc<Fake>, DesktopGroup) {
+        let (dir, source, group) = setup(true, Fake::new());
+        let store = crate::voice_agent_here::switch_store(dir.path());
+        if voice_on {
+            store.set("key-1", true).unwrap();
+        }
+        (dir, source, group.with_voice_switch(store))
+    }
+
+    fn blocks(answer: Answer) -> Vec<Value> {
+        match answer {
+            Answer::Blocks { content, is_error: false } => content,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_picture_is_a_jpeg_with_the_facts_that_map_its_pixels_and_only_with_the_voice_switch_on() {
+        let (dir, source, group) = setup_voice(true);
+        let content = blocks(group.call(DESKTOP_SCREEN, &args(json!({"long_edge": 1568})), Some("desktop-agent")));
+        assert_eq!(content[1]["mimeType"], "image/jpeg");
+        let jpeg = base64::engine::general_purpose::STANDARD.decode(content[1]["data"].as_str().unwrap()).unwrap();
+        assert!(jpeg.len() <= screen::MAX_JPEG_BYTES && jpeg.starts_with(&[0xFF, 0xD8]));
+        let facts: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!((facts["width"].as_u64(), facts["height"].as_u64()), (Some(1568), Some(882)));
+        assert_eq!((facts["display_number"].as_u64(), facts["display_count"].as_u64()), (Some(2), Some(2)));
+        assert_eq!(facts["display"]["x"], -1280.0);
+        assert_eq!(facts["scaled"], true);
+        assert!(source.calls().iter().any(|c| c.starts_with("capture Front nominal=false")));
+        assert!(log_text(&dir).contains("desktop_screen"));
+        let (_dir, source, off) = setup_voice(false);
+        let (text, is_error) = result(off.call(DESKTOP_SCREEN, &args(json!({})), Some("desktop-agent")));
+        assert!(is_error && text.contains("voice agent is turned off"), "{text}");
+        assert!(source.calls().is_empty(), "nothing was captured");
+        let (text, is_error) = result(off.call(DESKTOP_PRINT, &args(json!({})), None));
+        assert!(is_error && text.contains("voice agent is turned off"), "{text}");
+    }
+
+    #[test]
+    fn without_screen_recording_no_picture_is_taken_and_the_system_is_asked_once() {
+        let (_dir, source, group) = setup_voice(true);
+        source.picture_allowed.store(false, Ordering::SeqCst);
+        for _ in 0..2 {
+            let (text, is_error) = result(group.call(DESKTOP_SCREEN, &args(json!({})), None));
+            assert!(is_error && text.starts_with("Screen Recording is not allowed for ironpet on Office PC"), "{text}");
+        }
+        assert_eq!(source.picture_requests.load(Ordering::SeqCst), 1);
+        assert!(!source.calls().iter().any(|c| c.starts_with("capture")));
+        // The text read says so too, so the server hides the pixel tools.
+        let (read, _) = call(&group, DESKTOP_READ, json!({}));
+        assert!(read.contains("\"screen_recording\":false"), "{read}");
+    }
+
+    #[test]
+    fn the_print_is_a_32_by_32_grey_grid_from_a_nominal_capture() {
+        let (_dir, source, group) = setup_voice(true);
+        let (text, is_error) = call(&group, DESKTOP_PRINT, json!({}));
+        assert!(!is_error, "{text}");
+        let value: Value = serde_json::from_str(&text).unwrap();
+        let cells = base64::engine::general_purpose::STANDARD.decode(value["cells"].as_str().unwrap()).unwrap();
+        assert_eq!((value["width"].as_u64(), value["height"].as_u64(), cells.len()), (Some(32), Some(32), 1024));
+        assert!(source.calls().iter().any(|c| c == "capture Front nominal=true"));
+    }
+
+    #[test]
+    fn a_click_at_a_screen_point_posts_that_point_and_never_over_ironpets_own_window() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        let (text, is_error) = call(&group, DESKTOP_CLICK, json!({"screen_x": -1280.5, "screen_y": 360.0, "count": 2}));
+        assert!(!is_error && text.contains("twice"), "{text}");
+        assert!(source.calls().iter().any(|c| c.starts_with("mouse -1280,360 Click") && c.contains("count: 2")), "{:?}", source.calls());
+        *source.at_point.lock().unwrap() = Some(OWN);
+        let before = source.calls().len();
+        let (text, is_error) = call(&group, DESKTOP_CLICK, json!({"screen_x": 10, "screen_y": 10}));
+        assert!(is_error && text.contains("ironpet's own window"), "{text}");
+        assert_eq!(source.calls().len(), before);
+        let (text, is_error) = call(&group, DESKTOP_CLICK, json!({"screen_x": 10}));
+        assert!(is_error && text.contains("screen_x and screen_y"), "{text}");
+    }
+
+    #[test]
+    fn a_drag_follows_the_path_and_an_element_at_a_point_is_asked_for_by_screen_point() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        let (text, is_error) = call(&group, DESKTOP_DRAG, json!({"path": [[10, 20], [60, 20], [60, 90]]}));
+        assert!(!is_error && text.contains("not confirmed"), "{text}");
+        assert!(source.calls().contains(&"drag 10,20 60,20 60,90".to_string()));
+        let (text, is_error) = call(&group, DESKTOP_DRAG, json!({"path": [[10, 20]]}));
+        assert!(is_error && text.contains("2 to"), "{text}");
+        let (text, is_error) = call(&group, DESKTOP_ELEMENT_AT, json!({"screen_x": 5}));
+        assert!(is_error, "{text}");
+    }
+
+    #[test]
+    fn a_hover_goes_back_on_the_servers_word_and_when_desktop_control_goes_off_but_not_over_the_users_move() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        let (_, is_error) = call(&group, DESKTOP_HOVER, json!({"screen_x": 300, "screen_y": 400}));
+        assert!(!is_error);
+        let (_, is_error) = call(&group, DESKTOP_POINTER_BACK, json!({}));
+        assert!(!is_error);
+        assert!(source.calls().contains(&"pointer back 5,6".to_string()), "{:?}", source.calls());
+        // The user moves the mouse after a hover: nothing is put back.
+        call(&group, DESKTOP_HOVER, json!({"screen_x": 300, "screen_y": 400}));
+        *source.pointer_at.lock().unwrap() = Point { x: 900.0, y: 900.0 };
+        call(&group, DESKTOP_POINTER_BACK, json!({}));
+        assert_eq!(source.calls().iter().filter(|c| c.starts_with("pointer back")).count(), 1);
+        // Turning Desktop control off puts it back too.
+        call(&group, DESKTOP_HOVER, json!({"screen_x": 300, "screen_y": 400}));
+        group.forget();
+        assert_eq!(source.calls().iter().filter(|c| c.starts_with("pointer back")).count(), 2);
+    }
+
+    #[test]
+    fn each_system_key_maps_to_its_event_and_a_volume_key_reads_the_level_back_from_this_computer() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        for key in SystemKey::ALL {
+            let (text, is_error) = call(&group, DESKTOP_SYSTEM_KEY, json!({"name": key.name()}));
+            assert!(!is_error || key.reads_volume(), "{}: {text}", key.name());
+        }
+        let calls = source.calls();
+        assert!(calls.iter().any(|c| c.starts_with("system key volume_up") && c.contains("Media(0)")));
+        assert!(calls.iter().any(|c| c.starts_with("system key mute") && c.contains("Media(7)")));
+        assert!(calls.iter().any(|c| c.starts_with("system key play_pause") && c.contains("Media(16)")));
+        assert!(calls.iter().any(|c| c.starts_with("system key mission_control") && c.contains("Key { code: 160, command: false }")));
+        assert!(calls.iter().any(|c| c.starts_with("system key spotlight") && c.contains("Key { code: 49, command: true }")));
+        let (text, is_error) = call(&group, DESKTOP_SYSTEM_KEY, json!({"name": "Volume Up", "count": 2}));
+        assert!(!is_error && text.contains("Volume is"), "{text}");
+        assert!(source.calls().iter().any(|c| c.starts_with("system key volume_up x2")));
+        let (text, is_error) = call(&group, DESKTOP_SYSTEM_KEY, json!({"name": "eject"}));
+        assert!(is_error && text.contains("volume_up") && text.contains("mission_control"), "{text}");
+    }
+
+    #[test]
+    fn show_menu_opens_the_menu_of_a_ref_and_the_menu_bar_lists_items_then_reads_the_one_opened_with_refs() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        let (text, _) = call(&group, DESKTOP_SNAPSHOT, json!({"app": "Notes"}));
+        let add = ref_of(&text, "button \"Add\"");
+        let (text, is_error) = call(&group, DESKTOP_SHOW_MENU, json!({"ref": add}));
+        assert!(!is_error && text.contains("Opened the menu of"), "{text}");
+        assert!(source.calls().contains(&"show menu 2".to_string()));
+        let (text, is_error) = call(&group, DESKTOP_MENU_BAR, json!({}));
+        let list: Value = serde_json::from_str(&text).unwrap();
+        assert!(!is_error && list["items"].as_array().unwrap().len() == 3 && list["items"][2]["status_item"] == true, "{text}");
+        let (text, is_error) = call(&group, DESKTOP_MENU_BAR, json!({"name": "file"}));
+        assert!(!is_error, "{text}");
+        let read: Value = serde_json::from_str(&text).unwrap();
+        let names: Vec<&str> = read["elements"].as_array().unwrap().iter().filter_map(|e| e["name"].as_str()).collect();
+        assert_eq!(names, ["File", "New Note", "Close"]);
+        assert!(read["elements"][1]["ref"].as_str().is_some_and(|r| !r.is_empty()));
+        let (text, is_error) = call(&group, DESKTOP_MENU_BAR, json!({"name": "e"}));
+        assert!(is_error && text.contains("Several"), "{text}");
+        let (_, is_error) = call(&group, DESKTOP_CLOSE_MENU, json!({}));
+        assert!(!is_error && source.calls().contains(&"close menu".to_string()));
+    }
+
+    fn listed(app: &str, title: &str, id: u64, pid: u32, bundle: &str, frame: Rect) -> DesktopWindow {
+        DesktopWindow { app: app.into(), title: title.into(), id, pid, focused: true, frame, bundle_id: bundle.into() }
+    }
+
+    /// A computer with Notes in front and three windows the privacy rules refuse, each on a place of its own.
+    fn private_setup() -> (tempfile::TempDir, Arc<Fake>, DesktopGroup) {
+        let mut fake = Fake::new();
+        fake.windows = vec![
+            listed("1Password", "Vault", 11, 20, "com.1password.1password", Rect::new(1000.0, 0.0, 300.0, 300.0)),
+            listed("Safari", "Shop - Private Browsing", 12, 21, "com.apple.Safari", Rect::new(1400.0, 0.0, 300.0, 300.0)),
+            listed("SecretApp", "Notes to self", 13, 22, "com.example.secretapp", Rect::new(1800.0, 0.0, 300.0, 300.0)),
+            window("Notes", "Shopping list", 1, 10),
+            window("ironpet", "Settings", 4, OWN),
+        ];
+        setup_with_voice(fake)
+    }
+
+    fn setup_with_voice(fake: Fake) -> (tempfile::TempDir, Arc<Fake>, DesktopGroup) {
+        let (dir, source, group) = setup(true, fake);
+        let store = crate::voice_agent_here::switch_store(dir.path());
+        store.set("key-1", true).unwrap();
+        (dir, source, group.with_voice_switch(store))
+    }
+
+    #[test]
+    fn a_window_the_privacy_rules_refuse_is_read_and_operated_by_no_tool_and_the_answer_names_nothing() {
+        privacy::remember_never_capture(&["SecretApp".to_string()]);
+        let (_dir, source, group) = private_setup();
+        // (the pid of the window in front, a point inside it)
+        for (pid, at) in [(20u32, (1100.0, 100.0)), (21, (1500.0, 100.0)), (22, (1900.0, 100.0))] {
+            *source.frontmost.lock().unwrap() = Some(pid);
+            let name = source.windows.iter().find(|w| w.pid == pid).unwrap().app.clone();
+            let entry = Entry { handle: 90 + pid as u64, pid, app: name.clone(), window: source.windows.iter().find(|w| w.pid == pid).unwrap().title.clone(), role: "AXButton".into(), name: "Go".into(), secure: false };
+            source.frames.lock().unwrap().insert(entry.handle, Rect::new(at.0 - 5.0, at.1 - 5.0, 10.0, 10.0));
+            let fresh = || group.refs.insert("key-1", entry.clone()).0;
+            let (x, y) = at;
+            let calls: Vec<(&str, Value)> = vec![
+                (DESKTOP_READ, json!({})),
+                (DESKTOP_READ, json!({"app": name})),
+                (DESKTOP_FRONT, json!({})),
+                (DESKTOP_SNAPSHOT, json!({"app": name})),
+                (DESKTOP_SNAPSHOT, json!({"root": fresh()})),
+                (DESKTOP_FIND, json!({"app": name, "role": "AXButton"})),
+                (DESKTOP_PRESS, json!({"ref": fresh()})),
+                (DESKTOP_FOCUS, json!({"ref": fresh()})),
+                (DESKTOP_SET_VALUE, json!({"ref": fresh(), "text": "x"})),
+                (DESKTOP_TYPE, json!({"ref": fresh(), "text": "x"})),
+                (DESKTOP_KEY, json!({"app": name, "key": "return"})),
+                (DESKTOP_CLICK, json!({"ref": fresh()})),
+                (DESKTOP_CLICK, json!({"screen_x": x, "screen_y": y})),
+                (DESKTOP_SCROLL, json!({"screen_x": x, "screen_y": y, "direction": "down"})),
+                (DESKTOP_HOVER, json!({"screen_x": x, "screen_y": y})),
+                (DESKTOP_DRAG, json!({"path": [[x, y], [x + 10.0, y + 10.0]]})),
+                (DESKTOP_SHOW_MENU, json!({"ref": fresh()})),
+                (DESKTOP_ELEMENT_AT, json!({"screen_x": x, "screen_y": y})),
+                (DESKTOP_SCREEN, json!({})),
+                (DESKTOP_PRINT, json!({})),
+            ];
+            for (tool, arguments) in calls {
+                let (text, is_error) = call(&group, tool, arguments.clone());
+                assert!(is_error && text == privacy::REFUSAL, "{tool} {arguments}: {text}");
+            }
+            let touched: Vec<String> = source.calls().into_iter().filter(|c| !c.starts_with("front ")).collect();
+            assert!(touched.is_empty(), "the source did nothing for a refused window: {touched:?}");
+        }
+        privacy::remember_never_capture(&[]);
+    }
+
+    #[test]
+    fn the_menu_of_a_refused_app_is_not_listed_and_a_window_that_shows_is_listed_with_no_title() {
+        let mut fake = Fake::new();
+        fake.windows = vec![
+            listed("1Password", "Vault", 11, 20, "com.1password.1password", Rect::new(1000.0, 0.0, 300.0, 300.0)),
+            window("Notes", "Shopping list", 1, 10),
+        ];
+        let (_dir, _source, group) = setup_with_voice(fake);
+        let (text, _) = call(&group, DESKTOP_WINDOWS, json!({}));
+        let list: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(list[0]["app"], "1Password");
+        assert_eq!(list[0]["title"], "", "no title for a refused window");
+        assert_eq!(list[1]["title"], "Shopping list");
+    }
+
+    #[test]
+    fn a_refused_window_that_shows_but_is_not_in_front_is_painted_flat_grey_in_the_picture() {
+        let mut fake = Fake::new();
+        // The shot is 1280 by 720 points at (-1280, 0), 2560 by 1440 pixels. The private window sits in its right half.
+        fake.windows = vec![
+            window("Notes", "Shopping list", 1, 10),
+            listed("1Password", "Vault", 11, 20, "com.1password.1password", Rect::new(-640.0, 0.0, 400.0, 360.0)),
+        ];
+        fake.windows[0].frame = Rect::new(-1200.0, 400.0, 300.0, 200.0);
+        let (_dir, _source, group) = setup_with_voice(fake);
+        let content = blocks(group.call(DESKTOP_SCREEN, &args(json!({"long_edge": 1920})), None));
+        let jpeg = base64::engine::general_purpose::STANDARD.decode(content[1]["data"].as_str().unwrap()).unwrap();
+        let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap().to_rgb8();
+        let facts: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+        let scale = facts["width"].as_f64().unwrap() / 1280.0;
+        let inside = decoded.get_pixel(((-440.0 + 1280.0) * scale) as u32, (100.0 * scale) as u32).0;
+        let outside = decoded.get_pixel((100.0 * scale) as u32, (600.0 * scale) as u32).0;
+        assert!(inside.iter().all(|c| (*c as i32 - 128).abs() <= 3), "grey: {inside:?}");
+        assert!(outside[2] > 120 && outside[0] < 70, "the rest of the screen is as it was: {outside:?}");
+    }
+
+    #[test]
+    fn a_key_or_typed_text_is_refused_while_a_password_field_has_the_focus() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        let (text, _) = call(&group, DESKTOP_SNAPSHOT, json!({"app": "Notes"}));
+        let name = ref_of(&text, "textfield \"Name\"");
+        source.secure_focus.store(true, Ordering::SeqCst);
+        for (tool, arguments) in [(DESKTOP_KEY, json!({"app": "Notes", "key": "a"})), (DESKTOP_TYPE, json!({"ref": name, "text": "hunter2"}))] {
+            let (text, is_error) = call(&group, tool, arguments);
+            assert!(is_error && text.contains("password field"), "{tool}: {text}");
+        }
+        assert!(!source.calls().iter().any(|c| c.starts_with("key ") || c.starts_with("type ")), "{:?}", source.calls());
+        source.secure_focus.store(false, Ordering::SeqCst);
+        let (_, is_error) = call(&group, DESKTOP_KEY, json!({"app": "Notes", "key": "a"}));
+        assert!(!is_error);
     }
 }

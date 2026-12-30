@@ -46,7 +46,7 @@ pub enum DesktopSupport {
 }
 
 /// One window of an app, as the system lists them: the top of the stack first.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct DesktopWindow {
     pub app: String,
     pub title: String,
@@ -56,6 +56,8 @@ pub struct DesktopWindow {
     /// The app's focused window.
     pub focused: bool,
     pub frame: Rect,
+    /// The app's bundle id where the system has one. Empty otherwise: the privacy rules then go by the app's name.
+    pub bundle_id: String,
 }
 
 /// Where a read starts.
@@ -279,4 +281,227 @@ pub trait DesktopSource: Send + Sync {
     fn displays(&self) -> Vec<Rect> {
         Vec::new()
     }
+
+    // The calls of the voice agent of a server on another computer. A system that cannot answers with the default.
+
+    /// The bundle id of the app of a process. Empty when the system has none.
+    fn bundle_id(&self, _pid: u32) -> String {
+        String::new()
+    }
+    /// The page address of a browser window, or None when it is not readable.
+    fn window_url(&self, _window: &DesktopWindow) -> Option<String> {
+        None
+    }
+    /// Whether the element with the keyboard focus is a password field. Keys and typed text go to it, so they are refused while it is.
+    fn focused_secure(&self) -> bool {
+        false
+    }
+
+    /// Whether the system lets ironpet take a picture of the screen (Screen Recording on a Mac). `Unknown` for a system with no setting.
+    fn picture_permission(&self) -> ScreenPermission {
+        ScreenPermission::NotAllowed
+    }
+    /// Asks the system for the permission to take pictures, which shows its dialog. Only called while `picture_permission` is `NotAllowed`.
+    fn request_picture_permission(&self) {}
+    /// A picture of the screen without ironpet's own windows (the flame, its label, the outline, the ink and the cards). `nominal` asks
+    /// for one pixel to a point, which is enough for a grey print and cheaper.
+    fn capture(&self, _target: &ShotTarget, _nominal: bool) -> Result<Shot, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+    /// Moves the pointer to `point` and leaves it there. The first move of a run remembers where the pointer was.
+    fn move_pointer(&self, _point: Point, _cancel: &Cancel) -> Result<String, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+    /// Puts the pointer back where `move_pointer` found it, unless the user moved it since. Does nothing when nothing was moved.
+    fn restore_pointer(&self) {}
+    /// Presses the left button at the first point, moves along the rest and lets go at the last one. A button that went down always goes up.
+    fn drag(&self, _path: &[Point], _cancel: &Cancel) -> Result<String, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+    /// Presses a system key (volume, media, Spotlight, Mission Control, the app switcher) `count` times for the keys that repeat.
+    fn system_key(&self, _key: SystemKey, _count: u32, _cancel: &Cancel) -> Result<String, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+    /// The output volume, 0 to 1, and whether it is muted. None when the system does not say.
+    fn output_volume(&self) -> Option<(f64, bool)> {
+        None
+    }
+    /// Opens the context menu of an element (the ShowMenu action, else a right click at its centre).
+    fn show_menu(&self, _handle: u64, _cancel: &Cancel) -> Result<String, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+    /// The menus of the front app and the status items of the menu bar.
+    fn menu_bar(&self) -> Result<Vec<MenuBarEntry>, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+    /// Opens the menu bar item `index` of the last `menu_bar` list and reads its menu (or the popover it opened) down `depth` levels.
+    fn open_menu_bar_item(&self, _index: usize, _depth: usize, _budget: &Budget, _cancel: &Cancel) -> Result<OpenedMenu, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+    /// Closes the menu `open_menu_bar_item` opened, with Esc, when it is still open.
+    fn close_menu(&self, _cancel: &Cancel) {}
+    /// The element at a point of the screen, with the process it belongs to. None when nothing is there.
+    fn element_at(&self, _point: Point) -> Result<Option<(u32, Node)>, SourceError> {
+        Err(SourceError::failed(NOT_SUPPORTED))
+    }
+}
+
+pub const NOT_SUPPORTED: &str = "This computer cannot do that yet.";
+
+/// What a picture is of.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShotTarget {
+    /// The display that holds the front window, else the one with the pointer, else the main one.
+    Front,
+    /// Display `n`, counted from 1.
+    Display(usize),
+    /// One window, as the system draws it, even when other windows cover it.
+    Window { app: Option<String>, title: Option<String> },
+    /// A part of a display, in points, at the display's own resolution.
+    Region(Rect),
+}
+
+/// One picture and where it sits on the screen.
+pub struct Shot {
+    pub image: image::RgbaImage,
+    /// The part of the screen the picture shows, in points.
+    pub frame: Rect,
+    /// The display it was taken from, in points.
+    pub display: Rect,
+    /// 1 based, in the order of `displays`.
+    pub display_number: usize,
+    pub display_count: usize,
+    pub pointer: Option<Point>,
+}
+
+/// One item of the menu bar: a menu of the front app, or a status item of an app or of the system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuBarEntry {
+    pub pid: u32,
+    pub app: String,
+    pub name: String,
+    pub status_item: bool,
+}
+
+/// A menu bar item that was opened, and what it showed.
+pub struct OpenedMenu {
+    pub app: String,
+    pub pid: u32,
+    pub name: String,
+    pub frame: Option<Rect>,
+    /// The menu, or the popover's window when the item opened one. Handles stay alive until `release`.
+    pub tree: Node,
+}
+
+/// A key that goes to the whole system, not to one app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemKey {
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    BrightnessUp,
+    BrightnessDown,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    AppSwitcher,
+    Spotlight,
+    MissionControl,
+}
+
+impl SystemKey {
+    pub const ALL: [SystemKey; 11] = [
+        SystemKey::VolumeUp,
+        SystemKey::VolumeDown,
+        SystemKey::Mute,
+        SystemKey::BrightnessUp,
+        SystemKey::BrightnessDown,
+        SystemKey::PlayPause,
+        SystemKey::NextTrack,
+        SystemKey::PreviousTrack,
+        SystemKey::AppSwitcher,
+        SystemKey::Spotlight,
+        SystemKey::MissionControl,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SystemKey::VolumeUp => "volume_up",
+            SystemKey::VolumeDown => "volume_down",
+            SystemKey::Mute => "mute",
+            SystemKey::BrightnessUp => "brightness_up",
+            SystemKey::BrightnessDown => "brightness_down",
+            SystemKey::PlayPause => "play_pause",
+            SystemKey::NextTrack => "next_track",
+            SystemKey::PreviousTrack => "previous_track",
+            SystemKey::AppSwitcher => "app_switcher",
+            SystemKey::Spotlight => "spotlight",
+            SystemKey::MissionControl => "mission_control",
+        }
+    }
+
+    /// "Volume Down" and "volume-down" are `volume_down`.
+    pub fn parse(raw: &str) -> Option<SystemKey> {
+        let name = raw.trim().to_lowercase().replace(['-', ' '], "_");
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// Volume and brightness repeat with `count`. The others press once.
+    pub fn repeats(self) -> bool {
+        matches!(self, SystemKey::VolumeUp | SystemKey::VolumeDown | SystemKey::BrightnessUp | SystemKey::BrightnessDown)
+    }
+
+    pub fn presses(self, count: Option<i64>) -> u32 {
+        if self.repeats() {
+            count.unwrap_or(1).clamp(1, 16) as u32
+        } else {
+            1
+        }
+    }
+
+    pub fn reads_volume(self) -> bool {
+        matches!(self, SystemKey::VolumeUp | SystemKey::VolumeDown | SystemKey::Mute)
+    }
+
+    pub fn spoken(self) -> &'static str {
+        match self {
+            SystemKey::VolumeUp => "volume up",
+            SystemKey::VolumeDown => "volume down",
+            SystemKey::Mute => "mute",
+            SystemKey::BrightnessUp => "brightness up",
+            SystemKey::BrightnessDown => "brightness down",
+            SystemKey::PlayPause => "play or pause",
+            SystemKey::NextTrack => "next track",
+            SystemKey::PreviousTrack => "previous track",
+            SystemKey::AppSwitcher => "the app switcher",
+            SystemKey::Spotlight => "Spotlight",
+            SystemKey::MissionControl => "Mission Control",
+        }
+    }
+
+    /// What the system gets: a media key by its NX key code, or a key code with the modifiers held.
+    pub fn event(self) -> SystemEvent {
+        match self {
+            SystemKey::VolumeUp => SystemEvent::Media(0),
+            SystemKey::VolumeDown => SystemEvent::Media(1),
+            SystemKey::BrightnessUp => SystemEvent::Media(2),
+            SystemKey::BrightnessDown => SystemEvent::Media(3),
+            SystemKey::Mute => SystemEvent::Media(7),
+            SystemKey::PlayPause => SystemEvent::Media(16),
+            SystemKey::NextTrack => SystemEvent::Media(17),
+            SystemKey::PreviousTrack => SystemEvent::Media(18),
+            SystemKey::Spotlight => SystemEvent::Key { code: 49, command: true },
+            SystemKey::MissionControl => SystemEvent::Key { code: 160, command: false },
+            SystemKey::AppSwitcher => SystemEvent::Key { code: 48, command: true },
+        }
+    }
+}
+
+/// The event a system key posts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemEvent {
+    /// A media or brightness key (`NSSystemDefined`, subtype 8), by its NX key code.
+    Media(u16),
+    /// A key code, with Command held.
+    Key { code: u16, command: bool },
 }

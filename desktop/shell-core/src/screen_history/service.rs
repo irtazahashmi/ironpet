@@ -224,6 +224,8 @@ fn run(
             refreshed = Some(Instant::now());
             // A server that does not answer keeps the last answer. Before the first one the app reads nothing.
             if let Ok(settings) = read_settings(&client) {
+                // The voice agent's desktop tools apply the same list to what they read.
+                crate::device_tools::desktop::privacy::remember_never_capture(&settings.excluded_apps);
                 server = settings;
                 source.set_options(server.ocr);
             }

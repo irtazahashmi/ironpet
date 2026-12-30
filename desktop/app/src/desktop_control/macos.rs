@@ -25,11 +25,13 @@ use core_graphics::geometry::{CGPoint, CGSize};
 use ironpet_shell_core::device_tools::desktop::keys::{self, KeyStroke, Modifiers};
 use ironpet_shell_core::device_tools::desktop::typing;
 use ironpet_shell_core::device_tools::desktop::{
-    Budget, Cancel, DesktopSource, DesktopSupport, DesktopWindow, Direction, MouseButton, MouseKind, Node, Point, Rect, Root, SourceError, TypeMethod, Typed,
+    Budget, Cancel, DesktopSource, DesktopSupport, DesktopWindow, Direction, MenuBarEntry, MouseButton, MouseKind, Node, OpenedMenu, Point, Rect, Root, Shot, ShotTarget,
+    SourceError, SystemKey, TypeMethod, Typed,
 };
 use ironpet_shell_core::device_tools::screen::ScreenPermission;
 
 pub mod history;
+mod picture;
 
 type AXError = i32;
 
@@ -58,6 +60,7 @@ extern "C" {
     fn AXUIElementIsAttributeSettable(element: CFTypeRef, attribute: CFStringRef, settable: *mut bool) -> AXError;
     fn AXUIElementSetMessagingTimeout(element: CFTypeRef, timeout: f32) -> AXError;
     fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> AXError;
+    fn AXUIElementCopyElementAtPosition(application: CFTypeRef, x: f32, y: f32, element: *mut CFTypeRef) -> AXError;
     fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> bool;
 }
 
@@ -77,6 +80,11 @@ unsafe impl Sync for Retained {}
 pub struct MacDesktop {
     next: AtomicU64,
     elements: Mutex<HashMap<u64, Retained>>,
+    /// Where a hover found the pointer, so the end of the run can put it back.
+    pointer: Mutex<ironpet_shell_core::device_tools::desktop::picture::PointerMemory>,
+    /// The items of the last menu bar list, and the menu the last open one showed.
+    menu_items: Mutex<Vec<picture::MenuItem>>,
+    open_menu: Mutex<Option<Retained>>,
 }
 
 fn failed(error: AXError) -> SourceError {
@@ -215,7 +223,7 @@ impl MacDesktop {
     pub fn new() -> Self {
         // The system-wide element sets the timeout of every app that has none of its own.
         let _ = system_wide();
-        Self { next: AtomicU64::new(1), elements: Mutex::new(HashMap::new()) }
+        Self { next: AtomicU64::new(1), elements: Mutex::new(HashMap::new()), pointer: Mutex::default(), menu_items: Mutex::default(), open_menu: Mutex::default() }
     }
 
     fn store(&self, element: &CFType) -> u64 {
@@ -313,7 +321,7 @@ impl MacDesktop {
         flags
     }
 
-    fn source() -> Result<CGEventSource, SourceError> {
+    pub(super) fn source() -> Result<CGEventSource, SourceError> {
         CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|()| SourceError::failed("macOS gave ironpet no way to send input."))
     }
 
@@ -388,6 +396,7 @@ impl DesktopSource for MacDesktop {
     fn windows(&self) -> Result<Vec<DesktopWindow>, SourceError> {
         let records = crate::screen_capture::macos_window_records().map_err(SourceError::Failed)?;
         let mut seen_apps: Vec<u32> = Vec::new();
+        let mut bundles: HashMap<u32, String> = HashMap::new();
         let mut out = Vec::new();
         for r in records {
             // The ordinary windows. An untitled one counts only when it is big enough to be a dialog or a document.
@@ -396,7 +405,8 @@ impl DesktopSource for MacDesktop {
             }
             let focused = !seen_apps.contains(&r.pid);
             seen_apps.push(r.pid);
-            out.push(DesktopWindow { app: r.app, title: r.title, id: r.id, pid: r.pid, focused, frame: Rect::new(r.bounds.0, r.bounds.1, r.bounds.2, r.bounds.3) });
+            let bundle_id = bundles.entry(r.pid).or_insert_with(|| history::bundle_id(r.pid).unwrap_or_default()).clone();
+            out.push(DesktopWindow { app: r.app, title: r.title, id: r.id, pid: r.pid, focused, frame: Rect::new(r.bounds.0, r.bounds.1, r.bounds.2, r.bounds.3), bundle_id });
         }
         Ok(out)
     }
@@ -679,6 +689,169 @@ impl DesktopSource for MacDesktop {
                 Rect::new(bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height)
             })
             .collect()
+    }
+
+    fn bundle_id(&self, pid: u32) -> String {
+        history::bundle_id(pid).unwrap_or_default()
+    }
+
+    fn window_url(&self, window: &DesktopWindow) -> Option<String> {
+        MacDesktop::window_url(self, window)
+    }
+
+    fn focused_secure(&self) -> bool {
+        let Some(focused) = attribute(&system_wide(), "AXFocusedUIElement").ok().flatten() else { return false };
+        is_secure(&text(&focused, "AXRole").unwrap_or_default(), text(&focused, "AXSubrole").as_deref())
+    }
+
+    fn picture_permission(&self) -> ScreenPermission {
+        if crate::screen_capture::screen_recording_probe().is_some_and(|probe| probe()) { ScreenPermission::Allowed } else { ScreenPermission::NotAllowed }
+    }
+
+    fn request_picture_permission(&self) {
+        core_graphics::access::ScreenCaptureAccess.request();
+    }
+
+    fn capture(&self, target: &ShotTarget, nominal: bool) -> Result<Shot, SourceError> {
+        picture::capture(self, target, nominal)
+    }
+
+    fn move_pointer(&self, point: Point, cancel: &Cancel) -> Result<String, SourceError> {
+        picture::move_pointer(self, point, cancel)
+    }
+
+    fn restore_pointer(&self) {
+        picture::restore_pointer(self);
+    }
+
+    fn drag(&self, path: &[Point], cancel: &Cancel) -> Result<String, SourceError> {
+        picture::drag(path, cancel)
+    }
+
+    fn system_key(&self, key: SystemKey, count: u32, cancel: &Cancel) -> Result<String, SourceError> {
+        picture::system_key(key, count, cancel)
+    }
+
+    fn output_volume(&self) -> Option<(f64, bool)> {
+        picture::output_volume()
+    }
+
+    fn show_menu(&self, handle: u64, cancel: &Cancel) -> Result<String, SourceError> {
+        let element = self.element(handle)?;
+        cancel.check()?;
+        if perform(&element, "AXShowMenu").is_ok() {
+            return Ok("Opened the menu of".into());
+        }
+        let frame = frame_of(&element).ok_or_else(|| SourceError::failed("The element has no place on screen."))?;
+        let kind = MouseKind::Click { button: MouseButton::Right, count: 1, modifiers: Modifiers::default() };
+        self.send_mouse(frame.center(), &kind, cancel)?;
+        Ok("Right clicked".into())
+    }
+
+    fn menu_bar(&self) -> Result<Vec<MenuBarEntry>, SourceError> {
+        if !allowed() {
+            return Err(SourceError::failed("Accessibility is not allowed for ironpet. Someone at this computer has to allow it in System Settings, Privacy & Security, Accessibility."));
+        }
+        let own = std::process::id();
+        let privacy = ironpet_shell_core::screen_history::privacy::Privacy::new(&[]);
+        let denied = |pid: u32, app: &str| privacy.check_app(&history::bundle_id(pid).unwrap_or_default(), app).is_some();
+        let records = crate::screen_capture::macos_window_records().map_err(SourceError::Failed)?;
+        let mut items: Vec<picture::MenuItem> = Vec::new();
+        let title_of = |item: &CFType| text(item, "AXTitle").filter(|t| !t.trim().is_empty()).or_else(|| text(item, "AXDescription").filter(|t| !t.trim().is_empty())).or_else(|| text(item, "AXHelp").filter(|t| !t.trim().is_empty()));
+        if let Some(pid) = self.frontmost_pid().filter(|p| *p != own) {
+            let app_name = records.iter().find(|r| r.pid == pid).map(|r| r.app.clone()).unwrap_or_default();
+            if !denied(pid, &app_name) {
+                if let Some(bar) = attribute(&app_element(pid), "AXMenuBar").ok().flatten() {
+                    for child in children_of(&bar) {
+                        let name = text(&child, "AXTitle").unwrap_or_default();
+                        if !name.trim().is_empty() {
+                            items.push(picture::MenuItem { element: Retained(child), app: app_name.clone(), name, pid });
+                        }
+                    }
+                }
+            }
+        }
+        // The status items: the apps that own a window on the status layer. Each app that does not answer costs its messaging timeout, so
+        // the scan stops after a time budget.
+        let app_menus = items.len();
+        let started = Instant::now();
+        let mut seen: Vec<u32> = Vec::new();
+        for record in records.iter().filter(|r| r.layer == 25 && r.pid != own) {
+            if seen.contains(&record.pid) || started.elapsed() > Duration::from_secs(3) || denied(record.pid, &record.app) {
+                continue;
+            }
+            seen.push(record.pid);
+            let Some(extras) = attribute(&app_element(record.pid), "AXExtrasMenuBar").ok().flatten() else { continue };
+            for child in children_of(&extras) {
+                if let Some(name) = title_of(&child) {
+                    items.push(picture::MenuItem { element: Retained(child), app: record.app.clone(), name, pid: record.pid });
+                }
+            }
+        }
+        let entries = items.iter().enumerate().map(|(n, i)| MenuBarEntry { pid: i.pid, app: i.app.clone(), name: i.name.clone(), status_item: n >= app_menus }).collect();
+        *self.menu_items.lock().unwrap_or_else(|e| e.into_inner()) = items;
+        Ok(entries)
+    }
+
+    fn open_menu_bar_item(&self, index: usize, depth: usize, budget: &Budget, cancel: &Cancel) -> Result<OpenedMenu, SourceError> {
+        let (element, app, name, pid) = {
+            let items = self.menu_items.lock().unwrap_or_else(|e| e.into_inner());
+            let item = items.get(index).ok_or_else(|| SourceError::failed("Take a new list of the menu bar first."))?;
+            (item.element.0.clone(), item.app.clone(), item.name.clone(), item.pid)
+        };
+        cancel.check()?;
+        // SAFETY: a live element.
+        unsafe { AXUIElementSetMessagingTimeout(element.as_CFTypeRef(), 0.5) };
+        // AXPress on a menu bar item can block while its menu is open, so a timeout counts as open.
+        let _ = perform(&element, "AXPress");
+        let mut menu = None;
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(100));
+            menu = children_of(&element).into_iter().find(|c| text(c, "AXRole").as_deref() == Some("AXMenu"));
+            if menu.is_some() {
+                break;
+            }
+        }
+        let mut created = Vec::new();
+        if let Some(menu) = menu {
+            let tree = self.read(&menu, depth, budget, &mut created);
+            let frame = frame_of(&menu);
+            *self.open_menu.lock().unwrap_or_else(|e| e.into_inner()) = Some(Retained(menu));
+            return Ok(OpenedMenu { app, pid, name, frame, tree });
+        }
+        // No menu: the item opened a window (a popover). Read that app's front window.
+        let window = self.windows()?.into_iter().find(|w| w.pid == pid).ok_or_else(|| SourceError::failed("The item opened no menu and no window."))?;
+        let tree = self.tree(&Root::Window(window.clone()), depth, budget)?;
+        Ok(OpenedMenu { app, pid, name, frame: Some(window.frame), tree })
+    }
+
+    fn close_menu(&self, cancel: &Cancel) {
+        let menu = self.open_menu.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let Some(Retained(menu)) = menu else { return };
+        // One Esc closes one level, so it repeats for open submenus, and stops when the menu is gone.
+        for _ in 0..4 {
+            if cancel.is_set() || attribute(&menu, "AXRole").ok().flatten().is_none() {
+                return;
+            }
+            picture::press_escape();
+            std::thread::sleep(Duration::from_millis(80));
+        }
+    }
+
+    fn element_at(&self, point: Point) -> Result<Option<(u32, Node)>, SourceError> {
+        let mut found: CFTypeRef = std::ptr::null();
+        // SAFETY: the system-wide element is live and `found` is a valid out pointer.
+        let error = unsafe { AXUIElementCopyElementAtPosition(system_wide().as_CFTypeRef(), point.x as f32, point.y as f32, &mut found) };
+        if error != 0 || found.is_null() {
+            return if error == 0 || error == -25212 { Ok(None) } else { Err(failed(error)) };
+        }
+        // SAFETY: the call gave a retained element.
+        let element = unsafe { CFType::wrap_under_create_rule(found) };
+        let Some(pid) = pid_of(&element) else { return Ok(None) };
+        let budget = Budget::new(1, Duration::from_secs(1));
+        let mut created = Vec::new();
+        let node = self.read(&element, 1, &budget, &mut created);
+        Ok(Some((pid, node)))
     }
 
     fn release(&self, handles: &[u64]) {
