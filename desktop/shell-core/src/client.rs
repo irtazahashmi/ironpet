@@ -505,6 +505,28 @@ impl Client {
         self.post("/v1/reply-draft/cancel", json!({}))
     }
 
+    /// `POST /v1/reply-draft/compose`: the window and field a Windows desktop app read, for a draft. Waits for the agent, up to 90 seconds.
+    pub fn reply_compose(&self, body: &serde_json::Value) -> Result<serde_json::Value, ClientError> {
+        let request = self.request("POST", "/v1/reply-draft/compose").timeout(Duration::from_secs(90));
+        Self::decode(self.finish(request.send_json(body.clone()))?)
+    }
+
+    /// `POST /v1/reply-draft/compose/:id/cancel`: Esc while the draft is made.
+    pub fn reply_compose_cancel(&self, id: &str) -> Result<(), ClientError> {
+        let request = self.request("POST", &format!("/v1/reply-draft/compose/{}/cancel", path_segment(id))).timeout(Duration::from_secs(10));
+        self.finish(request.send_json(json!({}))).map(|_| ())
+    }
+
+    /// `POST /v1/reply-draft/compose/:id/result`: what the app did with the draft (`written`, `copied` or `skipped`).
+    pub fn reply_compose_result(&self, id: &str, state: &str, detail: Option<&str>) -> Result<(), ClientError> {
+        let mut body = json!({"state": state});
+        if let Some(detail) = detail {
+            body["detail"] = detail.into();
+        }
+        let request = self.request("POST", &format!("/v1/reply-draft/compose/{}/result", path_segment(id))).timeout(Duration::from_secs(10));
+        self.finish(request.send_json(body)).map(|_| ())
+    }
+
     /// `GET /v1/wispr`: the dictations Wispr Flow addressed to `app` since `after`. Without `after` the answer is the newest row and no text.
     pub fn wispr(&self, app: &str, after: Option<i64>) -> Result<crate::wispr::Answer, ClientError> {
         let mut path = format!("/v1/wispr?app={app}");
@@ -2433,6 +2455,38 @@ mod tests {
         assert_eq!(seen[0].line, "POST /v1/reply-draft/press HTTP/1.1");
         assert_eq!(seen[1].line, "GET /v1/reply-draft HTTP/1.1");
         assert_eq!(seen[2].line, "POST /v1/reply-draft/cancel HTTP/1.1");
+    }
+
+    #[test]
+    fn the_compose_routes_are_asked_with_the_draft_id_and_a_404_reads_as_an_older_server() {
+        use crate::reply_compose::{ComposeHost, HostError};
+        let fake = serve(vec![
+            (200, r#"{"id":"a1","outcome":"draft","text":"Hi","mode":"reply"}"#),
+            (200, r#"{"cancelled":true}"#),
+            (200, r#"{"recorded":true}"#),
+            (404, r#"{"error":{"code":"not_found","message":"Not Found"}}"#),
+            (400, r#"{"error":{"code":"invalid","message":"id is required"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let answer = client.compose(&json!({"id": "a1"})).unwrap();
+        assert_eq!(answer, crate::reply_compose::Answer::Draft { text: "Hi".into(), mode: crate::reply_compose::Mode::Reply });
+        client.cancel("a1");
+        client.result("a1", "copied", Some("Copied."));
+        assert_eq!(client.available(), Err(HostError::Old), "a server that has no such route is an older one");
+        assert_eq!(client.available(), Ok(()), "a server that has it refuses the empty body with 400");
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<&str> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/reply-draft/compose HTTP/1.1",
+                "POST /v1/reply-draft/compose/a1/cancel HTTP/1.1",
+                "POST /v1/reply-draft/compose/a1/result HTTP/1.1",
+                "POST /v1/reply-draft/compose HTTP/1.1",
+                "POST /v1/reply-draft/compose HTTP/1.1",
+            ]
+        );
+        assert!(seen[2].body.contains(r#""state":"copied""#), "{}", seen[2].body);
     }
 
     #[test]

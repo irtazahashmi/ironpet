@@ -62,6 +62,49 @@ pub fn click_through(window: &gpui::Window) {
     }
 }
 
+/// Windows: the window is never made the active one, and with `ring` set only that many points along its edge take the mouse, so a click in
+/// the middle goes to the app under the border. The reply draft overlay sits on another app's field and must not take its focus.
+#[cfg(windows)]
+pub fn no_activate_ring(window: &gpui::Window, ring: Option<f32>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GetWindowRect, SetWindowLongW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: the handle is of a window of this process, alive while `window` is borrowed, and this runs on its thread.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        SetWindowLongW(hwnd, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as i32);
+        let Some(ring) = ring else { return };
+        let dpi = GetDpiForWindow(hwnd);
+        let thickness = ((ring * if dpi == 0 { 96 } else { dpi } as f32 / 96.0).ceil() as i32).max(1);
+        let mut rect: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return;
+        }
+        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        if width <= 2 * thickness || height <= 2 * thickness {
+            return;
+        }
+        let outer = CreateRectRgn(0, 0, width, height);
+        let inner = CreateRectRgn(thickness, thickness, width - thickness, height - thickness);
+        CombineRgn(outer, outer, inner, RGN_DIFF);
+        DeleteObject(inner);
+        // The system owns `outer` after this call succeeds.
+        if SetWindowRgn(hwnd, outer, 1) == 0 {
+            DeleteObject(outer);
+        }
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn strip_frame(_window: &gpui::Window) {}
 

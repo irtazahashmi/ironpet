@@ -130,6 +130,8 @@ package final class RemoteServer {
     package var wisprFeed: (any WisprFeed)?
     /// The reply draft engine, set by the Mac host only. Nil answers `503`.
     package var replyDraft: (any ReplyDraftRemote)?
+    /// The reply draft engine for a window another computer read (`POST /v1/reply-draft/compose`). Every host sets it. Nil answers `503`.
+    package var replyComposer: (any ReplyComposing)?
     /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
     package var identityRotated: (() -> Void)?
     /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
@@ -653,6 +655,7 @@ package final class RemoteServer {
         addAgentSetupRoutes(to: router)
         addWisprRoutes(to: router)
         addReplyDraftRoutes(to: router)
+        addReplyComposeRoutes(to: router)
         addAgentFocusRoutes(to: router)
         addSessionSettingsRoutes(to: router)
         addDesktopAgentRoutes(to: router)

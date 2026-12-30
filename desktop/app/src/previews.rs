@@ -2720,6 +2720,10 @@ enum PagesCase {
     ReplyDraft,
     /// The same page on an older host, whose settings answer has no reply draft object.
     ReplyDraftOldHost,
+    /// The reply draft rows as Windows shows them (the note names the Windows account).
+    ReplyDraftWindows,
+    /// Linux: one line says reply drafts are not available, and no reply draft row is listed.
+    ReplyDraftLinux,
     /// Permissions scrolled to the last calls of all tool groups.
     CommandsLog,
     /// Permissions on a Mac that has not allowed Screen Recording: its row and button, and the Screen block with its extra line.
@@ -4740,6 +4744,32 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-general-reply-draft-windows",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::ReplyDraftWindows,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-reply-draft-linux",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::ReplyDraftLinux,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-screen-unavailable",
         item: NavItem::Settings,
         collapsed: false,
@@ -6052,6 +6082,14 @@ fn open_shot(
                         view.preview_scroll(AGENTS_SCROLL)
                     }
                     PagesCase::ReplyDraft | PagesCase::ReplyDraftOldHost => view.preview_scroll(900.0),
+                    PagesCase::ReplyDraftWindows => {
+                        view.preview_reply_platform(ironpet_shell_core::reply_draft_settings::Platform::Windows);
+                        view.preview_scroll(900.0)
+                    }
+                    PagesCase::ReplyDraftLinux => {
+                        view.preview_reply_platform(ironpet_shell_core::reply_draft_settings::Platform::Linux);
+                        view.preview_scroll(900.0)
+                    }
                     PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerFullControl | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
                         use ironpet_shell_core::secret::{FileReason, TokenKeeping};
                         use ironpet_shell_core::server::{DeviceMe, ServerStatus};

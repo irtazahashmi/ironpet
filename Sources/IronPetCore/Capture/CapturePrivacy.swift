@@ -60,6 +60,8 @@ package enum CaptureFloor {
         "com.brave.browser", "com.brave.browser.beta", "com.brave.browser.nightly", "company.thebrowser.browser", "company.thebrowser.dia",
         "com.vivaldi.vivaldi", "com.operasoftware.opera", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
         "app.zen-browser.zen", "com.kagi.kagimacos", "com.duckduckgo.macos.browser",
+        // Process names of the browsers on Windows (the file name without `.exe`).
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
     ]
 
     package static func isBrowser(_ bundleId: String) -> Bool { browsers.contains(bundleId.lowercased()) }

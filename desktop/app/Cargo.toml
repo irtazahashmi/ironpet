@@ -87,6 +87,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
     # The desktop tools: whether a program runs as administrator (the token), and the window under a point.
     "Win32_Security",
+    # Reply drafts: the clipboard, for a paste and for the copy a field that takes no text falls back to.
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
 ] }
 tauri-winrt-notification = "=0.8.1"
 # Reads `ToastNotifier.Setting`, which says whether Windows lets the toast show. The version tauri-winrt-notification uses.

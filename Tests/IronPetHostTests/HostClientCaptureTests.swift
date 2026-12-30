@@ -33,6 +33,12 @@ final class HostClientCaptureTests: XCTestCase {
         return app
     }
 
+    func testTheReplyComposerGetsTheCaptureStoreAndPrivacyOfThisHost() async throws {
+        let app = try await start()
+        let got = try XCTUnwrap(app.replyComposer.capture, "reply drafts need the capture store of the host")
+        XCTAssertTrue(got.privacy === capture.service?.privacy, "the composer checks with the same privacy as the capture")
+    }
+
     func testTheHostKeepsWhatDesktopAppsSendAndTheJournalAndReviewReadIt() async throws {
         ConfigStore.shared.update { $0.screenCapture.enabled = true }
         let app = try await start()

@@ -44,6 +44,7 @@ package final class MacServerCapture {
         service.projectRules = { config.config.review.projectRules }
         self.service = service
         host.api.attach(capture: service)
+        host.replyComposer.capture = ReplyComposer.Capture(store: store, privacy: service.privacy)
         let history = HostScreenHistory(store: store, ledger: service.ledger, privacy: service.privacy)
         self.history = history
         applied = config.config

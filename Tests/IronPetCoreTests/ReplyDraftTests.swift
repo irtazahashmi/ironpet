@@ -246,6 +246,38 @@ final class ReplyDraftTests: XCTestCase {
         XCTAssertEqual(kind("com.apple.Safari", url: "https://www.icloud.com/mail/"), .other, "iCloud hosts mail as well as documents")
     }
 
+    /// S4: on Windows the id is the process name without `.exe`, in the case the system gives it.
+    func testWindowsProcessNamesGiveTheSameKindsAsTheMacsBundleIds() {
+        for name in ["OUTLOOK", "olk", "Thunderbird"] { XCTAssertEqual(kind(name), .email, name) }
+        for name in ["slack", "ms-teams", "Teams", "Telegram", "WhatsApp", "Discord", "Signal"] { XCTAssertEqual(kind(name), .chat, name) }
+        for name in ["WINWORD", "Notion", "Obsidian", "notepad"] { XCTAssertEqual(kind(name), .document, name) }
+        XCTAssertEqual(kind("msedge", url: "https://mail.google.com/mail/u/0/#inbox"), .email)
+        XCTAssertEqual(kind("chrome", title: "Inbox (3) - Gmail - Google Chrome"), .email)
+        XCTAssertEqual(kind("firefox", title: "Team | Slack — Mozilla Firefox"), .chat)
+        XCTAssertEqual(kind("Code"), .other)
+        // The tone prompt follows the kind.
+        XCTAssertEqual(kind("OUTLOOK").promptId, "reply-tone-email")
+        XCTAssertEqual(kind("slack").promptId, "reply-tone-slack")
+    }
+
+    /// S5: the Windows browsers are browsers, so a private window and a missing address are caught.
+    func testWindowsBrowsersAreCheckedForPrivateWindowsAndAddresses() {
+        let privacy = CapturePrivacy()
+        for (name, title) in [("chrome", "Shopping - Google Chrome (Incognito)"), ("msedge", "InPrivate - Microsoft Edge"),
+                              ("firefox", "News - Mozilla Firefox Private Browsing"), ("brave", "Home - Brave (Private)"),
+                              ("opera", "Start - Opera Private Window"), ("vivaldi", "Start - Vivaldi - Private")] {
+            XCTAssertTrue(CaptureFloor.isBrowser(name), name)
+            XCTAssertTrue(privacy.isPrivateWindow(app: CaptureApp(bundleId: name, name: name), title: title), "\(name): \(title)")
+            let read = WindowRead(app: CaptureApp(bundleId: name, name: name), title: title, url: "https://example.com", root: AXNode(role: "Window"))
+            XCTAssertEqual(ReplyDraft.checkAfterReading(read, privacy: privacy), .denied(.privateWindow), name)
+        }
+        let plain = WindowRead(app: CaptureApp(bundleId: "chrome", name: "chrome"), title: "Docs - Google Chrome", url: nil, root: AXNode(role: "Window"))
+        XCTAssertEqual(ReplyDraft.checkAfterReading(plain, privacy: privacy), .denied(.unsafeURL), "a browser window with no address fails closed")
+        for name in ["1Password", "KeePassXC", "Bitwarden"] {
+            XCTAssertEqual(ReplyDraft.checkBeforeReading(app: CaptureApp(bundleId: name, name: name), focusIsSecure: false, privacy: privacy), .denied(.deniedApp(name)))
+        }
+    }
+
     func testTheAppBeatsTheSelection() {
         XCTAssertEqual(kind("com.tinyspeck.slackmacgap", selection: String(repeating: "word ", count: 60)), .chat)
     }

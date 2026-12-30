@@ -2,9 +2,44 @@
 
 use crate::onboarding_agent::ModelChoice;
 
-/// Reply drafts are written on the Mac host only, so only the macOS app offers their settings.
+/// The systems the desktop app runs on, as far as reply drafts tell them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl Platform {
+    /// The system this build runs on. Anything that is not a Mac or Windows counts as Linux.
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Platform::Macos
+        } else if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        }
+    }
+}
+
+/// The line Settings shows where the reply draft rows would be, on a system that has none.
+pub const NOT_AVAILABLE_LINE: &str = "Reply drafts are not available on Linux.";
+
+/// Whether `platform` has reply drafts. A Mac reads the field with Accessibility and Windows with UI Automation. Linux has no way to do
+/// either that works on both X11 and Wayland.
+pub fn offered_on(platform: Platform) -> bool {
+    matches!(platform, Platform::Macos | Platform::Windows)
+}
+
+/// The line that says reply drafts are missing, for a system that has none.
+pub fn not_available_line(platform: Platform) -> Option<&'static str> {
+    (!offered_on(platform)).then_some(NOT_AVAILABLE_LINE)
+}
+
+/// Whether this system has reply drafts.
 pub fn offered() -> bool {
-    cfg!(target_os = "macos")
+    offered_on(Platform::current())
 }
 
 /// The model "Cheapest" means for an agent, as `Config.Memory.cheapModels` has it. The other agents have no cheap model of their own.
@@ -92,8 +127,51 @@ mod tests {
     }
 
     #[test]
-    fn only_the_mac_offers_the_rows() {
-        assert_eq!(offered(), cfg!(target_os = "macos"));
+    fn the_mac_and_windows_offer_the_rows_and_linux_says_it_does_not() {
+        assert!(offered_on(Platform::Macos));
+        assert!(offered_on(Platform::Windows));
+        assert!(!offered_on(Platform::Linux));
+        assert_eq!(not_available_line(Platform::Linux), Some("Reply drafts are not available on Linux."));
+        assert_eq!(not_available_line(Platform::Windows), None);
+        assert_eq!(not_available_line(Platform::Macos), None);
+        assert_eq!(offered(), !cfg!(not(any(target_os = "macos", windows))));
+    }
+
+    #[test]
+    fn the_reply_draft_shortcut_is_listed_where_reply_drafts_are_offered_and_nowhere_else() {
+        use crate::shortcuts::Shortcut;
+        for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
+            assert_eq!(Shortcut::all_for(platform).contains(&Shortcut::ReplyDraft), offered_on(platform), "{platform:?}");
+        }
+        // Windows lists its own seven, in the order of the page: the Mac's screen pictures and desktop agent are not there.
+        assert_eq!(
+            Shortcut::all_for(Platform::Windows),
+            [Shortcut::OpenChat, Shortcut::ReplyDraft, Shortcut::CopyVersion, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting]
+        );
+        assert_eq!(
+            Shortcut::all_for(Platform::Linux),
+            [Shortcut::OpenChat, Shortcut::CopyVersion, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting]
+        );
+        // This build's own list is the one of its platform.
+        assert_eq!(Shortcut::ALL.as_slice(), Shortcut::all_for(Platform::current()));
+        #[cfg(target_os = "linux")]
+        assert!(!Shortcut::ALL.contains(&Shortcut::ReplyDraft));
+    }
+
+    #[test]
+    fn windows_registers_reply_drafts_on_ctrl_alt_r_and_linux_registers_none() {
+        use crate::desktop_settings::DesktopSettings;
+        use crate::shortcuts::Shortcut;
+        // `default_text` reads the build, so these two lines say what each build gives.
+        let settings = DesktopSettings::default();
+        if cfg!(any(target_os = "macos", windows)) {
+            assert_eq!(Shortcut::ReplyDraft.text(&settings), "Ctrl+Alt+R");
+            assert!(Shortcut::ReplyDraft.hotkey(&settings).is_some());
+        } else {
+            assert_eq!(Shortcut::ReplyDraft.text(&settings), "");
+            assert!(Shortcut::ReplyDraft.hotkey(&settings).is_none());
+            assert!(!Shortcut::ReplyDraft.offered());
+        }
     }
 
     #[test]

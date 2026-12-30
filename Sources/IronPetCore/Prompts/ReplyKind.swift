@@ -76,6 +76,21 @@ enum ReplyKindMap {
         "com.apple.textedit": .document,
         "md.obsidian": .document,
         "com.apple.notes": .document,
+        // Windows: the process name without `.exe`, lowercased (`app_name` in the desktop app's Windows screen source).
+        "slack": .chat,
+        "ms-teams": .chat,
+        "teams": .chat,
+        "outlook": .email,
+        "olk": .email,
+        "thunderbird": .email,
+        "telegram": .chat,
+        "whatsapp": .chat,
+        "discord": .chat,
+        "signal": .chat,
+        "winword": .document,
+        "notion": .document,
+        "obsidian": .document,
+        "notepad": .document,
     ]
 
     /// Host names. A host matches itself and its subdomains.
