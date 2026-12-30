@@ -52,6 +52,7 @@ package final class MacServerDesktopAgent {
     private let dependencies: Dependencies
     private let codex = DesktopCodexServer(launcher: ProcessDesktopCodexLauncher())
     private var holder: RunnerHolder?
+    private weak var agentAPI: DesktopAgentAPI?
     private var monitor: MacInputMonitor?
     private var quiet: DesktopModeQuiet?
     private var cachedSaver: (key: String, saver: DesktopFrameSaver?)?
@@ -166,6 +167,7 @@ package final class MacServerDesktopAgent {
         service = tools
         api.attach(desktop: tools)
         api.attach(desktopAgent: runner)
+        agentAPI = api.desktopAgent
         // A desktop app on another computer gets a screen that calls its tools. The drawing, the card and the marker go through the same
         // runner, so they look as they do for the server's own computer, at the positions the app reported.
         api.desktopAgent?.makeRemoteScreen = { [weak runner] calls in
@@ -228,8 +230,15 @@ package final class MacServerDesktopAgent {
 
     private func inputWatch() {
         guard dependencies.watchInput else { return }
-        if Self.watchesInput(idle: stateIdle, inkShowing: inkShowing) {
-            if monitor == nil { monitor = MacInputMonitor { [weak self] event, data in self?.runner?.receive(event, userData: data) } }
+        // A run that acts on another computer pauses on that computer's input, which its desktop app reports (`POST /v1/desktop-agent/input`).
+        // The server's own keys and mouse say nothing about it, so the tap stays off.
+        if Self.watchesInput(idle: stateIdle, inkShowing: inkShowing), agentAPI?.runsOnAnotherComputer != true {
+            if monitor == nil {
+                monitor = MacInputMonitor { [weak self] event, data in
+                    guard let self else { return }
+                    if let api = agentAPI { api.receiveOnServer(event, userData: data) } else { runner?.receive(event, userData: data) }
+                }
+            }
             monitor?.start()
         } else {
             monitor?.stop()

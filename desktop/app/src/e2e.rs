@@ -36,6 +36,9 @@
 //!   (`voice_agent_here::decide`), and when it says to go on, posts `listening` and `start` with the words. Nothing opens the microphone.
 //!   `dump-voice [name]` writes `<name>.json` (default `voice`): the decision, the note, the owner, the look, the card and the marks the app
 //!   draws, at this computer's display positions, and how many rows the tool log has.
+//! - `synthetic-input move|scroll|key|esc` posts one made-up input event of the user's kind, not marked as ironpet's own, so the input watch
+//!   sees it as the user's: `move` moves the pointer 30 points right and back, twice, over about 1.2 s, `scroll` scrolls one line, `key` presses F13 and `esc` presses Esc.
+//!   `dump-voice` also tells whether the input watch runs, and whether it hears keys.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`, `quit-and-stop`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -61,6 +64,54 @@ use crate::windows::{open_target, Windows};
 
 /// What the last `voice-say` decided and answered, for `dump-voice`.
 static VOICE_LAST: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SyntheticKind {
+    Move,
+    Scroll,
+    Key,
+    Esc,
+}
+
+/// Posts one event with no own-event marker, as the user's hardware would. Needs the permission Desktop control already asks for.
+#[cfg(target_os = "macos")]
+fn post_synthetic(kind: SyntheticKind) -> Result<(), String> {
+    use core_graphics::event::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, ScrollEventUnit};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+    use core_graphics::geometry::CGPoint;
+    let source = || CGEventSource::new(CGEventSourceStateID::HIDSystemState).map_err(|()| "no event source".to_string());
+    let here = CGEvent::new(source()?).map_err(|()| "no pointer position".to_string())?.location();
+    let key = |code: u16| -> Result<(), String> {
+        for down in [true, false] {
+            CGEvent::new_keyboard_event(source()?, code, down).map_err(|()| "no key event".to_string())?.post(CGEventTapLocation::HID);
+        }
+        Ok(())
+    };
+    match kind {
+        SyntheticKind::Move => {
+            // Four moves of 30 points, 0.3 s apart, ending where the pointer was. The watch posts at most one move per 0.25 s and the
+            // server pauses at 40 points in all.
+            for point in [CGPoint::new(here.x + 30.0, here.y), here, CGPoint::new(here.x + 30.0, here.y), here] {
+                let moved = CGEvent::new_mouse_event(source()?, CGEventType::MouseMoved, point, CGMouseButton::Left).map_err(|()| "no mouse event".to_string())?;
+                moved.post(CGEventTapLocation::HID);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            Ok(())
+        }
+        SyntheticKind::Scroll => {
+            let scroll = CGEvent::new_scroll_event(source()?, ScrollEventUnit::LINE, 1, 1, 0, 0).map_err(|()| "no scroll event".to_string())?;
+            scroll.post(CGEventTapLocation::HID);
+            Ok(())
+        }
+        SyntheticKind::Key => key(105),
+        SyntheticKind::Esc => key(53),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn post_synthetic(_kind: SyntheticKind) -> Result<(), String> {
+    Err("synthetic-input is for the Mac".into())
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -97,6 +148,8 @@ pub enum Command {
     VoiceSwitch(bool),
     VoiceSay(String),
     DumpVoice(Option<String>),
+    /// `synthetic-input move|scroll|key|esc`: one event the input watch takes for the user's.
+    SyntheticInput(SyntheticKind),
     Wait(f64),
     WaitFile(PathBuf),
     Snapshot(String),
@@ -231,6 +284,13 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
             "voice-switch" if matches!(rest, "on" | "off") => Command::VoiceSwitch(rest == "on"),
             "voice-say" if !rest.is_empty() => Command::VoiceSay(rest.to_string()),
             "dump-voice" if !rest.contains(['/', '\\']) && !rest.contains(char::is_whitespace) => Command::DumpVoice((!rest.is_empty()).then(|| rest.to_string())),
+            "synthetic-input" => Command::SyntheticInput(match rest {
+                "move" => SyntheticKind::Move,
+                "scroll" => SyntheticKind::Scroll,
+                "key" => SyntheticKind::Key,
+                "esc" => SyntheticKind::Esc,
+                _ => return Err(at("synthetic-input takes move, scroll, key or esc")),
+            }),
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
             "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
@@ -447,11 +507,18 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         "ink": view.ink.as_ref().map(|i| json!({"window": i.window.as_ref().map(rect), "shapes": i.shapes.iter().map(|s| json!({"rect": s.rect.as_ref().map(rect), "label": s.label})).collect::<Vec<_>>()})),
                         "tool_log_rows": rows,
                         "tool_log_tools": tools,
+                        "input_watch": crate::desktop_agent::input_tap::running(),
+                        "input_watch_hears_keys": crate::desktop_agent::input_tap::hears_keys(),
                     });
                     let path = out.join(format!("{}.json", name.as_deref().unwrap_or("voice")));
                     match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {
                         Ok(()) => eprintln!("ironpet e2e: wrote {}", path.display()),
                         Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
+                    }
+                }
+                Command::SyntheticInput(kind) => {
+                    if let Err(e) = cx.background_executor().spawn(async move { post_synthetic(kind) }).await {
+                        eprintln!("ironpet e2e: synthetic-input failed: {e}");
                     }
                 }
                 Command::ScreenHistory(on) => {
@@ -790,6 +857,20 @@ mod tests {
             ]
         );
         assert!(parse("voice-say").is_err() && parse("voice-switch maybe").is_err() && parse("dump-voice a/b").is_err());
+    }
+
+    #[test]
+    fn the_synthetic_input_commands_read() {
+        assert_eq!(
+            parse("synthetic-input move\nsynthetic-input scroll\nsynthetic-input key\nsynthetic-input esc\n").unwrap(),
+            vec![
+                Command::SyntheticInput(SyntheticKind::Move),
+                Command::SyntheticInput(SyntheticKind::Scroll),
+                Command::SyntheticInput(SyntheticKind::Key),
+                Command::SyntheticInput(SyntheticKind::Esc),
+            ]
+        );
+        assert!(parse("synthetic-input click").is_err() && parse("synthetic-input").is_err());
     }
 
     #[test]

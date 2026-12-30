@@ -9,6 +9,7 @@
 //! the Mac app's hot key does while a task runs.
 
 pub mod chip;
+pub mod input_tap;
 pub mod ink;
 pub mod views;
 
@@ -22,6 +23,8 @@ use gpui::{
 };
 use ironpet_shell_core::client::ClientError;
 use ironpet_shell_core::desktop_agent::{wav_bytes, Action, AgentModel, CardModel, EscAction, FlameHome, Mode, OnPress, Point as ScreenPoint, Rect};
+use ironpet_shell_core::input_watch::{self, Sender};
+use input_tap::InputWatch;
 use ironpet_shell_core::desktop_mode::{Action as ModeAction, DesktopMode, DEFAULT_END_PAUSE};
 use ironpet_shell_core::desktop_agent_ui::{self as ui, Display};
 use ironpet_shell_core::shortcuts::Press;
@@ -83,6 +86,10 @@ pub struct Agent {
     /// Counts the flights, so a new one ends the one that runs.
     flight_gen: u32,
     esc_running: bool,
+    /// The tap on this computer's own mouse and keyboard, while a run of this device acts here.
+    input_watch: Option<InputWatch>,
+    /// The watch could not start. It is not tried again until the run ends, so a refused tap does not retry on every change.
+    input_watch_refused: bool,
     /// Counts the drawings and fades, so a fade ends when a new drawing replaces its windows.
     fade_gen: u32,
     marker_display: Option<usize>,
@@ -161,6 +168,8 @@ pub fn make(state: &Entity<AppState>, windows: Rc<RefCell<Windows>>, open_settin
             rest_side: None,
             flight_gen: 0,
             esc_running: false,
+            input_watch: None,
+            input_watch_refused: false,
             fade_gen: 0,
             marker_display: None,
             avatar_hover: false,
@@ -683,6 +692,7 @@ impl Agent {
                 self.samples.clear();
             }
         }
+        self.sync_input_watch(&model, cx);
         let Some(primary) = cx.primary_display() else { return };
         let display = primary.bounds();
         let displays = Self::displays(cx);
@@ -972,6 +982,28 @@ impl Agent {
                 });
             }
             EscAction::Ignore => {}
+        }
+    }
+
+    /// Starts the watch of the user's own mouse and keyboard while a run this device owns acts on this computer, and ends it when that
+    /// stops (`input_watch::watch_wanted`). Nothing is watched or posted at any other time.
+    fn sync_input_watch(&mut self, model: &AgentModel, cx: &App) {
+        let mine = input_watch::run_is_mine(model);
+        let setup = self.state.read(cx).setup.clone();
+        // The switches are files, so they are read only when a run of this device is on, and again while a watch runs.
+        let wanted = mine && setup.as_ref().is_some_and(|s| input_watch::watch_wanted(s.voice_agent_decision(), model));
+        if !wanted {
+            self.input_watch = None;
+            self.input_watch_refused = false;
+            return;
+        }
+        if self.input_watch.is_some() || self.input_watch_refused {
+            return;
+        }
+        let Some(setup) = setup else { return };
+        match InputWatch::start(Sender::to_server(setup.client.clone())) {
+            Ok(watch) => self.input_watch = Some(watch),
+            Err(_) => self.input_watch_refused = true,
         }
     }
 

@@ -353,8 +353,8 @@ impl MacDesktop {
                 let make = |down: bool| CGEvent::new_keyboard_event(Self::source()?, 0, down).map_err(|()| SourceError::failed("macOS would not make a key event."));
                 let (down, up) = (make(true)?, make(false)?);
                 down.set_string_from_utf16_unchecked(run);
-                down.post(CGEventTapLocation::HID);
-                up.post(CGEventTapLocation::HID);
+                post_event(&down);
+                post_event(&up);
                 std::thread::sleep(Duration::from_millis(8));
                 Ok(())
             },
@@ -559,9 +559,9 @@ impl DesktopSource for MacDesktop {
         down.set_flags(flags);
         up.set_flags(flags);
         cancel.check()?;
-        down.post(CGEventTapLocation::HID);
+        post_event(&down);
         std::thread::sleep(Duration::from_millis(12));
-        up.post(CGEventTapLocation::HID);
+        post_event(&up);
         std::thread::sleep(Duration::from_millis(12));
         Ok("sent".into())
     }
@@ -607,13 +607,13 @@ impl DesktopSource for MacDesktop {
             }
         }
         cancel.check()?;
-        moved.post(CGEventTapLocation::HID);
+        post_event(&moved);
         std::thread::sleep(Duration::from_millis(40));
         let mut stopped = false;
         // The first down is checked inside `click_sequence`, and a down that went is always followed by its up.
         if !clicks.is_empty() {
             let post = |event: &CGEvent| {
-                event.post(CGEventTapLocation::HID);
+                post_event(&event);
                 std::thread::sleep(Duration::from_millis(15));
                 Ok(())
             };
@@ -639,7 +639,7 @@ impl DesktopSource for MacDesktop {
             if cancel.is_set() {
                 stopped = true;
             } else {
-                event.post(CGEventTapLocation::HID);
+                post_event(&event);
                 std::thread::sleep(Duration::from_millis(60));
             }
         }
@@ -862,9 +862,52 @@ impl DesktopSource for MacDesktop {
     }
 }
 
+/// Puts the own-event marker in the event's user-data field, so the input watch tells ironpet's own events from the user's
+/// (`ironpet_shell_core::input_watch::OWN_EVENT_MARKER`, `DesktopInputGuard.ownEventMarker` on the server).
+fn mark_own(event: &CGEvent) {
+    event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, ironpet_shell_core::input_watch::OWN_EVENT_MARKER);
+}
+
+/// The one place this file posts a key, a click, a scroll or a pointer move: marked, then to the HID tap. Posting an event any other way
+/// would make the user's input watch take it for the user's own and pause the run.
+pub(super) fn post_event(event: &CGEvent) {
+    mark_own(event);
+    event.post(CGEventTapLocation::HID);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_event_this_file_makes_carries_the_own_event_marker_when_posted() {
+        // Made from the same source as the posts, and marked by the one function that posts. Making an event needs no permission.
+        let source = MacDesktop::source().expect("an event source");
+        let events = [
+            CGEvent::new_keyboard_event(source.clone(), 0, true).unwrap(),
+            CGEvent::new_keyboard_event(source.clone(), 0, false).unwrap(),
+            CGEvent::new_mouse_event(source.clone(), CGEventType::MouseMoved, CGPoint::new(1.0, 1.0), CGMouseButton::Left).unwrap(),
+            CGEvent::new_mouse_event(source.clone(), CGEventType::LeftMouseDown, CGPoint::new(1.0, 1.0), CGMouseButton::Left).unwrap(),
+            CGEvent::new_mouse_event(source.clone(), CGEventType::RightMouseUp, CGPoint::new(1.0, 1.0), CGMouseButton::Right).unwrap(),
+            CGEvent::new_scroll_event(source, ScrollEventUnit::LINE, 2, 1, 0, 0).unwrap(),
+        ];
+        for event in &events {
+            assert_eq!(event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA), 0, "an event starts unmarked");
+            mark_own(event);
+            assert_eq!(event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA), 0x4952_4F4E);
+        }
+    }
+
+    #[test]
+    fn no_event_is_posted_except_through_the_marking_function() {
+        let main = include_str!("macos.rs");
+        let code = main.split("#[cfg(test)]").next().unwrap();
+        let direct: Vec<&str> = code.lines().filter(|l| l.contains(".post(") && !l.trim_start().starts_with("//")).collect();
+        assert_eq!(direct, ["    event.post(CGEventTapLocation::HID);"], "only post_event posts: {direct:?}");
+        // The picture steps (pointer move, drag, system keys, Esc to close a menu) post events too.
+        let picture: Vec<&str> = include_str!("macos/picture.rs").lines().filter(|l| l.contains(".post(") && !l.trim_start().starts_with("//")).collect();
+        assert!(picture.is_empty(), "picture.rs posts through post_event only: {picture:?}");
+    }
 
     fn find<'a>(node: &'a Node, role: &str, name: &str) -> Option<&'a Node> {
         if node.role == role && node.name.as_deref() == Some(name) {

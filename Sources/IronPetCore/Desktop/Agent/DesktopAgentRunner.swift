@@ -720,6 +720,8 @@ package final class DesktopAgentRunner {
     // MARK: The draw tool's ink
 
     private var inkLife: DesktopDrawLife?
+    /// Marks show now, with or without a request running.
+    package var inkShowing: Bool { view.ink != nil }
     private var inkWatch: Task<Void, Never>?
     private var inkFinishedAt: Date?
     private var inkCount = 0

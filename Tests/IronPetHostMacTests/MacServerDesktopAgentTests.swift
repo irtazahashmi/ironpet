@@ -364,6 +364,31 @@ final class MacServerDesktopAgentTests: XCTestCase {
         }
     }
 
+    /// S5 of the input watch: `POST /v1/desktop-agent/input` for a phone, with no run, from another device while one owns the run, and a bad event.
+    func testTheInputRouteRefusesAPhoneAnotherDeviceAndABadEventAndAnswers204WithNoRun() async throws {
+        let app = try await start()
+        let phone = try await token(app, kind: .phone)
+        let body = try json(["event": "key"])
+        let refused = try await call(app, phone, "POST", "/v1/desktop-agent/input", body: body, type: "application/json")
+        XCTAssertEqual(refused.status, 403, "a phone")
+        let first = try await token(app)
+        let idle = try await call(app, first, "POST", "/v1/desktop-agent/input", body: body, type: "application/json")
+        XCTAssertEqual(idle.status, 204, "no run: nothing changes")
+        let bad = try await call(app, first, "POST", "/v1/desktop-agent/input", body: try json(["event": "typed"]), type: "application/json")
+        XCTAssertEqual(bad.status, 400)
+        let negative = try await call(app, first, "POST", "/v1/desktop-agent/input", body: try json(["event": "mouse_moved", "distance": -4]), type: "application/json")
+        XCTAssertEqual(negative.status, 400)
+        // The first device owns the agent now. Another device gets 409, and the owner on the server's own computer gets 204: its input is
+        // watched by the server's own monitor.
+        let listening = try await call(app, first, "POST", "/v1/desktop-agent/listening")
+        XCTAssertEqual(listening.status, 200)
+        let second = try await token(app)
+        let other = try await call(app, second, "POST", "/v1/desktop-agent/input", body: body, type: "application/json")
+        XCTAssertEqual(other.status, 409, "\(other.json)")
+        let mine = try await call(app, first, "POST", "/v1/desktop-agent/input", body: body, type: "application/json")
+        XCTAssertEqual(mine.status, 204)
+    }
+
     func testTheInputMonitorRunsWhileARequestRunsAndWhileInkShowsWithTheAgentIdle() {
         XCTAssertFalse(MacServerDesktopAgent.watchesInput(idle: true, inkShowing: false), "idle with nothing drawn: no monitor")
         XCTAssertTrue(MacServerDesktopAgent.watchesInput(idle: true, inkShowing: true), "a scroll must clear the ink after the request")
