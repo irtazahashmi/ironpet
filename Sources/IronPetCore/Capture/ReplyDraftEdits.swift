@@ -2,7 +2,8 @@ import Foundation
 
 /// A draft the reply hotkey wrote into a field, as the controller hands it to capture.
 package struct WrittenReplyDraft: Equatable, Sendable {
-    package init(app: CaptureApp, title: String?, url: String?, text: String) {
+    package init(app: CaptureApp, title: String?, url: String?, text: String, device: String? = nil) {
+        self.device = device
         self.app = app
         self.title = title
         self.url = url
@@ -13,6 +14,8 @@ package struct WrittenReplyDraft: Equatable, Sendable {
     package var title: String?
     package var url: String?
     package var text: String
+    /// The computer the draft was written on, by the name capture stores for it. Nil for the computer the store is on.
+    package var device: String?
 }
 
 /// A draft IronPet wrote and the different text the user sent from the same window. Both texts are redacted as capture stores them.
@@ -54,14 +57,16 @@ extension CaptureStore {
         guard !CaptureBlocks.normalize(text).isEmpty else { return }
         let title = CaptureRedactor.redact(draft.title ?? "").text
         let url = draft.url.map(CaptureURL.redact)
-        let key = Self.windowKey(app: draft.app.bundleId, title: title, url: url)
+        let app = CaptureFloor.canonicalAppID(draft.app.bundleId)
+        let device = draft.device?.isEmpty == false ? draft.device : nil
+        let key = Self.windowKey(app: app, title: title, url: url, device: device)
         let scope = WritingRuleScope.resolve(bundleId: draft.app.bundleId, url: draft.url)
         let at = now.timeIntervalSince1970
         try? database.write { db in
             try db.execute("DELETE FROM capture_reply_draft WHERE sent IS NULL AND (window_key = ? OR written < ?)", [key, at - Self.replyDraftPairWindow])
             try db.execute("""
-                INSERT INTO capture_reply_draft(app, app_name, title, url, window_key, scope, text, written) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-                """, [draft.app.bundleId, draft.app.name, title, url, key, scope.description, text, at])
+                INSERT INTO capture_reply_draft(app, app_name, title, url, window_key, scope, text, written, device) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [app, draft.app.name, title, url, key, scope.description, text, at, device])
         }
     }
 
@@ -70,14 +75,20 @@ extension CaptureStore {
     /// (`fieldSeen`), the texts share a word, and they differ. Any send in the window ends the wait, so a draft that was sent before
     /// capture saw it, or never sent, cannot pair with a later message.
     func pairReplyDraft(_ db: Database.Connection, windowId: Int64, sent: String, fieldSeen: Double, at: Double) throws {
-        guard let window = try db.rows("SELECT key, app, title FROM capture_window WHERE id = ?", [windowId]).first else { return }
+        guard let window = try db.rows("SELECT key, app, title, url, device FROM capture_window WHERE id = ?", [windowId]).first else { return }
+        // A Windows window is stored under its file name (with `.exe`), a draft under its process name, and a draft only pairs with a
+        // message sent on the computer it was written on.
+        let app = CaptureFloor.canonicalAppID(window[1] as? String ?? "")
+        let device = (window[4] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let ownKey = Self.windowKey(app: app, title: window[2] as? String ?? "", url: window[3] as? String, device: device)
         // A window without an address is keyed by its title, and capture may have kept an older key when the title changed, so the
         // current title matches too.
         let waiting = try db.rows("""
             SELECT id, text, written FROM capture_reply_draft
-            WHERE sent IS NULL AND app = ? AND (window_key = ? OR (url IS NULL AND title = ?)) AND written <= ? AND written >= ?
+            WHERE sent IS NULL AND app = ? AND COALESCE(device, '') = ? AND (window_key = ? OR window_key = ? OR (url IS NULL AND title = ?))
+              AND written <= ? AND written >= ?
             ORDER BY written DESC LIMIT 1
-            """, [window[1], window[0], window[2], at, at - Self.replyDraftPairWindow])
+            """, [app, device ?? "", window[0], ownKey, window[2], at, at - Self.replyDraftPairWindow])
         guard let row = waiting.first, let id = row[0] as? Int64 else { return }
         let draft = row[1] as? String ?? "", written = row[2] as? Double ?? at
         // Only whitespace is ignored: a change of case says something about the user's style.

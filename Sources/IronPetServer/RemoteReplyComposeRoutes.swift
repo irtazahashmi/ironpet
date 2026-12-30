@@ -8,7 +8,8 @@ package protocol ReplyComposing: AnyObject {
     /// Drafts for the window in `body`. Answers `{id, outcome, text?, mode?, message?}`, where `outcome` is `draft`, `no_reply`, `message` or
     /// `cancelled`. Throws a `RemoteFailure` for a refused or invalid request. Returns when the draft is ready, the agent failed or the
     /// request was cancelled, so it can take a minute.
-    func compose(deviceID: String, body: [String: Any]) async throws -> [String: Any]
+    /// `deviceName` is the paired device's name from this server's own record, as screen capture labels the computer.
+    func compose(deviceID: String, deviceName: String, body: [String: Any]) async throws -> [String: Any]
     /// Stops the compose `id` of this device, or forgets a draft that waits for its result. Answers `{cancelled}`.
     func cancel(id: String, deviceID: String) -> [String: Any]
     /// What the desktop app did with the draft: `{state: written|copied|skipped, detail?}`. Throws 404 for an id this device does not have.
@@ -26,7 +27,7 @@ extension RemoteServer {
             return await self.desktopHost(context) { host in
                 try host.requireDesktop()
                 guard let engine = self.replyComposer else { throw RemoteDesktopHost.unavailable("reply drafts") }
-                return try await engine.compose(deviceID: device.id, body: body)
+                return try await engine.compose(deviceID: device.id, deviceName: device.name, body: body)
             }
         }
         router.post("/v1/reply-draft/compose/:id/cancel") { [self] _, context in

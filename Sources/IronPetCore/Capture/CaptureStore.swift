@@ -104,6 +104,9 @@ package final class CaptureStore: @unchecked Sendable {
             ALTER TABLE capture ADD COLUMN device TEXT;
             ALTER TABLE capture_window ADD COLUMN device TEXT;
             """),
+        .init(664, "capture: the computer a reply draft was written on; empty means this computer", sql: """
+            ALTER TABLE capture_reply_draft ADD COLUMN device TEXT;
+            """),
     ]
 
     /// What a read of the stored text may return per call. A tool result this large is already more than an agent should read at once.
@@ -131,6 +134,13 @@ package final class CaptureStore: @unchecked Sendable {
         case unchanged
         /// There was no text.
         case empty
+    }
+
+    /// The name capture stores for a paired computer: its own name, or "Another computer" when that is empty or the words that mean the
+    /// server's own computer in a search. Captures and reply drafts from the same computer get the same label.
+    package static func deviceLabel(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed.caseInsensitiveCompare(thisComputer) == .orderedSame ? "Another computer" : trimmed
     }
 
     /// The key of a window: the app and, for a page, its address without secrets and fragment, otherwise the window title.

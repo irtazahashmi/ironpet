@@ -76,6 +76,34 @@ pub struct WindowText {
     pub tree: Value,
     /// The page address of a browser window.
     pub url: Option<String>,
+    /// Lines read from a picture of the window, when the tree held too little text. The server redacts them and leaves out the field's own text.
+    pub picture: Option<Vec<String>>,
+}
+
+/// The tree holds less text than this, outside the input fields, and the window is read from a picture too. The server's own limit
+/// (`ReplyDraft.minimumConversationCharacters`).
+pub const THIN_CHARACTERS: usize = 300;
+/// Most lines of a picture that are sent.
+pub const MAX_PICTURE_LINES: usize = 400;
+
+/// Whether any element of the tree is a password field. A window with one is never read from a picture.
+pub fn has_secure_field(tree: &Value) -> bool {
+    tree.get("role").and_then(Value::as_str) == Some("SecureTextField")
+        || tree.get("children").and_then(Value::as_array).is_some_and(|c| c.iter().any(has_secure_field))
+}
+
+/// Whether the tree holds too little message text to answer: the characters of its titles and values, without the input fields, are
+/// fewer than `THIN_CHARACTERS`.
+pub fn is_thin(tree: &Value) -> bool {
+    fn count(node: &Value) -> usize {
+        let role = node.get("role").and_then(Value::as_str).unwrap_or("");
+        if matches!(role, "TextArea" | "TextField" | "ComboBox" | "SecureTextField") {
+            return 0;
+        }
+        let own = ["title", "value"].iter().filter_map(|k| node.get(*k).and_then(Value::as_str)).map(|t| t.trim().chars().count()).sum::<usize>();
+        own + node.get("children").and_then(Value::as_array).map_or(0, |c| c.iter().map(count).sum())
+    }
+    count(tree) < THIN_CHARACTERS
 }
 
 /// The computer. The Windows glue implements it with UI Automation on its own thread, and a test with a made-up window.
@@ -86,6 +114,12 @@ pub trait ReplyTarget {
     fn focus(&self) -> Focus;
     /// The window's text. Called only after the checks that need no text have passed.
     fn read_window(&self, app: &App) -> Option<WindowText>;
+    /// The lines of one picture of the window, read to text and dropped. Called only when the window's tree holds too little text
+    /// (`is_thin`), after every check that needs no text and the address check. A target answers none for a browser (its page is in the
+    /// tree, not the picture), a private window, a window with a secure field, or when the picture or the reader fails.
+    fn read_picture(&self, _app: &App) -> Option<Vec<String>> {
+        None
+    }
     /// Sets the whole value of the field (the Value pattern).
     fn write_whole(&self, field: &Field, text: &str) -> bool;
     /// Types `text` over the selection of the field.
@@ -334,6 +368,17 @@ impl Flow<'_> {
         if let Some(skip) = check_after_reading(self.privacy, &app, window.url.as_deref()) {
             return self.stop(&skip_line(&skip), anchor);
         }
+        // The tree gave only chrome, and the window passed every check above, so a picture of it may be read, as the Mac reads a screenshot.
+        let mut window = window;
+        if window.picture.is_none() && is_thin(&window.tree) && !has_secure_field(&window.tree) {
+            window.picture = self.target.read_picture(&app).map(|mut lines| {
+                lines.truncate(MAX_PICTURE_LINES);
+                lines
+            });
+            if self.cancel.is_cancelled() {
+                return Finish::Cancelled;
+            }
+        }
         let id = new_id();
         self.cancel.set_id(&id);
         if self.cancel.is_cancelled() {
@@ -429,6 +474,9 @@ pub fn request_body(id: &str, app: &App, field: &Field, window: &WindowText) -> 
     if let Some(url) = window.url.as_deref().filter(|u| !u.is_empty()) {
         body["url"] = url.into();
     }
+    if let Some(lines) = &window.picture {
+        body["picture_lines"] = lines.clone().into();
+    }
     body
 }
 
@@ -502,6 +550,9 @@ mod tests {
         paste_ok: bool,
         copy_ok: bool,
         clipboard: RefCell<Option<String>>,
+        /// What the fake picture reader finds. None: the picture or the reader fails.
+        picture: Option<Vec<String>>,
+        picture_calls: std::cell::Cell<usize>,
     }
 
     fn chat() -> App {
@@ -529,6 +580,19 @@ mod tests {
                 {"role": "TextArea", "focused": true, "children": []},
             ]}),
             url: None,
+            picture: None,
+        }
+    }
+
+    /// A window whose tree holds only chrome and the empty message box.
+    fn thin_window() -> WindowText {
+        WindowText {
+            tree: json!({"role": "Window", "children": [
+                {"role": "StaticText", "title": "Slack"},
+                {"role": "TextArea", "focused": true, "children": []},
+            ]}),
+            url: None,
+            picture: None,
         }
     }
 
@@ -544,7 +608,13 @@ mod tests {
                 paste_ok: true,
                 copy_ok: true,
                 clipboard: RefCell::new(None),
+                picture: Some(vec!["Ana".into(), "Can you send the slides tomorrow?".into()]),
+                picture_calls: std::cell::Cell::new(0),
             }
+        }
+
+        fn pictures(&self) -> usize {
+            self.picture_calls.get()
         }
 
         fn calls(&self) -> Vec<String> {
@@ -568,6 +638,10 @@ mod tests {
         fn read_window(&self, _: &App) -> Option<WindowText> {
             self.calls.borrow_mut().push("read_window".into());
             self.window.clone()
+        }
+        fn read_picture(&self, _: &App) -> Option<Vec<String>> {
+            self.picture_calls.set(self.picture_calls.get() + 1);
+            self.picture.clone()
         }
         fn write_whole(&self, _: &Field, text: &str) -> bool {
             self.calls.borrow_mut().push(format!("write_whole {text}"));
@@ -665,6 +739,77 @@ mod tests {
 
     fn empty_box() -> Focus {
         Focus::Field(message_box("", ""))
+    }
+
+    // S10
+    #[test]
+    fn a_window_with_thin_text_is_read_from_a_picture_under_the_same_checks() {
+        let mut target = FakeTarget::new(chat(), empty_box());
+        target.window = Some(thin_window());
+        let host = FakeHost::draft("Yes, tomorrow.", Mode::Reply);
+        let (finish, _) = run(&target, &host, &Privacy::default());
+        assert_eq!(finish, Finish::Written);
+        assert_eq!(target.pictures(), 1);
+        let sent = host.sent.borrow();
+        assert_eq!(sent[0]["picture_lines"], json!(["Ana", "Can you send the slides tomorrow?"]));
+
+        // A window with enough text is never photographed.
+        let full = FakeTarget::new(chat(), empty_box());
+        let mut long = window_text();
+        long.tree["children"][1]["title"] = "Can you send the slides tomorrow? ".repeat(12).into();
+        let mut full = full;
+        full.window = Some(long);
+        let host = FakeHost::draft("Yes.", Mode::Reply);
+        run(&full, &host, &Privacy::default());
+        assert_eq!(full.pictures(), 0);
+        assert!(host.sent.borrow()[0].get("picture_lines").is_none());
+    }
+
+    #[test]
+    fn no_picture_is_read_for_a_private_window_a_denied_app_a_secure_field_or_a_denied_address() {
+        let private = App { id: "msedge".into(), name: "Edge".into(), title: Some("Shopping - InPrivate".into()), ..chat() };
+        let mut cases: Vec<(&str, FakeTarget)> = vec![
+            ("private window", FakeTarget::new(private, empty_box())),
+            ("denied app", FakeTarget::new(App { id: "keepassxc".into(), name: "KeePassXC".into(), ..chat() }, empty_box())),
+            ("secure field", FakeTarget::new(chat(), Focus::Secure)),
+        ];
+        let mut bank = FakeTarget::new(App { id: "msedge".into(), name: "Edge".into(), ..chat() }, empty_box());
+        let mut window = thin_window();
+        window.url = Some("https://my.bitwarden.com/vault".into());
+        bank.window = Some(window);
+        cases.push(("denied address", bank));
+        for (name, target) in cases {
+            let mut target = target;
+            if target.window.as_ref().is_none_or(|w| w.url.is_none()) {
+                target.window = Some(thin_window());
+            }
+            let host = FakeHost::draft("Yes.", Mode::Reply);
+            let (finish, _) = run(&target, &host, &Privacy::default());
+            assert!(matches!(finish, Finish::Message(_)), "{name}: nothing is written");
+            assert_eq!(target.pictures(), 0, "{name}: no picture is taken");
+        }
+    }
+
+    #[test]
+    fn a_window_with_a_password_field_anywhere_is_not_read_from_a_picture() {
+        let mut target = FakeTarget::new(chat(), empty_box());
+        let mut window = thin_window();
+        window.tree["children"].as_array_mut().unwrap().push(json!({"role": "SecureTextField"}));
+        target.window = Some(window);
+        let host = FakeHost::draft("Yes.", Mode::Reply);
+        run(&target, &host, &Privacy::default());
+        assert_eq!(target.pictures(), 0);
+    }
+
+    #[test]
+    fn a_failed_picture_leaves_the_tree_text_and_sends_no_picture_lines() {
+        let mut target = FakeTarget::new(chat(), empty_box());
+        target.window = Some(thin_window());
+        target.picture = None;
+        let host = FakeHost::draft("Yes.", Mode::Reply);
+        run(&target, &host, &Privacy::default());
+        assert_eq!(target.pictures(), 1);
+        assert!(host.sent.borrow()[0].get("picture_lines").is_none());
     }
 
     // S1

@@ -87,6 +87,8 @@ Writing rules replace the weekly style profiles. If you had edited a profile, th
 
 **Settings → Writing style** lists your rules. The header counts the rules the list shows. Type in the search field to find a rule by its words or by its app or website. The menu beside it filters the list: pick an app or website to see its rules followed by the rules for all apps, as a draft there follows them, or pick All apps only. The menu lists only the apps and websites that have a rule, switched on or off. Add Rule… also offers the apps and websites you sent messages in while screen capture is on.
 
+A Windows computer whose desktop app sends screen history to the server teaches the same rules: the daily run reads messages sent from Windows apps and the edits you make to drafts written there. See [Windows](/docs/windows/).
+
 Each rule shows where it applies and where it came from: Added by you, Learned from edits (ironpet saw how you changed its drafts before sending) or From messages you sent. A rule ironpet learned that you changed is marked edited. Click the text to change it and press <kbd>Return</kbd> or click away to save. <kbd>Esc</kbd> puts the old text back. The switch pauses a rule: it stays in the list and drafts leave it out. The trash button deletes it, and ironpet remembers the deleted text for that app or website so it does not learn the rule again.
 
 **Add Rule…** asks for the text and where it applies: all apps, an app or website from the list, or Another website, where you type a host such as `mail.example.com`. When the list is filtered, the new rule starts with that app or website.

@@ -314,7 +314,17 @@ impl ReplyTarget for WindowsReplyTarget {
         let window = app.window as usize;
         let root = desktop().run(move |uia| uia.reply_tree(window as HWND)).ok()?;
         let wire = uia_roles::to_wire(&root);
-        Some(WindowText { tree: wire.tree, url: wire.url })
+        Some(WindowText { tree: wire.tree, url: wire.url, picture: None })
+    }
+
+    fn read_picture(&self, app: &ReplyApp) -> Option<Vec<String>> {
+        // The same limits as the screen history's picture: never a browser (its page is in the tree) or a private window. The reply
+        // flow already refused a denied app, the never capture list and a window with a password field.
+        let id = if app.id.to_lowercase().ends_with(".exe") { app.id.clone() } else { format!("{}.exe", app.id) };
+        if !super::history::may_read_picture(&id, app.title.as_deref().unwrap_or("")) {
+            return None;
+        }
+        super::history::picture_lines(app.window as usize as HWND)
     }
 
     fn write_whole(&self, field: &Field, text: &str) -> bool {

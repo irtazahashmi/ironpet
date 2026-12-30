@@ -77,4 +77,30 @@ final class HostClientCaptureTests: XCTestCase {
         XCTAssertFalse(journal.sources.captureEnabled())
         XCTAssertTrue(journal.sources.ledger(DateInterval(start: now.addingTimeInterval(-3600), end: now)).isEmpty)
     }
+
+    /// The server that stores what a Windows or Linux desktop app sends starts the daily writing style run as the Mac server does.
+    func testTheWritingStyleLearningRunsOnceADayAndOnlyWithCaptureOn() async throws {
+        ConfigStore.shared.update { $0.screenCapture.enabled = false }
+        let app = try await start()
+        let history = try XCTUnwrap(capture.history)
+        let rules = WritingStyleStore.shared
+        try rules.setLastLearningRun(.distantPast)
+        history.runWritingStyleLearningIfDue(app)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(rules.lastLearningRun(), .distantPast, "capture is off, so nothing is read and no run is recorded")
+
+        ConfigStore.shared.update { $0.screenCapture.enabled = true }
+        history.runWritingStyleLearningIfDue(app)
+        for _ in 0..<50 where rules.lastLearningRun() == .distantPast { try await Task.sleep(nanoseconds: 100_000_000) }
+        let first = rules.lastLearningRun()
+        XCTAssertNotEqual(first, .distantPast, "the run is recorded")
+        history.runWritingStyleLearningIfDue(app)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(rules.lastLearningRun(), first, "not due again the same day")
+        // The clock: a run is due a day after the last one, and never when this process does not run jobs.
+        let now = Date()
+        XCTAssertFalse(WritingStyleLearning.isDue(lastRun: now, now: now.addingTimeInterval(WritingStyleLearning.interval - 1)))
+        XCTAssertTrue(WritingStyleLearning.isDue(lastRun: now, now: now.addingTimeInterval(WritingStyleLearning.interval)))
+        XCTAssertFalse(WritingStyleLearning.isDue(lastRun: nil, runsJobs: false))
+    }
 }
