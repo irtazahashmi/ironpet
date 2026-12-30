@@ -233,4 +233,24 @@ final class SpeakerPipelineTests: XCTestCase {
         XCTAssertTrue(summary.contains("Marko greeted the room."))
         XCTAssertFalse(summary.contains("Speaker 1"))
     }
+
+    /// #1365: with the texts in the database, naming a voice changes the saved transcript and summary and writes no file.
+    func testNamingAVoiceRewritesTheDatabaseTextsAndWritesNoSummaryFile() async throws {
+        let previous = MeetingStore.database
+        MeetingStore.database = try Database(path: nil, migrations: AppMigrations.all)
+        defer { MeetingStore.database = previous }
+        let controller = try await meeting(recognise: true, ready: true, diarizer: FakeDiarizer())
+        let folder = try XCTUnwrap(controller.folder)
+        try MeetingStore.writeSummary("## Summary\nSpeaker 1 greeted the room.\n", in: folder)
+
+        controller.nameSpeaker(1, as: "Marko")
+
+        XCTAssertTrue(try XCTUnwrap(MeetingStore.readSummary(folder)).contains("Marko greeted the room."))
+        XCTAssertFalse(try XCTUnwrap(MeetingStore.readSummary(folder)).contains("Speaker 1"))
+        let transcript = try XCTUnwrap(MeetingStore.readTranscript(folder))
+        XCTAssertTrue(transcript.contains("Marko"), transcript)
+        XCTAssertFalse(transcript.contains("Speaker 1:"), transcript)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("summary.md").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("transcript.md").path))
+    }
 }
