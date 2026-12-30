@@ -125,7 +125,10 @@ fn main() {
         std::process::exit(phone::print_phone_link(&link));
     }
     #[cfg(feature = "e2e-hooks")]
-    e2e::require_throwaway_keychain();
+    {
+        e2e::require_throwaway_keychain();
+        e2e::watch_start();
+    }
     // Windows: an update that was cut off is finished or undone, and the old files of a finished one are deleted, before the server boots.
     updates::recover_at_start();
     // On macOS the files of an older build move from the shared `IronPet` folder to the app's own, before anything reads them.
@@ -514,7 +517,11 @@ fn use_start_link_arg() -> StartLink {
         Some(&link),
         &server::this_device_name(),
         Duration::from_secs(1),
-        || eprintln!("ironpet: waiting for you to allow this device on the host"),
+        || {
+            eprintln!("ironpet: waiting for you to allow this device on the host");
+            #[cfg(feature = "e2e-hooks")]
+            e2e::set_phase("waiting for the host to allow this device");
+        },
         || {
             ironpet_shell_core::device_tools::service::global().close();
             ironpet_shell_core::screen_history::service::global().close();
@@ -524,7 +531,14 @@ fn use_start_link_arg() -> StartLink {
     );
     if let StartLink::Refused { reason, .. } = &result {
         eprintln!("ironpet: {reason}");
+        // A script has nothing to run on without the pairing it was given a link for.
+        #[cfg(feature = "e2e-hooks")]
+        if std::env::var_os("IRONPET_E2E_SCRIPT").is_some() {
+            e2e::pairing_refused(reason);
+        }
     }
+    #[cfg(feature = "e2e-hooks")]
+    e2e::set_phase("paired, starting the app");
     result
 }
 

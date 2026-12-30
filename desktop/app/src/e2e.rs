@@ -65,6 +65,53 @@ use crate::windows::{open_target, Windows};
 /// What the last `voice-say` decided and answered, for `dump-voice`.
 static VOICE_LAST: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 
+/// Where the app is before its script starts, for the message of the start watchdog.
+static PHASE: std::sync::Mutex<&'static str> = std::sync::Mutex::new("starting");
+static SCRIPT_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Seconds the script gets to start (pairing included) before the app exits. `IRONPET_E2E_START_SECONDS` changes it.
+const START_SECONDS: u64 = 120;
+
+pub fn set_phase(phase: &'static str) {
+    *PHASE.lock().unwrap_or_else(|e| e.into_inner()) = phase;
+}
+
+/// The line the app prints when the script did not start in time, or `None` while there is still time or the script runs.
+fn stalled(started: bool, phase: &str, waited: u64, limit: u64) -> Option<String> {
+    (!started && waited >= limit)
+        .then(|| format!("ironpet e2e: the script did not start within {limit} s. The app was {phase}. It exits so the run does not hang."))
+}
+
+/// A start link that did not work: with a script the app has nothing to run on, so it says why and exits with 3. Without this the
+/// app would sit in its Connect window until the run stops it.
+pub fn pairing_refused(reason: &str) -> ! {
+    eprintln!("ironpet e2e: the pairing did not work, so the script cannot run: {reason}");
+    std::process::exit(3);
+}
+
+/// With a script, ends the app with 4 when the script has not started within the start time. Called first in `main`.
+pub fn watch_start() {
+    if std::env::var_os("IRONPET_E2E_SCRIPT").is_none() {
+        return;
+    }
+    let limit = std::env::var("IRONPET_E2E_START_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(START_SECONDS);
+    std::thread::spawn(move || {
+        let began = std::time::Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let phase = *PHASE.lock().unwrap_or_else(|e| e.into_inner());
+            let started = SCRIPT_STARTED.load(std::sync::atomic::Ordering::SeqCst);
+            if let Some(line) = stalled(started, phase, began.elapsed().as_secs(), limit) {
+                eprintln!("{line}");
+                std::process::exit(4);
+            }
+            if started {
+                return;
+            }
+        }
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SyntheticKind {
     Move,
@@ -372,6 +419,7 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
     let Some(script) = std::env::var_os("IRONPET_E2E_SCRIPT").map(PathBuf::from) else {
         return;
     };
+    SCRIPT_STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
     let commands = match std::fs::read_to_string(&script).map_err(|e| e.to_string()).and_then(|t| parse(&t)) {
         Ok(commands) => commands,
         Err(e) => {
@@ -792,6 +840,14 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_that_does_not_start_in_time_says_where_the_app_was() {
+        assert_eq!(stalled(true, "starting", 500, 120), None);
+        assert_eq!(stalled(false, "starting", 119, 120), None);
+        let line = stalled(false, "waiting for the host to allow this device", 120, 120).unwrap();
+        assert!(line.contains("did not start within 120 s") && line.contains("waiting for the host to allow this device"), "{line}");
+    }
 
     #[test]
     fn a_script_reads_one_command_per_line() {
