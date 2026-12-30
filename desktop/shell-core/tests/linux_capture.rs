@@ -3,7 +3,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ironpet_shell_core::capture_audio::{TrackKind, TrackSink};
@@ -20,11 +20,31 @@ impl TrackSink for Collect {
     }
 }
 
+/// Held while a test writes a stand-in script and while a test starts a program. The tests run on parallel threads. A thread that
+/// forks holds a copy of every open file descriptor until its exec, so a script that another thread is still writing is "busy"
+/// (ETXTBSY, os error 26) when its own test executes it. One lock around the write and around each start rules that out.
+static EXEC: Mutex<()> = Mutex::new(());
+
+fn exec_lock() -> MutexGuard<'static, ()> {
+    EXEC.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn script(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
+    let _lock = exec_lock();
     let path = dir.join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path
+}
+
+fn start(tools: &Tools, source: &Source, track: TrackKind, sink: Arc<Mutex<Collect>>) -> std::io::Result<Capture> {
+    let _lock = exec_lock();
+    Capture::start(tools, source, track, sink)
+}
+
+fn locked<T>(run: impl FnOnce() -> T) -> T {
+    let _lock = exec_lock();
+    run()
 }
 
 #[test]
@@ -53,7 +73,7 @@ fn samples_from_the_tool_reach_the_sink_as_the_track_and_the_tool_is_stopped() {
     let record = script(dir.path(), "pw-record", "head -c 3200 /dev/zero | tr '\\000' '\\002' ; exec sleep 30");
     let tools = Tools { pw_record: record, ..Tools::default() };
     let sink = Arc::new(Mutex::new(Collect::default()));
-    let capture = Capture::start(&tools, &Source::App { serials: vec![7] }, TrackKind::Them, sink.clone()).unwrap();
+    let capture = start(&tools, &Source::App { serials: vec![7] }, TrackKind::Them, sink.clone()).unwrap();
     std::thread::sleep(Duration::from_millis(600));
     let started = std::time::Instant::now();
     capture.stop();
@@ -69,7 +89,7 @@ fn samples_from_the_tool_reach_the_sink_as_the_track_and_the_tool_is_stopped() {
 fn a_tool_that_cannot_start_is_an_error_and_leaves_nothing_running() {
     let tools = Tools { pw_record: "/nonexistent/pw-record".into(), ..Tools::default() };
     let sink = Arc::new(Mutex::new(Collect::default()));
-    assert!(Capture::start(&tools, &Source::AllSystemAudio { pipewire: true }, TrackKind::Them, sink.clone()).is_err());
+    assert!(start(&tools, &Source::AllSystemAudio { pipewire: true }, TrackKind::Them, sink.clone()).is_err());
     assert!(sink.lock().unwrap().got.is_empty());
 }
 
@@ -79,7 +99,7 @@ fn a_stalled_tool_leaves_the_track_in_step_with_the_clock() {
     let record = script(dir.path(), "pw-record", "exec sleep 30");
     let tools = Tools { pw_record: record, ..Tools::default() };
     let sink = Arc::new(Mutex::new(Collect::default()));
-    let capture = Capture::start(&tools, &Source::AllSystemAudio { pipewire: true }, TrackKind::Them, sink.clone()).unwrap();
+    let capture = start(&tools, &Source::AllSystemAudio { pipewire: true }, TrackKind::Them, sink.clone()).unwrap();
     std::thread::sleep(Duration::from_millis(1300));
     capture.stop();
     let total: usize = sink.lock().unwrap().got.iter().map(|(_, s)| s.len()).sum();
@@ -94,8 +114,8 @@ fn pw_dump_is_read_and_a_missing_or_broken_one_is_told_apart() {
     let broken = script(dir.path(), "broken", "echo not json");
     let failing = script(dir.path(), "failing", "exit 1");
     let with = |p: &Path| Tools { pw_dump: p.into(), ..Tools::default() };
-    assert_eq!(read_streams(&with(&good)).unwrap().len(), 7);
-    assert_eq!(read_streams(&with(&broken)), Err(ProbeError::Unreadable));
-    assert_eq!(read_streams(&with(&failing)), Err(ProbeError::NoPipeWire));
-    assert_eq!(read_streams(&with(Path::new("/nonexistent/pw-dump"))), Err(ProbeError::NoPipeWire));
+    assert_eq!(locked(|| read_streams(&with(&good))).unwrap().len(), 7);
+    assert_eq!(locked(|| read_streams(&with(&broken))), Err(ProbeError::Unreadable));
+    assert_eq!(locked(|| read_streams(&with(&failing))), Err(ProbeError::NoPipeWire));
+    assert_eq!(locked(|| read_streams(&with(Path::new("/nonexistent/pw-dump")))), Err(ProbeError::NoPipeWire));
 }
