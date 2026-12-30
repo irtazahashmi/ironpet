@@ -218,31 +218,35 @@ impl ScreenSource for WindowsScreen {
     }
 
     fn capture_window(&self, window: &WindowInfo) -> Result<RgbaImage, String> {
-        aware();
-        let hwnd = window.id as usize as HWND;
-        // SAFETY: an all-zero RECT is valid and the call fills it.
-        let mut rect: RECT = unsafe { zeroed() };
-        // SAFETY: `rect` is valid for the call.
-        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
-            return Err("the window is gone".into());
-        }
-        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
-        // SAFETY: the null window is the whole screen, only used to make a compatible bitmap.
-        let screen = unsafe { GetDC(null_mut()) };
-        if screen.is_null() {
-            return Err("Windows gave no screen to read. This session may have no desktop.".into());
-        }
-        let result = Canvas::new(screen, width, height).and_then(|canvas| {
-            // SAFETY: both handles are live.
-            if unsafe { PrintWindow(hwnd, canvas.dc, PW_RENDERFULLCONTENT) } == 0 {
-                return Err("the window would not draw itself for the picture".to_string());
-            }
-            canvas.into_image()
-        });
-        // SAFETY: `screen` came from GetDC above.
-        unsafe { ReleaseDC(null_mut(), screen) };
-        result
+        print_window(window.id as usize as HWND)
     }
+}
+
+/// A picture of one window, drawn by the window itself. The screen history's picture fallback uses it too.
+pub(crate) fn print_window(hwnd: HWND) -> Result<RgbaImage, String> {
+    aware();
+    // SAFETY: an all-zero RECT is valid and the call fills it.
+    let mut rect: RECT = unsafe { zeroed() };
+    // SAFETY: `rect` is valid for the call.
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return Err("the window is gone".into());
+    }
+    let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+    // SAFETY: the null window is the whole screen, only used to make a compatible bitmap.
+    let screen = unsafe { GetDC(null_mut()) };
+    if screen.is_null() {
+        return Err("Windows gave no screen to read. This session may have no desktop.".into());
+    }
+    let result = Canvas::new(screen, width, height).and_then(|canvas| {
+        // SAFETY: both handles are live.
+        if unsafe { PrintWindow(hwnd, canvas.dc, PW_RENDERFULLCONTENT) } == 0 {
+            return Err("the window would not draw itself for the picture".to_string());
+        }
+        canvas.into_image()
+    });
+    // SAFETY: `screen` came from GetDC above.
+    unsafe { ReleaseDC(null_mut(), screen) };
+    result
 }
 
 #[cfg(test)]

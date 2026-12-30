@@ -24,6 +24,8 @@ pub const APP_FRAGMENTS: &[&str] = &[
     "com.apple.keychainaccess", "com.apple.passwords", "com.apple.loginwindow", "com.apple.securityagent",
     "com.apple.accessibility.universalaccessauthwarn", "com.apple.usernotificationcenter", "com.apple.systempreferences",
     "com.okta.mobile", "authy", "com.proxyman", "com.xk72.charles",
+    // Windows and Linux: password managers, system security prompts and lock screens.
+    "keepass", "nordpass", "roboform", "seahorse", "gnome-keyring", "gcr-prompter", "pinentry", "polkit", "consent.exe", "credentialuibroker", "lockapp.exe", "logonui.exe", "gnome-screensaver", "xscreensaver", "swaylock", "gtklock", "i3lock", "hyprlock",
 ];
 
 pub const HOST_PATTERNS: &[&str] = &["*.1password.com", "*.bitwarden.com", "*.lastpass.com", "*.dashlane.com", "*.keepersecurity.com", "pass.proton.me"];
@@ -39,19 +41,27 @@ pub const BROWSERS: &[&str] = &[
     "com.brave.browser", "com.brave.browser.beta", "com.brave.browser.nightly", "company.thebrowser.browser", "company.thebrowser.dia",
     "com.vivaldi.vivaldi", "com.operasoftware.opera", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
     "app.zen-browser.zen", "com.kagi.kagimacos", "com.duckduckgo.macos.browser",
-    // Process names of the browsers on Windows (the file name without `.exe`).
-    "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
+    // Windows (the executable name) and Linux (the desktop id or process name).
+    "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "vivaldi.exe", "opera.exe", "iexplore.exe", "arc.exe", "zen.exe", "librewolf.exe", "chromium", "chromium-browser", "google-chrome", "microsoft-edge", "brave-browser", "vivaldi-stable", "firefox", "firefox-esr", "opera", "librewolf", "zen-browser", "org.gnome.epiphany", "org.kde.falkon", "chrome", "msedge", "brave", "vivaldi-bin", "firefox-bin",
 ];
 
 pub const PRIVATE_WINDOW_MARKERS: &[&str] = &["private browsing", "incognito", "inprivate", "(private)", "\u{2014} private", "- private", "private window"];
 
+/// An app id or a list entry as the lists compare it: lowercase, without one trailing `.exe`. A Windows program is `msedge.exe` to
+/// the reader and `msedge` in some lists, and both name the same app.
+pub fn app_key(id: &str) -> String {
+    let lower = id.trim().to_lowercase();
+    lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+}
+
 fn is_browser(bundle_id: &str) -> bool {
-    BROWSERS.contains(&bundle_id.to_lowercase().as_str())
+    let key = app_key(bundle_id);
+    BROWSERS.iter().any(|b| app_key(b) == key)
 }
 
 fn denies_app(bundle_id: &str) -> bool {
-    let lower = bundle_id.to_lowercase();
-    APP_FRAGMENTS.iter().any(|f| lower.contains(f))
+    let key = app_key(bundle_id);
+    APP_FRAGMENTS.iter().any(|f| key.contains(&app_key(f)))
 }
 
 /// "example.com" matches itself, "*.example.com" matches the host and everything below it.
@@ -87,11 +97,11 @@ pub struct Privacy {
 
 impl Privacy {
     pub fn new(excluded: &[String]) -> Self {
-        Self { excluded: excluded.iter().map(|e| e.to_lowercase()).collect() }
+        Self { excluded: excluded.iter().map(|e| app_key(e)).collect() }
     }
 
     pub fn set_excluded(&mut self, excluded: &[String]) {
-        self.excluded = excluded.iter().map(|e| e.to_lowercase()).collect();
+        self.excluded = excluded.iter().map(|e| app_key(e)).collect();
     }
 
     /// The deny lists and exclusions. Needs only the app, so a denied app is never read through Accessibility.
@@ -99,7 +109,7 @@ impl Privacy {
         if denies_app(bundle_id) {
             return Some(Skip::DeniedApp(bundle_id.to_string()));
         }
-        if self.excluded.contains(&bundle_id.to_lowercase()) || self.excluded.contains(&name.to_lowercase()) {
+        if self.excluded.contains(&app_key(bundle_id)) || self.excluded.contains(&app_key(name)) {
             return Some(Skip::DeniedApp(bundle_id.to_string()));
         }
         None
@@ -187,5 +197,31 @@ mod tests {
         assert!(privacy.check_app("com.example.secret", "Secret").is_some());
         assert!(privacy.check_app("com.example.other", "vault notes").is_some());
         assert!(privacy.check_app("com.example.notes", "Notes").is_none());
+    }
+
+    #[test]
+    fn one_trailing_exe_is_ignored_on_both_sides_of_a_comparison() {
+        assert_eq!(app_key("MSEdge.EXE"), "msedge");
+        assert_eq!(app_key("a.exe.exe"), "a.exe");
+        // A browser list entry with or without the suffix, and an id with or without it.
+        for id in ["msedge", "msedge.exe", "MSEdge.EXE", "chrome.exe", "chrome"] {
+            assert!(is_browser(id), "{id}");
+        }
+        assert!(!is_browser("notepad.exe"));
+        // A deny fragment with the suffix (`consent.exe`) matches an id without it, and the reverse.
+        assert!(denies_app("consent"));
+        assert!(denies_app("Consent.exe"));
+        assert!(denies_app("keepass.exe"));
+        assert!(!denies_app("notepad.exe"));
+        // A private window of a browser is found by either spelling.
+        assert!(Privacy::is_private_window("msedge", Some("News - InPrivate")));
+        assert!(Privacy::is_private_window("msedge.exe", Some("News - InPrivate")));
+        // The user's Never capture list, with or without the suffix on either side.
+        let with = Privacy::new(&["slack.exe".to_string()]);
+        assert!(with.check_app("slack", "Slack").is_some());
+        assert!(with.check_app("SLACK.EXE", "Slack").is_some());
+        let without = Privacy::new(&["outlook".to_string()]);
+        assert!(without.check_app("outlook.exe", "Outlook").is_some());
+        assert!(without.check_app("outlooks.exe", "Other").is_none());
     }
 }

@@ -45,6 +45,7 @@ use crate::screen_capture::{app_name, aware, cloaked};
 
 mod reply;
 pub use reply::WindowsReplyTarget;
+pub(crate) mod history;
 
 /// How long one UI Automation call waits for an app.
 const TIMEOUT_MS: u32 = 2_000;

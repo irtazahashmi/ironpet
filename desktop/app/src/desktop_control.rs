@@ -3,7 +3,8 @@
 //!
 //! - macOS: Accessibility (`AXUIElement`), behind Privacy & Security, Accessibility. Keys and the pointer go through `CGEvent`.
 //! - Windows: UI Automation on one worker thread, and `SendInput` for keys and the pointer.
-//! - Linux: nothing. There is no source, and the Permissions page says so.
+//! - Linux: nothing for the desktop tools, and the Permissions page says so. Screen history has its own reader (`linux`), which reads
+//!   through AT-SPI.
 
 use std::sync::Arc;
 
@@ -11,6 +12,8 @@ use ironpet_shell_core::device_tools::desktop::DesktopSource;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
 #[cfg(windows)]
 pub(crate) mod windows;
 
@@ -41,4 +44,29 @@ pub fn screen_history_source() -> Arc<dyn ironpet_shell_core::screen_history::Sc
 #[cfg(target_os = "macos")]
 pub fn power_state() -> (bool, bool) {
     macos::history::power_state()
+}
+
+/// The Windows source of screen history: UI Automation over the same worker the desktop tools use, and plain Win32 calls for the
+/// front window, the lock screen and the idle time.
+#[cfg(windows)]
+pub fn screen_history_source() -> Arc<dyn ironpet_shell_core::screen_history::ScreenSource + Send + Sync> {
+    Arc::new(windows::history::WindowsScreenSource::new())
+}
+
+/// `(on battery, battery saver)`.
+#[cfg(windows)]
+pub fn power_state() -> (bool, bool) {
+    windows::history::power_state()
+}
+
+/// The Linux source of screen history: AT-SPI, with X11 or the bus's own events for the window in front.
+#[cfg(target_os = "linux")]
+pub fn screen_history_source() -> Arc<dyn ironpet_shell_core::screen_history::ScreenSource + Send + Sync> {
+    linux::screen_history_source()
+}
+
+/// `(on battery, battery saver)`.
+#[cfg(target_os = "linux")]
+pub fn power_state() -> (bool, bool) {
+    linux::power_state()
 }

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-/// Gives the screen history service its reader and the power state, where this system has them (macOS).
+/// Gives the screen history service its reader and the power state, where this system has them (macOS, Windows, Linux).
 pub fn install() {
     let service = ironpet_shell_core::screen_history::service::global();
     #[cfg(feature = "e2e-hooks")]
@@ -11,12 +11,12 @@ pub fn install() {
         service.set_source(Arc::new(test_source::FileSource::new(path.into())));
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {
         service.set_source(crate::desktop_control::screen_history_source());
         service.set_power(Arc::new(crate::desktop_control::power_state));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     let _ = (&service, Arc::new(()));
 }
 

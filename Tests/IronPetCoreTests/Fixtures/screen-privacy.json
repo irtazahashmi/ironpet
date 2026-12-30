@@ -20,7 +20,25 @@
   "com.okta.mobile",
   "authy",
   "com.proxyman",
-  "com.xk72.charles"
+  "com.xk72.charles",
+  "keepass",
+  "nordpass",
+  "roboform",
+  "seahorse",
+  "gnome-keyring",
+  "gcr-prompter",
+  "pinentry",
+  "polkit",
+  "consent.exe",
+  "credentialuibroker",
+  "lockapp.exe",
+  "logonui.exe",
+  "gnome-screensaver",
+  "xscreensaver",
+  "swaylock",
+  "gtklock",
+  "i3lock",
+  "hyprlock"
  ],
  "hostPatterns": [
   "*.1password.com",
@@ -53,8 +71,14 @@
  ],
  "browsers": [
   "app.zen-browser.zen",
+  "arc.exe",
   "brave",
+  "brave-browser",
+  "brave.exe",
   "chrome",
+  "chrome.exe",
+  "chromium",
+  "chromium-browser",
   "com.apple.safari",
   "com.apple.safaritechnologypreview",
   "com.brave.browser",
@@ -74,20 +98,36 @@
   "company.thebrowser.browser",
   "company.thebrowser.dia",
   "firefox",
+  "firefox-bin",
+  "firefox-esr",
+  "firefox.exe",
+  "google-chrome",
+  "iexplore.exe",
+  "librewolf",
+  "librewolf.exe",
+  "microsoft-edge",
   "msedge",
+  "msedge.exe",
   "opera",
+  "opera.exe",
   "org.chromium.chromium",
+  "org.gnome.epiphany",
+  "org.kde.falkon",
   "org.mozilla.firefox",
   "org.mozilla.firefoxdeveloperedition",
   "org.mozilla.nightly",
-  "vivaldi"
+  "vivaldi-bin",
+  "vivaldi-stable",
+  "vivaldi.exe",
+  "zen-browser",
+  "zen.exe"
  ],
  "privateWindowMarkers": [
   "private browsing",
   "incognito",
   "inprivate",
   "(private)",
-  "\u2014 private",
+  "— private",
   "- private",
   "private window"
  ],
@@ -153,52 +193,124 @@
    "skip": null
   },
   {
-   "app": "chrome",
-   "title": "Shopping - Google Chrome (Incognito)",
-   "url": "https://example.com",
-   "skip": "privateWindow"
-  },
-  {
-   "app": "msedge",
-   "title": "InPrivate - Microsoft Edge",
-   "url": "https://example.com",
-   "skip": "privateWindow"
-  },
-  {
-   "app": "firefox",
-   "title": "News - Mozilla Firefox Private Browsing",
-   "url": "https://example.com",
-   "skip": "privateWindow"
-  },
-  {
-   "app": "chrome",
-   "title": "Docs - Google Chrome",
-   "url": "https://example.com/page",
-   "skip": null
-  },
-  {
-   "app": "msedge",
-   "title": "Docs - Microsoft Edge",
+   "app": "keepass.exe",
+   "title": "Database",
    "url": null,
-   "skip": "unsafeURL"
+   "skip": "deniedApp"
   },
   {
-   "app": "firefox",
-   "title": "Docs - Mozilla Firefox",
-   "url": "https://vault.bitwarden.com/#/vault",
-   "skip": "deniedHost"
-  },
-  {
-   "app": "1Password",
+   "app": "1password.exe",
    "title": "Vault",
    "url": null,
    "skip": "deniedApp"
   },
   {
-   "app": "KeePassXC",
+   "app": "bitwarden",
+   "title": "Vault",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "keepassxc",
    "title": "Database",
    "url": null,
    "skip": "deniedApp"
+  },
+  {
+   "app": "seahorse",
+   "title": "Keys",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "consent.exe",
+   "title": "Do you want to allow this app",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "credentialuibroker.exe",
+   "title": "Sign in",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "lockapp.exe",
+   "title": "Lock screen",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "polkit-gnome-authentication-agent-1",
+   "title": "Authenticate",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "msedge.exe",
+   "title": "Bank - InPrivate",
+   "url": "https://example.com/",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "msedge",
+   "title": "Bank - InPrivate",
+   "url": "https://example.com/",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "MSEdge.EXE",
+   "title": "Bank - InPrivate",
+   "url": "https://example.com/",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "consent",
+   "title": "Do you want to allow this app",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "KeePass.EXE",
+   "title": "Database",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "firefox",
+   "title": "Shopping - Private Browsing",
+   "url": "https://example.com/",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "chrome.exe",
+   "title": "Trip - Incognito",
+   "url": "https://example.com/",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "msedge.exe",
+   "title": "Docs",
+   "url": "https://example.com/page",
+   "skip": null
+  },
+  {
+   "app": "firefox",
+   "title": "Docs",
+   "url": "about:preferences",
+   "skip": "unsafeURL"
+  },
+  {
+   "app": "chrome.exe",
+   "title": "Docs",
+   "url": "https://my.1password.com/vault",
+   "skip": "deniedHost"
+  },
+  {
+   "app": "firefox",
+   "title": "Docs",
+   "url": null,
+   "skip": "unsafeURL"
   }
  ]
 }

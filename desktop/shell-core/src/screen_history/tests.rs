@@ -11,6 +11,8 @@ struct Screen {
     ages: Cell<InputAges>,
     reads: Cell<usize>,
     locked: Cell<bool>,
+    trusted: Cell<bool>,
+    reason: RefCell<Option<String>>,
 }
 
 type Shared = Rc<Screen>;
@@ -19,7 +21,10 @@ struct Source(Shared);
 
 impl ScreenSource for Source {
     fn trusted(&self) -> bool {
-        true
+        self.0.trusted.get()
+    }
+    fn unavailable_reason(&self) -> Option<String> {
+        self.0.reason.borrow().clone()
     }
     fn locked(&self) -> bool {
         self.0.locked.get()
@@ -43,16 +48,18 @@ impl ScreenSource for Source {
 struct FakeHost {
     up: Rc<Cell<bool>>,
     taken: Rc<RefCell<Vec<Capture>>>,
+    spans: Rc<RefCell<Vec<ActiveSpan>>>,
     calls: Rc<Cell<usize>>,
 }
 
 impl Host for FakeHost {
-    fn send(&self, batch: &[Capture]) -> Result<(), SendError> {
+    fn send(&self, batch: &[Capture], spans: &[ActiveSpan]) -> Result<(), SendError> {
         self.calls.set(self.calls.get() + 1);
         if !self.up.get() {
             return Err(SendError::Unreachable("no answer".into()));
         }
         self.taken.borrow_mut().extend(batch.iter().cloned());
+        self.spans.borrow_mut().extend(spans.iter().cloned());
         Ok(())
     }
 }
@@ -67,6 +74,8 @@ fn screen(bundle: &str, name: &str, title: &str, lines: &[&str]) -> Shared {
         ages: Cell::new(InputAges::default()),
         reads: Cell::new(0),
         locked: Cell::new(false),
+        trusted: Cell::new(true),
+        reason: RefCell::new(None),
     })
 }
 
@@ -86,15 +95,29 @@ fn sent_text(host: &FakeHost) -> String {
     host.taken.borrow().iter().flat_map(|c| c.lines.iter().chain(c.input_lines.iter()).cloned().chain([c.title.clone(), c.app_id.clone()])).collect::<Vec<_>>().join("\n")
 }
 
-// S3, S4
+// S2, S7
 #[test]
 fn the_app_reads_only_with_the_switch_on_and_a_server_on_another_computer() {
-    assert_eq!(decide(false, false, true, true), Decision::Off, "the switch is off by default");
-    assert_eq!(decide(false, true, true, true), Decision::Capture);
-    assert_eq!(decide(false, true, false, true), Decision::Off, "a system that cannot read windows");
-    assert_eq!(decide(false, true, true, false), Decision::Off, "the server's own Screen capture is off or this device may not send");
-    assert_eq!(decide(true, true, true, true), Decision::ServerCaptures, "a server on this computer captures for itself");
-    assert_eq!(decide(true, false, true, true), Decision::ServerCaptures);
+    assert_eq!(decide_on(true, false, false, true, true), Decision::Off, "the switch is off by default");
+    assert_eq!(decide_on(true, false, true, true, true), Decision::Capture);
+    assert_eq!(decide_on(true, false, true, false, true), Decision::Off, "a system that cannot read windows");
+    assert_eq!(decide_on(true, false, true, true, false), Decision::Off, "the server's own Screen capture is off or this device may not send");
+    // A server on this Mac captures for itself, and the app reads nothing.
+    assert_eq!(decide_on(true, true, true, true, true), Decision::ServerCaptures);
+    assert_eq!(decide_on(true, true, false, true, true), Decision::ServerCaptures);
+}
+
+// S7
+#[test]
+fn a_server_on_this_windows_or_linux_computer_is_read_for_when_its_screen_capture_setting_is_on() {
+    assert_eq!(decide_on(false, true, false, true, true), Decision::Capture, "the per-pairing switch is not asked");
+    assert_eq!(decide_on(false, true, false, true, false), Decision::Off, "the server's Screen capture setting is off");
+    assert_eq!(decide_on(false, true, true, false, true), Decision::Off, "a system that cannot read windows");
+    // Another computer keeps the rule of the Mac: the switch and the server's setting.
+    assert_eq!(decide_on(false, false, false, true, true), Decision::Off);
+    assert_eq!(decide_on(false, false, true, true, true), Decision::Capture);
+    // The compiled rule is the Mac's on a Mac and the other one elsewhere.
+    assert_eq!(decide(true, false, true, true), if cfg!(target_os = "macos") { Decision::ServerCaptures } else { Decision::Capture });
 }
 
 #[test]
@@ -251,15 +274,197 @@ fn a_locked_screen_reads_nothing() {
     assert_eq!(s.reads.get(), 0);
 }
 
+// S4
 #[test]
-fn a_window_with_no_readable_text_is_skipped_and_counted() {
+fn a_window_with_no_readable_text_is_skipped_counted_and_named() {
     let s = screen("com.example.canvas", "Canvas", "Drawing", &[]);
     let host = FakeHost::default();
     let mut r = runner(&s, &host);
     run(&mut r, 0, 15);
-    assert!(host.taken.borrow().is_empty());
+    assert!(host.taken.borrow().is_empty(), "no empty capture is sent");
+    assert_eq!(r.outbox().len(), 0, "and none is saved");
     let stats = r.stats();
     // The app switch at the start and the idle read at ten seconds each found nothing.
     assert_eq!(stats.unreadable_last_hour(1_800_000_020), 2);
     assert!(stats.summary(1_800_000_020).contains("2 windows skipped in the last hour"));
+    assert_eq!(stats.unreadable_apps(1_800_000_020), vec!["Canvas"], "named once");
+    assert_eq!(stats.unreadable_text(1_800_000_020).as_deref(), Some("No text could be read from Canvas in the last hour."));
+}
+
+// S4
+#[test]
+fn the_unreadable_list_is_newest_first_deduplicated_and_only_the_last_hour() {
+    let at = |app: &str, name: &str, at: u64| Unreadable { app_id: app.into(), name: name.into(), at };
+    let stats = Stats {
+        unreadable: vec![at("old.exe", "Old", 1_000), at("paint.exe", "Paint", 5_000), at("notepad.exe", "Notepad", 5_100), at("paint.exe", "Paint", 5_200), at("calc.exe", "", 5_300)],
+        ..Stats::default()
+    };
+    assert_eq!(stats.unreadable_apps(6_000), vec!["calc.exe", "Paint", "Notepad"]);
+    assert_eq!(stats.unreadable_text(6_000).as_deref(), Some("No text could be read from calc.exe, Paint and Notepad in the last hour."));
+    assert_eq!(stats.unreadable_text(1_000_000), None);
+}
+
+// S4
+#[test]
+fn the_unreadable_list_is_bounded() {
+    let s = screen("com.example.canvas", "Canvas", "Drawing", &[]);
+    let host = FakeHost::default();
+    let mut r = runner(&s, &host);
+    for n in 0..400 {
+        r.stats.unreadable.push(Unreadable { app_id: format!("app{n}"), name: format!("App {n}"), at: 1_800_000_000 });
+    }
+    run(&mut r, 0, 15);
+    assert!(r.stats().unreadable.len() <= 200 && r.stats().unreadable.len() >= 2);
+}
+
+// S8
+#[test]
+fn a_system_that_cannot_read_windows_says_why_and_reads_nothing() {
+    let s = screen("com.example.notes", "Notes", "Budget", &["text"]);
+    s.trusted.set(false);
+    *s.reason.borrow_mut() = Some("This session has no accessibility bus.".into());
+    let host = FakeHost::default();
+    let mut r = runner(&s, &host);
+    run(&mut r, 0, 30);
+    assert_eq!(s.reads.get(), 0);
+    assert!(host.taken.borrow().is_empty());
+    assert_eq!(r.stats().summary(1_800_000_030), "This session has no accessibility bus.");
+}
+
+// S2
+#[test]
+fn a_paused_server_gets_nothing_read_and_no_time_counted() {
+    let s = screen("com.example.notes", "Notes", "Budget", &["text"]);
+    s.ages.set(InputAges { key: Some(0.1), ..InputAges::default() });
+    let host = FakeHost::default();
+    let mut r = runner(&s, &host);
+    r.set_paused(true);
+    run(&mut r, 0, 30);
+    assert_eq!(s.reads.get(), 0);
+    assert!(host.taken.borrow().is_empty() && host.spans.borrow().is_empty());
+}
+
+fn typing_screen(app: &str, name: &str, title: &str, lines: &[&str]) -> Shared {
+    let s = screen(app, name, title, lines);
+    s.ages.set(InputAges { key: Some(5.0), scroll: None, click: None });
+    s
+}
+
+/// Types for `seconds`: the key age is smaller than on the pass before, which is a new key press.
+fn type_for(runner: &mut Runner<Source, FakeHost>, s: &Shared, from: u64, seconds: u64) {
+    for (n, t) in (from..from + seconds).enumerate() {
+        s.ages.set(InputAges { key: Some(0.5 / (1.0 + n as f64)), ..InputAges::default() });
+        runner.tick(t as f64, 1_800_000_000 + t, "2027-01-15T08:00:00Z");
+    }
+}
+
+// S6
+#[test]
+fn active_time_goes_out_with_the_captures_as_one_span_and_the_span_ends_at_the_last_input() {
+    let s = typing_screen("msedge.exe", "Edge", "Hotels", &["Hotel Aurora 184 EUR per night"]);
+    *s.url.borrow_mut() = Some("https://example.com/hotels".into());
+    let host = FakeHost::default();
+    let mut r = runner(&s, &host).with_span_ids(Box::new(|| "run-1".to_string()));
+    type_for(&mut r, &s, 0, 40);
+    // Quiet for longer than the idle limit: the span ended at the last input.
+    s.ages.set(InputAges { key: Some(2000.0), ..InputAges::default() });
+    run(&mut r, 40, 400);
+    let spans = host.spans.borrow();
+    let last = spans.last().expect("a span was sent");
+    assert_eq!(last.id, "run-1");
+    assert_eq!((last.app_id.as_str(), last.title.as_str(), last.url.as_deref()), ("msedge.exe", "Hotels", Some("https://example.com/hotels")));
+    assert!(last.end - last.start >= 35.0 && last.end - last.start <= 40.0, "{} s", last.end - last.start);
+    assert!(spans.iter().all(|s| s.id == "run-1"), "an open span is rewritten under its id, never repeated under another");
+    assert_eq!(host.taken.borrow().len(), 1);
+    assert_eq!(r.stats().spans_waiting, 0);
+}
+
+// S3, S6
+#[test]
+fn excluded_apps_and_private_windows_never_open_a_span() {
+    let cases = [("keepass.exe", "KeePass", "Database", None), ("msedge.exe", "Edge", "Bank - InPrivate", Some("https://example.com/")), ("chrome.exe", "Chrome", "Docs", Some("https://my.1password.com/v"))];
+    for (app, name, title, url) in cases {
+        let s = typing_screen(app, name, title, &["made-up text"]);
+        *s.url.borrow_mut() = url.map(str::to_string);
+        let host = FakeHost::default();
+        let mut r = runner(&s, &host);
+        type_for(&mut r, &s, 0, 30);
+        r.finish(30.0, 1_800_000_030);
+        assert!(host.spans.borrow().is_empty(), "{app}: no span");
+        assert!(host.taken.borrow().is_empty(), "{app}: no capture");
+    }
+}
+
+// S6
+#[test]
+fn a_system_that_does_not_say_when_the_last_key_was_pressed_counts_changed_text_as_activity() {
+    let s = screen("org.example.editor", "Editor", "Notes", &["first"]);
+    let host = FakeHost::default();
+    let mut r = runner(&s, &host);
+    run(&mut r, 0, 5);
+    *s.root.borrow_mut() = ScreenNode::new("Window").with_children(vec![ScreenNode::with_value("StaticText", "second")]);
+    run(&mut r, 5, 40);
+    r.finish(45.0, 1_800_000_045);
+    assert!(!host.spans.borrow().is_empty(), "the app switch and the changed text show that someone is there");
+}
+
+// S5
+#[test]
+fn captures_and_spans_wait_while_the_server_is_away_and_each_goes_once_when_it_is_back() {
+    let s = typing_screen("msedge.exe", "Edge", "Hotels", &["Hotel Aurora 184 EUR per night"]);
+    *s.url.borrow_mut() = Some("https://example.com/hotels".into());
+    let host = FakeHost::default();
+    let mut r = runner(&s, &host).with_span_ids(Box::new(|| "run-1".to_string()));
+    host.up.set(false);
+    type_for(&mut r, &s, 0, 30);
+    r.finish(30.0, 1_800_000_030);
+    assert!(host.taken.borrow().is_empty() && host.spans.borrow().is_empty());
+    assert_eq!(r.stats().waiting, 1);
+    assert_eq!(r.stats().spans_waiting, 1);
+    host.up.set(true);
+    run(&mut r, 400, 200);
+    assert_eq!(host.taken.borrow().len(), 1, "the capture went once");
+    assert_eq!(host.spans.borrow().iter().filter(|span| span.id == "run-1").count(), 1, "the closed span went once");
+    assert_eq!(r.stats().waiting + r.stats().spans_waiting, 0);
+}
+
+// S5
+#[test]
+fn the_span_outbox_is_bounded_and_keeps_an_open_span() {
+    use active::SpanEvent;
+    let span = |n: u32, end: f64| ActiveSpan { id: format!("s{n}"), start: 0.0, end, app_id: "a".into(), app_name: "A".into(), title: "t".into(), url: None };
+    let mut outbox = SpanOutbox::with_bound(3);
+    outbox.record(SpanEvent { span: span(0, 10.0), closed: false });
+    for n in 1..5 {
+        outbox.record(SpanEvent { span: span(n, 10.0), closed: true });
+    }
+    assert_eq!(outbox.len(), 3);
+    assert_eq!(outbox.dropped(), 2);
+    assert!(outbox.batch().iter().any(|s| s.id == "s0"), "the open span is the one being lived and stays");
+    // A rewrite of the same id does not add an entry.
+    outbox.record(SpanEvent { span: span(0, 20.0), closed: false });
+    assert_eq!(outbox.len(), 3);
+    let batch = outbox.batch();
+    outbox.sent(&batch);
+    assert_eq!(outbox.len(), 0, "an open span that was sent waits for its next growth, and closed ones left");
+    outbox.record(SpanEvent { span: span(0, 30.0), closed: false });
+    assert_eq!(outbox.len(), 1);
+}
+
+// S1
+#[test]
+fn a_made_up_window_with_a_hotel_price_is_posted_with_its_app_title_and_time() {
+    let s = screen("msedge.exe", "Microsoft Edge", "Hotels in Lisbon", &["Hotel Aurora 184 EUR per night"]);
+    *s.url.borrow_mut() = Some("https://example.com/hotels".into());
+    let host = FakeHost::default();
+    let mut r = runner(&s, &host);
+    run(&mut r, 0, 10);
+    let taken = host.taken.borrow();
+    assert_eq!(taken.len(), 1);
+    let body = server::body(&taken, &[]);
+    let capture = &body["captures"][0];
+    assert_eq!(capture["lines"], serde_json::json!(["Hotel Aurora 184 EUR per night"]));
+    assert_eq!((capture["app_id"].as_str(), capture["app_name"].as_str()), (Some("msedge.exe"), Some("Microsoft Edge")));
+    assert_eq!((capture["title"].as_str(), capture["url"].as_str()), (Some("Hotels in Lisbon"), Some("https://example.com/hotels")));
+    assert_eq!(capture["at"], "2027-01-15T08:00:00Z");
 }
