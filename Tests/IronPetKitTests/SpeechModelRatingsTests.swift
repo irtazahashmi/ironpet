@@ -30,6 +30,12 @@ final class SpeechModelRatingsTests: XCTestCase {
         XCTAssertEqual(SpeechModelCatalog.model(.whisperLargeV3).rating(for: "de"), .untested)
     }
 
+    func testNoModelDescriptionSinglesOutALanguage() {
+        for model in SpeechModelCatalog.all {
+            XCTAssertFalse(model.detail.contains(", including"), model.detail)
+        }
+    }
+
     func testParakeetUltraGradesGermanAtLeastAsWellAsCroatian() throws {
         for parakeet in [SpeechModelCatalog.model(.parakeetUltra), SpeechModelCatalog.macParakeet] {
             guard case .grade(let german) = parakeet.rating(for: "de"), case .grade(let croatian) = parakeet.rating(for: "hr") else {

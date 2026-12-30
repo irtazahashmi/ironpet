@@ -2,7 +2,7 @@
 //! sidebar collapses to an icon rail. The first-run screens take the whole window until they are finished.
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, rgb, svg, Context, CursorStyle, Entity, Focusable, MouseButton,
+    div, prelude::*, px, rgb, svg, Context, CursorStyle, Entity, Focusable, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Subscription, Window, WindowAppearance,
 };
 use ironpet_shell_core::browse::Kind;
@@ -56,9 +56,10 @@ enum SidebarMenu {
     Dashboard(String),
 }
 
-/// A section or a dashboard on its way to another place in the sidebar, and where it came from.
+/// A section or a dashboard on its way to another place in the sidebar, and where it came from. A pet row also names its pet, because
+/// a press that moved a few points starts a drag and ends as a drop on the row it started on, which the row takes for the click.
 #[derive(Clone)]
-struct DragSection(NavItem, usize);
+struct DragSection(NavItem, usize, Option<String>);
 #[derive(Clone)]
 struct DragDashboard(String, usize);
 
@@ -73,7 +74,7 @@ impl Render for RowLabel {
             .rounded_md()
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_md()
             .text_size(crate::ui::tpx(12.0))
             .text_color(rgb(ui::palette().text))
@@ -164,6 +165,9 @@ pub struct MainView {
     nav: Nav,
     screens: Screens,
     _done: Subscription,
+    /// The Settings dialog is open over the screen, and the handle that holds the keyboard focus for it.
+    settings_open: bool,
+    settings_focus: gpui::FocusHandle,
     _onboarding_settings: Subscription,
     _settings: Subscription,
     _connect_link: Subscription,
@@ -317,18 +321,18 @@ impl MainView {
             &screens.onboarding,
             window,
             |this, _, event: &OnboardingSettings, window, cx| {
-                this.select(NavItem::Settings, window, cx);
                 let tab = event.0;
+                this.open_settings(window, cx);
                 this.screens.settings.update(cx, |v, cx| v.open_tab(tab, cx));
             },
         );
         // The chat header's settings button shows Settings.
         let settings = cx.subscribe_in(&screens.chat, window, |this, _, _: &OpenSettings, window, cx| {
-            this.select(NavItem::Settings, window, cx);
+            this.open_settings(window, cx);
         });
         // A "Connect <App>" link under a reply opens Connect apps at that app's step.
         let connect_link = cx.subscribe_in(&screens.chat, window, |this, _, event: &crate::chat_view::ConnectApp, window, cx| {
-            this.select(NavItem::Settings, window, cx);
+            this.open_settings(window, cx);
             let slug = event.0.clone();
             this.screens.settings.update(cx, |v, cx| v.open_connect(&slug, cx));
         });
@@ -343,7 +347,7 @@ impl MainView {
         // The Memory list's empty state opens the Memory tab of Settings.
         let memory_settings = screens.browse.iter().find(|(k, _)| *k == Kind::Memory).map(|(_, view)| {
             cx.subscribe_in(view, window, |this, _, _: &crate::browse_view::OpenMemorySettings, window, cx| {
-                this.select(NavItem::Settings, window, cx);
+                this.open_settings(window, cx);
                 this.screens.settings.update(cx, |v, cx| v.open_memory_tab(cx));
             })
         });
@@ -360,7 +364,7 @@ impl MainView {
             })
         });
         let screen_settings = cx.subscribe_in(&screens.captures, window, |this, _, _: &crate::screen_view::OpenSettings, window, cx| {
-            this.select(NavItem::Settings, window, cx);
+            this.open_settings(window, cx);
         });
         let open_memory = cx.subscribe_in(&screens.settings, window, |this, _, _: &crate::settings_view::OpenMemory, window, cx| {
             this.select(NavItem::Memory, window, cx);
@@ -424,6 +428,8 @@ impl MainView {
             _notification_links: notification_links,
             _auto_hide: auto_hide,
             _dashboards: dashboards_watch,
+            settings_open: false,
+            settings_focus: cx.focus_handle(),
             resize: None,
             header_press: None,
             menu: None,
@@ -511,10 +517,13 @@ impl MainView {
         &self.nav
     }
 
-    /// Test hook: shows `item`, and on Settings the `tab`, as a click on the sidebar and the tab would.
+    /// Test hook: shows `item`, or with none the Settings dialog, and on Settings the `tab`, as a click on the sidebar and the tab would.
     #[cfg(feature = "e2e-hooks")]
-    pub fn e2e_open(&mut self, item: NavItem, tab: Option<ironpet_shell_core::setup::SettingsTab>, window: &mut Window, cx: &mut Context<Self>) {
-        self.select(item, window, cx);
+    pub fn e2e_open(&mut self, item: Option<NavItem>, tab: Option<ironpet_shell_core::setup::SettingsTab>, window: &mut Window, cx: &mut Context<Self>) {
+        match item {
+            Some(item) => self.select(item, window, cx),
+            None => self.open_settings(window, cx),
+        }
         if let Some(tab) = tab {
             self.screens.settings.update(cx, |v, cx| v.open_tab(tab, cx));
         }
@@ -541,7 +550,11 @@ impl MainView {
             self.nav.open_chat_for(id.as_deref(), &pets);
             self.push_pet(cx);
         }
-        self.select(NavItem::for_target(target), window, cx);
+        match NavItem::for_target(target) {
+            Some(item) => self.select(item, window, cx),
+            // A Settings page opens as the dialog over the item that is selected.
+            None => self.open_settings(window, cx),
+        }
         if target == Target::Integrations {
             self.screens.settings.update(cx, |v, cx| v.open_integrations_tab(cx));
         }
@@ -562,7 +575,52 @@ impl MainView {
         }
     }
 
+    /// Shows Settings as a dialog over the screen that is selected. The selected item stays. Opening it again leaves it open.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.nav.screen() == Screen::Onboarding {
+            return;
+        }
+        if !self.settings_open {
+            self.settings_open = true;
+            self.screens.settings.update(cx, |s, cx| s.refresh(cx));
+        }
+        self.settings_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Closes the Settings dialog and gives the keyboard back to the screen behind it.
+    fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_open = false;
+        self.focus_screen(window, cx);
+        cx.notify();
+    }
+
+    /// Esc in the dialog: a pop-up menu or sheet of a page closes first, then the dialog.
+    fn escape_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.screens.settings.update(cx, |s, cx| s.close_overlay(cx)) {
+            self.close_settings(window, cx);
+        }
+    }
+
+    #[cfg(feature = "previews")]
+    pub fn preview_open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+    }
+
+    /// Whether the sidebar row of this pet is the highlighted one.
+    #[cfg(test)]
+    pub fn pet_row_selected(&self, id: &str, _cx: &gpui::App) -> bool {
+        self.nav.selected() == NavItem::Chat && self.nav.pet() == Some(id) && self.nav.screen() != Screen::Onboarding
+    }
+
+    #[cfg(test)]
+    pub fn settings_open(&self) -> bool {
+        self.settings_open
+    }
+
     fn select(&mut self, item: NavItem, window: &mut Window, cx: &mut Context<Self>) {
+        // Showing an item closes the Settings dialog over the one before.
+        self.settings_open = false;
         // An open dashboard runs only while it is on screen. Leaving it tells the host to stop its instance.
         if item != NavItem::Dashboards && self.nav.selected() == NavItem::Dashboards {
             self.screens.dashboards.update(cx, |v, cx| v.leave(cx));
@@ -571,9 +629,6 @@ impl MainView {
             self.leave_inbox(cx);
         }
         self.nav.select(item);
-        if item == NavItem::Settings {
-            self.screens.settings.update(cx, |s, cx| s.refresh(cx));
-        }
         if item == NavItem::Timeline {
             self.screens.timeline.update(cx, |v, cx| v.reload(cx));
         }
@@ -599,11 +654,14 @@ impl MainView {
     }
 
     fn focus_screen(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings_open {
+            self.settings_focus.focus(window, cx);
+            return;
+        }
         let handle = match self.nav.screen() {
             Screen::Chat => self.screens.chat.focus_handle(cx),
             Screen::Tasks => self.screens.tasks.focus_handle(cx),
             Screen::Automations => self.screens.automations.focus_handle(cx),
-            Screen::Settings => self.screens.settings.focus_handle(cx),
             Screen::Timeline => self.screens.timeline.focus_handle(cx),
             Screen::Dashboards => self.screens.dashboards.focus_handle(cx),
             Screen::Captures => self.screens.captures.focus_handle(cx),
@@ -710,7 +768,7 @@ impl MainView {
             .rounded(px(8.0))
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_lg();
         match menu {
             SidebarMenu::Sections => {
@@ -757,7 +815,7 @@ impl MainView {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(close))
                 .on_mouse_down(MouseButton::Right, cx.listener(close))
-                .child(deferred(anchored().position(at).snap_to_window().child(panel))),
+                .child(ui::overlay_at(at, panel)),
         )
     }
 
@@ -793,17 +851,15 @@ impl MainView {
             .when(collapsed, |row| row.justify_center().px_0().mx_auto().w(px(40.0)).h(px(38.0)))
             .on_click(cx.listener(move |this, _, window, cx| this.select(item, window, cx)))
             .when(collapsed, |row| row.tooltip(move |_, cx| cx.new(|_| RowLabel(item.label().into())).into()))
-            .when(item != NavItem::Settings, |row| {
-                row.on_drag(DragSection(item, ix), |drag, _, _, cx| {
-                    let name = drag.0.label();
-                    cx.new(|_| RowLabel(name.into()))
-                })
-                .drag_over::<DragSection>(move |style, drag, _, _| drop_line(style, drag.1, ix))
-                .on_drop(cx.listener(move |this, drag: &DragSection, _, cx| {
-                    this.nav.move_section(drag.0, item);
-                    cx.notify();
-                }))
+            .on_drag(DragSection(item, ix, None), |drag, _, _, cx| {
+                let name = drag.0.label();
+                cx.new(|_| RowLabel(name.into()))
             })
+            .drag_over::<DragSection>(move |style, drag, _, _| drop_line(style, drag.1, ix))
+            .on_drop(cx.listener(move |this, drag: &DragSection, _, cx| {
+                this.nav.move_section(drag.0, item);
+                cx.notify();
+            }))
             .child(
                 svg()
                     .path(icon_path(item))
@@ -847,6 +903,30 @@ impl MainView {
                     )
                 })
             })
+    }
+
+    /// The Settings button at the bottom of the sidebar. It opens the dialog and is never the selected row.
+    fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
+        let collapsed = self.shows_rail();
+        div()
+            .id("settings-row")
+            .debug_selector(|| "settings-row".to_string())
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(28.0))
+            .px_2p5()
+            .rounded_md()
+            .text_color(rgb(p.text))
+            .cursor_pointer()
+            .hover(|row| row.bg(ui::hover_fill()))
+            .when(collapsed, |row| row.justify_center().px_0().mx_auto().w(px(40.0)).h(px(38.0)))
+            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+            .when(collapsed, |row| row.tooltip(|_, cx| cx.new(|_| RowLabel("Settings".into())).into()))
+            .child(svg().path(crate::assets::SETTINGS_ICON).size(px(if collapsed { RAIL_ICON } else { ROW_ICON })).flex_none().text_color(rgb(p.text)))
+            .when(!collapsed, |row| row.child(div().flex_1().min_w_0().truncate().text_size(crate::ui::tpx(13.0)).child("Settings")))
     }
 
     /// The row of one pet where Chat is: its face, its name and, on the right, whether it is answering or needs the person.
@@ -895,16 +975,28 @@ impl MainView {
             .cursor_pointer()
             .when(collapsed, |row| row.justify_center().px_0().mx_auto().w(px(40.0)).h(px(38.0)))
             .tooltip(ui::tooltip(name.clone()))
-            .on_click(cx.listener(move |this, _, window, cx| this.select_pet(&id, window, cx)))
+            .debug_selector({
+                let id = id.clone();
+                move || format!("pet-row-{id}")
+            })
+            .on_click({
+                let id = id.clone();
+                cx.listener(move |this, _, window, cx| this.select_pet(&id, window, cx))
+            })
             // A pet row is Chat's place in the sidebar: dragging it moves Chat, and a drop on it is a drop on Chat.
-            .on_drag(DragSection(NavItem::Chat, chat_slot), |drag, _, _, cx| {
+            .on_drag(DragSection(NavItem::Chat, chat_slot, Some(id.clone())), |drag, _, _, cx| {
                 let name = drag.0.label();
                 cx.new(|_| RowLabel(name.into()))
             })
             .drag_over::<DragSection>(move |style, drag, _, _| drop_line(style, drag.1, chat_slot))
-            .on_drop(cx.listener(move |this, drag: &DragSection, _, cx| {
-                this.nav.move_section(drag.0, NavItem::Chat);
-                cx.notify();
+            .on_drop(cx.listener(move |this, drag: &DragSection, window, cx| {
+                if drag.2.as_deref() == Some(id.as_str()) {
+                    // The press started here and moved a little: it was a click.
+                    this.select_pet(&id, window, cx);
+                } else {
+                    this.nav.move_section(drag.0, NavItem::Chat);
+                    cx.notify();
+                }
             }))
             .child(face)
             .when(!collapsed, |r| {
@@ -1073,7 +1165,7 @@ impl MainView {
             .items_center()
             .gap_1()
             .when(collapsed, |f| f.flex_col().items_center())
-            .child(div().when(!collapsed, |d| d.flex_1()).child(self.item_row(NavItem::Settings, list.len(), cx)));
+            .child(div().when(!collapsed, |d| d.flex_1()).child(self.settings_row(cx)));
         column.child(items).child(footer)
     }
 }
@@ -1106,7 +1198,7 @@ impl Render for MainView {
             .id("main")
             .on_action(cx.listener(|_, _: &crate::app_menu::CloseWindow, window, _| window.remove_window()))
             .on_action(cx.listener(|_, _: &crate::app_menu::Minimize, window, _| window.minimize_window()))
-            .on_action(cx.listener(|this, _: &crate::app_menu::OpenSettings, window, cx| this.select(NavItem::Settings, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::app_menu::OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &crate::app_menu::ToggleSidebar, _, cx| {
                 this.nav.toggle_collapsed();
                 cx.notify();
@@ -1122,13 +1214,7 @@ impl Render for MainView {
                 // handling prevents the default on every press, so that cannot be used to tell them apart.
                 root.capture_any_mouse_down(|_, _, _| crate::text_input::PRESSED_IN_FIELD.set(false)).on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, event: &MouseDownEvent, window, _| {
-                        match header_press(f32::from(event.position.y), event.click_count, crate::text_input::PRESSED_IN_FIELD.get()) {
-                            HeaderPress::Ignore => {}
-                            HeaderPress::DoubleClick => window.titlebar_double_click(),
-                            HeaderPress::Start => this.header_press = Some(event.position),
-                        }
-                    }),
+                    cx.listener(|this, event: &MouseDownEvent, window, _| this.press_header(event, window)),
                 )
                 .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.header_press = None))
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
@@ -1150,7 +1236,6 @@ impl Render for MainView {
             Screen::Chat => self.screens.chat.clone().into_any_element(),
             Screen::Tasks => self.screens.tasks.clone().into_any_element(),
             Screen::Automations => self.screens.automations.clone().into_any_element(),
-            Screen::Settings => self.screens.settings.clone().into_any_element(),
             Screen::Timeline => self.screens.timeline.clone().into_any_element(),
             Screen::Dashboards => self.screens.dashboards.clone().into_any_element(),
             Screen::Captures => self.screens.captures.clone().into_any_element(),
@@ -1169,10 +1254,74 @@ impl Render for MainView {
             .child(self.resize_handle(cx))
             .children(self.sidebar_menu(cx))
             .children(self.on_server_notice(cx))
+            .children(self.settings_open.then(|| self.settings_dialog(window, cx)))
     }
 }
 
 impl MainView {
+    /// A left press on the window: in the header it starts a move of the window, and a double click zooms it.
+    fn press_header(&mut self, event: &MouseDownEvent, window: &mut Window) {
+        match header_press(f32::from(event.position.y), event.click_count, crate::text_input::PRESSED_IN_FIELD.get()) {
+            HeaderPress::Ignore => {}
+            HeaderPress::DoubleClick => window.titlebar_double_click(),
+            HeaderPress::Start => self.header_press = Some(event.position),
+        }
+    }
+
+    /// Settings over the screen: the current view dimmed behind a card with the section list and the page, and a close button.
+    fn settings_dialog(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = ui::palette();
+        let (width, height) = ui::settings_dialog_size(window.viewport_size());
+        ui::dialog_scrim()
+            .id("settings-dialog")
+            .track_focus(&self.settings_focus)
+            // The scrim hides the window from its own handler, so the dimmed header still moves the window.
+            .when(cfg!(target_os = "macos"), |scrim| {
+                scrim
+                    .capture_any_mouse_down(|_, _, _| crate::text_input::PRESSED_IN_FIELD.set(false))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, window, _| this.press_header(event, window)))
+            })
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.escape_settings(window, cx);
+                }
+            }))
+            .child(
+                // A press on the card is not a press on the title bar behind it. The dimmed rest of the window still drags it.
+                ui::claims_press(div().id("settings-card"))
+                    .relative()
+                    .w(px(width))
+                    .h(px(height))
+                    .overflow_hidden()
+                    .rounded(px(12.0))
+                    .bg(ui::dialog_bg())
+                    .border_1()
+                    .border_color(ui::dialog_edge())
+                    .shadow_lg()
+                    .debug_selector(|| "settings-card".to_string())
+                    .child(self.screens.settings.clone())
+                    .child(
+                        ui::claims_press(div().id("settings-close"))
+                            .debug_selector(|| "settings-close".to_string())
+                            .absolute()
+                            .top(px(12.0))
+                            .right(px(12.0))
+                            .size(px(24.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(ui::dialog_button())
+                            .cursor_pointer()
+                            .tooltip(ui::tooltip("Close"))
+                            .on_click(cx.listener(|this, _, window, cx| this.close_settings(window, cx)))
+                            .child(gpui::svg().path("icons/x.svg").size(px(11.0)).text_color(rgb(p.muted))),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// The banner of the newest bubble that waits for an answer, with "N more" opening the Notifications screen.
     fn waiting_banner(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let waiting = self.state.read(cx).waiting.clone();
@@ -1206,7 +1355,7 @@ impl MainView {
                         .rounded_md()
                         .bg(ui::popover_bg())
                         .border_1()
-                        .border_color(ui::divider())
+                        .border_color(ui::popover_edge())
                         .shadow_md()
                         .flex()
                         .items_center()
@@ -1416,5 +1565,285 @@ mod menu_tests {
         vcx.simulate_mouse_down(point(px(600.0), px(300.0)), MouseButton::Left, Modifiers::none());
         vcx.simulate_mouse_up(point(px(600.0), px(300.0)), MouseButton::Left, Modifiers::none());
         assert!(!open(&mut vcx), "a click outside closes it");
+    }
+}
+
+#[cfg(test)]
+mod settings_dialog_tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use ironpet_shell_core::setup::SettingsTab;
+
+    fn record(id: &str, number: i64, name: &str) -> ironpet_shell_core::pet_records::PetRecord {
+        ironpet_shell_core::pet_records::PetRecord {
+            id: id.into(),
+            number,
+            name: name.into(),
+            pet: None,
+            agent_cli: "claude".into(),
+            model: None,
+            instructions: String::new(),
+            enabled: true,
+        }
+    }
+
+    /// A main window with the pets Bunny and Cat, Bunny active, and the keys bound as the app binds them.
+    fn open(cx: &mut TestAppContext) -> (gpui::WindowHandle<MainView>, Entity<AppState>, VisualTestContext) {
+        cx.update(crate::app_menu::install);
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.pets.set_pets(ironpet_shell_core::pet_chats::sidebar_pets(&[record("bunny", 1, "Bunny"), record("cat", 2, "Cat")]));
+            state.pets.select("bunny");
+            state
+        });
+        let window = cx.add_window(|window, cx| MainView::new(state.clone(), Nav::in_memory(false, false), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        (window, state, vcx)
+    }
+
+    fn platform_settings_keys() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "cmd-,"
+        } else {
+            "ctrl-,"
+        }
+    }
+
+    fn show(window: gpui::WindowHandle<MainView>, vcx: &mut VisualTestContext, item: NavItem) {
+        window.update(vcx, |view, window, cx| view.select(item, window, cx)).unwrap();
+        vcx.run_until_parked();
+    }
+
+    fn is_open(window: gpui::WindowHandle<MainView>, vcx: &mut VisualTestContext) -> bool {
+        window.update(vcx, |view, _, _| view.settings_open()).unwrap()
+    }
+
+    fn selected(window: gpui::WindowHandle<MainView>, vcx: &mut VisualTestContext) -> NavItem {
+        window.update(vcx, |view, _, _| view.nav().selected()).unwrap()
+    }
+
+    #[gpui::test]
+    fn settings_opens_over_the_inbox_and_the_inbox_stays_selected(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        show(window, &mut vcx, NavItem::Tasks);
+        assert!(!is_open(window, &mut vcx));
+        window.update(&mut vcx, |view, window, cx| view.open_settings(window, cx)).unwrap();
+        vcx.run_until_parked();
+        assert!(is_open(window, &mut vcx));
+        assert_eq!(selected(window, &mut vcx), NavItem::Tasks);
+        assert_eq!(window.update(&mut vcx, |view, _, _| view.nav().screen()).unwrap(), Screen::Tasks);
+        assert!(vcx.debug_bounds("inbox").is_some(), "the Inbox is still drawn behind the dialog");
+        let card = vcx.debug_bounds("settings-card").expect("the dialog is drawn");
+        let window_size = vcx.update(|window, _| window.viewport_size());
+        let want_w = 760.0f32.min(f32::from(window_size.width) - 48.0);
+        let want_h = 600.0f32.min(f32::from(window_size.height) - 48.0);
+        assert_eq!((f32::from(card.size.width), f32::from(card.size.height)), (want_w, want_h));
+    }
+
+    #[gpui::test]
+    fn the_dialog_keeps_a_margin_in_a_small_window(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        vcx.simulate_resize(gpui::size(px(500.0), px(400.0)));
+        window.update(&mut vcx, |view, window, cx| view.open_settings(window, cx)).unwrap();
+        vcx.run_until_parked();
+        let card = vcx.debug_bounds("settings-card").expect("the dialog is drawn");
+        assert_eq!((f32::from(card.size.width), f32::from(card.size.height)), (452.0, 352.0));
+        assert_eq!((f32::from(card.origin.x), f32::from(card.origin.y)), (24.0, 24.0));
+    }
+
+    #[gpui::test]
+    fn the_sidebar_button_opens_settings(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        show(window, &mut vcx, NavItem::Automations);
+        let button = vcx.debug_bounds("settings-row").expect("the Settings button is drawn");
+        vcx.simulate_click(button.center(), Modifiers::none());
+        assert!(is_open(window, &mut vcx));
+        assert_eq!(selected(window, &mut vcx), NavItem::Automations);
+    }
+
+    #[gpui::test]
+    fn the_close_button_and_esc_close_the_dialog(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        show(window, &mut vcx, NavItem::Tasks);
+        window.update(&mut vcx, |view, window, cx| view.open_settings(window, cx)).unwrap();
+        vcx.run_until_parked();
+        let close = vcx.debug_bounds("settings-close").expect("the close button is drawn");
+        vcx.simulate_click(close.center(), Modifiers::none());
+        assert!(!is_open(window, &mut vcx), "the close button closes it");
+        assert_eq!(selected(window, &mut vcx), NavItem::Tasks);
+        assert!(vcx.debug_bounds("inbox").is_some());
+
+        window.update(&mut vcx, |view, window, cx| view.open_settings(window, cx)).unwrap();
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("escape");
+        assert!(!is_open(window, &mut vcx), "Esc closes it");
+        assert_eq!(selected(window, &mut vcx), NavItem::Tasks);
+    }
+
+    #[gpui::test]
+    fn esc_closes_an_open_picker_before_the_dialog(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        window.update(&mut vcx, |view, window, cx| view.open_settings(window, cx)).unwrap();
+        vcx.run_until_parked();
+        let picker_open = |window: gpui::WindowHandle<MainView>, vcx: &mut VisualTestContext| {
+            window.update(vcx, |view, _, cx| view.screens.settings.read(cx).menu_open()).unwrap()
+        };
+        window
+            .update(&mut vcx, |view, _, cx| view.screens.settings.update(cx, |s, cx| s.open_menu_for_test("select-memory.reflectAgent", cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        assert!(picker_open(window, &mut vcx));
+        vcx.simulate_keystrokes("escape");
+        assert!(!picker_open(window, &mut vcx), "the first Esc closes the picker");
+        assert!(is_open(window, &mut vcx), "and leaves the dialog");
+        vcx.simulate_keystrokes("escape");
+        assert!(!is_open(window, &mut vcx), "the second Esc closes the dialog");
+    }
+
+    #[gpui::test]
+    fn every_section_of_the_list_opens_its_page(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        window.update(&mut vcx, |view, window, cx| view.open_settings(window, cx)).unwrap();
+        vcx.run_until_parked();
+        let tabs = SettingsTab::for_platform(ironpet_shell_core::setup::Platform::current());
+        assert!(!tabs.is_empty());
+        for tab in tabs {
+            let row = vcx.debug_bounds(Box::leak(format!("settings-tab-{}", tab as usize).into_boxed_str())).unwrap_or_else(|| panic!("{tab:?} has a row in the list"));
+            vcx.simulate_click(row.center(), Modifiers::none());
+            vcx.run_until_parked();
+            let open = window.update(&mut vcx, |view, _, cx| view.screens.settings.read(cx).tab()).unwrap();
+            assert_eq!(open, tab);
+            assert!(is_open(window, &mut vcx));
+        }
+        // A page that opens another page works inside the dialog.
+        window.update(&mut vcx, |view, _, cx| view.screens.settings.update(cx, |s, cx| s.open_connect("github", cx))).unwrap();
+        vcx.run_until_parked();
+        assert!(is_open(window, &mut vcx));
+        assert_eq!(window.update(&mut vcx, |view, _, cx| view.screens.settings.read(cx).tab()).unwrap(), SettingsTab::Connections);
+    }
+
+    /// Every item of the sidebar, with the dashboard open for Dashboards.
+    fn show_every_view(window: gpui::WindowHandle<MainView>, vcx: &mut VisualTestContext, mut check: impl FnMut(&mut VisualTestContext, NavItem)) {
+        let items = [
+            NavItem::Chat,
+            NavItem::Tasks,
+            NavItem::Automations,
+            NavItem::Timeline,
+            NavItem::Dashboards,
+            NavItem::Screen,
+            NavItem::Actions,
+            NavItem::Notifications,
+            NavItem::Agents,
+            NavItem::Alerts,
+            NavItem::Transcripts,
+            NavItem::Memory,
+        ];
+        for item in items {
+            show(window, vcx, item);
+            if item == NavItem::Dashboards {
+                window
+                    .update(vcx, |view, window, cx| {
+                        let state = view.state.clone();
+                        view.screens.dashboards.update(cx, |v, cx| {
+                            let list = vec![ironpet_shell_core::dashboards::Dashboard { id: "d1".into(), title: "Sales".into(), ..Default::default() }];
+                            *v = crate::dashboards_view::DashboardsView::for_preview(state, list, Some(("d1", Default::default())), cx);
+                        });
+                        view.focus_screen(window, cx);
+                    })
+                    .unwrap();
+                vcx.run_until_parked();
+            }
+            check(vcx, item);
+        }
+    }
+    #[gpui::test]
+    fn the_settings_key_opens_the_dialog_from_every_view(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        let mut seen = 0;
+        show_every_view(window, &mut vcx, |vcx, item| {
+            assert!(!is_open(window, vcx), "{item:?}: closed before the key");
+            vcx.simulate_keystrokes(platform_settings_keys());
+            assert!(is_open(window, vcx), "{item:?}: the key opens Settings");
+            assert_eq!(selected(window, vcx), item, "{item:?}: the selected view stays");
+            vcx.simulate_keystrokes(platform_settings_keys());
+            assert!(is_open(window, vcx), "{item:?}: the key again leaves it open");
+            window.update(vcx, |view, window, cx| view.close_settings(window, cx)).unwrap();
+            vcx.run_until_parked();
+            seen += 1;
+        });
+        assert_eq!(seen, 12);
+    }
+
+    #[gpui::test]
+    fn the_window_actions_reach_the_main_window_from_every_view(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        show_every_view(window, &mut vcx, |vcx, item| {
+            vcx.update(|window, cx| {
+                assert!(window.is_action_available(&crate::app_menu::CloseWindow, cx), "{item:?}: Close");
+                assert!(window.is_action_available(&crate::app_menu::Minimize, cx), "{item:?}: Minimize");
+                assert!(window.is_action_available(&crate::app_menu::ToggleSidebar, cx), "{item:?}: Toggle Sidebar");
+                assert!(window.is_action_available(&crate::app_menu::OpenSettings, cx), "{item:?}: Settings");
+            });
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn ctrl_cmd_s_toggles_the_sidebar_from_every_view(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        show_every_view(window, &mut vcx, |vcx, item| {
+            let collapsed = |vcx: &mut VisualTestContext| window.update(vcx, |view, _, _| view.nav().collapsed()).unwrap();
+            let before = collapsed(vcx);
+            vcx.simulate_keystrokes("ctrl-cmd-s");
+            assert_ne!(collapsed(vcx), before, "{item:?}");
+            vcx.simulate_keystrokes("ctrl-cmd-s");
+            assert_eq!(collapsed(vcx), before, "{item:?}");
+        });
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_pet_row_makes_it_the_active_pet(cx: &mut TestAppContext) {
+        let (window, state, mut vcx) = open(cx);
+        for collapsed in [false, true] {
+            window.update(&mut vcx, |view, _, _| view.nav.set_collapsed(collapsed)).unwrap();
+            for (clicked, other) in [("cat", "bunny"), ("bunny", "cat")] {
+                show(window, &mut vcx, NavItem::Tasks);
+                let row = vcx.debug_bounds(Box::leak(format!("pet-row-{clicked}").into_boxed_str())).expect("the pet has a row");
+                vcx.simulate_click(row.center(), Modifiers::none());
+                vcx.run_until_parked();
+                let (nav_pet, nav_item) = window.update(&mut vcx, |view, _, _| (view.nav().pet().map(str::to_string), view.nav().selected())).unwrap();
+                assert_eq!(nav_pet.as_deref(), Some(clicked), "collapsed {collapsed}: the nav");
+                assert_eq!(nav_item, NavItem::Chat);
+                assert_eq!(state.read_with(&vcx, |s, _| s.pets.selected().map(str::to_string)).as_deref(), Some(clicked), "collapsed {collapsed}: the state");
+                let lit = |id: &str, vcx: &mut VisualTestContext| window.update(vcx, |view, _, cx| view.pet_row_selected(id, cx)).unwrap();
+                assert!(lit(clicked, &mut vcx), "collapsed {collapsed}: {clicked} is highlighted");
+                assert!(!lit(other, &mut vcx), "collapsed {collapsed}: {other} is not");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_press_that_moves_a_few_points_still_picks_the_pet(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        let row = vcx.debug_bounds("pet-row-cat").unwrap();
+        let at = row.center();
+        vcx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(at + gpui::point(px(3.0), px(0.0)), Some(gpui::MouseButton::Left), Modifiers::none());
+        vcx.simulate_mouse_up(at + gpui::point(px(3.0), px(0.0)), gpui::MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+        let pet = window.update(&mut vcx, |view, _, _| view.nav().pet().map(str::to_string)).unwrap();
+        assert_eq!(pet.as_deref(), Some("cat"), "the press moved 3 points, which GPUI takes for the start of a drag");
+
+        // A drag from one row to the other is a move of the section, not a pick of the row it ends on.
+        let from = vcx.debug_bounds("pet-row-cat").unwrap().center();
+        let to = vcx.debug_bounds("pet-row-bunny").unwrap().center();
+        vcx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), Modifiers::none());
+        vcx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+        let pet = window.update(&mut vcx, |view, _, _| view.nav().pet().map(str::to_string)).unwrap();
+        assert_eq!(pet.as_deref(), Some("cat"), "a drop on the other row does not pick it");
     }
 }

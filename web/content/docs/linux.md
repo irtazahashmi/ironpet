@@ -119,6 +119,10 @@ The tray needs a session D-Bus and a desktop that shows StatusNotifierItem icons
 - Plain GNOME does not. Install the AppIndicator extension (AppIndicator and KStatusNotifierItem Support) and enable it, then start the app again.
 - Without a StatusNotifierItem host or a session bus, the app keeps running without a tray icon. It prints one line to stderr that says why. Open the chat from the pet window instead.
 
+## Settings
+
+Settings opens as a dialog over the view of the main window. Press `Ctrl+,` in any view, or press Settings at the bottom of the sidebar. The close button and Esc close it.
+
 ## Global shortcuts
 
 The six shortcuts of Settings > Keyboard shortcuts (Open chat, which is Ctrl+Alt+Space by default, Copy version, which has no default, Voice note, Dictation, Spoken message and Start or stop a meeting) work from any app. You change a shortcut, turn it off, reset it to its default, or reset all six at once on that page, and the app refuses a combination another shortcut already uses. How they register depends on the session type, which the app reads from `XDG_SESSION_TYPE` (`WAYLAND_DISPLAY` and `DISPLAY` when that is unset).

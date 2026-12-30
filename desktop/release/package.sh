@@ -60,6 +60,8 @@ cp "$SPEECH_EXE" "$stage/ironpet-speech.exe"
 cp "$PETS_DIR"/*.png "$stage/pets/"
 cp "$ACP_DIR/claude.mjs" "$ACP_DIR/codex.mjs" "$ACP_DIR/pi.mjs" "$stage/acp/"
 cp "$here/IronPet.cmd" "$here/IronPet.ps1" "$here/README.txt" "$stage/"
+# The icons of the app are Lucide's. Its ISC licence has to ship with them, next to ironpet.exe.
+cp "$here/../app/assets/LICENSE-lucide.txt" "$stage/LICENSE-lucide.txt"
 
 # Case-insensitive lookup of one file name in a ":"-separated list of folders. Prints the path, or nothing.
 find_dll() {

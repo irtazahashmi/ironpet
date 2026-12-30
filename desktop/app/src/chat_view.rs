@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    actions, anchored, App, canvas, deferred, div, prelude::*, px, rgb, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    actions, App, canvas, div, prelude::*, px, rgb, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
     ScrollHandle, SharedString, StyledText, Window, Bounds, point, size,
 };
@@ -146,6 +146,9 @@ fn time_label(time: Option<String>) -> Option<gpui::Div> {
 /// the top of the composer: 29 points on the Mac for a message and 19 for the dots. This app draws its last row 11 and 5 points
 /// short of that with the Mac's own 14 points of air, so the room is 14 plus the difference.
 const END_GAP: Pixels = px(25.0);
+
+/// The side of an attached picture's thumbnail in the composer.
+const THUMBNAIL: f32 = 48.0;
 const TYPING_GAP: Pixels = px(19.0);
 
 /// The buttons a message row gets beside its time.
@@ -186,6 +189,8 @@ pub struct ChatView {
     last_row: Option<Row>,
     /// The next frame goes to the end: the person sent a message or asked for the end.
     to_end: bool,
+    /// The last frame pinned the chat to its end.
+    pinned: bool,
     /// Something new arrived below while the person was reading further up. Shows "Jump to latest".
     new_below: bool,
     /// The window, the column width and `foot` of the last frame. A change moves the messages.
@@ -301,6 +306,7 @@ impl ChatView {
             last_rows: 0,
             last_row: None,
             to_end: false,
+            pinned: false,
             new_below: false,
             last_size: Default::default(),
             foot: px(60.0),
@@ -432,6 +438,28 @@ impl ChatView {
                     self.attachments.finished(key, Ok(format!("up-{key}")));
                 }
             }
+        }
+    }
+
+    /// A large and a small picture attached, for previews. The files are made here, in a gradient, so the crop shows.
+    #[cfg(feature = "previews")]
+    pub fn preview_attached_pictures(&mut self, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_text("What do you make of these two?", cx));
+        let dir = std::env::temp_dir().join(format!("ironpet-preview-pictures-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut paths = Vec::new();
+        for (name, w, h) in [("big-photo.png", 4000u32, 3000u32), ("icon.png", 100, 100)] {
+            let picture = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, 160, 255]));
+            let path = dir.join(name);
+            if picture.save(&path).is_ok() {
+                paths.push(path);
+            }
+        }
+        self.attach_paths(paths, cx);
+        // The render ends before the background read does, so the pictures are read here.
+        for (path, slot) in self.thumbnails.values_mut() {
+            let picture = std::fs::read(&*path).ok().and_then(|bytes| crate::dashboards_view::decode_picture_to(&bytes, Some(960)));
+            *slot = Some(picture.map_or(Picture::Missing, Picture::Ready));
         }
     }
 
@@ -686,15 +714,23 @@ impl ChatView {
         let len = rows.len() + usize::from(typing);
         let new_content = self.last_row.as_ref() != rows.last();
         let other_chat = self.last_row.as_ref().is_some_and(|last| !rows.iter().rev().any(|row| row.id() == last.id()));
-        let at_end = self.scroll.offset().y <= -self.scroll.max_offset().y + px(24.0);
+        // The offset and the largest offset are the ones the last frame ended with. A chat that was pinned to its end then is exactly at
+        // it, so any step up unpins it. A reader further up gets 24 px to come back to the end.
+        let slack = if self.pinned { px(2.0) } else { px(24.0) };
+        let at_end = self.scroll.offset().y <= -self.scroll.max_offset().y + slack;
         if std::mem::take(&mut self.to_end) || other_chat || at_end {
             self.new_below = false;
-            if new_content || len != self.last_len || !at_end {
-                self.held = None;
-                self.scroll.scroll_to_bottom();
+            self.held = None;
+            // The pin is applied while the frame is laid out, with the height the messages and the composer have then. It is asked for
+            // on every frame at the end, so a reply that grows inside its row, a picture that loads or a composer that shrinks keeps
+            // the end in view as well.
+            self.scroll.scroll_to_bottom();
+            self.pinned = true;
+        } else {
+            self.pinned = false;
+            if new_content {
+                self.new_below = true;
             }
-        } else if new_content {
-            self.new_below = true;
         }
         self.last_len = len;
         self.last_rows = rows.len();
@@ -760,6 +796,14 @@ impl ChatView {
                 }
             },
         );
+    }
+
+    /// Closes the topmost layer of the settings popover, a picker's list first and then the popover. False when none was open.
+    fn close_popover_layer(&mut self) -> bool {
+        if self.open_section.take().is_some() {
+            return true;
+        }
+        self.popover.take().is_some()
     }
 
     fn choose_option(&mut self, change: ironpet_shell_core::chat_options::Change, cx: &mut Context<Self>) {
@@ -1015,7 +1059,7 @@ impl ChatView {
         }
         if keys.key == "escape" {
             // Escape closes the menu, then clears the selection. The turn stops only when neither was there.
-            let closed = self.menu.take().is_some();
+            let closed = self.menu.take().is_some() || self.close_popover_layer();
             let cleared = self.select.borrow_mut().clear();
             if closed || cleared {
                 cx.stop_propagation();
@@ -1336,7 +1380,7 @@ impl ChatView {
             .rounded(px(8.0))
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_lg()
             .text_color(rgb(ui::palette().text))
             .child(item("menu-reply", "Reply").on_click(cx.listener(move |this, _, window, cx| this.quote(&reply_id, false, window, cx))))
@@ -1356,7 +1400,7 @@ impl ChatView {
             .occlude()
             .on_mouse_down(MouseButton::Left, cx.listener(close))
             .on_mouse_down(MouseButton::Right, cx.listener(close))
-            .child(deferred(anchored().position(menu.at).snap_to_window().child(panel)))
+            .child(ui::overlay_at(menu.at, panel))
     }
 
     /// The pet's icon in a circle, as the Mac draws it in the header and beside each reply.
@@ -1483,19 +1527,18 @@ impl ChatView {
         let key = chip.key;
         let entry = self.thumbnails.get(&(self.shown.clone().unwrap_or_default(), key));
         let body = match entry.and_then(|(_, picture)| picture.as_ref()) {
-            Some(Picture::Ready(picture)) => {
-                let real = picture.size(0);
-                let (w, h) = (i32::from(real.width).max(1) as f32, i32::from(real.height).max(1) as f32);
-                gpui::img(picture.clone())
-                    .w(px((w * 48.0 / h).clamp(24.0, 240.0)))
-                    .h(px(48.0))
-                    .object_fit(gpui::ObjectFit::Cover)
-                    .rounded(px(8.0))
-                    .into_any_element()
-            }
-            Some(Picture::Loading) => div().size(px(48.0)).into_any_element(),
+            // Every picture is the same square, cropped to fill it, whatever its own size. The box clips what the picture draws, so a large
+            // one cannot run down over the text.
+            Some(Picture::Ready(picture)) => div()
+                .size(px(THUMBNAIL))
+                .flex_none()
+                .overflow_hidden()
+                .rounded(px(8.0))
+                .child(gpui::img(picture.clone()).size_full().object_fit(gpui::ObjectFit::Cover))
+                .into_any_element(),
+            Some(Picture::Loading) => div().size(px(THUMBNAIL)).into_any_element(),
             _ => div()
-                .h(px(48.0))
+                .h(px(THUMBNAIL))
                 .pl_2()
                 .pr(px(22.0))
                 .flex()
@@ -1509,6 +1552,7 @@ impl ChatView {
         let path = entry.map(|(path, _)| path.clone());
         div()
             .id(("attached-file", ix))
+            .debug_selector(move || format!("attached-file-{ix}"))
             .relative()
             .flex_none()
             .rounded(px(8.0))
@@ -1557,10 +1601,8 @@ impl ChatView {
         let p = ui::palette();
         let mut panel = div()
             .id("chat-popover")
+            .debug_selector(|| "chat-popover".to_string())
             .occlude()
-            .absolute()
-            .top(px(46.0))
-            .right(crate::ui::gutter(12.0))
             .w(px(360.0))
             .max_h(px(560.0))
             .overflow_y_scroll()
@@ -1571,7 +1613,7 @@ impl ChatView {
             .rounded(px(12.0))
             .bg(crate::ui::popover_bg())
             .border_1()
-            .border_color(crate::ui::divider())
+            .border_color(crate::ui::popover_edge())
             .shadow_lg()
             .child(
                 div()
@@ -1596,16 +1638,9 @@ impl ChatView {
                     let detail = chosen.map(|c| c.detail.clone()).filter(|d| !d.is_empty() && !open);
                     let current = chosen.map(|c| c.label.clone()).unwrap_or_else(|| "Choose\u{2026}".into());
                     ix += 1;
-                    let mut chips = div()
-                        .flex()
-                        .flex_col()
-                        .rounded(px(7.0))
-                        .bg(crate::ui::field_fill())
-                        .border_1()
-                        .border_color(crate::ui::field_edge())
-                        .child(
-                            div()
+                    let row = div()
                                 .id(("section", ix))
+                                .debug_selector(move || format!("chat-section-{label}"))
                                 .flex()
                                 .items_center()
                                 .gap_2()
@@ -1620,16 +1655,22 @@ impl ChatView {
                                     }))
                                 })
                                 .child(div().flex_1().min_w_0().truncate().child(SharedString::from(current)))
-                                .child(gpui::svg().path("icons/chevron-updown.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted))),
-                        );
+                                .child(gpui::svg().path("icons/chevron-updown.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted)));
+                    // The choices float under the row, over the popover, so the rows below keep their places.
+                    let mut choices_panel = None;
                     if open {
                         let mut choices = div()
                             .id(("choices", ix))
+                            .debug_selector(|| "chat-choices".to_string())
+                            .w(px(336.0))
                             .max_h(px(220.0))
                             .overflow_y_scroll()
                             .p_1()
-                            .border_t_1()
-                            .border_color(crate::ui::field_edge())
+                            .rounded(px(8.0))
+                            .bg(crate::ui::popover_bg())
+                            .border_1()
+                            .border_color(crate::ui::popover_edge())
+                            .shadow_md()
                             .flex()
                             .flex_col();
                         // The folders are the server's. On another computer they are not folders here.
@@ -1672,8 +1713,21 @@ impl ChatView {
                                     .on_click(cx.listener(move |this, _, _, cx| this.choose_option(change.clone(), cx))),
                             );
                         }
-                        chips = chips.child(choices);
+                        choices_panel = Some(choices.into_any_element());
                     }
+                    let close_section = cx.entity().downgrade();
+                    let chips = div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(7.0))
+                        // The Mac groups the pickers on a slightly lighter block, with no fill or frame of their own.
+                        .bg(crate::ui::popover_picker())
+                        .child(ui::dropdown(("choices-overlay", ix), row, ui::Edge::Left, choices_panel, move |_, app| {
+                            let _ = close_section.update(app, |this, cx| {
+                                this.open_section = None;
+                                cx.notify();
+                            });
+                        }));
                     panel = panel.child(
                         div()
                             .flex()
@@ -1726,17 +1780,30 @@ impl ChatView {
                         cx.notify();
                     })),
             )
-            .child(
-                panel.child(
+            .child({
+                let panel = panel.child(
                     div().flex().child(
-                        ui::button("popover-settings", "Open Settings", p.text).on_click(cx.listener(|this, _, _, cx| {
+                        ui::button("popover-settings", "Open Settings", p.text).bg(crate::ui::popover_button()).on_click(cx.listener(|this, _, _, cx| {
                             this.popover = None;
                             cx.emit(OpenSettings);
                             cx.notify();
                         })),
                     ),
-                ),
-            )
+                );
+                // The panel hangs from the header button's corner, floats over the chat and stays inside the window.
+                let view = cx.entity().downgrade();
+                ui::overlay_layer("chat-popover-overlay", gpui::Anchor::TopRight, panel, None, move |_, app| {
+                    let _ = view.update(app, |this, cx| {
+                        // A press on a picker's list is outside the panel's own box. The picker closes first.
+                        if this.open_section.is_none() {
+                            this.popover = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .top(px(46.0))
+                .right(crate::ui::gutter(12.0))
+            })
     }
 }
 
@@ -1749,7 +1816,7 @@ impl Focusable for ChatView {
 /// A round button beside the message field.
 /// A solid base for what floats over the messages, so its text does not mix with theirs.
 fn over_messages() -> gpui::Div {
-    div().block_mouse_except_scroll().rounded(px(10.0)).bg(ui::composer_fill())
+    div().block_mouse_except_scroll().rounded(px(10.0)).bg(ui::popover_bg())
 }
 
 fn round_button(id: &'static str, icon: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -1854,6 +1921,7 @@ impl Render for ChatView {
 
         let mut transcript = div()
             .id("transcript")
+            .debug_selector(|| "chat-transcript".to_string())
             .key_context("ChatTranscript")
             .track_focus(&self.transcript_focus)
             .on_action(cx.listener(Self::copy_selection))
@@ -1863,7 +1931,8 @@ impl Render for ChatView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .pt_3()
+            // The title bar floats over the messages, so the first row starts below it and scrolls up under it.
+            .pt(crate::ui::under_header(12.0))
             // The composer floats over the messages. At the end the last row stands clear of it as far as on the Mac.
             .pb(self.foot + if typing { TYPING_GAP } else { END_GAP })
             .px(crate::ui::gutter(14.0))
@@ -2041,6 +2110,7 @@ impl Render for ChatView {
                     .child(
                         div()
                             .id("composer")
+                            .debug_selector(|| "composer".to_string())
                             .block_mouse_except_scroll()
                             .relative()
                             .flex_1()
@@ -2089,10 +2159,10 @@ impl Render for ChatView {
                             })
                             .when(!chips.is_empty(), |field| {
                                 let files: Vec<_> = chips.iter().enumerate().map(|(ix, chip)| self.thumbnail(ix, chip, cx)).collect();
-                                field.child(div().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
+                                field.child(div().flex_none().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
                             })
                             // The field stays while a recording covers it, so it keeps the keyboard and Escape cancels.
-                            .child(div().min_w_0().pr(px(36.0)).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
+                            .child(div().min_w_0().pr(px(36.0)).debug_selector(|| "composer-text".to_string()).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
                             .map(|field| match voice_bar {
                                 Some(bar) => field.child(bar.absolute().left(px(4.0)).right(px(6.0)).bottom(px(3.0))),
                                 None => field.child(self.send_button(has_text, running, cx)),
@@ -2119,41 +2189,6 @@ impl Render for ChatView {
             .flex()
             .flex_col()
             .text_color(rgb(p.text))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    // The Mac's chat uses the same header as every page, so its title sits where theirs do.
-                    .px(crate::ui::gutter(16.0))
-                    .h(px(crate::ui::HEADER_HEIGHT))
-                    .border_b_1()
-                    .border_color(crate::ui::divider())
-                    .child(self.avatar(cx, 24.0))
-                    .child(
-                        div()
-                            .text_size(crate::ui::tpx(15.0))
-                            .font_weight(FontWeight::BOLD)
-                            .child(SharedString::from(title)),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        crate::ui::claims_press(div().id("chat-settings"))
-                            .p_1p5()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(popover.is_some(), |b| b.bg(crate::ui::hover_fill()))
-                            .hover(|s| s.bg(crate::ui::hover_fill()))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(cx)))
-                            .child(
-                                gpui::svg()
-                                    .path("icons/sliders.svg")
-                                    .size(px(18.0))
-                                    .text_color(rgb(p.muted)),
-                            ),
-                    ),
-            )
             .child(canvas(|_, _, _| (), {
                 let view = cx.entity();
                 move |_, _, window, _| {
@@ -2176,7 +2211,7 @@ impl Render for ChatView {
                     });
                 }
             }).absolute().size_full())
-            .child(div().relative().flex_1().min_h_0().child(transcript).child(self.ask_layer(cx)).child(foot).when(self.new_below, |body| {
+            .child(div().absolute().top_0().left_0().size_full().child(transcript).child(self.ask_layer(cx)).child(foot).when(self.new_below, |body| {
                 body.child(
                     div().absolute().bottom(self.foot + px(8.0)).left_0().w_full().flex().justify_center().child(
                         over_messages()
@@ -2202,6 +2237,39 @@ impl Render for ChatView {
                     ),
                 )
             }))
+                        .child(
+                // The Mac's chat uses the same title bar as every page.
+                crate::ui::bar()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .gap_2()
+                    .child(self.avatar(cx, 24.0))
+                    .child(
+                        div()
+                            .text_size(crate::ui::tpx(15.0))
+                            .font_weight(FontWeight::BOLD)
+                            .child(SharedString::from(title)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        crate::ui::claims_press(div().id("chat-settings"))
+                            .debug_selector(|| "chat-settings".to_string())
+                            .p_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(popover.is_some(), |b| b.bg(crate::ui::hover_fill()))
+                            .hover(|s| s.bg(crate::ui::hover_fill()))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(cx)))
+                            .child(
+                                gpui::svg()
+                                    .path("icons/sliders.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(p.muted)),
+                            ),
+                    ),
+            )
             .children(popover.map(|model| self.popover_panel(&model, cx)))
             .children(self.menu.clone().map(|menu| self.row_menu(&menu, cx)))
     }
@@ -2291,6 +2359,56 @@ mod tests {
         assert!(!open(&mut vcx), "a click outside closes it");
     }
 
+    fn sample_options() -> ironpet_shell_core::chat_options::ChatOptions {
+        use ironpet_shell_core::chat_options::{ChatOptions, Choice};
+        let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into(), detail: String::new() };
+        ChatOptions {
+            agents: vec![choice("claude", "Claude Code"), choice("cursor", "Cursor")],
+            models: vec![choice("sonnet", "Sonnet"), choice("opus", "Opus")],
+            folders: vec![choice("/a/ironpet", "ironpet"), choice("/a/web", "web"), choice("/a/infra", "infra")],
+            modes: vec![choice("default", "Ask before edits"), choice("plan", "Plan")],
+            agent: Some("claude".into()),
+            model: Some("sonnet".into()),
+            mode: Some("plan".into()),
+            folder: Some("/a/ironpet".into()),
+            folder_label: "ironpet".into(),
+            running: false,
+        }
+    }
+
+    #[gpui::test]
+    fn the_project_picker_floats_over_the_popover_and_the_rows_below_keep_their_bounds(cx: &mut TestAppContext) {
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        window.update(&mut vcx, |v, _, cx| {
+            v.popover = Some(OptionsModel::with_options(sample_options()));
+            cx.notify();
+        })
+        .unwrap();
+        vcx.run_until_parked();
+        let agent = vcx.debug_bounds("chat-section-Agent").expect("the Agent row is drawn");
+        let (model, mode) = (vcx.debug_bounds("chat-section-Model").unwrap(), vcx.debug_bounds("chat-section-Mode").unwrap());
+        let popover = vcx.debug_bounds("chat-popover").unwrap();
+        let project = vcx.debug_bounds("chat-section-Project").unwrap();
+        vcx.simulate_click(project.center(), Modifiers::none());
+        vcx.run_until_parked();
+        let list = vcx.debug_bounds("chat-choices").expect("the Project list opens");
+        assert!(list.top() >= project.bottom(), "the list hangs under the Project row");
+        assert!(list.top() < agent.top(), "and covers the rows below it");
+        assert_eq!(vcx.debug_bounds("chat-section-Agent"), Some(agent), "the Agent row did not move");
+        assert_eq!(vcx.debug_bounds("chat-section-Model"), Some(model));
+        assert_eq!(vcx.debug_bounds("chat-section-Mode"), Some(mode));
+        assert_eq!(vcx.debug_bounds("chat-popover"), Some(popover), "the popover kept its size");
+        // Esc closes only the list. A second Esc closes the popover.
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("chat-choices").is_none(), "Esc closed the list");
+        assert!(vcx.debug_bounds("chat-popover").is_some(), "the popover stays");
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("chat-popover").is_none(), "a second Esc closed the popover");
+    }
+
     fn snapshot_with_background(body: serde_json::Value) -> ironpet_shell_core::models::ChatSnapshot {
         serde_json::from_value(serde_json::json!({ "items": [], "background": body })).unwrap()
     }
@@ -2316,6 +2434,26 @@ mod tests {
         let vcx = VisualTestContext::from_window(window.into(), cx);
         vcx.run_until_parked();
         (state, window, vcx, received)
+    }
+
+    /// At 1,400 px the title bar spans the window: its button sits 16 px from the right edge, while the messages and the message
+    /// field stay in their 840 px column. The scroll area runs under the bar, so its top is the bar's top.
+    #[gpui::test]
+    fn the_title_bar_spans_the_window_and_the_messages_run_under_it(cx: &mut TestAppContext) {
+        let (_state, _window, mut vcx, _received) = with_background(cx, serde_json::json!([]));
+        crate::ui::set_content_width(1400.0);
+        vcx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+        vcx.run_until_parked();
+        let bar = vcx.debug_bounds("title-bar").expect("the title bar is drawn");
+        let button = vcx.debug_bounds("chat-settings").expect("the settings button is drawn");
+        let composer = vcx.debug_bounds("composer").expect("the message field is drawn");
+        let transcript = vcx.debug_bounds("chat-transcript").expect("the messages are drawn");
+        assert_eq!(bar.size.width, px(1400.0), "the bar spans the window");
+        assert_eq!(button.right(), px(1400.0 - 16.0), "the right-hand button is 16 px from the window's edge");
+        assert!(composer.size.width <= px(840.0), "the message field stays in its column, it is {:?} wide", composer.size.width);
+        assert!(composer.size.width < bar.size.width);
+        assert_eq!(transcript.top(), bar.top(), "the messages scroll under the bar");
+        crate::ui::set_content_width(0.0);
     }
 
     fn centre(bounds: gpui::Bounds<Pixels>) -> gpui::Point<Pixels> {
@@ -2641,5 +2779,163 @@ mod tests {
         vcx.simulate_click(point(px(400.0), px(500.0) - foot - px(20.0)), Modifiers::none());
         vcx.run_until_parked();
         assert!(at_end() && !new_below(&mut vcx));
+    }
+    /// A chat of 40 short messages in a 800 x 700 window, a draft of 40 lines in the composer, and the view of the chat.
+    fn long_message_setup(cx: &mut TestAppContext) -> (Entity<AppState>, gpui::WindowHandle<ChatView>, VisualTestContext, gpui::ScrollHandle) {
+        cx.update(crate::text_input::bind_keys);
+        let (commands, rx) = channel();
+        std::mem::forget(rx);
+        let state = cx.new(|_| AppState::new(commands));
+        let items: Vec<_> = (0..40)
+            .map(|n| serde_json::json!({ "id": format!("m{n}"), "kind": if n % 2 == 0 { "user" } else { "assistant" }, "order": n, "text": format!("message {n}") }))
+            .collect();
+        let snapshot = serde_json::from_value(serde_json::json!({ "items": items })).unwrap();
+        state.update(cx, |state, _| {
+            let key = state.pets.selected_key();
+            state.pets.apply_snapshot(&key, snapshot);
+        });
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        ui::set_content_width(800.0);
+        vcx.simulate_resize(gpui::size(px(800.0), px(700.0)));
+        vcx.run_until_parked();
+        let scroll = window.update(&mut vcx, |v, _, _| v.scroll.clone()).unwrap();
+        (state, window, vcx, scroll)
+    }
+
+    /// The room between the end of the last message and the top of the composer. END_GAP when the chat is at its end.
+    fn room_below_last(window: gpui::WindowHandle<ChatView>, vcx: &mut VisualTestContext, scroll: &gpui::ScrollHandle, height: f32) -> Pixels {
+        let foot = window.update(vcx, |v, _, _| v.foot).unwrap();
+        let last = scroll.bounds_for_item(scroll.children_count() - 1).unwrap().bottom() + scroll.offset().y;
+        px(height) - foot - last
+    }
+
+    fn forty_lines() -> String {
+        (0..40).map(|n| format!("line {n} of the message")).collect::<Vec<_>>().join("\n")
+    }
+
+    fn send_forty_lines(window: gpui::WindowHandle<ChatView>, vcx: &mut VisualTestContext) {
+        window.update(vcx, |v, _, cx| v.type_draft(&forty_lines(), cx)).unwrap();
+        vcx.run_until_parked();
+        window.update(vcx, |v, _, cx| v.submit(cx)).unwrap();
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn sending_a_long_message_from_the_end_shows_all_of_it(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, scroll) = long_message_setup(cx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "the chat opens at its end");
+        send_forty_lines(window, &mut vcx);
+        assert_eq!(window.update(&mut vcx, |v, _, cx| v.draft(cx)).unwrap(), "", "the message was sent");
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "at the end");
+        let room = room_below_last(window, &mut vcx, &scroll, 700.0);
+        assert!((room - END_GAP).abs() < px(0.5), "{room:?} between the sent message and the composer");
+    }
+
+    #[gpui::test]
+    fn sending_a_long_message_from_further_up_goes_to_the_end(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, scroll) = long_message_setup(cx);
+        scroll.set_offset(point(px(0.0), px(-300.0)));
+        window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        assert_eq!(scroll.offset().y, px(-300.0));
+        send_forty_lines(window, &mut vcx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "at the end");
+        let room = room_below_last(window, &mut vcx, &scroll, 700.0);
+        assert!((room - END_GAP).abs() < px(0.5), "{room:?} between the sent message and the composer");
+    }
+
+    #[gpui::test]
+    fn a_reply_that_streams_in_is_followed_unless_the_reader_scrolled_up(cx: &mut TestAppContext) {
+        let (state, window, mut vcx, scroll) = long_message_setup(cx);
+        let stream = |words: usize, vcx: &mut VisualTestContext| {
+            let mut items: Vec<serde_json::Value> = (0..40)
+                .map(|n| serde_json::json!({ "id": format!("m{n}"), "kind": if n % 2 == 0 { "user" } else { "assistant" }, "order": n, "text": format!("message {n}") }))
+                .collect();
+            items.push(serde_json::json!({ "id": "reply", "kind": "assistant", "order": 100, "text": "word ".repeat(words) }));
+            let snapshot = serde_json::from_value(serde_json::json!({ "items": items })).unwrap();
+            state.update(vcx, |state, cx| {
+                let key = state.pets.selected_key();
+                state.pets.apply_snapshot(&key, snapshot);
+                cx.notify();
+            });
+            vcx.run_until_parked();
+        };
+        stream(20, &mut vcx);
+        stream(400, &mut vcx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "the chat follows the reply");
+        stream(800, &mut vcx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "and keeps following");
+        scroll.set_offset(point(px(0.0), px(-300.0)));
+        window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        stream(1200, &mut vcx);
+        assert_eq!(scroll.offset().y, px(-300.0), "the reader who scrolled up stays where they put it");
+    }
+
+    #[gpui::test]
+    fn a_sent_message_and_the_reply_that_grows_in_its_row_keep_the_end_in_view(cx: &mut TestAppContext) {
+        for scrolled_up in [false, true] {
+            let (state, window, mut vcx, scroll) = long_message_setup(cx);
+            if scrolled_up {
+                scroll.set_offset(point(px(0.0), px(-300.0)));
+                window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+                vcx.run_until_parked();
+            }
+            send_forty_lines(window, &mut vcx);
+            // The host's copy of the message, then a reply that streams in and grows in its row.
+            let mut host = |words: usize, vcx: &mut VisualTestContext| {
+                let mut items: Vec<serde_json::Value> = (0..40)
+                    .map(|n| serde_json::json!({ "id": format!("m{n}"), "kind": if n % 2 == 0 { "user" } else { "assistant" }, "order": n, "text": format!("message {n}") }))
+                    .collect();
+                items.push(serde_json::json!({ "id": "echo", "kind": "user", "order": 50, "text": forty_lines() }));
+                if words > 0 {
+                    items.push(serde_json::json!({ "id": "reply", "kind": "assistant", "order": 100, "text": "word ".repeat(words) }));
+                }
+                let snapshot = serde_json::from_value(serde_json::json!({ "items": items, "running": true })).unwrap();
+                state.update(vcx, |state, cx| {
+                    let key = state.pets.selected_key();
+                    state.pets.apply_snapshot(&key, snapshot);
+                    cx.notify();
+                });
+                vcx.run_until_parked();
+            };
+            for words in [0, 30, 400, 900] {
+                host(words, &mut vcx);
+                assert_eq!(scroll.offset().y, -scroll.max_offset().y, "scrolled up {scrolled_up}, reply of {words} words");
+                let room = room_below_last(window, &mut vcx, &scroll, 700.0);
+                assert!(room >= px(0.0), "scrolled up {scrolled_up}, reply of {words} words: the last message is under the composer by {room:?}");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn attached_pictures_are_fixed_size_thumbnails_in_a_row_above_the_text(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, _scroll) = long_message_setup(cx);
+        let dir = std::env::temp_dir().join(format!("ironpet-thumbs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (big, small) = (dir.join("big.png"), dir.join("small.png"));
+        image::RgbaImage::new(4000, 3000).save(&big).unwrap();
+        image::RgbaImage::new(100, 100).save(&small).unwrap();
+        let before = vcx.debug_bounds("composer-text").expect("the text field is drawn");
+        window.update(&mut vcx, |v, _, cx| v.attach_paths(vec![big.clone(), small.clone()], cx)).unwrap();
+        for _ in 0..50 {
+            vcx.run_until_parked();
+            let ready = window.update(&mut vcx, |v, _, _| v.thumbnails.values().filter(|(_, p)| matches!(p, Some(Picture::Ready(_)))).count()).unwrap();
+            if ready == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        vcx.run_until_parked();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (first, second) = (vcx.debug_bounds("attached-file-0").expect("first thumbnail"), vcx.debug_bounds("attached-file-1").expect("second thumbnail"));
+        let text = vcx.debug_bounds("composer-text").expect("the text field is drawn");
+        assert_eq!((first.size.width, first.size.height), (px(48.0), px(48.0)), "the large picture");
+        assert_eq!(first.size, second.size, "both pictures show at one size");
+        assert!(text.top() >= first.bottom() && text.top() >= second.bottom(), "the text starts at {:?}, under the row that ends at {:?}", text.top(), first.bottom());
+        assert!(text.size.height <= before.size.height + px(1.0), "the text field does not grow with the picture");
+        assert!(first.top() <= before.top() - px(48.0), "the composer grew upward by the row: it starts at {:?}, the text was at {:?}", first.top(), before.top());
+        assert_eq!(first.top(), second.top(), "one row");
     }
 }

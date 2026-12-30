@@ -441,7 +441,6 @@ impl TranscriptsView {
 }
 
 fn small_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
-    let p = ui::palette();
     div()
         .id(id)
         .h(px(20.0))
@@ -450,7 +449,7 @@ fn small_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::D
         .items_center()
         .gap_1p5()
         .rounded_md()
-        .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+        .bg(crate::ui::quiet_fill())
         .text_size(crate::ui::tpx(11.0))
         .cursor_pointer()
         .child(label)
@@ -501,8 +500,9 @@ impl gpui::Render for TranscriptsView {
             .flex_col()
             .text_color(rgb(p.text))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| this.import(paths.paths().to_vec(), cx)))
+            .relative()
             .child(body)
-            .children(self.error.clone().map(|e| div().px_4().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e))))
+            .children(self.error.clone().map(|e| div().absolute().bottom_0().left_0().w_full().px_4().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(SharedString::from(e))))
     }
 }
 
@@ -530,7 +530,7 @@ impl TranscriptsView {
                     })),
             )
             .child(ui::search_box(self.search.clone()));
-        let mut list = div().id("meeting-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
+        let mut list = div().id("meeting-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).pt(ui::under_header(12.0)).pb_3().flex().flex_col().gap_2();
         let pet = self.state.read(cx).chrome.pet_name.clone();
         match &self.library {
             None => list = list.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child("Loading")),
@@ -604,7 +604,7 @@ impl TranscriptsView {
                 }
             }
         }
-        div().size_full().flex().flex_col().child(header).child(list).into_any_element()
+        div().size_full().relative().flex().flex_col().child(list).child(ui::pinned(header)).into_any_element()
     }
 
     fn render_detail(&mut self, window: &mut Window, offset: i32, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -783,9 +783,9 @@ impl TranscriptsView {
         });
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
-            .child(back)
             .child(
                 div()
                     .id("meeting-detail")
@@ -793,7 +793,8 @@ impl TranscriptsView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .px(ui::gutter(16.0))
-                    .py_3()
+                    .pt(ui::under_header(12.0))
+                    .pb_3()
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -804,6 +805,7 @@ impl TranscriptsView {
                     .children(suggestions)
                     .child(text_card),
             )
+            .child(ui::pinned(back))
             .into_any_element()
     }
 

@@ -164,6 +164,8 @@ pub struct SettingsView {
     scroll: gpui::ScrollHandle,
     /// The pop-up menu that is open, by the key of its control.
     menu: Option<SharedString>,
+    /// Takes the keyboard focus while a pop-up menu is open, so Esc closes it.
+    menu_focus: FocusHandle,
     /// The pet whose details are open on General, and the pet whose Remove was pressed once.
     pet_open: Option<String>,
     pet_confirm: Option<String>,
@@ -439,6 +441,7 @@ impl SettingsView {
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
             menu: None,
+            menu_focus: cx.focus_handle(),
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
@@ -524,6 +527,7 @@ impl SettingsView {
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
             menu: None,
+            menu_focus: cx.focus_handle(),
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
@@ -791,6 +795,39 @@ impl SettingsView {
         }
         self.local_error = service.set_switch(!on).err().map(|e| format!("Could not change the switch: {e}"));
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn tab(&self) -> SettingsTab {
+        self.tab
+    }
+
+    /// Test hook: a pop-up menu of a page is open.
+    #[cfg(test)]
+    pub fn open_menu_for_test(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.menu = Some(key.to_string().into());
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// Esc: closes the pop-up menu or the sheet that is open. Returns false when none was, so the dialog closes instead.
+    pub fn close_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = if self.menu.take().is_some() {
+            true
+        } else if self.adding_rule {
+            self.adding_rule = false;
+            true
+        } else {
+            false
+        };
+        if closed {
+            cx.notify();
+        }
+        closed
     }
 
     pub fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
@@ -1300,6 +1337,19 @@ impl Focusable for SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pages centre their column in the width of the dialog's page, not in the window. The width is put back for the views drawn
+        // after this one.
+        let outer = ui::content_width();
+        let (card, _) = ui::settings_dialog_size(window.viewport_size());
+        ui::set_content_width(card - 190.0 * ui::text_scale().max(1.0));
+        let page = self.render_page(window, cx);
+        ui::set_content_width(outer);
+        page
+    }
+}
+
+impl SettingsView {
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         // Coming back from Windows Settings: read the permissions again before drawing them.
         let active = window.is_window_active();
@@ -1319,6 +1369,8 @@ impl Render for SettingsView {
         let message_colour = if self.model.error().is_some() { p.bad } else { p.good };
 
         let mut list = div()
+            .id("settings-sections")
+            .overflow_y_scroll()
             .w(px(190.0 * ui::text_scale().max(1.0)))
             .flex_none()
             .h_full()
@@ -1333,6 +1385,7 @@ impl Render for SettingsView {
             list = list.child(
                 div()
                     .id(("settings-tab", tab as usize))
+                    .debug_selector(move || format!("settings-tab-{}", tab as usize))
                     .h(px(28.0))
                     .px_2()
                     .flex()
@@ -1365,7 +1418,7 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll)
             .child(
                 div()
-                    .py_5().px(ui::gutter(20.0))
+                    .pt(ui::under_header(20.0)).pb_5().px(ui::gutter(20.0))
                     .flex()
                     .flex_col()
                     .gap_5()
@@ -1375,32 +1428,26 @@ impl Render for SettingsView {
             );
         // Add Rule is a sheet over the whole page, with Cancel and Add, as on the Mac.
         let sheet = (self.adding_rule && self.tab == SettingsTab::WritingStyle).then(|| {
-            div()
+            ui::dialog_scrim()
                 .id("add-rule-sheet")
-                .absolute()
-                .top(px(0.0))
-                .bottom(px(0.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgba(0x00000066))
-                .occlude()
                 .child(
-                    div()
-                        .w(px(420.0))
-                        .p_4()
-                        .rounded(px(10.0))
-                        .bg(rgb(p.sidebar_bg))
-                        .border_1()
-                        .border_color(ui::divider())
-                        .shadow_lg()
-                        .child(self.add_rule_card(cx)),
+                    ui::dialog_card(420.0).child(self.add_rule_card(cx)),
                 )
+        });
+        // Removing a pet asks first, in a dialog over the page.
+        let remove_sheet = self.pet_confirm.clone().and_then(|id| self.remove_pet_card(&id, cx)).map(|card| {
+            ui::dialog_scrim().id("remove-pet-sheet").debug_selector(|| "remove-pet-sheet".to_string()).child(ui::dialog_card(340.0).child(card))
         });
         div()
             .id("settings-root")
+            .track_focus(&self.menu_focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes the open list and nothing else.
+                if event.keystroke.key == "escape" && this.menu.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -1411,12 +1458,14 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .child(ui::view_header(self.tab.label()))
-                    .child(content),
+                    .child(content)
+                    .child(ui::pinned(ui::view_header(self.tab.label()))),
             )
             .children(sheet)
+            .children(remove_sheet)
             .children((self.tab == SettingsTab::Models).then(|| self.delete_model_sheet(cx)).flatten())
     }
 }
@@ -1789,7 +1838,17 @@ mod tests {
                         (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
                     }
                 } else if line.starts_with("GET /v1/agent-records") {
-                    (200, r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"cursor","enabled":true,"instructions":""},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":false,"instructions":""}]}"#.to_string())
+                    (200, r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"cursor","enabled":true,"instructions":""},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":false,"instructions":"","pet":"/pets/bunny.png"}]}"#.to_string())
+                } else if line.starts_with("GET /v1/assets/manifest") {
+                    (200, r#"{"assets":[{"id":"sprite:ghost.png","kind":"spritesheet","name":"ghost.png","sha256":"h-ghost"},{"id":"sprite:bunny.png","kind":"spritesheet","name":"bunny.png","sha256":"h-bunny"}]}"#.to_string())
+                } else if line.starts_with("GET /v1/assets/") {
+                    let png = sample_sheet_png();
+                    log.lock().unwrap().push(format!("{line} {body}"));
+                    let head = format!("HTTP/1.1 200 X\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len());
+                    let mut out = stream;
+                    out.write_all(head.as_bytes()).unwrap();
+                    out.write_all(&png).unwrap();
+                    continue;
                 } else if line.starts_with("PATCH /v1/agent-records/agent-2") {
                     (200, r#"{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":true,"instructions":""}"#.to_string())
                 } else if line.starts_with("DELETE /v1/agent-records/agent-2") {
@@ -1817,6 +1876,18 @@ mod tests {
             }
         });
         (url, seen)
+    }
+
+    /// A sprite sheet in the atlas size, one flat colour, as a PNG.
+    fn sample_sheet_png() -> Vec<u8> {
+        static PNG: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        PNG.get_or_init(|| {
+            let mut bytes = Vec::new();
+            let image = image::RgbaImage::from_pixel(1536, 2288, image::Rgba([200, 120, 40, 255]));
+            image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+            bytes
+        })
+        .clone()
     }
 
     fn wait_for(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
@@ -1924,6 +1995,131 @@ mod tests {
     }
 
     #[gpui::test]
+    fn each_pet_row_gets_its_idle_image_once_the_sheets_load(cx: &mut TestAppContext) {
+        let (url, _seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.loaded() && v.thumb_of.len() == 2).unwrap());
+        window
+            .read_with(cx, |v, _| {
+                for id in ["agent-1", "agent-2"] {
+                    let hash = v.thumb_of.get(id).unwrap_or_else(|| panic!("{id} has no thumb entry"));
+                    assert!(v.thumbs.contains_key(hash), "{id} has no image under {hash:?}");
+                }
+            })
+            .unwrap();
+    }
+
+    /// A settings view over the sample host with its pets loaded, in a window that shows the Pets list.
+    fn pets_view(
+        cx: &mut TestAppContext,
+    ) -> (gpui::WindowHandle<SettingsView>, gpui::VisualTestContext, Arc<Mutex<Vec<String>>>, tempfile::TempDir) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(600.0)));
+        wait_for(&mut vcx, |cx| window.read_with(cx, |v, _| v.pages.pets.loaded()).unwrap());
+        vcx.run_until_parked();
+        (window, vcx, seen, dir)
+    }
+
+    fn click_selector(vcx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+
+    fn deletes(seen: &Arc<Mutex<Vec<String>>>) -> usize {
+        seen.lock().unwrap().iter().filter(|l| l.starts_with("DELETE /v1/agent-records")).count()
+    }
+
+    #[gpui::test]
+    fn the_trash_button_asks_in_a_dialog_and_does_not_open_the_pet(cx: &mut TestAppContext) {
+        let (window, mut vcx, seen, _dir) = pets_view(cx);
+        click_selector(&mut vcx, "pet-remove-2");
+        window.read_with(&vcx, |v, _| {
+            assert_eq!(v.pet_open, None, "the row did not open");
+            assert_eq!(v.pet_confirm.as_deref(), Some("agent-2"));
+        })
+        .unwrap();
+        assert!(vcx.debug_bounds("remove-pet-sheet").is_some(), "the dialog is drawn");
+        assert!(vcx.debug_bounds("remove-pet-cancel").is_some() && vcx.debug_bounds("remove-pet-confirm").is_some());
+        assert_eq!(super::pages::remove_pet_title("Bunny"), "Remove Bunny?");
+        assert_eq!(deletes(&seen), 0, "asking deletes nothing");
+
+        // Cancel keeps the pet.
+        click_selector(&mut vcx, "remove-pet-cancel");
+        assert!(vcx.debug_bounds("remove-pet-sheet").is_none(), "Cancel closed the dialog");
+        assert_eq!(deletes(&seen), 0);
+        assert!(window.read_with(&vcx, |v, _| v.pages.pets.get("agent-2").is_some()).unwrap());
+
+        // Remove deletes it.
+        click_selector(&mut vcx, "pet-remove-2");
+        click_selector(&mut vcx, "remove-pet-confirm");
+        wait_for(&mut vcx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_none()).unwrap());
+        assert_eq!(deletes(&seen), 1);
+        assert_eq!(window.read_with(&vcx, |v, _| (v.pet_open.clone(), v.pet_confirm.clone())).unwrap(), (None, None));
+    }
+
+    #[gpui::test]
+    fn the_switch_changes_only_enabled_and_a_click_elsewhere_on_the_row_opens_the_page(cx: &mut TestAppContext) {
+        let (window, mut vcx, seen, _dir) = pets_view(cx);
+        click_selector(&mut vcx, "pet-on-2");
+        wait_for(&mut vcx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_some_and(|p| p.enabled)).unwrap());
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/agent-records/agent-2 HTTP/1.1 {"enabled":true}"#));
+        assert_eq!(window.read_with(&vcx, |v, _| v.pet_open.clone()).unwrap(), None, "the switch did not open the page");
+
+        // The row's left edge is the pet's image, and a click there opens the page.
+        let row = vcx.debug_bounds("pet-row-2").expect("the row is drawn");
+        vcx.simulate_click(gpui::point(row.left() + gpui::px(10.0), row.center().y), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(window.read_with(&vcx, |v, _| v.pet_open.clone()).unwrap().as_deref(), Some("agent-2"));
+    }
+
+    #[gpui::test]
+    fn a_pets_page_shows_only_its_own_settings_and_the_shared_groups_stay_on_the_list(cx: &mut TestAppContext) {
+        let (window, mut vcx, seen, _dir) = pets_view(cx);
+        assert!(vcx.debug_bounds("chat-background").is_some(), "the list page shows the background");
+        let on_list = window.update(&mut vcx, |v, _, cx| v.general_page(cx).len()).unwrap();
+        assert!(on_list > 1);
+        click_selector(&mut vcx, "pet-row-2");
+        let on_page = window.update(&mut vcx, |v, _, cx| v.general_page(cx).len()).unwrap();
+        assert_eq!(on_page, 1, "a pet's page is one section list of its own");
+        assert!(vcx.debug_bounds("pet-done").is_some(), "Done is on the page");
+        assert!(vcx.debug_bounds("chat-background").is_none(), "the background is not on a pet's page");
+        assert!(vcx.debug_bounds("pet-row-2").is_none(), "the list is not on a pet's page");
+
+        // A shared setting is one write of the shared key, whichever pet is open.
+        window.update(&mut vcx, |v, _, cx| v.choose_background("dusk".into(), cx)).unwrap();
+        wait_for(&mut vcx, |_| seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/settings HTTP/1.1 {"chat":{"background":"dusk"}}"#));
+        let patches: Vec<String> = seen.lock().unwrap().iter().filter(|l| l.starts_with("PATCH")).cloned().collect();
+        assert_eq!(patches, [r#"PATCH /v1/settings HTTP/1.1 {"chat":{"background":"dusk"}}"#.to_string()], "no per-pet write");
+        click_selector(&mut vcx, "pet-done");
+        assert!(vcx.debug_bounds("chat-background").is_some(), "the shared groups are back on the list");
+    }
+
+    #[gpui::test]
     fn a_pop_up_menu_opens_with_one_press_and_a_pick_closes_it(cx: &mut TestAppContext) {
         let (url, seen) = settings_host();
         let dir = tempfile::tempdir().unwrap();
@@ -1953,6 +2149,48 @@ mod tests {
             seen.lock().unwrap().iter().any(|l| l.contains(r#""reflectAgent":"claude""#) && l.contains(r#""reflectModel":null"#))
         });
         assert!(window.read_with(cx, |v, _| v.menu.is_none()).unwrap());
+    }
+
+    #[gpui::test]
+    fn a_picker_list_floats_inside_the_window_and_esc_or_a_click_outside_closes_it(cx: &mut TestAppContext) {
+        let (url, _seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Memory, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.form.loaded()).unwrap());
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(gpui::px(640.0), gpui::px(480.0)));
+        let key = "select-memory.reflectAgent";
+        let open = |vcx: &mut gpui::VisualTestContext| {
+            window
+                .update(vcx, |v, window, cx| {
+                    v.menu = Some(key.into());
+                    window.focus(&v.menu_focus, cx);
+                    cx.notify();
+                })
+                .unwrap();
+            vcx.run_until_parked();
+        };
+        open(&mut vcx);
+        let list = vcx.debug_bounds("select-memory.reflectAgent-list").expect("the list is drawn");
+        let screen = gpui::Bounds::new(gpui::point(gpui::px(0.0), gpui::px(0.0)), gpui::size(gpui::px(640.0), gpui::px(480.0)));
+        assert!(screen.contains(&list.origin) && screen.contains(&list.bottom_right()), "the list stays inside a 640 x 480 window: {list:?}");
+        vcx.simulate_keystrokes("escape");
+        assert!(window.read_with(&vcx, |v, _| v.menu.is_none()).unwrap(), "Esc closed the list");
+        open(&mut vcx);
+        vcx.simulate_click(gpui::point(gpui::px(300.0), gpui::px(470.0)), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(window.read_with(&vcx, |v, _| v.menu.is_none()).unwrap(), "a click outside closed the list");
     }
 
     #[gpui::test]

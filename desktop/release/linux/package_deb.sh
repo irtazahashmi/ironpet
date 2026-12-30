@@ -90,6 +90,8 @@ for size in 48 128 256 512; do
   install -m 0644 "$here/icons/$size.png" "$dir/$app_id.png"
 done
 install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/ironpet/copyright"
+# The icons are Lucide's, and its ISC licence has to ship with them.
+install -m 0644 "$here/../../app/assets/LICENSE-lucide.txt" "$stage/usr/share/doc/ironpet/LICENSE-lucide.txt"
 
 # The libraries the binary links, from dpkg-shlibdeps. It reads debian/control of the folder it runs in, so it gets a minimal one.
 mkdir -p "$work/shlibs/debian"

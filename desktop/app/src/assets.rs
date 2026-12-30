@@ -6,7 +6,9 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 152] = [
+const ICONS: [(&str, &str); 154] = [
+    ("icons/download.svg", include_str!("../assets/icons/download.svg")),
+    ("icons/square.svg", include_str!("../assets/icons/square.svg")),
     ("icons/sym-trophy.svg", include_str!("../assets/icons/sym-trophy.svg")),
     ("icons/sym-letter-book.svg", include_str!("../assets/icons/sym-letter-book.svg")),
     ("icons/sym-lock-shield.svg", include_str!("../assets/icons/sym-lock-shield.svg")),
@@ -185,6 +187,12 @@ const ICONS: [(&str, &str); 152] = [
     ("icons/workflow.svg", include_str!("../assets/icons/workflow.svg")),
 ];
 
+/// Every icon file in the table, for the icon sheet of the previews.
+#[cfg(feature = "previews")]
+pub fn icon_files() -> Vec<&'static str> {
+    ICONS.iter().map(|(name, _)| *name).collect()
+}
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS
@@ -202,6 +210,9 @@ impl AssetSource for Assets {
     }
 }
 
+/// The icon of the Settings button at the bottom of the sidebar.
+pub const SETTINGS_ICON: &str = "icons/settings.svg";
+
 /// The icon file of a sidebar item.
 pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
     use ironpet_shell_core::nav::NavItem;
@@ -218,7 +229,6 @@ pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
         NavItem::Dashboards => "icons/dashboards.svg",
         NavItem::Tasks => "icons/tasks.svg",
         NavItem::Automations => "icons/automations.svg",
-        NavItem::Settings => "icons/settings.svg",
     }
 }
 
@@ -238,5 +248,39 @@ mod tests {
         for icon in ironpet_shell_core::background_work::icon_paths() {
             assert!(Assets.load(icon).unwrap().is_some(), "{icon} is not in ICONS");
         }
+    }
+
+    /// The icons that are not from Lucide: the agents' logos and the pet glyph. `LICENSE-lucide.txt` covers every other file.
+    const KEPT: [&str; 5] = ["agent-claude", "agent-codex", "agent-cursor", "agent-gemini", "paw"];
+
+    /// The stroke width of every Lucide icon, on its 24 unit grid. Changing it here means changing it in every file.
+    const STROKE_WIDTH: &str = "2";
+
+    #[test]
+    fn every_icon_is_an_svg_and_every_lucide_icon_has_one_stroke_width() {
+        for (path, svg) in ICONS {
+            let doc = roxmltree::Document::parse(svg).unwrap_or_else(|e| panic!("{path} is not an SVG: {e}"));
+            let root = doc.root_element();
+            assert_eq!(root.tag_name().name(), "svg", "{path} has no svg root");
+            let name = path.trim_start_matches("icons/").trim_end_matches(".svg");
+            if KEPT.contains(&name) {
+                continue;
+            }
+            assert_eq!(root.attribute("stroke-width"), Some(STROKE_WIDTH), "{path} must have stroke-width {STROKE_WIDTH}");
+            assert_eq!(root.attribute("viewBox"), Some("0 0 24 24"), "{path} must use Lucide's 24 unit grid");
+        }
+    }
+
+    #[test]
+    fn every_icon_file_is_in_the_table() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| format!("icons/{}", e.unwrap().file_name().to_string_lossy()))
+            .collect();
+        files.sort();
+        let mut table: Vec<String> = ICONS.iter().map(|(name, _)| name.to_string()).collect();
+        table.sort();
+        assert_eq!(files, table);
     }
 }

@@ -167,7 +167,7 @@ pub fn palette_for(mode: Mode) -> Palette {
     }
 }
 
-/// The fill of a button or pill: white with a thin border in the light theme, as on the Mac.
+/// The fill of a button or pill: white with a thin border in the light theme, as on the Mac (its Open buttons in the Inbox render).
 pub fn button_fill() -> gpui::Rgba {
     match mode() {
         Mode::Dark => gpui::rgba(0xffffff1f),
@@ -177,23 +177,48 @@ pub fn button_fill() -> gpui::Rgba {
 
 /// The fill of a text field and of a quiet control. It is translucent, so the backdrop shows through as on the Mac.
 pub fn field_fill() -> gpui::Rgba {
-    match mode() {
+    field_fill_for(mode())
+}
+
+pub fn field_fill_for(mode: Mode) -> gpui::Rgba {
+    match mode {
         Mode::Dark => gpui::rgba(0xffffff0e),
         Mode::Light => gpui::rgba(0xffffff8c),
     }
 }
 
-/// The message field and the round buttons beside it, which are brighter than other fields.
-/// The messages scroll under them. The Mac blurs what is behind; GPUI cannot, so they are nearly solid and stay readable.
+/// A control with no solid fill of its own: a filter button, a toolbar button, a search field. It only tints the backdrop, as the
+/// Mac's glass controls do in its preview renders (white at 7% in dark, black at 7% in light). It is never above `field_fill()`.
+pub fn quiet_fill() -> gpui::Rgba {
+    quiet_fill_for(mode())
+}
+
+pub fn quiet_fill_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgba(0xffffff0e),
+        Mode::Light => gpui::rgba(0x00000012),
+    }
+}
+
+/// The message field and the round buttons beside it. The Mac draws no fill there, only the thin edge, so the chat's background
+/// pattern shows through. GPUI cannot blur what is behind, and the Mac's field does not either in its render.
 pub fn composer_fill() -> gpui::Rgba {
-    match mode() {
-        Mode::Dark => gpui::rgba(0x423d3bf2),
-        Mode::Light => gpui::rgba(0xf8faf8f2),
+    composer_fill_for(mode())
+}
+
+pub fn composer_fill_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgba(0xffffff08),
+        Mode::Light => gpui::rgba(0x00000008),
     }
 }
 
 pub fn composer_edge() -> gpui::Rgba {
-    match mode() {
+    composer_edge_for(mode())
+}
+
+pub fn composer_edge_for(mode: Mode) -> gpui::Rgba {
+    match mode {
         Mode::Dark => gpui::rgba(0xffffff33),
         Mode::Light => gpui::rgba(0x0000001a),
     }
@@ -223,12 +248,117 @@ pub fn hover_fill() -> gpui::Rgba {
     }
 }
 
-/// The background of a menu or popover. It is opaque, because the content under it must not show through.
+/// The background of a menu or popover. These values and the next four are the Mac's `chat-settings` popover and `Clean up memory`
+/// sheet as the preview renderer draws them (`--only chrome-ref`), sampled per theme. They are opaque, because the content under a
+/// menu must not show through.
 pub fn popover_bg() -> gpui::Rgba {
-    match mode() {
-        Mode::Dark => gpui::rgb(0x2b2827),
+    popover_bg_for(mode())
+}
+
+pub fn popover_bg_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgb(0x323232),
+        Mode::Light => gpui::rgb(0xececec),
+    }
+}
+
+/// The grouped block of rows inside a popover: the Project, Agent, Model and Mode pickers sit in it with no fill of their own.
+pub fn popover_picker() -> gpui::Rgba {
+    popover_picker_for(mode())
+}
+
+pub fn popover_picker_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgb(0x3b3b3b),
+        Mode::Light => gpui::rgb(0xe2e2e2),
+    }
+}
+
+/// A button in a popover or a dialog, such as Open Settings, Done and Run again.
+pub fn popover_button() -> gpui::Rgba {
+    popover_button_for(mode())
+}
+
+pub fn popover_button_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgb(0x656565),
         Mode::Light => gpui::rgb(0xffffff),
     }
+}
+
+/// The hairline around a popover or a dialog.
+pub fn popover_edge() -> gpui::Rgba {
+    popover_edge_for(mode())
+}
+
+pub fn popover_edge_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgba(0xffffff0d),
+        Mode::Light => gpui::rgba(0x0000000d),
+    }
+}
+
+/// The dialog colours are the popover's: the Mac's sheets and popovers share one material.
+pub fn dialog_bg() -> gpui::Rgba {
+    popover_bg()
+}
+
+pub fn dialog_button() -> gpui::Rgba {
+    popover_button()
+}
+
+pub fn dialog_edge() -> gpui::Rgba {
+    popover_edge()
+}
+
+/// A dialog's button: Done, Run again, Cancel, Approve. The caller gives the id and the `on_click`.
+pub fn dialog_button_view(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let p = palette();
+    claims_press(div().id(id))
+        .h(px(22.0))
+        .px_2p5()
+        .flex()
+        .items_center()
+        .rounded_md()
+        .bg(dialog_button())
+        .text_size(crate::ui::tpx(11.0))
+        .text_color(rgb(p.text))
+        .cursor_pointer()
+        .child(label.into())
+}
+
+/// A text button inside a dialog: `button` with the dialog's button colour as its fill.
+pub fn dialog_text_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, colour: u32) -> Stateful<Div> {
+    button(id, label, colour).bg(dialog_button())
+}
+
+/// The dimmed layer under a dialog. It fills its parent, takes every press and centres what it holds.
+pub fn dialog_scrim() -> Div {
+    div().absolute().top_0().left_0().size_full().occlude().flex().items_center().justify_center().bg(gpui::rgba(0x00000066))
+}
+
+/// The card of a dialog, `width` wide, in the dialog colours.
+pub fn dialog_card(width: f32) -> Div {
+    div().w(px(width)).p_4().rounded(px(12.0)).bg(dialog_bg()).border_1().border_color(dialog_edge()).shadow_lg()
+}
+
+/// The Settings dialog is the Mac's Settings window: 190 px of sections and 540 px of page wide and 600 px high. A smaller window
+/// keeps a 24 px margin around it.
+pub const SETTINGS_DIALOG: (f32, f32) = (760.0, 600.0);
+const SETTINGS_MARGIN: f32 = 24.0;
+
+pub fn settings_dialog_size(viewport: gpui::Size<gpui::Pixels>) -> (f32, f32) {
+    (
+        SETTINGS_DIALOG.0.min(f32::from(viewport.width) - 2.0 * SETTINGS_MARGIN).max(0.0),
+        SETTINGS_DIALOG.1.min(f32::from(viewport.height) - 2.0 * SETTINGS_MARGIN).max(0.0),
+    )
+}
+
+/// A dialog over the screen: a title row, then the parts. Every dialog of the app draws through this or `dialog_card`.
+pub fn dialog(title: gpui::AnyElement, parts: Vec<gpui::AnyElement>) -> gpui::AnyElement {
+    dialog_scrim()
+        .child(dialog_card(460.0).h(px(400.0)).flex().flex_col().gap_2().child(title).children(parts))
+        .into_any_element()
 }
 
 thread_local! {
@@ -238,6 +368,11 @@ thread_local! {
 /// The width of the area beside the sidebar. The main window sets it before the screens of a frame draw.
 pub fn set_content_width(width: f32) {
     CONTENT_WIDTH.with(|w| w.set(width));
+}
+
+/// The width of the area beside the sidebar, as the main window last set it.
+pub fn content_width() -> f32 {
+    CONTENT_WIDTH.with(|w| w.get())
 }
 
 /// The side padding of a scroll area whose content is at most `max` wide and centred, and at least `least`. The scroll area itself
@@ -267,7 +402,6 @@ pub fn divider() -> gpui::Rgba {
     }
 }
 
-/// The bar at the top of a view: the title at 17 px bold, then whatever the caller adds, on a bar with a divider below it.
 /// A group heading in a list: small, medium weight and dim, in capitals. Every view uses it.
 pub fn group_title(text: impl Into<SharedString>) -> Div {
     let text: SharedString = text.into();
@@ -284,27 +418,80 @@ pub fn group_title(text: impl Into<SharedString>) -> Div {
 /// The height of a page header. On the Mac it is also the height of the title bar.
 pub const HEADER_HEIGHT: f32 = 52.0;
 
-pub fn view_header(title: impl Into<SharedString>) -> Div {
+/// The bar at the top of a view. It is the Mac's title bar: it spans the whole width of the view, keeps the Mac render's hairline below it, and fades from the
+/// window colour at its top edge to nothing at its bottom edge, so the content that scrolls under it shows through. GPUI cannot blur
+/// what is behind a bar, so the fade keeps the title readable instead.
+pub fn bar() -> Div {
+    let colour: gpui::Hsla = rgb(palette().content_bg).into();
+    let layer = |top: f32, height: f32, from: f32, to: f32| {
+        div().absolute().top(px(top)).left_0().w_full().h(px(height)).bg(gpui::linear_gradient(
+            180.0,
+            gpui::linear_color_stop(colour.opacity(from), 0.0),
+            gpui::linear_color_stop(colour.opacity(to), 1.0),
+        ))
+    };
     div()
+        .relative()
+        .debug_selector(|| "title-bar".to_string())
         .flex_none()
         .flex()
         .items_center()
-        .gap_3()
         .h(px(HEADER_HEIGHT))
-        // The same side gutter as the content under it, so the title lines up with the column on a wide window.
-        .px(gutter(16.0))
-        .overflow_hidden()
+        // A fixed side padding. The content under the bar keeps its own column; the bar does not follow it.
+        .px(px(HEADER_PAD))
         .border_b_1()
         .border_color(divider())
-        .child(
-            // The title keeps its width. The toolbar controls after it shrink first.
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .text_size(crate::ui::tpx(15.0))
-                .font_weight(gpui::FontWeight::BOLD)
-                .child(title.into()),
-        )
+        // Two layers make the fade: the part behind the title hides most of what scrolls under it, and the rest fades to nothing
+        // below the bar, so no hard edge cuts the content.
+        .child(layer(0.0, HEADER_HEIGHT * 0.6, 1.0, 0.9))
+        .child(layer(HEADER_HEIGHT * 0.6, HEADER_HEIGHT * 0.4, 0.9, 0.0))
+}
+
+/// The side padding of the title bar, and the distance of its right-hand buttons from the window's edge.
+pub const HEADER_PAD: f32 = 16.0;
+
+/// Puts a title bar over the top of the page it sits in. The page must be `relative`, and its scroll area pads its top with
+/// `under_header`.
+pub fn pinned(header: Div) -> Div {
+    header.absolute().top_0().left_0().w_full()
+}
+
+/// The error or notice line of a page. It floats over the bottom edge, so the page's list reaches the window's edge and the line
+/// takes no room while it is empty.
+pub fn status_line(text: impl Into<SharedString>) -> Option<Div> {
+    let text: SharedString = text.into();
+    if text.is_empty() {
+        return None;
+    }
+    Some(
+        div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .w_full()
+            .px(gutter(12.0))
+            .py_1()
+            .text_xs()
+            .text_color(rgb(palette().bad))
+            .child(text),
+    )
+}
+
+/// The top padding of a scroll area that runs under the title bar: the bar's height and the space the content keeps below it.
+pub fn under_header(gap: f32) -> gpui::Pixels {
+    px(HEADER_HEIGHT + gap)
+}
+
+pub fn view_header(title: impl Into<SharedString>) -> Div {
+    bar().gap_3().overflow_hidden().child(
+        // The title keeps its width. The toolbar controls after it shrink first.
+        div()
+            .flex_none()
+            .whitespace_nowrap()
+            .text_size(crate::ui::tpx(15.0))
+            .font_weight(gpui::FontWeight::BOLD)
+            .child(title.into()),
+    )
 }
 
 /// The search field of a header: a magnifier and the input, 210 px wide.
@@ -321,7 +508,7 @@ pub fn search_box(input: Entity<crate::text_input::TextInput>) -> Div {
         .items_center()
         .gap_2()
         .rounded_lg()
-        .bg(field_fill())
+        .bg(quiet_fill())
         .border_1()
         .border_color(field_edge())
         .text_size(crate::ui::tpx(13.0))
@@ -359,6 +546,98 @@ pub fn claims_press<T: gpui::InteractiveElement>(element: T) -> T {
     } else {
         element
     }
+}
+
+/// A click on a button inside a clickable row. GPUI hands a click to the child and then to every parent with an `on_click`, so a
+/// button in a row would also run the row's handler. `on_own_click` stops the click at the button.
+pub trait OwnClick: gpui::StatefulInteractiveElement + Sized {
+    fn on_own_click(self, listener: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static) -> Self {
+        self.on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            listener(event, window, cx);
+        })
+    }
+}
+
+impl<T: gpui::StatefulInteractiveElement> OwnClick for T {}
+
+/// Which edge of its control an overlay lines up with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+}
+
+/// The layer every popover, dropdown menu and picker list draws in. It is a zero-size box that the caller places at the point the
+/// panel hangs from, such as the control's bottom corner. The panel is drawn on top of everything, with `anchor` of the panel on that
+/// point, inside the window with an 8 px margin, and takes no room in the layout. A press outside the panel calls `on_close`, unless
+/// `ignore` says the press belongs to the control. Esc calls `on_close` while the keyboard focus is inside the panel. The owner's own
+/// Esc handler covers the case where the focus is elsewhere.
+pub fn overlay_layer(
+    id: impl Into<gpui::ElementId>,
+    anchor: gpui::Anchor,
+    panel: impl IntoElement,
+    ignore: Option<std::rc::Rc<dyn Fn(&gpui::Point<gpui::Pixels>) -> bool>>,
+    on_close: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let on_close = std::rc::Rc::new(on_close);
+    let esc = on_close.clone();
+    let above = matches!(anchor, gpui::Anchor::BottomLeft | gpui::Anchor::BottomRight | gpui::Anchor::BottomCenter);
+    let panel = div()
+        .id(id)
+        .occlude()
+        .when(!above, |d| d.pt(px(4.0)))
+        .when(above, |d| d.pb(px(4.0)))
+        .on_mouse_down_out(move |event, window, cx| {
+            if ignore.as_ref().is_some_and(|ignore| ignore(&event.position)) {
+                return;
+            }
+            on_close(window, cx);
+        })
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                esc(window, cx);
+            }
+        })
+        .child(panel);
+    div()
+        .absolute()
+        .w(px(0.0))
+        .h(px(0.0))
+        .child(gpui::deferred(gpui::anchored().anchor(anchor).snap_to_window_with_margin(px(8.0)).child(panel)).with_priority(1))
+}
+
+/// A context menu at a point, such as the pointer's: drawn on top of everything and kept inside the window. The caller supplies the
+/// layer that closes it on a press outside.
+pub fn overlay_at(at: gpui::Point<gpui::Pixels>, panel: impl IntoElement) -> impl IntoElement {
+    gpui::deferred(gpui::anchored().position(at).snap_to_window_with_margin(px(8.0)).child(panel)).with_priority(1)
+}
+
+/// A control with a panel under it: a dropdown menu, a picker list or a popover. `panel` is `Some` while it is open. The panel
+/// hangs from the control's bottom `edge` and floats above the content, so nothing behind it moves.
+pub fn dropdown(
+    id: impl Into<gpui::ElementId>,
+    trigger: impl IntoElement,
+    edge: Edge,
+    panel: Option<gpui::AnyElement>,
+    on_close: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let wrapper = div().relative().child(trigger);
+    let Some(panel) = panel else { return wrapper };
+    let bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> = Default::default();
+    let measure = bounds.clone();
+    let anchor = match edge {
+        Edge::Left => gpui::Anchor::TopLeft,
+        Edge::Right => gpui::Anchor::TopRight,
+    };
+    let inside: std::rc::Rc<dyn Fn(&gpui::Point<gpui::Pixels>) -> bool> = std::rc::Rc::new(move |at| bounds.get().is_some_and(|b| b.contains(at)));
+    let layer = overlay_layer(id, anchor, panel, Some(inside), on_close).top(gpui::relative(1.0));
+    let layer = match edge {
+        Edge::Left => layer.left(px(0.0)),
+        Edge::Right => layer.right(px(0.0)),
+    };
+    wrapper.child(gpui::canvas(move |b, _, _| measure.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full()).child(layer)
 }
 
 /// A rounded button. The caller gives it an id and an `on_click`.
@@ -509,6 +788,24 @@ mod tests {
             assert!(contrast(p.on_accent, p.accent) >= 4.5, "{name} accent text");
             assert!(contrast(p.chip_text, p.chip_bg) >= 4.5, "{name} chip text");
         }
+    }
+
+    #[test]
+    fn quiet_controls_and_the_message_field_have_no_solid_fill() {
+        for mode in [Mode::Dark, Mode::Light] {
+            assert!(quiet_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} quiet fill");
+            assert!(composer_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} message field");
+            assert!(composer_fill_for(mode).a < 0.1, "{mode:?} the pattern shows through the message field");
+            assert!(composer_edge_for(mode).a > 0.0, "{mode:?} the message field keeps its thin edge");
+        }
+    }
+
+    #[test]
+    fn popovers_follow_the_macs_colours_in_each_theme() {
+        assert_eq!(popover_bg_for(Mode::Dark), gpui::rgb(0x323232));
+        assert_eq!(popover_bg_for(Mode::Light), gpui::rgb(0xececec));
+        assert_eq!(popover_picker_for(Mode::Dark), gpui::rgb(0x3b3b3b));
+        assert_eq!(popover_button_for(Mode::Light), gpui::rgb(0xffffff));
     }
 
     #[test]

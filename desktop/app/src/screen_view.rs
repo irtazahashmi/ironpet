@@ -187,7 +187,7 @@ impl ScreenView {
     fn list_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let offset = self.offset();
-        let mut list = div().id("screen-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
+        let mut list = div().id("screen-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).pt(ui::under_header(12.0)).pb_3().flex().flex_col().gap_2();
         if let Some(reason) = self.model.unavailable() {
             return list
                 .child(
@@ -344,17 +344,17 @@ impl Render for ScreenView {
             self.detail_page(cx)
         } else {
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(
+                .child(self.list_page(cx))
+                .child(ui::pinned(
                     ui::view_header("Screen")
                         .child(div().flex_1())
                         .child(ui::search_box(self.search.clone())),
-                )
-                .child(self.list_page(cx))
+                ))
                 .into_any_element()
         };
         div()
@@ -363,15 +363,20 @@ impl Render for ScreenView {
             .size_full()
             .flex()
             .flex_col()
+            .relative()
             .text_color(rgb(p.text))
             .child(body)
-            .child(
+            .children((!status.is_empty()).then(|| {
                 div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .w_full()
                     .px(ui::gutter(12.0))
-                    .h(px(24.0))
+                    .py_1()
                     .text_xs()
                     .text_color(rgb(if is_error { p.bad } else { p.muted }))
-                    .child(SharedString::from(status)),
-            )
+                    .child(SharedString::from(status))
+            }))
     }
 }

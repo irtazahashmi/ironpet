@@ -196,10 +196,7 @@ impl TimelineView {
         let p = ui::palette();
         let today = self.today();
         let cards = self.model.cards(&today);
-        div()
-            .relative()
-            .child(
-                div()
+        let trigger = div()
                     .id("jump")
                     .flex()
                     .items_center()
@@ -213,18 +210,15 @@ impl TimelineView {
                     .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
                     .child(gpui::svg().path("icons/calendar.svg").size(px(12.0)).text_color(rgb(p.muted)))
                     .child("Jump to a day")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.jump = !this.jump;
                         this.menu = false;
+                        window.focus(&this.focus, cx);
                         cx.notify();
-                    })),
-            )
-            .when(self.jump, |anchor| {
-                anchor.child(
+                    }));
+        let panel = self.jump.then(|| {
                     div()
-                        .absolute()
-                        .top(px(30.0))
-                        .right(px(0.0))
+                        .debug_selector(|| "timeline-jump".to_string())
                         .w(px(190.0))
                         .max_h(px(280.0))
                         .overflow_hidden()
@@ -232,7 +226,7 @@ impl TimelineView {
                         .rounded_md()
                         .bg(crate::ui::popover_bg())
                         .border_1()
-                        .border_color(crate::ui::divider())
+                        .border_color(crate::ui::popover_edge())
                         .shadow_md()
                         .flex()
                         .flex_col()
@@ -248,9 +242,16 @@ impl TimelineView {
                                 .hover(|s| s.bg(crate::ui::field_hover_fill()))
                                 .child(SharedString::from(format!("{}, {}", card.weekday, card.date)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
-                        })),
-                )
-            })
+                        }))
+                        .into_any_element()
+        });
+        let view = cx.entity().downgrade();
+        ui::dropdown("jump-overlay", trigger, ui::Edge::Right, panel, move |_, app| {
+            let _ = view.update(app, |this, cx| {
+                this.jump = false;
+                cx.notify();
+            });
+        })
     }
 
     fn summarise(&mut self, range: Range, cx: &mut Context<Self>) {
@@ -289,10 +290,7 @@ impl TimelineView {
         let mut ranges: Vec<Range> = day.map(|d| Range::Day(d.to_string())).into_iter().collect();
         ranges.extend(Range::LIST);
         let busy = self.model.summarising;
-        div()
-            .relative()
-            .child(
-                div()
+        let trigger = div()
                     .id("summarise")
                     .flex()
                     .items_center()
@@ -308,25 +306,22 @@ impl TimelineView {
                     .child(gpui::svg().path("icons/summarise.svg").size(px(12.0)).text_color(rgb(p.muted)))
                     .child(if busy { "Summarising" } else { "Summarise" })
                     .child(gpui::svg().path("icons/chevron-down.svg").size(px(9.0)).text_color(rgb(p.muted)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if !this.model.summarising {
+                            window.focus(&this.focus, cx);
                             this.menu = !this.menu;
                             cx.notify();
                         }
-                    })),
-            )
-            .when(self.menu, |anchor| {
-                anchor.child(
+                    }));
+        let panel = self.menu.then(|| {
                     div()
-                        .absolute()
-                        .top(px(36.0))
-                        .right(px(0.0))
+                        .debug_selector(|| "timeline-summarise".to_string())
                         .w(px(150.0))
                         .p_1()
                         .rounded_md()
                         .bg(crate::ui::popover_bg())
                         .border_1()
-                        .border_color(crate::ui::divider())
+                        .border_color(crate::ui::popover_edge())
                         .shadow_md()
                         .flex()
                         .flex_col()
@@ -342,9 +337,16 @@ impl TimelineView {
                                 .hover(|s| s.bg(crate::ui::field_hover_fill()))
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| this.summarise(range.clone(), cx)))
-                        })),
-                )
-            })
+                        }))
+                        .into_any_element()
+        });
+        let view = cx.entity().downgrade();
+        ui::dropdown("summarise-overlay", trigger, ui::Edge::Right, panel, move |_, app| {
+            let _ = view.update(app, |this, cx| {
+                this.menu = false;
+                cx.notify();
+            });
+        })
     }
 
     fn card_view(&self, ix: usize, card: Card, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -515,7 +517,56 @@ impl Render for TimelineView {
                 .px(ui::gutter(12.0))
                 .flex()
                 .flex_col()
-                .gap_2();
+                .gap_2()
+                .pt(ui::under_header(0.0));
+            let write_day = day.clone();
+            page = page.child(
+                div()
+                    .id("back")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(crate::ui::tpx(12.0))
+                    .text_color(rgb(p.muted))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(p.text)))
+                    .child(gpui::svg().path("icons/chevron-left.svg").size(px(11.0)).text_color(rgb(p.muted)))
+                    .child("Timeline")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.model.close();
+                        this.menu = false;
+                        cx.notify();
+                    })),
+            );
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().text_size(crate::ui::tpx(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
+                    .child(self.summarise_menu(day.as_deref(), cx))
+                    .child(
+                        div()
+                            .id("write-again")
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .h(px(24.0))
+                            .px_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_size(crate::ui::tpx(12.0))
+                            .text_color(rgb(p.muted))
+                            .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
+                            .child(gpui::svg().path("icons/refresh.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                            .child("Write again")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(day) = write_day.clone() {
+                                    this.write_again(day, cx);
+                                }
+                            })),
+                    ),
+            );
             match entry {
                 Err(reason) => {
                     let text = if self.model.loading_detail() { "Loading".to_string() } else { reason };
@@ -548,64 +599,14 @@ impl Render for TimelineView {
                     );
                 }
             }
-            let write_day = day.clone();
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(ui::view_header("Timeline"))
-                .child(
-                    div()
-                        .id("back")
-                        .px(ui::gutter(12.0))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_size(crate::ui::tpx(12.0))
-                        .text_color(rgb(p.muted))
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(rgb(p.text)))
-                        .child(gpui::svg().path("icons/chevron-left.svg").size(px(11.0)).text_color(rgb(p.muted)))
-                        .child("Timeline")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.model.close();
-                            this.menu = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px(ui::gutter(12.0))
-                        .child(div().flex_1().text_size(crate::ui::tpx(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
-                        .child(self.summarise_menu(day.as_deref(), cx))
-                        .child(
-                            div()
-                                .id("write-again")
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .h(px(24.0))
-                                .px_1p5()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .text_size(crate::ui::tpx(12.0))
-                                .text_color(rgb(p.muted))
-                                .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
-                                .child(gpui::svg().path("icons/refresh.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                                .child("Write again")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(day) = write_day.clone() {
-                                        this.write_again(day, cx);
-                                    }
-                                })),
-                        ),
-                )
                 .child(page)
+                .child(ui::pinned(ui::view_header("Timeline")))
                 .into_any_element()
         } else {
             let cards = self.model.cards(&today);
@@ -614,6 +615,8 @@ impl Render for TimelineView {
                 .id("timeline-list")
                 .flex_1()
                 .overflow_y_scroll()
+                .pt(ui::under_header(12.0))
+                .pb_3()
                 .px(ui::gutter(12.0))
                 .flex()
                 .flex_col()
@@ -644,36 +647,49 @@ impl Render for TimelineView {
                 list = list.child(self.card_view(ix, card, window, cx));
             }
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(
+                .child(list)
+                .child(ui::pinned(
                     ui::view_header("Timeline")
                         .child(div().flex_1())
                         .child(self.jump_menu(cx))
                         .child(self.summarise_menu(None, cx)),
-                )
-                .child(list)
+                ))
                 .into_any_element()
         };
 
         div()
             .id("timeline")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes an open menu and nothing else.
+                if event.keystroke.key == "escape" && (std::mem::take(&mut this.jump) || std::mem::take(&mut this.menu)) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
             .text_color(rgb(p.text))
+            .relative()
             .child(body)
-            .child(
+            .children((!status.is_empty()).then(|| {
                 div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .w_full()
                     .px(ui::gutter(12.0))
-                    .h(px(24.0))
+                    .py_1()
                     .text_xs()
                     .text_color(rgb(if is_error { p.bad } else { p.muted }))
-                    .child(SharedString::from(status)),
-            )
+                    .child(SharedString::from(status))
+            }))
     }
 }
 

@@ -247,7 +247,7 @@ pub enum BuildStep {
 /// The hashes of the sheets in a host's manifest, sorted. The manifest is cached on the host, so it is the cheap thing to poll. The
 /// gallery hashes every sheet, so it is read only when these change. `pet.sprite` is left out: it is a name for one of the others.
 pub fn sprite_hashes(assets: &[crate::models::Asset]) -> Vec<String> {
-    let mut hashes: Vec<String> = assets.iter().filter(|a| a.kind == "sprite" && a.id.starts_with("sprite:")).map(|a| a.sha256.clone()).collect();
+    let mut hashes: Vec<String> = assets.iter().filter(|a| a.kind == "spritesheet" && a.id.starts_with("sprite:")).map(|a| a.sha256.clone()).collect();
     hashes.sort();
     hashes
 }
@@ -421,7 +421,7 @@ mod tests {
         use crate::client::{fake::serve, Client};
         let manifest = |hash: &str| -> &'static str {
             Box::leak(
-                format!(r#"{{"assets":[{{"id":"pet.sprite","kind":"sprite","name":"x.png","sha256":"zz"}},{{"id":"sprite:a.png","kind":"sprite","name":"a.png","sha256":"{hash}"}}]}}"#).into_boxed_str(),
+                format!(r#"{{"assets":[{{"id":"pet.sprite","kind":"spritesheet","name":"x.png","sha256":"zz"}},{{"id":"sprite:a.png","kind":"spritesheet","name":"a.png","sha256":"{hash}"}}]}}"#).into_boxed_str(),
             )
         };
         let fake = serve(vec![

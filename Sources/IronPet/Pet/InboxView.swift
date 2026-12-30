@@ -43,6 +43,8 @@ struct InboxView: View {
     struct Preview {
         var opened: String?
         var adding = false
+        /// A title typed in the Add a task form, with Today chosen.
+        var addTitle: String?
         var hovered: String?
         var ticked: [String] = []
     }
@@ -76,6 +78,11 @@ struct InboxView: View {
         self._grouping = State(initialValue: grouping ?? Self.savedGrouping)
         let preview = Self.preview
         let state = InboxState(tasks: tasks, adding: preview?.adding ?? false)
+        if let title = preview?.addTitle, var quick = state.adding {
+            quick.form.title = title
+            quick.choose(.today)
+            state.adding = quick
+        }
         func id(_ title: String?) -> String? { title.flatMap { title in tasks.suggestions.first { $0.title == title }?.id } }
         for title in preview?.ticked ?? [] { if let item = tasks.suggestions.first(where: { $0.title == title }) { state.toggle(item) } }
         self._state = StateObject(wrappedValue: state)

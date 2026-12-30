@@ -29,6 +29,9 @@ pub struct DesktopSettings {
     /// The width of the open sidebar in pixels, once the person dragged it. None is the default width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<u16>,
+    /// The width of the Inbox's details panel in pixels, once the person dragged its edge. None is the default width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_panel_width: Option<u16>,
     /// The sidebar's sections in the person's order, hidden ones included. Empty is the default order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sidebar_order: Vec<String>,
@@ -266,6 +269,25 @@ mod tests {
         SettingsStore::new(&path).update(|s| s.inbox_grouping = Some(GroupBy::Source.key().into()));
         let again = SettingsStore::new(&path).load();
         assert_eq!(GroupBy::from_saved(again.inbox_grouping.as_deref()), GroupBy::Source);
+    }
+
+    #[test]
+    fn the_inbox_panel_width_is_kept_after_a_restart_and_an_old_file_still_loads() {
+        use crate::tasks::{saved_panel_width, PANEL_WIDTH};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        assert_eq!(SettingsStore::new(&path).load().inbox_panel_width, None);
+        assert_eq!(saved_panel_width(None, 1400.0), PANEL_WIDTH);
+        assert!(!std::fs::read_to_string(&path).unwrap_or_default().contains("inbox_panel_width"));
+        SettingsStore::new(&path).update(|s| s.inbox_panel_width = Some(420));
+        let again = SettingsStore::new(&path).load();
+        assert_eq!(again.inbox_panel_width, Some(420));
+        assert_eq!(saved_panel_width(again.inbox_panel_width, 1400.0), 420.0);
+        // A file written before the field existed loads with the default.
+        std::fs::write(&path, r#"{"sidebar_collapsed":true}"#).unwrap();
+        let old = SettingsStore::new(&path).load();
+        assert!(old.sidebar_collapsed);
+        assert_eq!(old.inbox_panel_width, None);
     }
 
     #[test]

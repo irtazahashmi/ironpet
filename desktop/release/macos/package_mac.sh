@@ -54,6 +54,8 @@ for pair in "$SERVER:$SERVER_EXECUTABLE" "$FRONT:$FRONT_EXECUTABLE"; do
   strip -x "$APP/Contents/MacOS/${pair##*:}"
 done
 cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
+# The desktop app's icons are Lucide's, and its ISC licence has to ship with them.
+install -m 0644 "$here/../../app/assets/LICENSE-lucide.txt" "$APP/Contents/Resources/LICENSE-lucide.txt"
 # Data files, not code: Resources, never Contents/MacOS, where codesign would take them for code.
 mkdir -p "$APP/Contents/Resources/acp"
 for adapter in claude codex pi; do

@@ -162,7 +162,8 @@ fn post_synthetic(_kind: SyntheticKind) -> Result<(), String> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    Open(NavItem, Option<SettingsTab>),
+    /// Shows an item, or with no item the Settings dialog, on a tab if one is named.
+    Open(Option<NavItem>, Option<SettingsTab>),
     Connect(String),
     /// On the first-start screen: picks "Run IronPet on this computer" and presses Continue.
     ChooseLocal,
@@ -250,12 +251,12 @@ const TABS: [(&str, SettingsTab); 17] = [
 
 fn parse_open(rest: &str) -> Option<Command> {
     if rest == "settings" {
-        return Some(Command::Open(NavItem::Settings, None));
+        return Some(Command::Open(None, None));
     }
     if let Some(tab) = rest.strip_prefix("settings.") {
-        return TABS.iter().find(|(name, _)| *name == tab).map(|(_, tab)| Command::Open(NavItem::Settings, Some(*tab)));
+        return TABS.iter().find(|(name, _)| *name == tab).map(|(_, tab)| Command::Open(None, Some(*tab)));
     }
-    PAGES.iter().find(|(name, _)| *name == rest).map(|(_, item)| Command::Open(*item, None))
+    PAGES.iter().find(|(name, _)| *name == rest).map(|(_, item)| Command::Open(Some(*item), None))
 }
 
 /// Reads a script: one command per line. Blank lines and lines that start with `#` are skipped.
@@ -907,9 +908,9 @@ mod tests {
         assert_eq!(
             parse(script).unwrap(),
             vec![
-                Command::Open(NavItem::Chat, None),
-                Command::Open(NavItem::Settings, Some(SettingsTab::Devices)),
-                Command::Open(NavItem::Automations, None),
+                Command::Open(Some(NavItem::Chat), None),
+                Command::Open(None, Some(SettingsTab::Devices)),
+                Command::Open(Some(NavItem::Automations), None),
                 Command::Connect("ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2".into()),
                 Command::Send("hello there".into()),
                 Command::SetSetting(json!({"a": {"b": 1}})),

@@ -48,9 +48,10 @@ impl PetRecord {
 }
 
 /// The sheet in the host's asset manifest that draws a pet. A pet's `pet` is the path of its sheet on the host, or nothing for the
-/// bundled Ghost, so the sheet is found by its file name, and Ghost by the name `ghost`.
+/// bundled Ghost, so the sheet is found by its file name, and Ghost by the name `ghost`. The host calls a sheet `spritesheet` in the
+/// manifest (`RemoteResources.manifest`), and its id is `sprite:<file>`.
 pub fn sheet_asset<'a>(pet: Option<&str>, assets: &'a [Asset]) -> Option<&'a Asset> {
-    let sprites = || assets.iter().filter(|a| a.kind == "sprite" && a.id.starts_with("sprite:"));
+    let sprites = || assets.iter().filter(|a| a.kind == "spritesheet" && a.id.starts_with("sprite:"));
     match pet.filter(|p| !p.is_empty()) {
         Some(path) => {
             let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -168,7 +169,7 @@ mod tests {
     }
 
     fn asset(name: &str) -> Asset {
-        serde_json::from_value(json!({"id": format!("sprite:{name}"), "kind": "sprite", "name": name, "sha256": format!("h-{name}")})).unwrap()
+        serde_json::from_value(json!({"id": format!("sprite:{name}"), "kind": "spritesheet", "name": name, "sha256": format!("h-{name}")})).unwrap()
     }
 
     #[test]

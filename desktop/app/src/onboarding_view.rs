@@ -50,6 +50,8 @@ pub struct OnboardingView {
     builtin_key: Entity<TextInput>,
     /// The model pop-up that is open: "chat" or "summary".
     menu: Option<&'static str>,
+    /// Takes the keyboard focus while a model pop-up is open, so Esc closes it.
+    menu_focus: gpui::FocusHandle,
     /// A read of the host's background work is already waiting.
     polling: bool,
     /// The idle frame of each pet of the grid, by the pet's id, cut from the sheet the host serves for it.
@@ -101,6 +103,7 @@ impl OnboardingView {
             paw_only: false,
             builtin_key,
             menu: None,
+            menu_focus: cx.focus_handle(),
             polling: false,
             pet_pictures: std::collections::HashMap::new(),
             trying_voice: false,
@@ -572,6 +575,14 @@ impl Render for OnboardingView {
         }
         div()
             .id("onboarding")
+            .track_focus(&self.menu_focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes an open model list and nothing else.
+                if event.keystroke.key == "escape" && this.menu.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()

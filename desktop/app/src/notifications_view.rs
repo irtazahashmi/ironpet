@@ -221,16 +221,16 @@ impl NotificationsView {
             .child(gpui::svg().path(icon).size(px(12.0)).text_color(rgb(p.text)))
             .child(SharedString::from(label))
             .child(gpui::svg().path("icons/chevron-down.svg").size(px(9.0)).text_color(rgb(p.muted)))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.menu = if this.menu == Some(on) { None } else { Some(on) };
+                window.focus(&this.focus, cx);
                 cx.notify();
             }))
     }
 
     /// The dropdown of the open menu: "All types" or "All sources", a rule, then one entry each with a check on the chosen one.
-    fn menu_popover(&self, list: &List, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn menu_popover(&self, list: &List, menu: Menu, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = ui::palette();
-        let menu = self.menu?;
         let (all, current, entries): (&str, Option<&String>, Vec<(String, String)>) = match menu {
             Menu::Type => ("All types", self.kind.as_ref(), list.types.iter().map(|t| (t.id.clone(), t.title.clone())).collect()),
             Menu::Source => ("All sources", self.source.as_ref(), list.sources.iter().map(|s| (s.clone(), model::source_title(s))).collect()),
@@ -253,15 +253,13 @@ impl NotificationsView {
         let tag = if menu == Menu::Type { "type" } else { "source" };
         let ids: [&'static str; 2] = if menu == Menu::Type { ["type-all", "type-item"] } else { ["source-all", "source-item"] };
         let mut column = div()
-            .absolute()
-            .top(px(42.0))
-            .right(px(if menu == Menu::Type { 330.0 } else { 220.0 }))
+            .debug_selector(|| "notifications-menu".to_string())
             .min_w(px(160.0))
             .p_1()
             .rounded(px(8.0))
-            .bg(rgb(p.sidebar_bg))
+            .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_md()
             .flex()
             .flex_col()
@@ -286,6 +284,23 @@ impl NotificationsView {
         Some(column.into_any_element())
     }
 
+    /// A filter button with its list under it while its menu is open.
+    fn menu_control(&self, id: &'static str, icon: &'static str, label: String, on: Menu, cx: &mut Context<Self>) -> gpui::Div {
+        let button = self.menu_button(id, icon, label, on, cx);
+        let panel = match &self.list {
+            Some(Ok(l)) if self.menu == Some(on) => self.menu_popover(l, on, cx),
+            _ => None,
+        };
+        let view = cx.entity().downgrade();
+        ui::dropdown((id, 1usize), button, ui::Edge::Right, panel, move |_, app| {
+            let _ = view.update(app, |this, cx| {
+                this.menu = None;
+                cx.notify();
+            });
+        })
+        .flex_none()
+    }
+
     fn render_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = ui::palette();
         let query = self.search.read(cx).text().to_string();
@@ -300,8 +315,8 @@ impl NotificationsView {
         };
         let header = ui::view_header("Notifications")
             .child(div().flex_1())
-            .child(self.menu_button("type-menu", "icons/filter.svg", type_label, Menu::Type, cx))
-            .child(self.menu_button("source-menu", "icons/person-circle.svg", source_label, Menu::Source, cx))
+            .child(self.menu_control("type-menu", "icons/filter.svg", type_label, Menu::Type, cx))
+            .child(self.menu_control("source-menu", "icons/person-circle.svg", source_label, Menu::Source, cx))
             .child(
                 div()
                     .id("mark-all-read")
@@ -320,7 +335,7 @@ impl NotificationsView {
                     })),
             )
             .child(ui::search_box(self.search.clone()));
-        let waiting = crate::waiting_view::group(&self.state.read(cx).waiting, &self.state);
+        let mut waiting = crate::waiting_view::group(&self.state.read(cx).waiting, &self.state);
         let body: AnyElement = match &self.list {
             None => div().flex_1().flex().items_center().justify_center().child(ui::muted("Loading")).into_any_element(),
             Some(Err(e)) => div().p_4().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
@@ -340,7 +355,9 @@ impl NotificationsView {
             }
             Some(Ok(l)) => {
                 let shown = model::filter(&l.notifications, &query);
-                let mut rows = div().id("notification-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
+                let mut rows = div().id("notification-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).pt(ui::under_header(12.0)).pb_3().flex().flex_col().gap_2();
+                // The waiting bubbles scroll with the list, so the list runs under the title bar.
+                rows = rows.children(waiting.take());
                 if shown.is_empty() {
                     rows = rows.child(ui::muted("No matches"));
                 }
@@ -391,32 +408,14 @@ impl NotificationsView {
                 rows.into_any_element()
             }
         };
-        let popover = match &self.list {
-            Some(Ok(l)) => self.menu_popover(l, cx),
-            _ => None,
-        };
         div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
-            .child(header)
-            .children(waiting)
+            .children(waiting.map(|group| div().pt(ui::under_header(0.0)).child(group)))
             .child(body)
-            .children(popover.map(|menu| {
-                div()
-                    .absolute()
-                    .top(px(0.0))
-                    .left(px(0.0))
-                    .size_full()
-                    .id("menu-catcher")
-                    .occlude()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .child(div().id("menu-content").on_click(|_, _, cx| cx.stop_propagation()).child(menu))
-            }))
+            .child(ui::pinned(header))
             .into_any_element()
     }
 
@@ -444,7 +443,7 @@ impl NotificationsView {
             use chrono::Offset;
             if self.now.is_some() { 0 } else { chrono::Local::now().offset().fix().local_minus_utc() }
         };
-        let mut page = div().id("notification-detail").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_3();
+        let mut page = div().id("notification-detail").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).pt(ui::under_header(12.0)).pb_3().flex().flex_col().gap_3();
         match self.open.as_ref().and_then(|(_, d)| d.as_ref()) {
             None => page = page.child(ui::muted("Loading")),
             Some(Err(e)) => page = page.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
@@ -527,7 +526,7 @@ impl NotificationsView {
                 }
             }
         }
-        div().size_full().flex().flex_col().child(back).child(page).into_any_element()
+        div().size_full().relative().flex().flex_col().child(page).child(ui::pinned(back)).into_any_element()
     }
 }
 
@@ -535,7 +534,17 @@ impl gpui::Render for NotificationsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let body = if self.open.is_some() { self.render_detail(window, cx) } else { self.render_list(cx) };
-        div().id("notifications").track_focus(&self.focus).size_full().text_color(rgb(p.text)).child(body)
+        div()
+            .id("notifications")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes an open filter list and nothing else.
+                if event.keystroke.key == "escape" && this.menu.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .size_full().text_color(rgb(p.text)).child(body)
     }
 }
 

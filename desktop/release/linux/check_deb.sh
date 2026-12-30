@@ -27,6 +27,9 @@ if [ "${1:-}" = "--inside" ]; then
 
   export DEBIAN_FRONTEND=noninteractive
   note "install the package"
+  # The ubuntu:24.04 container image drops /usr/share/doc/* (except copyright) on install. A normal Ubuntu install keeps it, and the Lucide
+  # licence lives there, so the container has to as well.
+  rm -f /etc/dpkg/dpkg.cfg.d/excludes
   apt-get update -qq
   apt-get install -y ./"$deb" || { bad "apt-get install failed"; exit 1; }
   dpkg-deb --info "$deb"
@@ -34,7 +37,7 @@ if [ "${1:-}" = "--inside" ]; then
 
   note "files"
   for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front /usr/lib/ironpet/ironpet-speech /usr/lib/ironpet/install-update \
-    /usr/lib/ironpet/acp/claude.mjs /usr/lib/ironpet/acp/codex.mjs /usr/lib/ironpet/acp/pi.mjs /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
+    /usr/lib/ironpet/acp/claude.mjs /usr/lib/ironpet/acp/codex.mjs /usr/lib/ironpet/acp/pi.mjs /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright /usr/share/doc/ironpet/LICENSE-lucide.txt \
     /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
     if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
   done

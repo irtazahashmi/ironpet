@@ -10,6 +10,7 @@ pub mod browse;
 pub mod automations;
 pub mod background;
 pub mod bundled_server;
+pub mod calendar_grid;
 pub mod background_work;
 pub mod capture_audio;
 pub mod capture_plan;
