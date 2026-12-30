@@ -150,6 +150,8 @@ package final class HostApp {
     package let secretStore: any SecretStore
     /// The saved API keys (Settings, API keys). Their values are in `secretStore`, and the features read them through this list.
     package let apiKeys: APIKeys
+    /// Drafts replies for a window another computer read (`POST /v1/reply-draft/compose`). The Mac's capture extension gives it the capture store.
+    package let replyComposer: ReplyComposer
 
     package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, petCreator: PetCreator? = nil,
                  secrets injectedSecrets: (any SecretStore)? = nil,
@@ -265,6 +267,9 @@ package final class HostApp {
         secretStore = secrets
         let apiKeys = APIKeys(secrets: secrets, config: config)
         self.apiKeys = apiKeys
+        let replyComposer = ReplyComposer(api: api, spawner: spawner)
+        self.replyComposer = replyComposer
+        server.replyComposer = replyComposer
         api.apiKeys = apiKeys
         APIKeys.live = apiKeys
         // Transcription and Settings read the key the list selected for Voice, from the host's own store.

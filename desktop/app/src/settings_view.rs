@@ -142,6 +142,8 @@ pub struct SettingsView {
     state: Entity<AppState>,
     model: SettingsModel,
     tab: SettingsTab,
+    /// The system the reply draft rows are for. This computer's, except in `--render-previews`, which draws another one's rows.
+    reply_platform: ironpet_shell_core::reply_draft_settings::Platform,
     /// The models of the tabs that read the host's settings, and the calls waiting to change them. One runs at a time, so a call
     /// always starts from the answer of the one before.
     pages: PagesModel,
@@ -409,6 +411,7 @@ impl SettingsView {
             state,
             model,
             tab: SettingsTab::default(),
+            reply_platform: ironpet_shell_core::reply_draft_settings::Platform::current(),
             pages: PagesModel::new(),
             queue: VecDeque::new(),
             busy: false,
@@ -491,6 +494,7 @@ impl SettingsView {
             state,
             model,
             tab: SettingsTab::default(),
+            reply_platform: ironpet_shell_core::reply_draft_settings::Platform::current(),
             pages,
             queue: VecDeque::new(),
             busy: false,
@@ -652,6 +656,12 @@ impl SettingsView {
     pub fn preview_usage(&mut self, metric: ironpet_shell_core::usage::Metric, hover: Option<usize>) {
         self.usage_metric = metric;
         self.usage_hover = hover;
+    }
+
+    /// Previews only: the General page as another system shows its reply draft rows.
+    #[cfg(feature = "previews")]
+    pub fn preview_reply_platform(&mut self, platform: ironpet_shell_core::reply_draft_settings::Platform) {
+        self.reply_platform = platform;
     }
 
     /// Previews only: the Keyboard shortcuts page with one changed row, one turned off and one that Windows probably uses.
@@ -1097,6 +1107,7 @@ impl SettingsView {
         let chat_agent = self.chat_agent();
         let (place, same) = self.server_place();
         let place = ironpet_shell_core::watch_sessions::place(&place, same);
+        let reply_offered = reply_draft_settings::offered_on(self.reply_platform);
         self.run_pages(cx, move |pages, client| {
             pages.load_tab(tab, client);
             if tab == SettingsTab::DesktopAgent {
@@ -1106,7 +1117,7 @@ impl SettingsView {
                     desktop_agent.voice_mut().load(client, &place);
                 }
             }
-            if tab == SettingsTab::General && reply_draft_settings::offered() && pages.form.has_reply_draft() {
+            if tab == SettingsTab::General && reply_offered && pages.form.has_reply_draft() {
                 let agent = pages.form.text("replyDraft.agent").map_or(chat_agent, str::to_string);
                 pages.load_reply_models(client, &agent);
             }

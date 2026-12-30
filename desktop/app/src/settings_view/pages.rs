@@ -79,7 +79,11 @@ const CUSTOM_ADDRESS_NOTE: &str = "An IPv4 address of this computer makes phones
 const NUDGES_NOTE: &str = "Quiet holds back the welcome-back summary and new task suggestions. Outside work hours, reminders and those bubbles also wait. Approvals, failures and automations you scheduled still come through.";
 const PASTE_NOTE: &str = "Pasting more than either limit adds the text to the chat as a pasted-text.txt attachment. The pet still reads all of it. Characters: 500 to 100,000. Lines: 10 to 2,000.";
 const REPLY_DRAFT_OLD_HOST: &str = "Reply draft settings need a newer ironpet on the host.";
-const REPLY_DRAFT_NOTE: &str = "Without an agent, the active chat's agent writes the draft. Cheapest is Haiku for Claude Code and the agent's default for the others. Names in chat apps are how you appear in Slack, Teams and other chats, separated by commas. Reply drafts are always written as you. Your Mac account name is always included.";
+/// The line under the reply draft rows. The account name that is always included is the Mac's or Windows' own.
+fn reply_draft_note(platform: reply_draft_settings::Platform) -> String {
+    let account = if platform == reply_draft_settings::Platform::Windows { "Windows" } else { "Mac" };
+    format!("Without an agent, the active chat's agent writes the draft. Cheapest is Haiku for Claude Code and the agent's default for the others. Names in chat apps are how you appear in Slack, Teams and other chats, separated by commas. Reply drafts are always written as you. Your {account} account name is always included.")
+}
 const BACKGROUND_NOTE: &str = "Shown behind the messages. A custom image is copied into ~/.ironpet/backgrounds on the host and scaled to fill the panel.";
 const USAGE_TABLE_NOTE: &str = "A dash means the harness or provider did not report it. Time is the turn length for pets and the audio length the provider reported for transcription.";
 
@@ -2172,16 +2176,19 @@ impl SettingsView {
             }
         });
         // Open chat, then the two screen pictures where this system offers them, then Copy version, as the Mac's General page.
+        let platform = self.reply_platform;
         let mut shortcut_rows: Vec<Div> = [Shortcut::OpenChat, Shortcut::CaptureWindow, Shortcut::CaptureRegion, Shortcut::CopyVersion]
             .into_iter()
-            .filter(|s| s.offered())
+            .filter(|s| Shortcut::all_for(platform).contains(s))
             .map(|s| self.shortcut_link_row(s, cx))
             .collect();
         let mut shortcut_note = None;
-        if reply_draft_settings::offered() {
+        if reply_draft_settings::offered_on(platform) {
             shortcut_rows.push(self.shortcut_link_row(Shortcut::ReplyDraft, cx));
             shortcut_rows.extend(self.reply_draft_rows(cx));
-            shortcut_note = Some(REPLY_DRAFT_NOTE.to_string());
+            shortcut_note = Some(reply_draft_note(platform));
+        } else if let Some(line) = reply_draft_settings::not_available_line(platform) {
+            shortcut_rows.push(muted(line).py_2());
         }
         sections.push(group(Some("Shortcuts"), shortcut_rows, shortcut_note));
         let text_size = self.state.read(cx).text_size;

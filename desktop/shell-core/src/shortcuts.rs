@@ -64,14 +64,8 @@ impl Scope {
 }
 
 impl Shortcut {
-    /// Every global shortcut, in the order of the page.
-    #[cfg(not(target_os = "macos"))]
-    pub const ALL: [Shortcut; 6] =
-        [Shortcut::OpenChat, Shortcut::CopyVersion, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
-    /// Reply drafts, the voice agent and the screen pictures run only in a Mac build (Accessibility, the microphone, Screen Recording),
-    /// so the other platforms do not list their shortcuts.
-    #[cfg(target_os = "macos")]
-    pub const ALL: [Shortcut; 10] = [
+    /// Every global shortcut of a Mac, in the order of the page.
+    const MAC: [Shortcut; 10] = [
         Shortcut::OpenChat,
         Shortcut::CaptureWindow,
         Shortcut::CaptureRegion,
@@ -83,6 +77,39 @@ impl Shortcut {
         Shortcut::Meeting,
         Shortcut::DesktopAgent,
     ];
+    /// Windows has reply drafts (UI Automation reads the field and the window around it). The screen pictures and the voice agent are
+    /// the Mac's.
+    const WINDOWS: [Shortcut; 7] = [
+        Shortcut::OpenChat,
+        Shortcut::ReplyDraft,
+        Shortcut::CopyVersion,
+        Shortcut::Voice,
+        Shortcut::Dictation,
+        Shortcut::Spoken,
+        Shortcut::Meeting,
+    ];
+    /// Linux has no reply drafts: no way to read another app's field or to write into it that works on both X11 and Wayland.
+    const LINUX: [Shortcut; 6] =
+        [Shortcut::OpenChat, Shortcut::CopyVersion, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
+
+    /// Every global shortcut of this system, in the order of the page. Reply drafts, the voice agent and the screen pictures need
+    /// Accessibility, the microphone or Screen Recording on a Mac, so the other systems list only what they have.
+    #[cfg(target_os = "macos")]
+    pub const ALL: [Shortcut; 10] = Self::MAC;
+    #[cfg(windows)]
+    pub const ALL: [Shortcut; 7] = Self::WINDOWS;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    pub const ALL: [Shortcut; 6] = Self::LINUX;
+
+    /// The shortcuts `platform` offers. The platform is an argument so a test on one system can check another.
+    pub fn all_for(platform: crate::reply_draft_settings::Platform) -> &'static [Shortcut] {
+        use crate::reply_draft_settings::Platform;
+        match platform {
+            Platform::Macos => &Self::MAC,
+            Platform::Windows => &Self::WINDOWS,
+            Platform::Linux => &Self::LINUX,
+        }
+    }
 
     /// Whether this system has the shortcut.
     pub fn offered(self) -> bool {
@@ -136,8 +163,8 @@ impl Shortcut {
             Shortcut::Voice => "Ctrl+Alt+V",
             Shortcut::Dictation => "Ctrl+Shift+Space",
             Shortcut::Spoken => "Ctrl+Alt+M",
-            // The Mac's default, Ctrl+Option+R. Systems without reply drafts leave it off.
-            Shortcut::ReplyDraft if cfg!(target_os = "macos") => "Ctrl+Alt+R",
+            // The Mac's default, Ctrl+Option+R, with Option written as Alt. Systems without reply drafts leave it off.
+            Shortcut::ReplyDraft if cfg!(any(target_os = "macos", windows)) => "Ctrl+Alt+R",
             Shortcut::ReplyDraft => "",
             // The Mac sets none, so a combination is never taken from another app until the person picks one.
             Shortcut::Meeting => "",
@@ -351,7 +378,9 @@ mod tests {
     }
 
     fn titles_offered() -> Vec<&'static str> {
-        if cfg!(target_os = "macos") {
+        if cfg!(windows) {
+            vec!["Open chat", "Reply draft", "Copy version", "Voice note", "Dictation", "Spoken message", "Start or stop a meeting"]
+        } else if cfg!(target_os = "macos") {
             vec![
                 "Open chat",
                 "Ask about front window",
@@ -407,6 +436,8 @@ mod tests {
                 "",
                 "Ctrl+Alt+D",
             ]
+        } else if cfg!(windows) {
+            vec!["Ctrl+Alt+Space", "Ctrl+Alt+R", "", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""]
         } else {
             vec!["Ctrl+Alt+Space", "", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""]
         };

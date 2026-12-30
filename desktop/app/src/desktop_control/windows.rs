@@ -43,6 +43,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::screen_capture::{app_name, aware, cloaked};
 
+mod reply;
+pub use reply::WindowsReplyTarget;
+
 /// How long one UI Automation call waits for an app.
 const TIMEOUT_MS: u32 = 2_000;
 /// How long `bring_to_front` waits for Windows to put the app in front.
@@ -160,6 +163,9 @@ struct Uia {
     every: IUIAutomationCondition,
     elements: HashMap<u64, (IUIAutomationElement, isize)>,
     next: u64,
+    /// The field a reply draft read and the number it was given, so the same field gets the same number on the next read.
+    reply: Option<(IUIAutomationElement, u64)>,
+    reply_next: u64,
 }
 
 impl Uia {
@@ -181,7 +187,7 @@ impl Uia {
             let count_cache = automation.CreateCacheRequest().ok()?;
             count_cache.AddProperty(UIA_ControlTypePropertyId).ok()?;
             let every = automation.CreateTrueCondition().ok()?;
-            Some(Self { automation, cache, count_cache, every, elements: HashMap::new(), next: 1 })
+            Some(Self { automation, cache, count_cache, every, elements: HashMap::new(), next: 1, reply: None, reply_next: 0 })
         }
     }
 

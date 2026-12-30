@@ -28,8 +28,10 @@ mod wake;
 mod whisper;
 mod pill;
 mod global_esc;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod reply_overlay;
+#[cfg(windows)]
+mod reply_windows;
 #[cfg(target_os = "macos")]
 mod screen_ask;
 mod main_window;
@@ -253,9 +255,9 @@ fn main() {
             );
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let pill_window = Rc::new(RefCell::new(pill::Slot::default()));
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             let reply_window = Rc::new(RefCell::new(reply_overlay::Slot::default()));
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             let reply_shown = Rc::new(RefCell::new(ironpet_shell_core::reply_draft::Overlay::Hidden));
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -331,6 +333,15 @@ fn main() {
                                     }
                                 }
                             }
+                            #[cfg(windows)]
+                            hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::ReplyDraft => {
+                                // The app reads the field in front, has the server draft, and writes the reply. A second press cancels.
+                                if press.down {
+                                    if let Some(setup) = poll_state.read(cx).setup.clone() {
+                                        reply_windows::press(setup.client.clone());
+                                    }
+                                }
+                            }
                             #[cfg(target_os = "macos")]
                             hotkey::Pressed::Voice(press) if press.shortcut == ironpet_shell_core::shortcuts::Shortcut::ReplyDraft => {
                                 // The Mac server reads the field in front, drafts and writes the reply. The app draws the overlay.
@@ -390,7 +401,7 @@ fn main() {
                             poll_state.update(cx, |_, cx| cx.notify());
                         }
                     }
-                    #[cfg(target_os = "macos")]
+                    #[cfg(any(target_os = "macos", windows))]
                     reply_overlay::sync(cx, &reply_window, &reply_shown);
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     {

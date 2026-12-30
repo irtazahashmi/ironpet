@@ -1,19 +1,27 @@
-//! The reply draft overlay (macOS): the Mac server drafts and writes the reply, and this draws what it reports. While the agent works, a
+//! The reply draft overlay: on a Mac the server drafts and writes the reply and this draws what it reports, and on Windows the app's own flow
+//! (`reply_windows`) sets the state. This draws it. While the agent works, a
 //! coloured border sits on the field the server read, or a small mark by the pointer when its frame is unknown. When nothing was written, a
 //! short line says why, just below the field. The window takes no focus and no mouse clicks, so the app being written to is untouched.
 //! The rules of placement and of when to stop asking are in `ironpet_shell_core::reply_draft`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
+use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
+use std::time::Instant;
 
 use gpui::{
     div, px, rgb, size, App, AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Render, Styled as _, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
+#[cfg(target_os = "macos")]
 use ironpet_shell_core::client::Client;
-use ironpet_shell_core::reply_draft::{self, Overlay, Rect, Status, Watch};
+#[cfg(target_os = "macos")]
+use ironpet_shell_core::reply_draft::Watch;
+use ironpet_shell_core::reply_draft::{self, Overlay, Rect, Status};
 
 /// What the server last said.
 static STATUS: Mutex<Option<Status>> = Mutex::new(None);
@@ -30,8 +38,29 @@ pub fn current() -> Overlay {
     status().as_ref().map(reply_draft::overlay).unwrap_or(Overlay::Hidden)
 }
 
+/// Sets what the overlay shows, from the Windows flow. A newer state replaces an older one, and `None` hides the overlay.
+#[cfg(windows)]
+pub fn show(next: Option<Status>) -> u64 {
+    use std::sync::atomic::Ordering::SeqCst;
+    let mine = LATEST.fetch_add(1, SeqCst) + 1;
+    *status() = next;
+    crate::signal::ring();
+    mine
+}
+
+/// Hides the overlay if nothing newer was shown since `mine`.
+#[cfg(windows)]
+pub fn hide_if_latest(mine: u64) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if LATEST.load(SeqCst) == mine {
+        *status() = None;
+        crate::signal::ring();
+    }
+}
+
 /// The shortcut went down. The server starts a draft, or cancels the one that runs. A thread then asks for the state until the draft is done,
 /// and rings the loop on every change so the window follows.
+#[cfg(target_os = "macos")]
 pub fn press(client: Arc<Client>) {
     use std::sync::atomic::Ordering::SeqCst;
     let mine = LATEST.fetch_add(1, SeqCst) + 1;
@@ -98,6 +127,9 @@ pub fn press(client: Arc<Client>) {
     });
 }
 
+/// The width of the border, in points.
+const BORDER: f32 = 2.0;
+
 /// The colours of the border, as the Mac's gradient: blue, purple, pink, orange.
 const COLORS: [u32; 4] = [0x0a84ff, 0xbf5af2, 0xff375f, 0xff9f0a];
 
@@ -154,7 +186,21 @@ pub enum Slot {
     Open(WindowHandle<OverlayView>),
 }
 
+/// Where the mouse is, from the top left of the primary screen, in points.
+#[cfg(windows)]
+fn pointer() -> (f32, f32) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: `at` is valid for the call. The system DPI is the primary screen's, which is where the points start.
+    let (ok, dpi) = unsafe { (GetCursorPos(&mut at), GetDpiForSystem()) };
+    let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    if ok == 0 { (0.0, 0.0) } else { (at.x as f32 / scale, at.y as f32 / scale) }
+}
+
 /// Where the mouse is, from the top left of the primary screen.
+#[cfg(target_os = "macos")]
 fn pointer() -> (f32, f32) {
     use core_graphics::event::CGEvent;
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -215,6 +261,9 @@ pub fn sync(cx: &mut App, slot: &Rc<RefCell<Slot>>, shown: &Rc<RefCell<Overlay>>
         Overlay::Hidden => return,
     };
     *slot.borrow_mut() = Slot::Opening;
+    // The border's width in points. A message and the mark by the pointer are whole windows.
+    #[cfg(windows)]
+    let ring = matches!(&wanted, Overlay::Working { anchor: Some(_) }).then_some(BORDER);
     let overlay = wanted;
     let task = cx.open_window(
         WindowOptions {
@@ -232,7 +281,11 @@ pub fn sync(cx: &mut App, slot: &Rc<RefCell<Slot>>, shown: &Rc<RefCell<Overlay>>
         },
         move |window, cx| {
             crate::pet_frame::strip_frame(window);
+            #[cfg(target_os = "macos")]
             crate::pet_frame::click_through(window);
+            // Windows: the window never takes the focus, and a border lets clicks through its hollow middle.
+            #[cfg(windows)]
+            crate::pet_frame::no_activate_ring(window, ring);
             cx.new(|_| OverlayView::new(overlay))
         },
     );

@@ -39,6 +39,8 @@ pub const BROWSERS: &[&str] = &[
     "com.brave.browser", "com.brave.browser.beta", "com.brave.browser.nightly", "company.thebrowser.browser", "company.thebrowser.dia",
     "com.vivaldi.vivaldi", "com.operasoftware.opera", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
     "app.zen-browser.zen", "com.kagi.kagimacos", "com.duckduckgo.macos.browser",
+    // Process names of the browsers on Windows (the file name without `.exe`).
+    "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
 ];
 
 pub const PRIVATE_WINDOW_MARKERS: &[&str] = &["private browsing", "incognito", "inprivate", "(private)", "\u{2014} private", "- private", "private window"];

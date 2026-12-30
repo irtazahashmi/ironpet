@@ -53,6 +53,8 @@
  ],
  "browsers": [
   "app.zen-browser.zen",
+  "brave",
+  "chrome",
   "com.apple.safari",
   "com.apple.safaritechnologypreview",
   "com.brave.browser",
@@ -71,10 +73,14 @@
   "com.vivaldi.vivaldi",
   "company.thebrowser.browser",
   "company.thebrowser.dia",
+  "firefox",
+  "msedge",
+  "opera",
   "org.chromium.chromium",
   "org.mozilla.firefox",
   "org.mozilla.firefoxdeveloperedition",
-  "org.mozilla.nightly"
+  "org.mozilla.nightly",
+  "vivaldi"
  ],
  "privateWindowMarkers": [
   "private browsing",
@@ -145,6 +151,54 @@
    "title": "Private browsing tips",
    "url": null,
    "skip": null
+  },
+  {
+   "app": "chrome",
+   "title": "Shopping - Google Chrome (Incognito)",
+   "url": "https://example.com",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "msedge",
+   "title": "InPrivate - Microsoft Edge",
+   "url": "https://example.com",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "firefox",
+   "title": "News - Mozilla Firefox Private Browsing",
+   "url": "https://example.com",
+   "skip": "privateWindow"
+  },
+  {
+   "app": "chrome",
+   "title": "Docs - Google Chrome",
+   "url": "https://example.com/page",
+   "skip": null
+  },
+  {
+   "app": "msedge",
+   "title": "Docs - Microsoft Edge",
+   "url": null,
+   "skip": "unsafeURL"
+  },
+  {
+   "app": "firefox",
+   "title": "Docs - Mozilla Firefox",
+   "url": "https://vault.bitwarden.com/#/vault",
+   "skip": "deniedHost"
+  },
+  {
+   "app": "1Password",
+   "title": "Vault",
+   "url": null,
+   "skip": "deniedApp"
+  },
+  {
+   "app": "KeePassXC",
+   "title": "Database",
+   "url": null,
+   "skip": "deniedApp"
   }
  ]
 }

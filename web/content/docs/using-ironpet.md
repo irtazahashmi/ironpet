@@ -51,6 +51,8 @@ The keys are stored in `shortcuts` in `config.json`. See [Configuration](/docs/c
 
 ## Fill this field
 
+On Windows the shortcut is <kbd>Ctrl+Alt+R</kbd>, and [the Windows page](/docs/windows#fill-this-field) lists what differs. Linux has no reply drafts.
+
 Press <kbd>⌃⌥R</kbd> in any text field: a message box, a search box, a form field or a document. ironpet reads the text of the front window through Accessibility, asks your active agent for the text, and writes it into the field itself. There is no panel. While the agent works, an animated border runs around the field, or a small mark by the pointer when ironpet cannot find the field's frame. The agent writes in the language of the conversation and in your voice, using what memory, your tasks and recent screen text say about you and the people involved.
 
 What the press does depends on what is in the field:

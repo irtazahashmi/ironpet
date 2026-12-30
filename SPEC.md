@@ -849,6 +849,8 @@ One conversation: a message said with the talk shortcut is an ordinary user mess
 
 ## Reply drafts
 
+Windows runs the same steps with the work split between the app and the server. `desktop/shell-core/src/reply_compose.rs` holds the flow on three traits (`ReplyTarget`, `ComposeHost`, `Display`), so tests drive it with a made-up window and server. `desktop/app/src/desktop_control/windows/reply.rs` implements `ReplyTarget` on the UI Automation thread, and `desktop/app/src/reply_windows.rs` starts it on the shortcut and watches the cancel key. `desktop/shell-core/src/uia_roles.rs` maps control types to the Mac's role names. The server side is `ReplyComposer` (`Sources/IronPetHost/Kit`) behind `RemoteReplyComposeRoutes`, using `ReplyDraftSupport` for the context and the agent turn the Mac's controller also uses. Linux has no reply drafts: `reply_draft_settings::offered_on` is false and the shortcut is not registered.
+
 `hotkeys.replyDraft` (default `ctrl+opt+r`, Carbon hot key id 14, re-registered with the other hotkeys when the config changes, empty registers nothing) starts `ReplyDraftController` (`ReplyDraft/`). One press runs these steps:
 
 1. Accessibility must be trusted and the front app must not be ironpet. `AXFocusReader` reads the focused element. A secure field, no focused field or no access ends the press with a message before any other element is read.

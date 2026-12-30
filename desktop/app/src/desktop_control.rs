@@ -12,7 +12,7 @@ use ironpet_shell_core::device_tools::desktop::DesktopSource;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 /// The source for this system, or None where ironpet cannot read or operate other apps (Linux).
 pub fn system_source() -> Option<Arc<dyn DesktopSource>> {

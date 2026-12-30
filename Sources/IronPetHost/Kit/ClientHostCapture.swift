@@ -33,6 +33,8 @@ package final class ClientHostCapture {
         service.projectRules = { config.config.review.projectRules }
         self.service = service
         host.api.attach(capture: service)
+        // Reply drafts from a Windows desktop app read the voice and screen context here and keep their runs for style learning.
+        host.replyComposer.capture = ReplyComposer.Capture(store: store, privacy: service.privacy)
         let history = HostScreenHistory(store: store, ledger: service.ledger, privacy: service.privacy)
         self.history = history
         history.attach(to: host)

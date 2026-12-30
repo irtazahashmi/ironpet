@@ -103,7 +103,7 @@ The desktop app is another app than the IronPet Mac app, so macOS asks again for
 | Saved keys at the take-over | IronPetHost, the server inside the app | A Keychain dialog and your login password. Click Allow. One prompt, plus one for each old key item the Mac app had not yet moved |
 | Voice, wake word, dictation, meetings, desktop agent | IronPet Desktop | Microphone |
 | Meeting call audio, screen history, screen tools, Ask about front window and Ask about a region | IronPet Desktop | Screen & System Audio Recording, then a switch in System Settings. macOS asks again about once a month, as it does for the Mac app |
-| Dictation insertion, desktop control, screen text, reply drafts | IronPet Desktop | Accessibility, a switch in System Settings |
+| Dictation insertion, desktop control, screen text, reply drafts | IronPet Desktop | Accessibility, a switch in System Settings. On Windows no permission, and a reply draft sends the window text to the server you chose |
 | The Fn dictation key and global shortcuts | IronPet Desktop | Input Monitoring, a switch in System Settings |
 | Calendar and Reminders for agents | IronPet Desktop | Calendars and Reminders, two prompts |
 | Bubbles and alerts | IronPet Desktop | Notifications |
