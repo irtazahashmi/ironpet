@@ -8,7 +8,7 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 mkdir swift vcpkg sys pets acp
 printf '#!/usr/bin/env bash\necho 7\n' > IronPetHost.exe; chmod +x IronPetHost.exe
-echo app > ironpet.exe; echo front > ironpet-front.exe
+echo app > ironpet.exe; echo front > ironpet-front.exe; echo speech > ironpet-speech.exe
 for f in swift/swiftCore.dll swift/Foundation.dll swift/BlocksRuntime.dll vcpkg/sqlite3.dll sys/KERNEL32.dll sys/VCRUNTIME140.dll sys/msvcp140.dll sys/ucrtbase.dll; do echo x > "$f"; done
 echo png > pets/ghost.png
 for a in claude codex pi; do echo "export {}" > "acp/$a.mjs"; done
@@ -19,6 +19,7 @@ cat > objdump <<'SH'
 case "$(basename "$2")" in
   IronPetHost.exe) printf '\tDLL Name: Foundation.dll\r\n\tDLL Name: sqlite3.dll\r\n\tDLL Name: KERNEL32.dll\r\n\tDLL Name: api-ms-win-crt-runtime-l1-1-0.dll\r\n' ;;
   ironpet-front.exe) printf '\tDLL Name: KERNEL32.dll\n' ;;
+  ironpet-speech.exe) printf '\tDLL Name: KERNEL32.dll\n\tDLL Name: VCRUNTIME140.dll\n' ;;
   ironpet.exe) printf '\tDLL Name: VCRUNTIME140.dll\n\tDLL Name: ucrtbase.dll\n\tDLL Name: KERNEL32.dll\n' ;;
   Foundation.dll) printf '\tDLL Name: swiftCore.dll\n\tDLL Name: BlocksRuntime.dll\n\tDLL Name: msvcp140.dll\n' ;;
   swiftCore.dll) printf '\tDLL Name: VCRUNTIME140.dll\n\tDLL Name: Foundation.dll\n' ;;
@@ -27,9 +28,9 @@ esac
 SH
 chmod +x objdump
 
-run() { IRONPET_SCHEMA="${IRONPET_SCHEMA-7}" HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe FRONT_EXE="${FRONT_EXE-ironpet-front.exe}" PETS_DIR=pets ACP_DIR="${ACP_DIR_FOR_TEST:-acp}" DLL_DIRS="$work/swift:$work/vcpkg" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage; }
+run() { IRONPET_SCHEMA="${IRONPET_SCHEMA-7}" HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe FRONT_EXE="${FRONT_EXE-ironpet-front.exe}" SPEECH_EXE="${SPEECH_EXE-ironpet-speech.exe}" PETS_DIR=pets ACP_DIR="${ACP_DIR_FOR_TEST:-acp}" DLL_DIRS="$work/swift:$work/vcpkg" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage; }
 run 2> log
-want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe README.txt VCRUNTIME140.dll acp/claude.mjs acp/codex.mjs acp/pi.mjs ironpet-front.exe ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
+want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe README.txt VCRUNTIME140.dll acp/claude.mjs acp/codex.mjs acp/pi.mjs ironpet-front.exe ironpet-speech.exe ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
 got=$(cd stage && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 if [ "$got" != "$want" ]; then echo "FAIL: staged [$got], want [$want]" >&2; exit 1; fi
 echo "ok   stages the executables, their DLL tree, the C++ runtime, the pets and the launcher"
@@ -81,6 +82,11 @@ if (FRONT_EXE= run) 2> log; then echo "FAIL: a zip without ironpet-front.exe was
 run 2> log
 test -f stage/ironpet-front.exe
 echo "ok   stages ironpet-front.exe and needs it"
+# The speech helper is part of the zip too: without it a Windows server has no speech of its own.
+if (SPEECH_EXE= run) 2> log; then echo "FAIL: a zip without ironpet-speech.exe was staged" >&2; exit 1; fi
+run 2> log
+test -f stage/ironpet-speech.exe
+echo "ok   stages ironpet-speech.exe and needs it"
 if grep -v '^#' stage/IronPet.ps1 | grep -q 'IronPetHost\|Get-Process'; then echo "FAIL: the launcher starts the host" >&2; exit 1; fi
 echo "ok   the launcher only starts the app"
 

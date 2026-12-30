@@ -29,6 +29,15 @@ package enum ModelGroup: String, CaseIterable, Equatable {
         }
     }
 
+    /// The line under the group on a Windows or Linux server. The wake word and the desktop agent run on the Mac, so they are not named.
+    package var hostFooter: String {
+        switch self {
+        case .speechToText: "Dictation, voice notes, voice mode and meetings share one speech-to-text model. Deleting the model you use turns these off until you download it again or pick another. The models run on this computer's processor."
+        case .textToSpeech: "Spoken replies use Supertonic-3, which is released under the BigScience OpenRAIL-M license with use restrictions. Read them before you download it: https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE"
+        case .speakerLabels: "Splits the other side of a call into speakers. Turn it on under Meetings."
+        }
+    }
+
     /// The line under the group, which the Mac and the desktop app both show.
     package var footer: String {
         switch self {
@@ -99,7 +108,13 @@ package struct ModelsPageRow: Identifiable, Equatable {
     }
 }
 
+/// Which computer's models Settings, Models lists. The Mac keeps its list exactly as it was.
+package enum ModelsCatalog: Equatable {
+    case mac, windowsLinux
+}
+
 package struct ModelsPageGroup: Identifiable, Equatable {
+    package var catalog = ModelsCatalog.mac
     package var group: ModelGroup
     package var rows: [ModelsPageRow]
     /// Set when the speech server does the work, so the group's models are idle for it.
@@ -107,6 +122,7 @@ package struct ModelsPageGroup: Identifiable, Equatable {
 
     package var id: String { group.rawValue }
     package var title: String { group.title }
+    package var footer: String { catalog == .mac ? group.footer : group.hostFooter }
 }
 
 /// What Settings → Models lists, built from plain values so a test needs no model files. The Mac app maps its download states into
@@ -115,14 +131,44 @@ package enum ModelsPage {
     package static let parakeet = "transcription"
     package static let whisperTurbo = "whisper"
     package static let whisperLargeV3 = "whisperLargeV3"
+    package static let whisperSmall = "whisperSmall"
     package static let kokoro = "speech"
     package static let supertonic = "supertonic"
     package static let speakers = "speakers"
 
     package static let runsOnThisMac = "Runs on this Mac"
+    package static let runsOnThisComputer = "Runs on this computer"
+
+    /// What a Windows or Linux server lists: the models `ironpet-speech` runs. Whisper Large v3 Turbo keeps the Mac's row id and
+    /// model id, so a setting that names it means the same model; the text here describes the build the server downloads.
+    private static let hostCatalog: [(id: String, model: SpeechModel, group: ModelGroup)] = {
+        var turbo = SpeechModelCatalog.model(.whisperTurbo)
+        turbo.name = "Whisper Large v3 Turbo"
+        turbo.detail = "Hears 99 languages, including Serbian. The most accurate model this computer offers. A 5-bit build that runs on the processor."
+        // ggml-large-v3-turbo-q5_0.bin of whisper.cpp (574,041,195 bytes).
+        turbo.estimatedBytes = 574_041_195
+        // The published error rates are for the Mac's Core ML build, not this 5-bit one, so the row shows none.
+        turbo.werByLanguage = [:]
+        turbo.speed = nil
+        var speech = SpeechModelCatalog.model(.supertonic3)
+        speech.detail = "Speaks 31 languages, including German and Croatian. BigScience OpenRAIL-M license with use restrictions."
+        // Four ONNX files, two JSON files and ten voices of the original release: 401 MB.
+        speech.estimatedBytes = 401_000_000
+        speech.speed = nil
+        speech.werByLanguage = [:]
+        var labels = SpeechModelCatalog.model(.speakerLabels)
+        labels.detail = "Tells voices apart in a meeting. WeSpeaker ResNet34, CC BY 4.0."
+        labels.estimatedBytes = 26_530_309
+        return [
+            (whisperSmall, SpeechModelCatalog.hostWhisperSmall, .speechToText),
+            (whisperTurbo, turbo, .speechToText),
+            (supertonic, speech, .textToSpeech),
+            (speakers, labels, .speakerLabels),
+        ]
+    }()
 
     /// Row id, catalog entry and group of every model, in display order.
-    private static let catalog: [(id: String, model: SpeechModel, group: ModelGroup)] = [
+    private static let macCatalog: [(id: String, model: SpeechModel, group: ModelGroup)] = [
         (parakeet, SpeechModelCatalog.macParakeet, .speechToText),
         (whisperTurbo, SpeechModelCatalog.model(.whisperTurbo), .speechToText),
         (whisperLargeV3, SpeechModelCatalog.model(.whisperLargeV3), .speechToText),
@@ -136,6 +182,7 @@ package enum ModelsPage {
         switch model {
         case .whisperTurbo: whisperTurbo
         case .whisperLargeV3: whisperLargeV3
+        case .whisperSmall: whisperSmall
         case .supertonic3: supertonic
         case .kokoro: kokoro
         case .speakerLabels: speakers
@@ -146,7 +193,10 @@ package enum ModelsPage {
     /// The three groups in a fixed order. `states` and `bytes` are keyed by row id; a missing state is not downloaded. `desktopOnDevice`
     /// is true when the desktop agent's speech to text runs on this Mac, and `supported` is false on a Mac that cannot run the models.
     package static func groups(states: [String: ModelsPageState], bytes: [String: Int64] = [:], config: Config,
-                               desktopOnDevice: Bool, supported: Bool = true) -> [ModelsPageGroup] {
+                               desktopOnDevice: Bool, supported: Bool = true, catalog kind: ModelsCatalog = .mac) -> [ModelsPageGroup] {
+        let catalog = kind == .mac ? macCatalog : hostCatalog
+        let runs = kind == .mac ? runsOnThisMac : runsOnThisComputer
+        let unsupportedText = kind == .mac ? "Needs a Mac with Apple silicon" : "Not available on this computer"
         let onDevice = config.voice.provider == .onDevice
         let sttChosen = rowID(of: config.voice.transcriptionModel)
         let ttsChosen = rowID(of: config.speech.onDeviceModel)
@@ -163,7 +213,7 @@ package enum ModelsPage {
                     // The wake word always listens with Parakeet. The desktop agent does too, unless it uses a speech server.
                     uses.append(.wakeWord)
                     if desktopOnDevice { uses.append(.desktopAgent) }
-                case whisperTurbo, whisperLargeV3:
+                case whisperTurbo, whisperLargeV3, whisperSmall:
                     isChosen = sttChosen == entry.id
                     if onDevice, isChosen { uses.append(.speechToText) }
                 case kokoro, supertonic:
@@ -178,12 +228,12 @@ package enum ModelsPage {
                 }()
                 return ModelsPageRow(
                     id: entry.id, model: entry.model, group: group, name: entry.model.name, detail: entry.model.detail,
-                    sizeBytes: size, state: state, runsOn: supported ? runsOnThisMac : "Needs a Mac with Apple silicon",
+                    sizeBytes: size, state: state, runsOn: supported ? runs : unsupportedText,
                     uses: uses, isChosen: isChosen,
                     actions: actions(state: state, group: group, isChosen: isChosen, supported: supported))
             }
             let serverGroup = onDevice == false && group != .speakerLabels
-            return ModelsPageGroup(group: group, rows: rows, inUseText: serverGroup ? serverLine : nil)
+            return ModelsPageGroup(catalog: kind, group: group, rows: rows, inUseText: serverGroup ? serverLine : nil)
         }
     }
 

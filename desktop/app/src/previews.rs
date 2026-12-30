@@ -1261,6 +1261,21 @@ impl Render for MeetingPanelPreview {
     }
 }
 
+/// The offer to record a call, in one state, on the desktop colour the pill previews use.
+struct CallOfferPreview {
+    light: bool,
+    card: crate::call_offer_view::Card,
+}
+
+impl Render for CallOfferPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).child(
+            div().w(px(crate::call_offer_view::WIDTH)).child(crate::call_offer_view::card(&self.card, |_, _, _| {})),
+        )
+    }
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
@@ -2286,9 +2301,14 @@ fn sample_models_page(case: PagesCase) -> ironpet_shell_core::models_page::Model
     use ironpet_shell_core::models_page::{DeleteAsk, ModelsPageModel, PageGroup, PageRow, PageState, Rating};
     if !matches!(
         case,
-        PagesCase::ModelsReady | PagesCase::ModelsDownloading | PagesCase::ModelsFailed | PagesCase::ModelsServer | PagesCase::ModelsUnavailable | PagesCase::ModelsConfirm
+        PagesCase::ModelsReady | PagesCase::ModelsDownloading | PagesCase::ModelsFailed | PagesCase::ModelsServer | PagesCase::ModelsUnavailable | PagesCase::ModelsConfirm | PagesCase::ModelsHost
     ) {
         return ModelsPageModel::default();
+    }
+    if case == PagesCase::ModelsHost {
+        // The answer of a Windows or Linux server, the file the shell-core test and the Swift test share.
+        let state = serde_json::from_str(include_str!("../../shell-core/tests/fixtures/models_host.json")).expect("the host fixture parses");
+        return ModelsPageModel { state: Some(state), ..Default::default() };
     }
     if case == PagesCase::ModelsUnavailable {
         return ModelsPageModel { unavailable: true, ..Default::default() };
@@ -2863,6 +2883,8 @@ enum PagesCase {
     ModelsUnavailable,
     /// Models with the question before deleting a model in use open.
     ModelsConfirm,
+    /// Models on a Windows or Linux server: Whisper Small, Whisper Large v3 Turbo, Supertonic-3 and the speaker model.
+    ModelsHost,
 }
 
 /// A first-run window in one of the states `open_shot` knows by number: 26 and 27 are the first step with the app connected to a
@@ -4195,6 +4217,19 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::Models,
         pages: PagesCase::ModelsReady,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-models-host",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Models,
+        pages: PagesCase::ModelsHost,
         panel: PanelCase::None,
     },
     Shot {
@@ -6434,6 +6469,24 @@ pub fn run(dir: PathBuf) {
                     (name, cx.open_window(options(crate::meeting_panel::WIDTH + 40.0, crate::meeting_panel::HEIGHT + 40.0, false), move |_, cx| cx.new(|_| MeetingPanelPreview { light: theme == ThemeChoice::Light, panel })))
                 })
                 .collect();
+            // The offer to record a call, and the same card when one app's audio cannot be recorded (S8): Windows before build 20348,
+            // Linux without PipeWire, an app with no stream.
+            let offer_cases = {
+                use ironpet_shell_core::capture_plan::{decide, Os, System};
+                let old_windows = decide(&System { os: Os::Windows { build: 19045 }, pipewire: false, pulseaudio: false, app_streams: 0 }, "Zoom");
+                let no_pipewire = decide(&System { os: Os::Linux, pipewire: false, pulseaudio: true, app_streams: 0 }, "Zoom");
+                vec![
+                    ("call-offer", crate::call_offer_view::Card::Offer { app_name: "Zoom".into() }),
+                    ("call-offer-old-windows", crate::call_offer_view::Card::Choose { line: old_windows.line.unwrap(), offers: old_windows.offers }),
+                    ("call-offer-no-pipewire", crate::call_offer_view::Card::Choose { line: no_pipewire.line.unwrap(), offers: no_pipewire.offers }),
+                ]
+            };
+            let call_offers: Vec<_> = offer_cases
+                .into_iter()
+                .map(|(name, card)| {
+                    (name, cx.open_window(options(crate::call_offer_view::WIDTH + 40.0, crate::call_offer_view::HEIGHT + 60.0, false), move |_, cx| cx.new(|_| CallOfferPreview { light: theme == ThemeChoice::Light, card })))
+                })
+                .collect();
             let prompt_state: ironpet_shell_core::meeting_page::MeetingState = serde_json::from_value(serde_json::json!({
                 "recording_supported": true, "names": ["Sam Lee", "Samira"],
                 "speakers": [
@@ -6585,6 +6638,15 @@ pub fn run(dir: PathBuf) {
                     Err(e) => {
                         eprintln!("ironpet: the speaker prompt window did not open: {e}");
                         std::process::exit(1);
+                    }
+                }
+                for (name, task) in call_offers {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 for (name, task) in meeting_panels {

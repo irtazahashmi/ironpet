@@ -40,7 +40,7 @@ jobs:
             libasound2-dev libfontconfig-dev libfreetype-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
-            libvulkan-dev libssl-dev libdbus-1-dev libzstd-dev
+            libvulkan-dev libssl-dev libdbus-1-dev libzstd-dev dbus-daemon
 
       # The Rust toolchain and cargo are on the runner image. The cache holds the downloaded crates and the build output.
       - name: Cache the desktop build
@@ -59,3 +59,16 @@ jobs:
       - name: Test the desktop shell
         working-directory: desktop
         run: cargo test --workspace --locked
+
+      # The speech helper the server runs for speech on its own computer. The test above runs its protocol tests. This starts the
+      # program, sends one request and reads the answer. Nothing is downloaded.
+      - name: Build and start the speech helper
+        working-directory: desktop
+        env:
+          IRONPET_ROOT: ${{ runner.temp }}/speech-data
+        run: |
+          cargo build -p ironpet-speech --locked
+          answer="$(echo '{"id":1,"op":"status"}' | ./target/debug/ironpet-speech)"
+          echo "$answer"
+          echo "$answer" | grep -q '"supported":true'
+          echo "$answer" | grep -q '"id":"whisper-small"'

@@ -683,7 +683,7 @@ package final class MeetingsAPI {
     /// `counts` has one entry per track the recording has. A computer with the desktop app sends `.me` and `.them` and the name of the
     /// app it recorded. The answer is the same when the recording was accepted before, even before a restart of the server.
     @discardableResult
-    package func completeRecording(id: String, counts: [MeetingTrack: Int], startedAt: Date, app: String?) throws -> Task<Void, Never> {
+    package func completeRecording(id: String, counts: [MeetingTrack: Int], startedAt: Date, app: String?, speakerTimeline: SpeakerTimeline? = nil) throws -> Task<Void, Never> {
         if let done = completedRecordings[id.uppercased()] { return done }
         if recordings.accepted(id: id) != nil { return Task {} }
         guard !counts.isEmpty else { throw APIError.invalid("count or counts is needed") }
@@ -699,7 +699,7 @@ package final class MeetingsAPI {
             // removed after 2 days like any recording that did not finish.
             let imported = counts.keys.contains(.room)
                 ? try? await self.library.importer.importRecording(chunks: tracks[.room] ?? [], date: startedAt)
-                : try? await self.library.importer.importRecording(tracks: tracks, date: startedAt, appName: name ?? "unknown app")
+                : try? await self.library.importer.importRecording(tracks: tracks, date: startedAt, appName: name ?? "unknown app", speakerTimeline: speakerTimeline)
             if imported != nil {
                 // The marker is written once the meeting exists. When the server stops during the import, a repeated `complete` finds the
                 // chunks and imports again.

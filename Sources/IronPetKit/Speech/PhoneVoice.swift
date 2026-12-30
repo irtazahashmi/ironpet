@@ -81,6 +81,8 @@ public enum SpeechModelID: String, CaseIterable, Codable, Sendable, Identifiable
     case whisperTurbo = "whisper-turbo"
     case whisperLargeV3 = "whisper-large-v3"
     case supertonic3 = "supertonic-3"
+    /// Whisper Small on the CPU of a Windows or Linux server (`ironpet-speech`). The Mac and the iPhone never list or download it.
+    case whisperSmall = "whisper-small"
 
     public var id: String { rawValue }
 }
@@ -198,7 +200,17 @@ public enum SpeechModelCatalog {
 
     public static func models(of kind: SpeechModelKind) -> [SpeechModel] { all.filter { $0.kind == kind } }
 
-    public static func model(_ id: SpeechModelID) -> SpeechModel { all.first { $0.id == id }! }
+    /// Whisper Small, the smaller model of a Windows or Linux server. It is not in `all`, which lists what the iPhone runs, and the
+    /// Mac's Settings, Models page does not list it either.
+    public static let hostWhisperSmall = SpeechModel(
+        id: .whisperSmall, kind: .transcription, name: "Whisper Small",
+        detail: "Hears 99 languages, including Serbian. Runs on the processor and is much faster than Large v3 Turbo, with more mistakes.",
+        // ggml-small.bin of whisper.cpp (487,601,967 bytes).
+        estimatedBytes: 488_000_000,
+        languages: whisperLanguages, languageCount: 99,
+        license: "MIT")
+
+    public static func model(_ id: SpeechModelID) -> SpeechModel { all.first { $0.id == id } ?? hostWhisperSmall }
 }
 
 /// The voice choices of a phone that runs on its own. All of them take effect on the next recording or reply.

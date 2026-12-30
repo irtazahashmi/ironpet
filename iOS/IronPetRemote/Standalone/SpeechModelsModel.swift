@@ -141,7 +141,7 @@ final class SpeechModelsModel {
         guard !isInUse(id) else { return }
         tasks[id]?.cancel()
         switch id {
-        case .parakeetUltra, .whisperTurbo, .whisperLargeV3: await transcriber.unload()
+        case .parakeetUltra, .whisperTurbo, .whisperLargeV3, .whisperSmall: await transcriber.unload()
         // Removing one text-to-speech model leaves the other one loaded and its files alone.
         case .kokoro: await synthesizer.release(except: .supertonic3)
         case .supertonic3: await synthesizer.release(except: .kokoro)

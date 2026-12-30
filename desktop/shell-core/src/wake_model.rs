@@ -2,11 +2,10 @@
 //! agrees to the size. The file is checked against a pinned SHA-256 before it is used, and it lives with the other speech models,
 //! under the data folder. Nothing is bundled.
 
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use crate::model_download;
 
 /// The model the app uses. `tiny.en` and `base.en` had the same false-wake count on the fixtures in `docs/wake-word-model.md`, and
 /// `tiny.en` is half the size and twice as fast. See that file for the numbers.
@@ -62,9 +61,8 @@ pub fn delete(root: &Path, model: &Model) -> std::io::Result<()> {
     }
 }
 
-/// Downloads `url` into the model's place. The bytes go to a `.part` file whose SHA-256 is compared with the pinned one, and only a
-/// match is renamed into place, so a cut connection or a changed file never leaves a model that looks ready. `progress` gets the
-/// bytes so far. `cancelled` is polled between chunks.
+/// Downloads `url` into the model's place through `model_download`: the bytes go to a `.part` file whose SHA-256 is compared with the
+/// pinned one, and only a match is renamed into place. `progress` gets the bytes so far. `cancelled` is polled between chunks.
 pub fn download(
     root: &Path,
     model: &Model,
@@ -72,45 +70,15 @@ pub fn download(
     progress: &mut dyn FnMut(u64),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    let target = model_path(root, model);
-    let part = target.with_extension("part");
-    fs::create_dir_all(target.parent().ok_or("The data folder is not valid.")?).map_err(|e| format!("Cannot create the models folder: {e}"))?;
-    let response = ureq::get(url).call().map_err(|e| format!("The download failed: {e}"))?;
-    let mut reader = response.into_reader();
-    let mut file = File::create(&part).map_err(|e| format!("Cannot write the model: {e}"))?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0u8; 256 * 1024];
-    let mut total = 0u64;
-    loop {
-        if cancelled() {
-            drop(file);
-            let _ = fs::remove_file(&part);
-            return Err("The download was cancelled.".into());
-        }
-        let n = reader.read(&mut buffer).map_err(|e| {
-            let _ = fs::remove_file(&part);
-            format!("The download broke: {e}")
-        })?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-        file.write_all(&buffer[..n]).map_err(|e| format!("Cannot write the model: {e}"))?;
-        total += n as u64;
-        progress(total);
-    }
-    drop(file);
-    let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if digest != model.sha256 || total != model.bytes {
-        let _ = fs::remove_file(&part);
-        return Err("The downloaded file is not the model this app expects, so it was deleted.".into());
-    }
-    fs::rename(&part, &target).map_err(|e| format!("Cannot store the model: {e}"))
+    let pinned = model_download::Pinned { url, bytes: model.bytes, sha256: model.sha256 };
+    model_download::download(&model_path(root, model), &pinned, model_download::Partial::Discard, progress, cancelled)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
 
@@ -154,7 +122,7 @@ mod tests {
         assert_eq!(seen, 600_000);
         assert!(is_ready(root.path(), &model));
         assert!(model_path(root.path(), &model).ends_with("speech-models/whisper/ggml-t.bin"));
-        assert!(!model_path(root.path(), &model).with_extension("part").exists());
+        assert!(!model_download::part_path(&model_path(root.path(), &model)).exists());
         delete(root.path(), &model).unwrap();
         assert!(!is_ready(root.path(), &model));
     }
@@ -171,7 +139,7 @@ mod tests {
         let error = download(root.path(), &model, &url, &mut |_| {}, &|| false).unwrap_err();
         assert!(error.contains("not the model"), "{error}");
         assert!(!is_ready(root.path(), &model));
-        assert!(!model_path(root.path(), &model).with_extension("part").exists());
+        assert!(!model_download::part_path(&model_path(root.path(), &model)).exists());
     }
 
     #[test]
@@ -182,6 +150,6 @@ mod tests {
         let url = serve(body);
         let error = download(root.path(), &model, &url, &mut |_| {}, &|| true).unwrap_err();
         assert!(error.contains("cancelled"));
-        assert!(!model_path(root.path(), &model).with_extension("part").exists());
+        assert!(!model_download::part_path(&model_path(root.path(), &model)).exists());
     }
 }

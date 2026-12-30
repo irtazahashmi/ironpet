@@ -1,0 +1,26 @@
+[
+  { "id": 31, "type": "PipeWire:Interface:Node", "info": { "state": "running", "props": {
+      "media.class": "Audio/Sink", "node.name": "alsa_output.test", "object.serial": 31 } } },
+  { "id": 70, "type": "PipeWire:Interface:Node", "info": { "state": "running", "props": {
+      "media.class": "Stream/Output/Audio", "application.name": "zoom", "application.process.binary": "zoom",
+      "application.process.id": 4101, "object.serial": 7001, "media.name": "Playback" } } },
+  { "id": 71, "type": "PipeWire:Interface:Node", "info": { "state": "running", "props": {
+      "media.class": "Stream/Input/Audio", "application.name": "zoom", "application.process.binary": "zoom",
+      "application.process.id": 4101, "object.serial": 7002, "media.name": "Capture" } } },
+  { "id": 80, "type": "PipeWire:Interface:Node", "info": { "state": "idle", "props": {
+      "media.class": "Stream/Output/Audio", "application.name": "Google Chrome", "application.process.binary": "chrome",
+      "application.process.id": 5200, "object.serial": 8001 } } },
+  { "id": 81, "type": "PipeWire:Interface:Node", "info": { "state": "running", "props": {
+      "media.class": "Stream/Output/Audio", "application.name": "Google Chrome", "application.process.binary": "chrome",
+      "application.process.id": 5200, "object.serial": "8002" } } },
+  { "id": 90, "type": "PipeWire:Interface:Node", "info": { "state": "running", "props": {
+      "media.class": "Stream/Input/Audio", "application.name": "pw-record", "application.process.binary": "pw-record",
+      "application.process.id": 6000, "stream.capture.sink": "true", "object.serial": 9001 } } },
+  { "id": 91, "type": "PipeWire:Interface:Node", "info": { "state": "running", "props": {
+      "media.class": "Stream/Input/Audio", "application.name": "ironpet", "application.process.binary": "ironpet",
+      "application.process.id": 6100, "object.serial": 9101 } } },
+  { "id": 92, "type": "PipeWire:Interface:Node", "info": { "state": "suspended", "props": {
+      "media.class": "Stream/Input/Audio", "application.name": "Firefox", "application.process.binary": "firefox",
+      "application.process.id": 6200, "object.serial": 9201 } } },
+  { "id": 12, "type": "PipeWire:Interface:Device", "info": { "props": { "device.name": "alsa_card.test" } } }
+]

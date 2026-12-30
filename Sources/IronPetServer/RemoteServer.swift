@@ -11,6 +11,7 @@ import protocol IronPetKit.SecretStore
 import struct IronPetKit.PeerTokenOffer
 import enum IronPetKit.ISO8601Formats
 import enum IronPetKit.MeetingTrack
+import struct IronPetKit.SpeakerTimeline
 import enum IronPetKit.SyncStream
 import enum IronPetKit.TerminalWire
 import enum IronPetKit.WireJSON
@@ -1074,8 +1075,10 @@ package final class RemoteServer {
                     tracks[track] = number
                 }
                 let app = body["app"] as? String
+                // Names and times from the call window: `[{"t": seconds, "name": "..."}]`. Optional, and read for a call recording only.
+                let timeline = (body["speaker_timeline"] as? [[String: Any]]).map { SpeakerTimeline(wire: $0) }
                 return await self.phoneFour(context) { api, _ in
-                    try RemoteMeetings(api: api).completeRecording(id: id, counts: tracks, startedAt: Date(timeIntervalSince1970: started), app: app)
+                    try RemoteMeetings(api: api).completeRecording(id: id, counts: tracks, startedAt: Date(timeIntervalSince1970: started), app: app, speakerTimeline: timeline)
                 }
             }
             guard let count = (body["count"] as? NSNumber)?.intValue else {

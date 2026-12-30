@@ -239,7 +239,7 @@ package final class MeetingRegenerator {
             let (found, scratch) = try await chunks(of: meeting)
             // The decoded chunks are read by the transcription below, so they go when this case ends.
             defer { if let scratch { Task.detached { MeetingAudioCompaction.discard(scratch) } } }
-            let (lines, table) = try await transcribe(found.chunks)
+            let (lines, table) = try await transcribe(found.chunks, timeline: SpeakerTimeline.read(in: folder))
             voices = table
             guard !lines.isEmpty else { throw RegenerationError(message: "The new transcript has no speech in it, so nothing was replaced.") }
             text = MeetingTranscript.render(startedAt: found.startedAt, appName: appName ?? found.appName, lines: lines)
@@ -275,11 +275,14 @@ package final class MeetingRegenerator {
     }
 
     /// Transcribes the chunks in meeting order, and when speaker recognition is on, names the voices on the Them track.
-    private func transcribe(_ chunks: [ChunkInfo]) async throws -> ([MeetingLine], MeetingSpeakerTable) {
+    /// `timeline` is who the call window showed as speaking, from a desktop app. A voice with no name of its own takes the name shown
+    /// while it spoke, as in a live meeting on the Mac.
+    private func transcribe(_ chunks: [ChunkInfo], timeline: SpeakerTimeline? = nil) async throws -> ([MeetingLine], MeetingSpeakerTable) {
         let work = chunks.filter { !$0.silent }
         let diarize = recogniseSpeakers() && speakerModelsReady()
         var table = MeetingSpeakerTable()
         var lines: [MeetingLine] = []
+        var callTurns: [Int: [ClosedRange<TimeInterval>]] = [:]
         for (number, chunk) in work.enumerated() {
             progress = RegenerationProgress(stage: .transcribing(chunk: number + 1, of: work.count))
             let splitter: SpeakerDiarizing? = chunk.track.hasSeveralVoices && diarize ? diarizer : nil
@@ -297,10 +300,12 @@ package final class MeetingRegenerator {
                 for speaker in speakers.speakers {
                     guard let id = ids[speaker.localId] else { continue }
                     turns += speaker.turns.map { SpeakerTurn(speakerId: id, start: $0.lowerBound, end: $0.upperBound) }
+                    callTurns[id, default: []] += speaker.turns.map { ($0.lowerBound + chunk.offset)...($0.upperBound + chunk.offset) }
                 }
             }
             lines += MeetingTranscript.lines(from: segments, track: chunk.track, offset: chunk.offset, turns: turns)
         }
+        if let timeline, !callTurns.isEmpty { table.nameFromCall(turns: callTurns, timeline: timeline) }
         if !table.speakers.isEmpty {
             // The same last pass a live meeting makes: a voice recognised late is named in the early chunks too.
             let remap = table.relink(store: voiceStore.candidates)

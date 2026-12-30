@@ -36,11 +36,11 @@ The package is not signed with an apt key. Check it against the `.sha256` file f
 
 ## What does not work on Linux yet
 
-- **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has no on-device speech, no meeting recording and no voice agent, and it does not read its own screen. It does keep the screen history that desktop apps send it, when you turn on Screen capture in the server's Settings (off by default), and the journal, the weekly review and the writing style learning use that history. Each feature page has a Systems line.
+- **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has on-device speech once you download the models (see [Voice](/docs/voice/#on-a-windows-or-linux-server)), and no voice agent, and it does not read its own screen. It does keep the screen history that desktop apps send it, when you turn on Screen capture in the server's Settings (off by default), and the journal, the weekly review and the writing style learning use that history. The server does not record meetings itself. The desktop app on the same or another computer records them, see [Meeting transcripts](/docs/meetings/#recording-on-windows-and-linux). Each feature page has a Systems line.
 - **Notifications need a notification service.** The app shows its notifications (bubbles, approvals that wait for you, update notices) through the desktop's notification service on D-Bus. A click opens the matching window. Buttons such as Approve and Reject show when the service lists "actions"; without it the notification ends with "Answer in IronPet" and you answer in the app. The body is shown as plain text. When no service answers, the app writes one line per notification to the log, which is the terminal output of `ironpet`.
 - **No reply drafts.** Fill this field is not available on Linux. Settings > General says "Reply drafts are not available on Linux." and the shortcut is not registered.
 - **Only x86_64.** There is no arm64 package.
-- **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
+- **A CPU with AVX2.** The speech models need it. On an older CPU the app or the speech helper stops with an illegal instruction.
 - **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the six shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
 
 ## Updates

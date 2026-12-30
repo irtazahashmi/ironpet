@@ -118,7 +118,7 @@ package final class VoiceStore {
         lock.unlock()
     }
 
-    /// Voices from the current embedding model. A store written by another model is ignored, and removed on the next write.
+    /// Voices from the current embedding model. Voices of another model are ignored and kept as they are.
     /// Pass `connection` when already inside `database.read` / `database.write` so the call does not re-enter `database.queue`.
     package func voices(connection: Database.Connection? = nil) -> [StoredVoice] {
         lock.lock()
@@ -371,7 +371,11 @@ package final class VoiceStore {
     }
 
     @discardableResult
-    private func write(_ voices: [StoredVoice], connection: Database.Connection? = nil) -> Bool {
+    /// Replaces this model's voices with `voices`. The rows of another model id stay: a Windows or Linux server and a Mac that share a
+    /// database never delete each other's voices, and voices are only matched within one model id.
+    private func write(_ own: [StoredVoice], connection: Database.Connection? = nil) -> Bool {
+        let others = (read(connection: connection) ?? []).filter { $0.modelId != modelId }
+        let voices = own + others
         if let database {
             if let connection { return writeConnection(connection, voices) }
             return writeDatabase(database, voices)

@@ -207,6 +207,7 @@ jobs:
           PETS_DIR: pets
           HOST_BINARY: IronPetHost.linux
           FRONT_BINARY: desktop/target/release/ironpet-front
+          SPEECH_BINARY: desktop/target/release/ironpet-speech
         run: ./desktop/release/linux/package_deb.sh desktop/target/release/ironpet "$VERSION" dist
 
       - name: Check the package in a fresh ubuntu:24.04 container

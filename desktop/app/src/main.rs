@@ -60,8 +60,23 @@ mod timeline_view;
 mod text_input;
 mod ui;
 mod updates;
+// The recording pieces of Windows and Linux (#1305).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod call_offer_view;
+#[cfg(any(windows, target_os = "linux"))]
+mod call_offers;
+#[cfg(not(target_os = "macos"))]
+mod call_reader;
+#[cfg(not(target_os = "macos"))]
+mod call_watch;
+#[cfg(windows)]
+mod loopback_windows;
 mod meeting_audio;
+#[cfg(not(target_os = "macos"))]
+mod capture_facts;
 mod meeting_client;
+#[cfg(not(target_os = "macos"))]
+mod meeting_devices;
 mod meeting_panel;
 #[cfg(target_os = "macos")]
 mod meeting_tap;
@@ -154,6 +169,8 @@ fn main() {
     if let Some(source) = calendar::system_source() {
         ironpet_shell_core::device_tools::service::global().set_calendar_source(source);
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    let call_offer_notifier = notifier::tool_notifier(clicks_tx.clone());
     let update_notifier = notifier::system_notifier(clicks_tx.clone());
     // "Show system notifications" gates the bubbles and approvals the backend announces. The update notices and the `notify` tool do not
     // go through it. The Settings switch changes the flag, and the gate reads it when each announcement arrives.
@@ -262,6 +279,8 @@ fn main() {
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             meeting_panel::start(cx, &state);
+            #[cfg(any(windows, target_os = "linux"))]
+            call_offers::start(cx, &state, windows.clone(), call_offer_notifier.clone());
 
             #[cfg(feature = "e2e-hooks")]
             e2e::start(cx, state.clone(), windows.clone());

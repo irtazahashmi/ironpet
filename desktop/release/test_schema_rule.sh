@@ -48,4 +48,6 @@ grep -q 'schema=7' cargo.log
 echo "ok   an unset IRONPET_SCHEMA reaches cargo as the host's number"
 IRONPET_SCHEMA=7 build > /dev/null
 grep -q 'cargo build --release -p ironpet-desktop -p ironpet-front --locked' cargo.log
-echo "ok   cargo builds the app and the front when the schema matches"
+grep -q 'cargo build --release -p ironpet-speech --locked' cargo.log
+if grep -q 'ironpet-desktop.*ironpet-speech' cargo.log; then echo "FAIL: the app and the helper share one cargo call, which turns ONNX Runtime on in the app" >&2; exit 1; fi
+echo "ok   cargo builds the app and the front, then the speech helper alone, when the schema matches"

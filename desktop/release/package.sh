@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Stages the Windows release folder: the two executables, the DLLs they load that Windows does not ship, the pet sheets and the
+# Stages the Windows release folder: the executables, the DLLs they load that Windows does not ship, the pet sheets and the
 # launcher. The workflow zips the folder. Usage: package.sh <stage-dir>
 #
 # Environment:
 #   HOST_EXE     IronPetHost.exe
 #   DESKTOP_EXE  ironpet.exe
 #   FRONT_EXE    ironpet-front.exe, the phone front the app starts
+#   SPEECH_EXE   ironpet-speech.exe, the helper the server runs for speech on its own computer. It sits beside IronPetHost.exe.
 #   IRONPET_VERSION the release version ironpet.exe was built with, and IRONPET_BUILD its build number if any. Optional. When set,
 #                   `DESKTOP_EXE --version` has to print it, and it is written to <stage>/IronPetHost.version for the server.
 #   IRONPET_SCHEMA  the schema ironpet.exe was built for. Optional. When set it has to be what `HOST_EXE --schema-version`
@@ -23,7 +24,7 @@
 set -euo pipefail
 
 stage="${1:?usage: package.sh <stage-dir>}"
-: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${FRONT_EXE:?}" "${PETS_DIR:?}" "${ACP_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
+: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${FRONT_EXE:?}" "${SPEECH_EXE:?}" "${PETS_DIR:?}" "${ACP_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
 OBJDUMP="${OBJDUMP:-llvm-objdump}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
@@ -55,6 +56,7 @@ cp "$HOST_EXE" "$stage/IronPetHost.exe"
 if [ -n "${IRONPET_VERSION:-}" ]; then printf '%s\n' "$version_line" > "$stage/IronPetHost.version"; fi
 cp "$DESKTOP_EXE" "$stage/ironpet.exe"
 cp "$FRONT_EXE" "$stage/ironpet-front.exe"
+cp "$SPEECH_EXE" "$stage/ironpet-speech.exe"
 cp "$PETS_DIR"/*.png "$stage/pets/"
 cp "$ACP_DIR/claude.mjs" "$ACP_DIR/codex.mjs" "$ACP_DIR/pi.mjs" "$stage/acp/"
 cp "$here/IronPet.cmd" "$here/IronPet.ps1" "$here/README.txt" "$stage/"
@@ -70,7 +72,7 @@ find_dll() {
   done
 }
 
-queue=("$stage/IronPetHost.exe" "$stage/ironpet.exe" "$stage/ironpet-front.exe")
+queue=("$stage/IronPetHost.exe" "$stage/ironpet.exe" "$stage/ironpet-front.exe" "$stage/ironpet-speech.exe")
 missing=()
 i=0
 while [ "$i" -lt "${#queue[@]}" ]; do

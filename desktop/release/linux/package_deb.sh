@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Debian package of the Linux desktop app. Usage: package_deb.sh <binary> <version> <out-dir>
 #
-# Environment: HOST_BINARY (IronPetHost) and FRONT_BINARY (ironpet-front) are required. They are installed in /usr/lib/ironpet, where
+# Environment: HOST_BINARY (IronPetHost), FRONT_BINARY (ironpet-front) and SPEECH_BINARY (ironpet-speech) are required. They are installed in /usr/lib/ironpet, where
 # the app looks for them (shell-core/src/bundled_server.rs). IRONPET_SCHEMA is optional. When set, it has to be the schema
 # of that IronPetHost (../check_schema.sh), the number the app was built with.
 #
@@ -38,10 +38,12 @@ fi
 test -f "$binary" || { echo "error: $binary is not a file" >&2; exit 1; }
 host="${HOST_BINARY:?set HOST_BINARY to the IronPetHost binary}"
 front="${FRONT_BINARY:?set FRONT_BINARY to the ironpet-front binary}"
+speech="${SPEECH_BINARY:?set SPEECH_BINARY to the ironpet-speech binary}"
 # The app has to be the build of this version, and the server learns it from IronPetHost.version (it has no bundle).
 "$here/../check_version.sh" "$binary" "$version"
 test -f "$host" || { echo "error: $host is not a file" >&2; exit 1; }
 test -f "$front" || { echo "error: $front is not a file" >&2; exit 1; }
+test -f "$speech" || { echo "error: $speech is not a file" >&2; exit 1; }
 "$here/../check_schema.sh" "$host" >&2
 
 # The test-only e2e-hooks build can switch "Commands and files" on and read its log, so it never ships. Its script driver reads
@@ -70,6 +72,9 @@ chmod 0644 "$stage/usr/lib/ironpet/IronPetHost.version"
 install -m 0755 "$front" "$stage/usr/lib/ironpet/ironpet-front"
 # The root helper the app runs through pkexec to install an update (see install-update). Root-owned, mode 0755.
 install -m 0755 "$here/install-update" "$stage/usr/lib/ironpet/install-update"
+# The server looks for the speech helper beside its own executable. It keeps its symbols, so check_deb.sh can name the functions that
+# use AVX-512.
+install -m 0755 "$speech" "$stage/usr/lib/ironpet/ironpet-speech"
 mkdir -p "$stage/usr/lib/ironpet/acp"
 for adapter in claude codex pi; do
   install -m 0644 "$acp_dir/$adapter.mjs" "$stage/usr/lib/ironpet/acp/$adapter.mjs"
@@ -89,7 +94,7 @@ install -m 0644 "$root/LICENSE" "$stage/usr/share/doc/ironpet/copyright"
 # The libraries the binary links, from dpkg-shlibdeps. It reads debian/control of the folder it runs in, so it gets a minimal one.
 mkdir -p "$work/shlibs/debian"
 printf 'Source: ironpet\n\nPackage: ironpet\nArchitecture: any\n' > "$work/shlibs/debian/control"
-(cd "$work/shlibs" && dpkg-shlibdeps -O -e"$stage/usr/bin/ironpet" -e"$stage/usr/lib/ironpet/IronPetHost" -e"$stage/usr/lib/ironpet/ironpet-front" 2> "$work/shlibdeps.log" > "$work/shlibdeps.out") || {
+(cd "$work/shlibs" && dpkg-shlibdeps -O -e"$stage/usr/bin/ironpet" -e"$stage/usr/lib/ironpet/IronPetHost" -e"$stage/usr/lib/ironpet/ironpet-front" -e"$stage/usr/lib/ironpet/ironpet-speech" 2> "$work/shlibdeps.log" > "$work/shlibdeps.out") || {
   cat "$work/shlibdeps.log" >&2
   echo "error: dpkg-shlibdeps failed" >&2
   exit 1

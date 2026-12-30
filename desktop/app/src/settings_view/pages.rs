@@ -50,7 +50,7 @@ const PROMPTS_NOTE: &str = "What PET tells the pet on its own. Changes apply to 
 const WRITING_NOTE: &str = "Reply drafts and rewrites follow the rules for the app or website you are in and the rules for all apps. ironpet adds rules from messages you send and from how you change its drafts. A rule you edit stays as you wrote it, and a rule you delete is not learned again.";
 const VOICE_NOTE: &str = "Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box. With Hold to talk off, press once to start and again to stop. Esc cancels.";
 const SERVER_NOTE: &str = "One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. While voice notes are off, nothing is sent except a reply you read with its speaker button; with a remote server, recordings and reply text leave the host. The key is kept on the host and is never shown again.";
-const MEETINGS_NOTE: &str = "Off by default. Turning it on needs a voice server under Voice. When on, \"Start meeting transcript\" appears in the pet's menu. It records your microphone as Me and one app's audio as Them, sends both to that server in chunks, and keeps the audio and transcript in ~/.ironpet/meetings on the host. \"Record meeting in the room\" in the same menu records only your microphone, like a voice recorder, and tells the speakers apart by voice. Tell everyone on the call or in the room.";
+const MEETINGS_NOTE: &str = "Off by default. Turning it on needs speech: a voice server under Voice, or the models on the server's computer when that is a Windows or Linux computer. When on, \"Start meeting transcript\" appears in the pet's menu. It records your microphone as Me and one app's audio as Them, sends both to that server in chunks, and keeps the audio and transcript in ~/.ironpet/meetings on the host. \"Record meeting in the room\" in the same menu records only your microphone, like a voice recorder, and tells the speakers apart by voice. Tell everyone on the call or in the room.";
 const MIC_IGNORE_NOTE: &str = "Apps here never count as holding the microphone for a call: ironpet makes no call offer for them and still speaks replies while they listen. Add dictation apps this way. Choosing an app also covers its helper processes.";
 const SPEAKERS_NOTE: &str = "Splits the other side of a call into speakers. After a meeting ironpet asks who each unnamed voice is, and recognises named voices in later meetings. Voiceprints are biometric data. Each device keeps them in its own encrypted store. Named voices sync to the devices you have paired with the host and nowhere else, and forgetting a voice forgets it on those devices too. The people recognised have not consented, so tell them. Turning this on downloads about 21 MB of models once.";
 const CALLS_NOTE: &str = "When another app, such as WhatsApp, Zoom or a browser, uses your microphone for about 10 seconds, PET asks whether to record the call. Nothing is recorded until you click Record.";
@@ -3896,7 +3896,8 @@ impl SettingsView {
         }
         let engines: Vec<(String, String)> = state.engines.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
         let chosen = form_text(&self.pages.form, "voice.transcriptionModel", "parakeet-ultra");
-        let chosen = if engines.iter().any(|(id, _)| *id == chosen) { chosen } else { "parakeet-ultra".to_string() };
+        // A choice the server does not list falls back to its first engine: Parakeet on a Mac, Whisper Small on a Windows or Linux server.
+        let chosen = if engines.iter().any(|(id, _)| *id == chosen) { chosen } else { engines.first().map_or_else(|| "parakeet-ultra".to_string(), |(id, _)| id.clone()) };
         let engine = self.select(SharedString::from("select-engine"), &chosen, engines, true, cx, |this, value, cx| {
             this.run_pages(cx, move |pages, client| {
                 pages.form.set(client, "voice.transcriptionModel", serde_json::Value::String(value.clone()));
@@ -4033,7 +4034,7 @@ impl SettingsView {
         let live = &self.pages.live.state;
         let found = route(RouteInputs {
             same_computer: setup.same_computer(),
-            supported_platform: cfg!(target_os = "macos"),
+            server_records_itself: cfg!(target_os = "macos"),
             switch_on: key.as_deref().is_some_and(|k| meetings_switch().is_some_and(|s| s.is_on(k))),
             server_state_known: !live.phase.is_empty(),
             server_takes_tracks: live.client_recording,
@@ -4075,12 +4076,21 @@ impl SettingsView {
                 server_name: name,
                 app: app.map(str::to_string),
                 running: crate::meeting_client::running_apps(),
+                choice: None,
             };
+            let again = request.clone();
             let task = cx.background_spawn(async move { crate::meeting_client::start(request) });
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.meeting_refusal = result.err().map(|e| (e, false));
+                    this.meeting_refusal = None;
+                    match result {
+                        Ok(()) => {}
+                        // The app's own audio cannot be recorded here. The card asks which of the other ways to use, and records nothing
+                        // until the person picks one.
+                        Err(crate::meeting_client::StartError::Choose { line, offers }) => crate::call_offer_view::choose(cx, again, line, offers),
+                        Err(crate::meeting_client::StartError::Message(text)) => this.meeting_refusal = Some((text, false)),
+                    }
                     cx.notify();
                 });
             })
@@ -4466,7 +4476,8 @@ impl SettingsView {
         if !start_rows.is_empty() {
             sections.push(group(None, start_rows, None));
         }
-        // The switch is drawn only when the server is on another computer, on a system that can record for it.
+        // The switch is drawn when the server is on another computer. A server on this computer has no such switch: Meeting transcripts
+        // below is its switch.
         #[allow(unused_mut)]
         let mut here = self.state.read(cx).setup.as_ref().is_some_and(|s| !s.same_computer());
         #[allow(unused_mut)]
@@ -4476,7 +4487,7 @@ impl SettingsView {
             here = true;
             on = *preview_on;
         }
-        if here && (cfg!(target_os = "macos") || cfg!(feature = "previews")) {
+        if here {
             let mut row = line(
                 ironpet_shell_core::meeting_recorder::SWITCH_LABEL,
                 None,

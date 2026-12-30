@@ -113,8 +113,8 @@ package struct RemoteMeetings {
     }
 
     /// Completes a recording of two tracks, from a computer with the desktop app. `counts` has `me` and `them`.
-    package func completeRecording(id: String, counts: [MeetingTrack: Int], startedAt: Date, app: String?) throws -> [String: Any] {
-        try meetings.completeRecording(id: id, counts: counts, startedAt: startedAt, app: app)
+    package func completeRecording(id: String, counts: [MeetingTrack: Int], startedAt: Date, app: String?, speakerTimeline: SpeakerTimeline? = nil) throws -> [String: Any] {
+        try meetings.completeRecording(id: id, counts: counts, startedAt: startedAt, app: app, speakerTimeline: speakerTimeline)
         return ["accepted": id]
     }
 

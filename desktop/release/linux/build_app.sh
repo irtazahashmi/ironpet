@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Builds the Linux desktop app and the phone front: `cargo build --release -p ironpet-desktop -p ironpet-front --locked` in desktop/.
+# Builds the Linux desktop app, the phone front and the speech helper in desktop/, in two cargo calls:
+# `cargo build --release -p ironpet-desktop -p ironpet-front --locked`, then `cargo build --release -p ironpet-speech --locked`.
+# One call with all three would unify features: the helper's `onnx` feature (ONNX Runtime, about 30 MB and AVX-512 kernels) would
+# also be switched on in the copy of the speech crate that ironpet links for the wake phrase, which only needs whisper.
 # Usage: build_app.sh <IronPetHost>
 #
 # IRONPET_SCHEMA is the schema of that IronPetHost: unset, it is taken from `IronPetHost --schema-version`; set, it has to be that
@@ -16,4 +19,5 @@ export IRONPET_SCHEMA
 [ -z "${IRONPET_VERSION:-}" ] || export IRONPET_VERSION
 cd "$here/../.."
 # shellcheck disable=SC2086
-exec "${CARGO:-cargo}" build --release -p ironpet-desktop -p ironpet-front --locked ${EXTRA_CARGO_ARGS:-}
+"${CARGO:-cargo}" build --release -p ironpet-desktop -p ironpet-front --locked ${EXTRA_CARGO_ARGS:-}
+exec "${CARGO:-cargo}" build --release -p ironpet-speech --locked

@@ -196,9 +196,51 @@ fn open_sources(app: &Option<String>, all_audio: bool) -> Result<Sources, String
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, all_audio);
-        Err("Recording on this computer is available on macOS only.".into())
+        desktop_sources(app, all_audio)
     }
+}
+
+/// Windows and Linux: the microphone through cpal, and the app's audio through process loopback (Windows) or `pw-record` (Linux). Every
+/// device writes into one sink, which hands the samples to the capture thread on the two channels it already reads.
+#[cfg(not(target_os = "macos"))]
+fn desktop_sources(app: &Option<String>, all_audio: bool) -> Result<Sources, String> {
+    use ironpet_shell_core::call_apps::app_by_id;
+    use ironpet_shell_core::capture_audio::{TrackKind, TrackSink};
+    use ironpet_shell_core::meeting_capture::{Plan, Session};
+
+    use crate::meeting_devices::{Devices, Them};
+
+    struct ChannelSink {
+        mic: Sender<MicEvent>,
+        them: Sender<MicEvent>,
+    }
+    impl TrackSink for ChannelSink {
+        fn write(&mut self, track: TrackKind, samples: &[i16]) {
+            let target = if track == TrackKind::Them { &self.them } else { &self.mic };
+            let _ = target.send(MicEvent::Samples(samples.to_vec()));
+        }
+    }
+    /// Stops the devices when the capture thread drops its sources.
+    struct Open(Option<Session>);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            if let Some(session) = self.0.take() {
+                session.stop();
+            }
+        }
+    }
+
+    let (mic_tx, mic) = channel();
+    let (them_tx, them_rx) = channel();
+    let sink: std::sync::Arc<Mutex<dyn TrackSink>> = std::sync::Arc::new(Mutex::new(ChannelSink { mic: mic_tx, them: them_tx }));
+    let meter = std::sync::Arc::new(Mutex::new(0.0f32));
+    let call = app.is_some() || all_audio;
+    let them = match app.as_deref().and_then(app_by_id) {
+        Some(app) => Them::App(app),
+        None => Them::AllSystemAudio,
+    };
+    let session = Session::start(if call { Plan::Call } else { Plan::Room }, &Devices { them }, sink, meter)?;
+    Ok(Sources { mic, them: call.then_some(them_rx), _guards: vec![Box::new(Open(Some(session)))] })
 }
 
 /// Moves the receiver out of the microphone and keeps the microphone itself (the open device) in `guards`.
@@ -218,33 +260,125 @@ struct SendMic(#[allow(dead_code)] crate::voice_io::Mic);
 unsafe impl Send for SendMic {}
 
 /// What `start` was asked for. `app` is `Some("room")` for the microphone alone, None to pick the app that plays a call.
+#[derive(Clone)]
 pub struct Start {
     pub client: Arc<Client>,
     pub key: String,
     pub server_name: String,
     pub app: Option<String>,
-    /// The running apps, by bundle id, for the choice when `app` is None (empty when the platform cannot list them).
+    /// The running apps, by bundle id on a Mac and by `call_apps` id on Windows and Linux, for the choice when `app` is None (empty when
+    /// the platform cannot list them).
     pub running: Vec<String>,
+    /// What the person picked after `StartError::Choose` said the app's own audio cannot be recorded. None on the first try.
+    pub choice: Option<ironpet_shell_core::capture_plan::Source>,
+}
+
+/// Why a recording did not start.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+pub enum StartError {
+    Message(String),
+    /// The chosen app's audio cannot be recorded on this computer (S8). Nothing started. The person picks one of `offers`, and Start runs
+    /// again with it as `choice`.
+    Choose { line: String, offers: Vec<ironpet_shell_core::capture_plan::Source> },
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::Message(text) => f.write_str(text),
+            StartError::Choose { line, .. } => f.write_str(line),
+        }
+    }
+}
+
+impl From<String> for StartError {
+    fn from(text: String) -> Self {
+        StartError::Message(text)
+    }
+}
+
+impl From<&str> for StartError {
+    fn from(text: &str) -> Self {
+        StartError::Message(text.to_string())
+    }
+}
+
+/// What a recording records, decided from the request.
+struct Target {
+    room: bool,
+    /// The app to record: a bundle id on a Mac, a `call_apps` id elsewhere.
+    app: Option<String>,
+    all_audio: bool,
+    title: String,
+    tracks: Vec<Track>,
+}
+
+#[cfg(target_os = "macos")]
+fn target(app: Option<String>, running: &[String], _choice: Option<ironpet_shell_core::capture_plan::Source>) -> Result<Target, StartError> {
+    let room = app.as_deref() == Some(ironpet_shell_core::meeting_live::ROOM_APP);
+    let bundle = if room { None } else { app.or_else(|| rec::choose_app(running)) };
+    let all_audio = !room && bundle.is_none();
+    let (title, tracks) = if room {
+        (rec::ROOM_NAME.to_string(), vec![Track::Room])
+    } else {
+        (bundle.as_deref().map(rec::app_name).unwrap_or_else(|| rec::ALL_AUDIO_NAME.to_string()), vec![Track::Me, Track::Them])
+    };
+    Ok(Target { room, app: bundle, all_audio, title, tracks })
+}
+
+/// Windows and Linux. When the app's own audio cannot be recorded, nothing starts: the answer is `Choose`, and the person picks All system
+/// audio or Microphone only. A recording never starts in another mode by itself.
+#[cfg(not(target_os = "macos"))]
+fn target(app: Option<String>, running: &[String], choice: Option<ironpet_shell_core::capture_plan::Source>) -> Result<Target, StartError> {
+    use ironpet_shell_core::call_apps::{app_by_id, preselect, Preselected, CallApp};
+    use ironpet_shell_core::capture_plan::{decide, Source};
+
+    let room_target = || Target { room: true, app: None, all_audio: false, title: rec::ROOM_NAME.to_string(), tracks: vec![Track::Room] };
+    let all_target = || Target { room: false, app: None, all_audio: true, title: rec::ALL_AUDIO_NAME.to_string(), tracks: vec![Track::Me, Track::Them] };
+    if app.as_deref() == Some(ironpet_shell_core::meeting_live::ROOM_APP) {
+        return Ok(room_target());
+    }
+    match choice {
+        Some(Source::Microphone) => return Ok(room_target()),
+        Some(Source::AllSystemAudio) => return Ok(all_target()),
+        _ => {}
+    }
+    let chosen: Option<&'static CallApp> = match app.as_deref() {
+        Some(id) => app_by_id(id),
+        None => {
+            let apps: Vec<&'static CallApp> = running.iter().filter_map(|id| app_by_id(id)).collect();
+            match preselect(&apps, "") {
+                Preselected::App(app) => Some(app),
+                Preselected::Room => return Ok(room_target()),
+                Preselected::AllSystemAudio => None,
+            }
+        }
+    };
+    let Some(chosen) = chosen else { return Ok(all_target()) };
+    let decision = decide(&crate::capture_facts::read(Some(chosen)), chosen.name);
+    if !decision.app_ok {
+        return Err(StartError::Choose { line: decision.line.unwrap_or_default(), offers: decision.offers });
+    }
+    Ok(Target { room: false, app: Some(chosen.id.to_string()), all_audio: false, title: chosen.name.to_string(), tracks: vec![Track::Me, Track::Them] })
 }
 
 /// Starts recording on this computer. The audio goes to the server of `client`.
-pub fn start(request: Start) -> Result<(), String> {
-    let Start { client, key, server_name, app, running } = request;
+pub fn start(request: Start) -> Result<(), StartError> {
+    let Start { client, key, server_name, app, running, choice } = request;
     if recording() {
         return Err("A recording is already running on this computer.".into());
     }
     let spool = spool().ok_or("Cannot find the folder for recordings.")?;
     // `room`: the microphone alone. Otherwise the named app, or the first call app that runs, or all system audio.
-    let room = app.as_deref() == Some(ironpet_shell_core::meeting_live::ROOM_APP);
-    let bundle = if room { None } else { app.clone().or_else(|| rec::choose_app(&running)) };
-    let all_audio = !room && bundle.is_none();
-    let (title, tracks): (String, Vec<Track>) = if room {
-        (rec::ROOM_NAME.to_string(), vec![Track::Room])
-    } else {
-        (bundle.as_deref().map(rec::app_name).unwrap_or_else(|| rec::ALL_AUDIO_NAME.to_string()), vec![Track::Me, Track::Them])
-    };
+    let Target { room, app: bundle, all_audio, title, tracks } = target(app, &running, choice)?;
     // Opening the devices can wait for a permission prompt, so the lock on the active recording is taken after it.
     let sources = open_sources(&bundle, all_audio)?;
+    // The call window of Teams and of Meet is read once a second while the recording runs, for the names of the speakers.
+    #[cfg(not(target_os = "macos"))]
+    let reader = bundle.as_deref().and_then(ironpet_shell_core::call_apps::app_by_id).and_then(crate::call_reader::Reader::start);
+    #[cfg(target_os = "macos")]
+    let reader: Option<()> = None;
     let mut guard = ACTIVE.lock().map_err(|_| "The recorder is busy.".to_string())?;
     if let Some(old) = guard.take_if(|active| ended(active)) {
         // The last recording ended by itself. Its thread has finished or is about to.
@@ -265,7 +399,7 @@ pub fn start(request: Start) -> Result<(), String> {
         let (stop, shared, client, key) = (stop.clone(), shared.clone(), client.clone(), key.clone());
         std::thread::Builder::new()
             .name("meeting-capture".into())
-            .spawn(move || capture(recorder, sources, room, stop, shared, client, key))
+            .spawn(move || capture(recorder, sources, room, stop, shared, client, key, reader))
             .map_err(|e| e.to_string())?
     };
     // A recording on this computer turns desktop mode off, as the server does for its own recorder.
@@ -286,7 +420,13 @@ pub fn stop() {
     wake(active.client, active.key);
 }
 
-fn capture(mut recorder: Recorder, sources: Sources, room: bool, stop: Arc<AtomicBool>, shared: Arc<Mutex<Shared>>, client: Arc<Client>, key: String) {
+#[cfg(not(target_os = "macos"))]
+type CallReader = crate::call_reader::Reader;
+#[cfg(target_os = "macos")]
+type CallReader = ();
+
+#[allow(clippy::too_many_arguments)]
+fn capture(mut recorder: Recorder, sources: Sources, room: bool, stop: Arc<AtomicBool>, shared: Arc<Mutex<Shared>>, client: Arc<Client>, key: String, reader: Option<CallReader>) {
     let mic_track = if room { Track::Room } else { Track::Me };
     let mut failed: Option<String> = None;
     let mut disk_failed = false;
@@ -348,6 +488,12 @@ fn capture(mut recorder: Recorder, sources: Sources, room: bool, stop: Arc<Atomi
         }
     }
     drop(sources);
+    #[cfg(not(target_os = "macos"))]
+    if let Some(reader) = reader {
+        recorder.set_timeline(reader.finish().to_wire());
+    }
+    #[cfg(target_os = "macos")]
+    let _ = reader;
     let _ = recorder.finish();
     if let Ok(mut s) = shared.lock() {
         if failed.is_some() {
@@ -370,7 +516,18 @@ pub fn running_apps() -> Vec<String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Vec::new()
+        // The call apps that hold the microphone, then the ones that play sound. Their ids are the keys of `call_apps::APPS`.
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+        let mut ids: Vec<String> = crate::call_watch::mic_holders_now(std::process::id(), &[]).iter().map(|a| a.id.to_string()).collect();
+        #[cfg(target_os = "linux")]
+        if let Ok(streams) = ironpet_shell_core::linux_capture::read_streams(&ironpet_shell_core::linux_capture::Tools::default()) {
+            for app in ironpet_shell_core::call_apps::apps_with_streams(&streams) {
+                if !ids.iter().any(|i| i == app.id) {
+                    ids.push(app.id.to_string());
+                }
+            }
+        }
+        ids
     }
 }
 

@@ -11,7 +11,7 @@ extension HostApp {
         regenerator.spawner = spawner
         regenerator.keyCache = MeetingKeyCache(voiceKey: VoiceKey(store: secretStore, keys: apiKeys))
         let keys = VoiceKeyProvider(key: VoiceStoreKey(store: secretStore))
-        let voices = VoiceStore(database: database, key: { keys.current() })
+        let voices = VoiceStore(database: database, key: { keys.current() }, modelId: speechHelper != nil ? HelperDiarizer.voiceModelId : VoiceStore.currentModelId)
         voices.keyReady = { keys.isLoaded }
         regenerator.voiceStore = voices
         keys.warm(allowingPrompt: false)
