@@ -247,6 +247,28 @@ pub struct View {
     /// The phrase "Hey <name>" that wakes the agent, when the wake word is on for it.
     #[serde(default)]
     pub wake_name: Option<String>,
+    /// Which device the run belongs to, from this device's side: `you` or `other`. Absent while nothing runs, and from a server that does
+    /// not name owners.
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
+impl View {
+    /// What this computer draws. A run that belongs to another computer draws nothing here: the avatar, the card, the marker, the ink,
+    /// the chip and the flame stay away. The settings the view carries (the flame's home, the wake phrase) stay.
+    pub fn for_this_computer(self) -> View {
+        if self.owner.as_deref() != Some("other") {
+            return self;
+        }
+        View {
+            revision: self.revision,
+            companion: self.companion,
+            flame_home: self.flame_home,
+            wake_name: self.wake_name,
+            owner: self.owner,
+            ..View::default()
+        }
+    }
 }
 
 /// What a press on the card, the x or the shortcut asks of the agent.
@@ -687,6 +709,32 @@ mod tests {
             assert_eq!(model.avatar_visible(), look != Look::Off, "{name}");
         }
         assert_eq!(view(r#"{"look":"somethingNew"}"#).look, Look::Off, "an unknown look draws nothing");
+    }
+
+    #[test]
+    fn a_view_owned_by_another_computer_draws_nothing_here_and_one_owned_by_this_computer_draws_everything() {
+        let full = r#"{"revision":7,"look":"actingClick","mode":"working","title":"Working","owner":"OWNER","mode_on":true,
+            "target":{"shape":"outline","frame":{"x":10,"y":20,"width":30,"height":40},"effect":"click"},
+            "card":{"kind":"approval","text":"Send it?","buttons":[]},"flame":{"x":5,"y":6},"flame_home":{"display_id":"1","x":0.5,"y":0.5},"wake_name":"Mochi",
+            "chip":{"id":"t","title":"Task","started_at":1.0,"show_time":true},"ink":{"id":1,"shapes":[]}}"#;
+        let mine = view(&full.replace("OWNER", "you")).for_this_computer();
+        let mut model = AgentModel::new();
+        model.apply(mine);
+        assert_eq!(model.view().look, Look::ActingClick);
+        assert!(model.view().target.is_some() && model.view().card.is_some() && model.view().flame.is_some() && model.view().chip.is_some());
+
+        let theirs = view(&full.replace("OWNER", "other")).for_this_computer();
+        assert_eq!(theirs.revision, 7);
+        assert_eq!(theirs.wake_name.as_deref(), Some("Mochi"), "the settings the view carries stay");
+        assert!(theirs.flame_home.is_some());
+        let mut model = AgentModel::new();
+        model.apply(theirs);
+        assert_eq!(model.view().look, Look::Off);
+        assert!(!model.avatar_visible());
+        assert!(model.view().target.is_none() && model.view().card.is_none() && model.view().flame.is_none());
+        assert!(model.view().chip.is_none() && model.view().ink.is_none() && !model.view().mode_on && model.view().title.is_empty());
+        // A server that names no owner draws as before.
+        assert_eq!(view(r#"{"look":"done"}"#).for_this_computer().look, Look::Done);
     }
 
     #[test]

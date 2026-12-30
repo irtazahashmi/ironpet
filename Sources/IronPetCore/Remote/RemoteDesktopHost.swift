@@ -34,6 +34,31 @@ package struct RemoteDesktopHost {
         return RemoteChat.mayApproveRuntime(kind: device.kind.rawValue) && device.localPairing && local
     }
 
+    /// Who may use the voice agent and where it acts. The rule rests on the server's own records, never on what the client says.
+    package enum VoiceAgentAccess: Equatable {
+        /// The desktop app on the server's own computer: the agent acts on this computer through the server's own adapters.
+        case sameMachine
+        /// The desktop app on another computer: the agent acts on that computer through its tool channel.
+        case remote
+        /// A phone, a watch, a Mac, a desktop app without Full control, or one with no open tool channel.
+        case refused
+    }
+
+    /// The voice agent's gate. The desktop app on the server's own computer passes (`isSameMachineDesktop`). A desktop app on another
+    /// computer passes only with all three: device kind `windows` (the desktop app's kind), Full control (`RemoteScope.desktop`, set by
+    /// the user on the server's computer) and an open device tool channel from that device (`channelOpen`, read from the server's own
+    /// channel table). The client's own Desktop control switch is checked by the client, which refuses every call when it is off.
+    package nonisolated static func voiceAgentAccess(_ device: RemoteDevice?, local: Bool, channelOpen: Bool) -> VoiceAgentAccess {
+        guard let device else { return .refused }
+        if isSameMachineDesktop(device, local: local) { return .sameMachine }
+        if device.kind == .windows, device.has(RemoteScope.desktop), channelOpen { return .remote }
+        return .refused
+    }
+
+    package nonisolated static func mayUseVoiceAgent(_ device: RemoteDevice?, local: Bool, channelOpen: Bool) -> Bool {
+        voiceAgentAccess(device, local: local, channelOpen: channelOpen) != .refused
+    }
+
     /// The one rule for every desktop-only route, including the runtime download of `POST /v1/chat/runtime`: the desktop app on the same
     /// computer (`isSameMachineDesktop`), or a device of kind `windows` that holds Full control. Nothing the client sends sets the
     /// scope: only the user, on the server's computer. The caller reads the device from the store on every request, so taking the grant

@@ -269,7 +269,11 @@ impl SettingsView {
     pub(super) fn desktop_agent_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let model = &self.pages.desktop_agent;
         if let Some(text) = model.line() {
-            return vec![group(None, vec![text_line(text)], None)];
+            let mut sections = vec![group(None, vec![text_line(text)], None)];
+            if *model.place() == da::Place::OtherComputer {
+                sections.extend(self.voice_here_group(model.place_name(), cx));
+            }
+            return sections;
         }
         if *model.place() == da::Place::Loading {
             return vec![muted("Loading\u{2026}")];
@@ -319,6 +323,51 @@ impl SettingsView {
         sections.push(self.triggers_group(model, cx));
         sections.push(self.agent_speech_group(model, cx));
         sections
+    }
+
+    /// "On this computer": the switch that lets the voice agent of a server on another computer listen and act here. Drawn on macOS only.
+    /// It needs Desktop control, which the agent acts through, so without it the switch is off and says where to turn it on.
+    fn voice_here_group(&self, server_name: &str, cx: &mut Context<Self>) -> Option<Div> {
+        #[allow(unused_mut)]
+        let mut inputs = ironpet_shell_core::voice_agent_here::read_inputs(false);
+        #[cfg(feature = "previews")]
+        if let Some((voice, desktop)) = self.preview_voice_here {
+            inputs.voice_switch_on = voice;
+            inputs.desktop_control_on = desktop;
+            inputs.supported_platform = true;
+        }
+        if !inputs.supported_platform {
+            return None;
+        }
+        let enabled = inputs.desktop_control_on;
+        let footer = if enabled {
+            ironpet_shell_core::voice_agent_here::switch_footer(server_name)
+        } else {
+            ironpet_shell_core::voice_agent_here::NEEDS_DESKTOP_CONTROL.to_string()
+        };
+        let row = line(
+            ironpet_shell_core::voice_agent_here::SWITCH_LABEL,
+            None,
+            ui::switch("voice-agent-here", inputs.voice_switch_on && enabled, enabled)
+                .on_click(cx.listener(move |this, _, _, cx| if enabled { this.toggle_voice_here(cx) })),
+        );
+        Some(group(Some("On this computer"), vec![row], Some(footer)))
+    }
+
+    /// The switch "Use the voice agent on this computer". It writes `device-voice-agent.json` for the current pairing.
+    fn toggle_voice_here(&mut self, cx: &mut Context<Self>) {
+        let key = ironpet_shell_core::device_tools::service::global().pairing_key();
+        let (Some(key), Some(store)) = (key, ironpet_shell_core::voice_agent_here::default_store()) else {
+            self.local_error = Some("There is no pairing to turn this on for.".into());
+            return cx.notify();
+        };
+        let on = store.is_on(&key);
+        if !on {
+            // macOS asks for Accessibility now, once for a run of the app, while the person is here.
+            ironpet_shell_core::device_tools::service::global().request_desktop_access();
+        }
+        self.local_error = store.set(&key, !on).err().map(|e| format!("Could not change the switch: {e}"));
+        cx.notify();
     }
 
     /// A row with the Mac's caption under it.

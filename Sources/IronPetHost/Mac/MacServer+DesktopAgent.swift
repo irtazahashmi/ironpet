@@ -122,6 +122,9 @@ package final class MacServerDesktopAgent {
         agent.makeProvider = { [weak self, weak agent] in
             guard let self else { return nil }
             if let provider = dependencies.provider { return provider() }
+            #if DEBUG
+            if let scripted = ScriptedDesktopProvider() { return scripted }
+            #endif
             switch DesktopProviders(keys: BuiltinAgent.keys, transport: URLSessionDesktopTransport(), codex: codex).resolve(config.config.desktopControl) {
             case .ready(let provider): return provider
             case .missing(let problem):
@@ -163,6 +166,15 @@ package final class MacServerDesktopAgent {
         service = tools
         api.attach(desktop: tools)
         api.attach(desktopAgent: runner)
+        // A desktop app on another computer gets a screen that calls its tools. The drawing, the card and the marker go through the same
+        // runner, so they look as they do for the server's own computer, at the positions the app reported.
+        api.desktopAgent?.makeRemoteScreen = { [weak runner] calls in
+            let remote = DeviceDesktopScreen(device: calls)
+            remote.drawSink = { shapes, message, window, app in runner?.drawing(shapes, message: message, window: window, app: app) }
+            remote.drawAvoid = { runner?.areas ?? [] }
+            remote.onLost = { text in runner?.connectionLost(text) }
+            return remote
+        }
         let quiet = DesktopModeQuiet(locked: dependencies.locked,
                                      meetingRecording: { MacServerMeetings.recorder?.isRecording == true },
                                      ignoredMicApps: { config.config.meetings.ignoredMicApps })

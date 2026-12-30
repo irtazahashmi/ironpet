@@ -267,4 +267,16 @@ pub trait DesktopSource: Send + Sync {
     fn send_mouse(&self, point: Point, kind: &MouseKind, cancel: &Cancel) -> Result<String, SourceError>;
     /// Lets go of the elements behind these handles.
     fn release(&self, handles: &[u64]);
+    /// Opens an app by name, or brings it to the front when it runs. The answer says what happened. A system that cannot says so.
+    fn open_app(&self, _name: &str) -> Result<String, SourceError> {
+        Err(SourceError::failed("This computer cannot open an app by name."))
+    }
+    /// Opens a web address in `browser` (an app name), or in the default browser.
+    fn open_url(&self, _url: &str, _browser: Option<&str>) -> Result<String, SourceError> {
+        Err(SourceError::failed("This computer cannot open a web address."))
+    }
+    /// The frames of the displays, in the same space as every other frame here. Empty when the system cannot say.
+    fn displays(&self) -> Vec<Rect> {
+        Vec::new()
+    }
 }

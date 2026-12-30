@@ -101,6 +101,7 @@ pub mod uia_roles;
 pub mod spoken;
 pub mod turn_detector;
 pub mod updates;
+pub mod voice_agent_here;
 pub mod transcripts;
 pub mod usage;
 pub mod model_download;

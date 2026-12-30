@@ -7,7 +7,7 @@ order: 8.5
 
 Desktop control lets the agents you run in ironpet read and operate other Mac apps: read a window, press a button, fill a field, pick an option, press a key, click and scroll. It works through Accessibility, so there's nothing to install and no separate permission. It uses the Accessibility access ironpet already has.
 
-**Systems.** The Mac app and the server of the desktop app on a Mac have all of it: the desktop tools, the voice agent with its avatar, card, marker, drawing overlay, flame drag and task chip. Windows has the desktop tools through the desktop app's UI Automation switch, and no voice agent. Linux has neither yet.
+**Systems.** The Mac app and the server of the desktop app on a Mac have all of it: the desktop tools, the voice agent with its avatar, card, marker, drawing overlay, flame drag and task chip. Windows has the desktop tools through the desktop app's UI Automation switch, and no voice agent. Linux has neither yet. The desktop app on a Mac can also use the voice agent of a server on another Mac, listening and acting on its own computer (see [The voice agent with a server on another Mac](#the-voice-agent-with-a-server-on-another-mac)).
 
 It's off by default. Turn it on under **Settings → Screen → Desktop control**. macOS asks for Accessibility if ironpet doesn't have it yet. While Accessibility is not allowed, Settings → Screen and Settings → Desktop agent show a line with a link to Settings → Permissions. The Desktop agent page also lists Microphone and Screen Recording there.
 
@@ -509,7 +509,7 @@ It appears when the answer starts, stays until the request ends and for about 5 
 
 ## The voice agent in IronPet Desktop
 
-IronPet Desktop on a Mac draws the voice agent the server runs. The server holds the engine, which listens, thinks and acts. The app draws what the server reports: the avatar, the card with its buttons, the marker where the agent acts, the ink of the `draw` tool on each display, the task chip and the flame. A server on another computer or on Linux or Windows answers that it has no voice agent, and the app draws nothing.
+IronPet Desktop on a Mac draws the voice agent the server runs. The server holds the engine, which listens, thinks and acts. The app draws what the server reports: the avatar, the card with its buttons, the marker where the agent acts, the ink of the `draw` tool on each display, the task chip and the flame. A server on Linux or Windows answers that it has no voice agent, and the app draws nothing. A server on another Mac can use this computer, as the section below explains.
 
 - **Ink.** Each mark goes to the display it is on, and the message goes to the display of its window. A click away from the message passes to the app below. The x on the message clears the ink. When the ink ends, it fades out over 0.8 seconds. A scroll after the request ended, or one Esc, clears it too, and listening stays as it is.
 - **Task chip.** While a task runs, a chip shows the task and the time. Its x stops the task and leaves desktop mode on.
@@ -531,6 +531,22 @@ IronPet Desktop on a Mac draws the voice agent the server runs. The server holds
 
 The flame rests beside the pet and follows it, on the side that faces the middle of the pet's display. Until the pet window exists it sits at the bottom right. Once you move the flame it stays at its saved spot. Open settings on the card opens Settings, Desktop agent. macOS asks for Accessibility, Screen Recording, Microphone and Input Monitoring for IronPet Desktop, once. The [privacy page](/docs/privacy/) lists every prompt.
 
+### The voice agent with a server on another Mac
+
+With the server on another Mac, the voice agent can listen on this Mac and act on this Mac. The server holds the engine and the model. This Mac holds the microphone, the screen and the keyboard, and draws the avatar, the card, the marker, the ink of `draw`, the task chip and the flame at this Mac's own display positions.
+
+**Turn it on.** Open Settings → Desktop agent. With the server on another computer the page has a group **On this computer** with the switch **Use the voice agent on this computer**. It is off for every server you pair with, and pairing again turns it off. It needs **Desktop control** in Settings → Permissions, because the agent acts through those tools. While Desktop control is off the switch stays off and says so. With either switch off, the Desktop agent shortcut and the wake phrase do nothing but show a note that names what to turn on. This Mac captures nothing and the microphone stays closed. The server must also give this device Full control and have its tool channel open (the app keeps that channel open while it runs).
+
+**What goes to the server.** Your recording, the text of the front window (names, values and positions of its elements) and the words the agent writes. No pictures. Password fields are listed as password fields with no value, and the agent never types into them.
+
+**What the agent cannot do here.** It reads and operates windows through Accessibility text only. The agent reads this computer's screen as text only, with no picture. These tools are not available yet on a computer driven through the desktop app: `hover`, `drag`, `show_menu`, `system_key`, `click_at`, `element_at`, `menu_bar`, `capture`, `read_text`, `edit_text`, `screenshot` and voice rules (`trigger_rule`). `draw` marks elements by their id only, not by pixel position. It can open an app or a web address (`http` or `https`), list windows and bring one to the front. It never opens ironpet itself.
+
+**One computer at a time.** The server's agent answers the computer you spoke to. If a second computer starts it while the first one is listening or working, the second gets "The voice agent on <server> is busy with another computer", and the first computer's request goes on. The second computer draws nothing of the first one's request.
+
+**Questions and stops.** A question that needs your yes appears on the computer you spoke to. Esc and the x stop the request there. If the connection to the server drops, the request stops, the card says "The connection to <server> dropped, so the request stopped", and nothing is sent again.
+
+**Servers.** Only a server on a Mac works. A server on Windows or Linux answers that the voice agent runs only on a Mac. A server on this Mac works as before, and the switch does not appear.
+
 ### Desktop agent settings in IronPet Desktop
 
 On a Mac, IronPet Desktop has a **Settings → Desktop agent** page after Screen. It edits the settings of the Mac app's page through the server on the same Mac, so each row changes what the next task does. The rows are in the Mac's order:
@@ -547,4 +563,4 @@ On a Mac, IronPet Desktop has a **Settings → Desktop agent** page after Screen
 - Triggers, below the Helper log: the rules you made by voice, each with a switch and **Remove**, or "No triggers yet." You make a trigger by voice in desktop mode, so the page has no button for it.
 - Speech to text: where the agent hears you, on this computer or on a speech server (address, model and API key). It is separate from the Voice choice, which voice notes, dictation and meetings keep. With a server, only finished sentences are sent, never silence or background noise, and a wrong address shows its problem under the fields instead of switching to another engine.
 
-At the top, a line says what is missing: Desktop control off, Voice off, or Accessibility, Microphone or Screen Recording not allowed, each with a button. The page shows one line instead of the rows when the server runs on another computer, when it is the Mac app's own server, or when it is too old to publish these settings. Windows and Linux have no Desktop agent page. **Settings → Screen** has an **Open Desktop agent settings** button below Desktop control, and the failure card's **Open Settings** opens this page. A server that is too old for the start phrase, the speech choice or the triggers shows one short line in place of that group.
+At the top, a line says what is missing: Desktop control off, Voice off, or Accessibility, Microphone or Screen Recording not allowed, each with a button. The page shows one line instead of the rows when the server runs on another computer (below it, the group **On this computer** has the voice agent switch), when it is the Mac app's own server, or when it is too old to publish these settings. Windows and Linux have no Desktop agent page. **Settings → Screen** has an **Open Desktop agent settings** button below Desktop control, and the failure card's **Open Settings** opens this page. A server that is too old for the start phrase, the speech choice or the triggers shows one short line in place of that group.

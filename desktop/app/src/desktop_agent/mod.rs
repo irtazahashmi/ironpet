@@ -226,6 +226,11 @@ impl Agent {
             self.finish_recording(cx);
             return;
         }
+        if let Some(text) = self.shortcut_blocked(model.on_press(), cx) {
+            // The app captures nothing, the microphone stays closed, and nothing is posted.
+            self.say(text, cx);
+            return;
+        }
         match model.on_press() {
             OnPress::Record => {
                 let actions = self.mode.press(self.clock(), &model.mode_view());
@@ -241,8 +246,23 @@ impl Agent {
         if !cfg!(target_os = "macos") {
             return;
         }
+        // With a server on another computer the phrase starts nothing until the voice agent is on for this computer.
+        if let Some(text) = self.state.read(cx).setup.as_ref().and_then(|s| ironpet_shell_core::voice_agent_here::note(s.voice_agent_decision(), &s.host_name)) {
+            self.say(text, cx);
+            return;
+        }
         let actions = self.mode.wake(self.clock(), rest);
         self.run_actions(actions, cx);
+    }
+
+    /// With a server on another computer, a press that would start listening does nothing until the voice agent is turned on for this
+    /// computer, and Desktop control with it. The note says what to turn on. A press that stops or answers always goes through.
+    fn shortcut_blocked(&self, press: OnPress, cx: &App) -> Option<String> {
+        if !matches!(press, OnPress::Record | OnPress::Finish) {
+            return None;
+        }
+        let setup = self.state.read(cx).setup.as_ref()?;
+        ironpet_shell_core::voice_agent_here::note(setup.voice_agent_decision(), &setup.host_name)
     }
 
     /// Seconds on the clock the mode's events carry.
@@ -357,7 +377,7 @@ impl Agent {
         let (post_tx, post_rx) = std::sync::mpsc::channel::<Post>();
         let (done_tx, done_rx) = std::sync::mpsc::channel::<Posted>();
         std::thread::spawn(move || {
-            let client = setup.client;
+            let (client, server) = (setup.client, setup.host_name);
             while let Ok(post) = post_rx.recv() {
                 // A sentence heard during a task waits for its transcription on the server. It goes on its own thread, so an Esc or an
                 // off that follows is not held behind it.
@@ -374,7 +394,7 @@ impl Agent {
                 }
                 match post {
                     Post::Mode(on, reason) => {
-                        let result = client.desktop_agent_mode(on, reason).map_err(|e| Self::failure_text(&e));
+                        let result = client.desktop_agent_mode(on, reason).map_err(|e| Self::failure_text(&e, &server));
                         if on {
                             let _ = done_tx.send(Posted::ModeOn(result));
                         }
@@ -382,16 +402,16 @@ impl Agent {
                     Post::Clip(samples) => {
                         // A request that arrives while another runs is refused with 409. That sentence was not meant for a new request.
                         if let Err(e) = client.desktop_agent_start_clip(&wav_bytes(&samples)) {
-                            if !matches!(e, ClientError::Api { status: 409, .. }) {
-                                let _ = done_tx.send(Posted::Failed(Self::failure_text(&e)));
+                            if !Self::own_conflict(&e) {
+                                let _ = done_tx.send(Posted::Failed(Self::failure_text(&e, &server)));
                             }
                         }
                     }
                     Post::Heard(_) => {}
                     Post::Text(text) => {
                         if let Err(e) = client.desktop_agent_start_text(&text) {
-                            if !matches!(e, ClientError::Api { status: 409, .. }) {
-                                let _ = done_tx.send(Posted::Failed(Self::failure_text(&e)));
+                            if !Self::own_conflict(&e) {
+                                let _ = done_tx.send(Posted::Failed(Self::failure_text(&e, &server)));
                             }
                         }
                     }
@@ -478,8 +498,17 @@ impl Agent {
         .detach();
     }
 
-    fn failure_text(error: &ClientError) -> String {
+    /// A 409 for a sentence that came while this computer's own request ran. It was not meant for a new request, so it says nothing. A
+    /// 409 because another computer owns the agent is not this: the person is told.
+    fn own_conflict(error: &ClientError) -> bool {
+        matches!(error, ClientError::Api { status: 409, message, .. } if !message.contains("another computer"))
+    }
+
+    fn failure_text(error: &ClientError, server: &str) -> String {
         match error {
+            ClientError::Api { status: status @ (403 | 409), .. } => {
+                ironpet_shell_core::voice_agent_here::failure_note(*status, server).unwrap_or_else(|| error.to_string())
+            }
             ClientError::Api { status: 503 | 404, .. } => {
                 "The desktop agent needs the IronPet server on this Mac, with Desktop control turned on in Settings, Desktop agent.".to_string()
             }
@@ -491,7 +520,7 @@ impl Agent {
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
         self.note = None;
         if let Err(e) = setup.client.desktop_agent_listening() {
-            self.say(Self::failure_text(&e), cx);
+            self.say(Self::failure_text(&e, &setup.host_name), cx);
             return;
         }
         match Mic::start() {
@@ -520,7 +549,7 @@ impl Agent {
         }
         if let Err(e) = setup.client.desktop_agent_start_clip(&wav_bytes(&samples)) {
             let _ = setup.client.desktop_agent_act(Action::Stop);
-            self.say(Self::failure_text(&e), cx);
+            self.say(Self::failure_text(&e, &setup.host_name), cx);
         }
     }
 

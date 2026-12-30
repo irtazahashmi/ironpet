@@ -387,6 +387,17 @@ package final class DesktopAgentRunner {
         resolve(false, ended: true)
     }
 
+    /// The words of the card for a request that ended because the connection to the computer it acts on dropped. Set by `connectionLost`.
+    private var lostText: String?
+
+    /// The connection to the computer the request acts on dropped. The request stops, the card says so, and nothing is sent again.
+    package func connectionLost(_ text: String) {
+        guard agent.isRunning || pending != nil else { return }
+        lostText = text
+        agent.stop(reason: "connection lost", by: .shortcut)
+        resolve(false, ended: true)
+    }
+
     /// The user's own key or mouse, from the Mac's event monitor. Two Esc presses stop the task, other input pauses it.
     package func receive(_ event: DesktopInputGuard.Event, userData: Int64 = 0) {
         // Marks sit on a picture that moves when the user scrolls, so a scroll of his own clears them.
@@ -632,6 +643,11 @@ package final class DesktopAgentRunner {
 
     private func finished(_ result: DesktopAgentResult) {
         stepPresence = nil
+        if let text = lostText {
+            lostText = nil
+            fail(text)
+            return
+        }
         if case .modeOff(let reason)? = result.stopper {
             presentModeOff(reason, taskRunning: true)
             return

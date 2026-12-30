@@ -214,6 +214,9 @@ pub struct SettingsView {
     /// Previews only: the server's name and the switch, in place of the pairing, for the group "On this computer".
     #[cfg(feature = "previews")]
     preview_meetings: Option<(String, bool)>,
+    /// Previews only: the two switches (voice agent here, Desktop control) of the group "On this computer" of the Desktop agent page.
+    #[cfg(feature = "previews")]
+    preview_voice_here: Option<(bool, bool)>,
     /// The speaker of the last meeting whose clip plays or was asked for.
     clip_speaker: Option<i64>,
     /// The speaker that plays a voice preview. Dropping it stops the sound.
@@ -456,6 +459,8 @@ impl SettingsView {
             meeting_switch_flash: false,
             #[cfg(feature = "previews")]
             preview_meetings: None,
+            #[cfg(feature = "previews")]
+            preview_voice_here: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
@@ -539,6 +544,8 @@ impl SettingsView {
             meeting_switch_flash: false,
             #[cfg(feature = "previews")]
             preview_meetings: None,
+            #[cfg(feature = "previews")]
+            preview_voice_here: None,
             clip_speaker: None,
             speaker: None,
             mcp_confirm: false,
@@ -623,6 +630,12 @@ impl SettingsView {
     #[cfg(feature = "previews")]
     pub fn preview_apps_search(&mut self, text: &str, cx: &mut Context<Self>) {
         self.inputs.apps_search.update(cx, |input, cx| input.set_text(text, cx));
+    }
+
+    /// The group "On this computer" of the Desktop agent page with these switches, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_voice_here(&mut self, voice: bool, desktop_control: bool) {
+        self.preview_voice_here = Some((voice, desktop_control));
     }
 
     /// The "On this computer" group of the Screen page, with this state, for previews.

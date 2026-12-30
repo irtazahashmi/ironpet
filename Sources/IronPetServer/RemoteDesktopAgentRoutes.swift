@@ -4,34 +4,31 @@ import NIOHTTP1
 import IronPetCore
 
 extension RemoteServer {
-    /// The voice agent's routes for the desktop app on the server's own computer. The app records the request, posts it, draws the avatar,
-    /// the card and the marker from `GET /v1/desktop-agent`, and sends the answer to a question. Any other caller gets 403. A host with no
-    /// Mac engine (Linux, Windows) answers 503 `unavailable`.
+    /// The voice agent's routes for the desktop app, on the server's own computer or on another one that holds Full control and has a tool
+    /// channel open (`voiceGate`). The app records the request, posts it, draws the avatar, the card and the marker from
+    /// `GET /v1/desktop-agent`, and sends the answer to a question. The agent acts on the computer of the app that spoke. One device owns
+    /// a run at a time: another gets 409. Any other caller gets 403. A host with no Mac engine (Linux, Windows) answers 503 `unavailable`.
     func addDesktopAgentRoutes(to router: Router) {
-        let gate: @Sendable (RemoteContext) -> Response? = { context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
-                return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can use the voice agent")
-            }
-            return nil
-        }
         // `?part=ink` or `?part=chip` reads that part alone, `?part=state` all but those two, and no part everything.
         router.get("/v1/desktop-agent") { [self] request, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
             let part = Self.query(request)["part"]?.first
             guard [nil, "state", "ink", "chip"].contains(part) else { return Self.error(400, "invalid", "part is state, ink or chip") }
-            return await Self.reply(200) { try Self.agent(api).json(part: part) }
+            return await Self.reply(200) { try Self.agent(api).json(part: part, viewer: caller.deviceID) }
         }
         // The recording began: the avatar shows Listening.
         router.post("/v1/desktop-agent/listening") { [self] _, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
-            return await Self.reply(200) { try Self.agent(api).listening(); return ["listening": true] }
+            return await Self.reply(200) { try Self.agent(api).listening(caller: caller); return ["listening": true] }
         }
         // The recording ended. The body is the clip (`audio/wav` or another type the speech engine reads), or JSON with `transcript`.
         router.post("/v1/desktop-agent/start") { [self] request, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
             let type = request.headers[.contentType] ?? ""
             let body = try await request.body.collect(upTo: context.maxUploadSize)
@@ -39,34 +36,38 @@ extension RemoteServer {
             if type.hasPrefix("application/json") {
                 // `{text}` is the wake word's first request: `DesktopWake` decides whether it starts the agent or goes on with the chat.
                 if let text = DesktopAgentTranscript.wakeText(in: bytes) {
-                    return await Self.reply(200) { ["handled": try Self.agent(api).wake(text: text)] }
+                    return await Self.reply(200) { ["handled": try Self.agent(api).wake(text: text, caller: caller)] }
                 }
                 let words = DesktopAgentTranscript.words(in: bytes)
-                return await Self.reply(202) { try Self.agent(api).start(transcript: words); return ["started": true] }
+                return await Self.reply(202) { try Self.agent(api).start(transcript: words, caller: caller); return ["started": true] }
             }
             let mime = type.isEmpty ? "audio/wav" : String(type.split(separator: ";").first ?? "audio/wav")
-            return await Self.reply(202) { try Self.agent(api).start(clip: bytes, mime: mime); return ["started": true] }
+            return await Self.reply(202) { try Self.agent(api).start(clip: bytes, mime: mime, caller: caller); return ["started": true] }
         }
         router.post("/v1/desktop-agent/stop") { [self] request, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
             // The body is optional: `{"by":"esc"}` says that Esc stopped the task.
             let body = (try? await Self.object(request, context)) ?? [:]
             let by = body["by"] as? String
-            return await Self.reply(200) { try Self.agent(api).stop(by: by); return ["stopped": true] }
+            return await Self.reply(200) { try Self.agent(api).stop(by: by, caller: caller); return ["stopped": true] }
         }
         router.post("/v1/desktop-agent/approve") { [self] _, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
-            return await Self.reply(200) { try Self.agent(api).approve(); return ["approved": true] }
+            return await Self.reply(200) { try Self.agent(api).approve(caller: caller); return ["approved": true] }
         }
         router.post("/v1/desktop-agent/deny") { [self] _, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
-            return await Self.reply(200) { try Self.agent(api).deny(); return ["denied": true] }
+            return await Self.reply(200) { try Self.agent(api).deny(caller: caller); return ["denied": true] }
         }
         router.post("/v1/desktop-agent/areas") { [self] request, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
             let body = try await Self.object(request, context)
             let areas = (body["areas"] as? [[String: Any]] ?? []).prefix(16).compactMap { item -> DesktopRect? in
@@ -74,23 +75,26 @@ extension RemoteServer {
                 guard let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height") else { return nil }
                 return DesktopRect(x: x, y: y, width: width, height: height)
             }
-            return await Self.reply(200) { try Self.agent(api).areas(Array(areas)); return ["areas": areas.count] }
+            return await Self.reply(200) { try Self.agent(api).areas(Array(areas), caller: caller); return ["areas": areas.count] }
         }
         router.post("/v1/desktop-agent/ink/clear") { [self] request, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
             let body = (try? await Self.object(request, context)) ?? [:]
             let messageOnly = body["message_only"] as? Bool ?? false
-            return await Self.reply(200) { try Self.agent(api).clearInk(messageOnly: messageOnly); return ["cleared": true] }
+            return await Self.reply(200) { try Self.agent(api).clearInk(messageOnly: messageOnly, caller: caller); return ["cleared": true] }
         }
         router.post("/v1/desktop-agent/task/stop") { [self] _, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
-            return await Self.reply(200) { try Self.agent(api).stopTask(); return ["stopped": true] }
+            return await Self.reply(200) { try Self.agent(api).stopTask(caller: caller); return ["stopped": true] }
         }
         // The flame's resting spot: `{display_id, x, y}` as fractions of the display's visible frame, or `{clear: true}` for beside the pet.
         router.post("/v1/desktop-agent/flame-home") { [self] request, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
             let body = try await Self.object(request, context)
             var home: DesktopFlameHome?
@@ -107,21 +111,23 @@ extension RemoteServer {
         // shortcut, esc-twice, close-button, voice-shortcut, voice-mode, mic-failed or mic-stalled. The server turns the mode off for the
         // reasons it sees itself (a call, a meeting, a locked screen, Settings) and publishes `mode_on: false`.
         router.post("/v1/desktop-agent/mode") { [self] request, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
             let body = try await Self.object(request, context)
             guard let on = body["on"] as? Bool else { return Self.error(400, "invalid", "give on as true or false") }
             let reason = body["reason"] as? String
             return await Self.reply(200) {
                 let agent = try Self.agent(api)
-                try agent.setMode(on: on, reason: reason)
+                try agent.setMode(on: on, reason: reason, caller: caller)
                 return ["on": agent.runner.modeOn]
             }
         }
         router.post("/v1/desktop-agent/resume") { [self] _, context in
-            if let refused = gate(context) { return refused }
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
             let api = api
-            return await Self.reply(200) { try Self.agent(api).resume(); return ["resumed": true] }
+            return await Self.reply(200) { try Self.agent(api).resume(caller: caller); return ["resumed": true] }
         }
     }
 

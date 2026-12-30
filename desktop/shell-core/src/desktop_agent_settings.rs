@@ -68,9 +68,10 @@ pub const DEFAULT_PAUSE: f64 = 1.1;
 pub const PAUSE_MIN: f64 = 0.3;
 pub const PAUSE_MAX: f64 = 5.0;
 
-/// The line of a server that is on another computer. The agent runs only beside the app that records, so there are no controls.
+/// The line of a server that is on another computer. Its model, voice and words are set on the server, so the page has no controls for
+/// them. The voice agent itself can use this computer: the group "On this computer" below the line has its switch.
 pub fn other_computer_line(place: &str) -> String {
-    format!("The desktop agent works only when the IronPet server runs on this Mac. The server is on {place}.")
+    format!("The server is on {place}, so the model, the voice and the words of the desktop agent are set there. To use the voice agent on this computer, turn it on below.")
 }
 
 /// The line of a server that does not publish the desktop agent's settings.
@@ -1707,7 +1708,7 @@ mod tests {
     fn a_server_on_another_computer_is_one_line_and_no_route_is_called() {
         let agent = Agent::new(Ok(()), Ok(Vec::new()));
         let model = load(defaults(), &agent, "Studio Mini", false);
-        assert_eq!(model.line().unwrap(), "The desktop agent works only when the IronPet server runs on this Mac. The server is on Studio Mini.");
+        assert_eq!(model.line().unwrap(), "The server is on Studio Mini, so the model, the voice and the words of the desktop agent are set there. To use the voice agent on this computer, turn it on below.");
         assert_eq!(*agent.calls.borrow(), 0);
     }
 

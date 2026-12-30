@@ -81,7 +81,9 @@ package enum DesktopAgentTools {
     private static let elementID: [String: Any] = ["type": "integer", "description": "element id from the latest tree"]
 
     /// The tools of a request: all of them, or all but `set_effort` for a model that cannot change effort in the middle of a request.
-    package static func tools(effort: Bool) -> [DesktopToolDef] { effort ? all : all.filter { $0.name != "set_effort" } }
+    package static func tools(effort: Bool, hiding hidden: Set<String> = []) -> [DesktopToolDef] {
+        all.filter { (effort || $0.name != "set_effort") && !hidden.contains($0.name) }
+    }
 
     /// Tools that run only after the model's stream has ended, with every call that follows them. They take long, and a stream nobody
     /// reads for minutes can be cut by the server or the transport.
