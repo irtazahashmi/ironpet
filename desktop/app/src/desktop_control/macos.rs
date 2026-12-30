@@ -250,13 +250,24 @@ impl MacDesktop {
         let windows = attribute(&app, "AXWindows").map_err(failed)?.map(|v| array(&v)).unwrap_or_default();
         let close = |element: &CFType| frame_of(element).is_some_and(|f| (f.x - window.frame.x).abs() < 3.0 && (f.y - window.frame.y).abs() < 3.0 && (f.width - window.frame.width).abs() < 3.0 && (f.height - window.frame.height).abs() < 3.0);
         let titled = |element: &CFType| text(element, "AXTitle").unwrap_or_default() == window.title;
+        // The system's window list also holds windows that Accessibility does not list (a panel's helper window, a window a moment before
+        // it moves). When no window matches and the app has exactly one, that one is the window the person sees.
+        let sole = (windows.len() == 1).then(|| windows[0].clone());
         windows
             .iter()
             .find(|w| close(w) && titled(w))
             .or_else(|| windows.iter().find(|w| close(w)))
             .or_else(|| windows.iter().find(|w| !window.title.is_empty() && titled(w)))
             .cloned()
-            .ok_or(SourceError::Gone)
+            .or(sole)
+            .ok_or_else(|| {
+                // Not `Gone`: that says the window closed and asks for a new snapshot, which does not help when the window is open.
+                SourceError::failed(format!(
+                    "{} shows a window on screen that Accessibility does not list among its {} window(s). Its elements cannot be read.",
+                    window.app,
+                    windows.len()
+                ))
+            })
     }
 
     /// The page address of a browser window (`AXDocument` of the window), for screen history. `None` for a window with none.
