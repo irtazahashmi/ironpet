@@ -208,7 +208,7 @@ impl BrowseView {
                     .rounded_full()
                     .text_size(crate::ui::tpx(12.0))
                     .font_weight(if on { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
-                    .bg(if on { rgb(p.accent) } else { gpui::rgba((p.field_bg << 8) | 0xff) })
+                    .bg(if on { rgb(p.accent) } else { crate::ui::quiet_fill().into() })
                     .text_color(if on { gpui::white() } else { rgb(p.text).into() })
                     .cursor_pointer()
                     .child(chip.title())
@@ -218,24 +218,23 @@ impl BrowseView {
                     })),
             );
         }
-        // A chip that is cut off by the edge fades out instead of leaving a sliver.
-        let fade = div().absolute().top_0().right_0().h_full().w(px(18.0)).bg(gpui::linear_gradient(
-            90.0,
-            gpui::linear_color_stop(gpui::rgba(p.content_bg << 8), 0.0),
-            gpui::linear_color_stop(gpui::rgba((p.content_bg << 8) | 0xff), 1.0),
-        ));
-        div().flex_shrink(1.0).min_w(px(0.0)).flex().items_center().gap_1p5().child(div().relative().min_w(px(0.0)).flex_shrink(1.0).child(row).child(fade)).child(
+        div().flex_shrink(1.0).min_w(px(0.0)).flex().items_center().gap_1p5().child(div().relative().min_w(px(0.0)).flex_shrink(1.0).child(row)).child(
             div()
                 .id("memory-cleanup")
                 .flex_none()
-                .size(px(22.0))
+                .h(px(22.0))
+                .px_2()
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap_1p5()
                 .rounded_md()
-                .bg(crate::ui::field_fill())
+                .bg(crate::ui::quiet_fill())
+                .text_size(crate::ui::tpx(12.0))
+                .whitespace_nowrap()
                 .cursor_pointer()
                 .child(gpui::svg().path("icons/wand.svg").size(px(12.0)).text_color(rgb(p.text)))
+                .child("Clean up")
                 .on_click(cx.listener(|this, _, _, cx| this.start_cleanup(cx))),
         )
     }
@@ -329,7 +328,6 @@ impl BrowseView {
                 .gap_1()
                 .rounded_md()
                 .bg(crate::ui::button_fill())
-                .when(crate::ui::is_light(), |b| b.border_1().border_color(crate::ui::field_edge()))
                 .text_size(crate::ui::tpx(11.0))
                 .cursor_pointer()
                 .hover(|s| s.bg(crate::ui::field_hover_fill()))
@@ -501,7 +499,7 @@ fn agent_card(ix: usize, row: &Row, card: browse::AgentCard) -> gpui::Stateful<g
             .items_center()
             .gap_1p5()
             .rounded_md()
-            .bg(gpui::rgba((p.field_hover << 8) | 0x88))
+            .bg(crate::ui::quiet_fill())
             .text_size(crate::ui::tpx(11.0))
             .text_color(rgb(text))
             .child(gpui::svg().path(glyph).size(px(11.0)).flex_none().text_color(rgb(text)))
@@ -682,6 +680,8 @@ impl BrowseView {
             .id("browse-list")
             .flex_1()
             .overflow_y_scroll()
+            .pt(ui::under_header(12.0))
+            .pb_3()
             .px(ui::gutter(12.0))
             .flex()
             .flex_col()
@@ -720,7 +720,7 @@ impl BrowseView {
                             .items_center()
                             .gap_1p5()
                             .rounded_md()
-                            .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                            .bg(crate::ui::quiet_fill())
                             .text_size(crate::ui::tpx(11.0))
                             .cursor_pointer()
                             .child(gpui::svg().path("icons/settings.svg").size(px(11.0)).text_color(rgb(p.text)))
@@ -887,9 +887,11 @@ impl BrowseView {
             .size_full()
             .flex()
             .flex_col()
-            .gap_2()
             .text_color(rgb(p.text))
-            .child(
+            .child(list)
+            .children(detail)
+            .children(ui::status_line(error.unwrap_or_else(|| notice.to_string())))
+            .child(ui::pinned(
                 ui::view_header(self.kind.title())
                     .child(div().flex_1())
                     .when(self.kind == Kind::Memory, |h| h.child(self.filter_chips(cx)))
@@ -907,17 +909,8 @@ impl BrowseView {
                         )
                     })
                     .when(self.kind.searchable(), |h| h.child(ui::search_box(self.search.clone()))),
-            )
-            .child(list)
-            .children(detail)
-            .child(
-                div()
-                    .px(ui::gutter(12.0))
-                    .h(px(24.0))
-                    .text_xs()
-                    .text_color(rgb(p.bad))
-                    .child(SharedString::from(error.unwrap_or_else(|| notice.to_string()))),
-            )
+            ))
+            // The sheet is last, so its scrim dims the title bar too.
             .children(sheet)
     }
 }

@@ -232,7 +232,7 @@ impl TimelineView {
                         .rounded_md()
                         .bg(crate::ui::popover_bg())
                         .border_1()
-                        .border_color(crate::ui::divider())
+                        .border_color(crate::ui::popover_edge())
                         .shadow_md()
                         .flex()
                         .flex_col()
@@ -326,7 +326,7 @@ impl TimelineView {
                         .rounded_md()
                         .bg(crate::ui::popover_bg())
                         .border_1()
-                        .border_color(crate::ui::divider())
+                        .border_color(crate::ui::popover_edge())
                         .shadow_md()
                         .flex()
                         .flex_col()
@@ -515,7 +515,56 @@ impl Render for TimelineView {
                 .px(ui::gutter(12.0))
                 .flex()
                 .flex_col()
-                .gap_2();
+                .gap_2()
+                .pt(ui::under_header(0.0));
+            let write_day = day.clone();
+            page = page.child(
+                div()
+                    .id("back")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(crate::ui::tpx(12.0))
+                    .text_color(rgb(p.muted))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(p.text)))
+                    .child(gpui::svg().path("icons/chevron-left.svg").size(px(11.0)).text_color(rgb(p.muted)))
+                    .child("Timeline")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.model.close();
+                        this.menu = false;
+                        cx.notify();
+                    })),
+            );
+            page = page.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().text_size(crate::ui::tpx(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
+                    .child(self.summarise_menu(day.as_deref(), cx))
+                    .child(
+                        div()
+                            .id("write-again")
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .h(px(24.0))
+                            .px_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_size(crate::ui::tpx(12.0))
+                            .text_color(rgb(p.muted))
+                            .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
+                            .child(gpui::svg().path("icons/refresh.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                            .child("Write again")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(day) = write_day.clone() {
+                                    this.write_again(day, cx);
+                                }
+                            })),
+                    ),
+            );
             match entry {
                 Err(reason) => {
                     let text = if self.model.loading_detail() { "Loading".to_string() } else { reason };
@@ -548,64 +597,14 @@ impl Render for TimelineView {
                     );
                 }
             }
-            let write_day = day.clone();
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(ui::view_header("Timeline"))
-                .child(
-                    div()
-                        .id("back")
-                        .px(ui::gutter(12.0))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_size(crate::ui::tpx(12.0))
-                        .text_color(rgb(p.muted))
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(rgb(p.text)))
-                        .child(gpui::svg().path("icons/chevron-left.svg").size(px(11.0)).text_color(rgb(p.muted)))
-                        .child("Timeline")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.model.close();
-                            this.menu = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px(ui::gutter(12.0))
-                        .child(div().flex_1().text_size(crate::ui::tpx(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
-                        .child(self.summarise_menu(day.as_deref(), cx))
-                        .child(
-                            div()
-                                .id("write-again")
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .h(px(24.0))
-                                .px_1p5()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .text_size(crate::ui::tpx(12.0))
-                                .text_color(rgb(p.muted))
-                                .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
-                                .child(gpui::svg().path("icons/refresh.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                                .child("Write again")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(day) = write_day.clone() {
-                                        this.write_again(day, cx);
-                                    }
-                                })),
-                        ),
-                )
                 .child(page)
+                .child(ui::pinned(ui::view_header("Timeline")))
                 .into_any_element()
         } else {
             let cards = self.model.cards(&today);
@@ -614,6 +613,8 @@ impl Render for TimelineView {
                 .id("timeline-list")
                 .flex_1()
                 .overflow_y_scroll()
+                .pt(ui::under_header(12.0))
+                .pb_3()
                 .px(ui::gutter(12.0))
                 .flex()
                 .flex_col()
@@ -644,18 +645,18 @@ impl Render for TimelineView {
                 list = list.child(self.card_view(ix, card, window, cx));
             }
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(
+                .child(list)
+                .child(ui::pinned(
                     ui::view_header("Timeline")
                         .child(div().flex_1())
                         .child(self.jump_menu(cx))
                         .child(self.summarise_menu(None, cx)),
-                )
-                .child(list)
+                ))
                 .into_any_element()
         };
 
@@ -665,15 +666,20 @@ impl Render for TimelineView {
             .flex()
             .flex_col()
             .text_color(rgb(p.text))
+            .relative()
             .child(body)
-            .child(
+            .children((!status.is_empty()).then(|| {
                 div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .w_full()
                     .px(ui::gutter(12.0))
-                    .h(px(24.0))
+                    .py_1()
                     .text_xs()
                     .text_color(rgb(if is_error { p.bad } else { p.muted }))
-                    .child(SharedString::from(status)),
-            )
+                    .child(SharedString::from(status))
+            }))
     }
 }
 

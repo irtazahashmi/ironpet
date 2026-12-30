@@ -259,9 +259,9 @@ impl NotificationsView {
             .min_w(px(160.0))
             .p_1()
             .rounded(px(8.0))
-            .bg(rgb(p.sidebar_bg))
+            .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_md()
             .flex()
             .flex_col()
@@ -320,7 +320,7 @@ impl NotificationsView {
                     })),
             )
             .child(ui::search_box(self.search.clone()));
-        let waiting = crate::waiting_view::group(&self.state.read(cx).waiting, &self.state);
+        let mut waiting = crate::waiting_view::group(&self.state.read(cx).waiting, &self.state);
         let body: AnyElement = match &self.list {
             None => div().flex_1().flex().items_center().justify_center().child(ui::muted("Loading")).into_any_element(),
             Some(Err(e)) => div().p_4().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
@@ -340,7 +340,9 @@ impl NotificationsView {
             }
             Some(Ok(l)) => {
                 let shown = model::filter(&l.notifications, &query);
-                let mut rows = div().id("notification-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
+                let mut rows = div().id("notification-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).pt(ui::under_header(12.0)).pb_3().flex().flex_col().gap_2();
+                // The waiting bubbles scroll with the list, so the list runs under the title bar.
+                rows = rows.children(waiting.take());
                 if shown.is_empty() {
                     rows = rows.child(ui::muted("No matches"));
                 }
@@ -400,9 +402,9 @@ impl NotificationsView {
             .relative()
             .flex()
             .flex_col()
-            .child(header)
-            .children(waiting)
+            .children(waiting.map(|group| div().pt(ui::under_header(0.0)).child(group)))
             .child(body)
+            .child(ui::pinned(header))
             .children(popover.map(|menu| {
                 div()
                     .absolute()
@@ -444,7 +446,7 @@ impl NotificationsView {
             use chrono::Offset;
             if self.now.is_some() { 0 } else { chrono::Local::now().offset().fix().local_minus_utc() }
         };
-        let mut page = div().id("notification-detail").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_3();
+        let mut page = div().id("notification-detail").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).pt(ui::under_header(12.0)).pb_3().flex().flex_col().gap_3();
         match self.open.as_ref().and_then(|(_, d)| d.as_ref()) {
             None => page = page.child(ui::muted("Loading")),
             Some(Err(e)) => page = page.child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
@@ -527,7 +529,7 @@ impl NotificationsView {
                 }
             }
         }
-        div().size_full().flex().flex_col().child(back).child(page).into_any_element()
+        div().size_full().relative().flex().flex_col().child(page).child(ui::pinned(back)).into_any_element()
     }
 }
 

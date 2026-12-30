@@ -73,7 +73,7 @@ impl Render for RowLabel {
             .rounded_md()
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_md()
             .text_size(crate::ui::tpx(12.0))
             .text_color(rgb(ui::palette().text))
@@ -710,7 +710,7 @@ impl MainView {
             .rounded(px(8.0))
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_lg();
         match menu {
             SidebarMenu::Sections => {
@@ -1206,7 +1206,7 @@ impl MainView {
                         .rounded_md()
                         .bg(ui::popover_bg())
                         .border_1()
-                        .border_color(ui::divider())
+                        .border_color(ui::popover_edge())
                         .shadow_md()
                         .flex()
                         .items_center()

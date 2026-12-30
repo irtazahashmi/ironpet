@@ -268,9 +268,9 @@ impl AutomationsView {
             .gap_2()
             .p_4()
             .rounded(px(12.0))
-            .bg(crate::ui::card_fill())
+            .bg(ui::dialog_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::dialog_edge())
             .shadow_lg()
             .child(
                 div()
@@ -286,7 +286,7 @@ impl AutomationsView {
                     .justify_end()
                     .gap_2()
                     .when_some(json_text, |row, text| {
-                        row.child(ui::button("copy-json", if copied { "Copied" } else { "Copy" }, p.text).on_click(
+                        row.child(ui::dialog_text_button("copy-json", if copied { "Copied" } else { "Copy" }, p.text).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                                 if let Panel::Json(panel) = &mut this.panel {
@@ -297,11 +297,11 @@ impl AutomationsView {
                         ))
                     })
                     .child(
-                        ui::button("close-panel", if action.is_some() { "Cancel" } else { "Back" }, p.text)
+                        ui::dialog_text_button("close-panel", if action.is_some() { "Cancel" } else { "Back" }, p.text)
                             .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
                     )
                     .when_some(action, |row, (label, disabled)| {
-                        let button = ui::button("submit-panel", label, p.on_accent).bg(rgb(p.accent));
+                        let button = ui::dialog_text_button("submit-panel", label, p.on_accent).bg(rgb(p.accent));
                         row.child(if disabled {
                             button.opacity(0.5)
                         } else {
@@ -366,7 +366,7 @@ impl AutomationsView {
                             .px_2()
                             .h(px(22.0))
                             .rounded_md()
-                            .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                            .bg(crate::ui::quiet_fill())
                             .text_size(crate::ui::tpx(12.0))
                             .child(SharedString::from(if self.device.is_empty() { "This host".to_string() } else { self.device.clone() }))
                             .child(gpui::svg().path("icons/chevron-down.svg").size(px(10.0)).text_color(rgb(p.muted))),

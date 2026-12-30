@@ -94,14 +94,14 @@ impl Render for ActionsView {
             .size_full()
             .flex()
             .flex_col()
+            .relative()
             .text_color(rgb(p.text))
-            .child(ui::view_header("Actions"))
             .child(
                 div()
                     .id("actions-body")
                     .flex_1()
                     .overflow_y_scroll()
-                    .py_4().px(ui::gutter(16.0))
+                    .pt(ui::under_header(16.0)).pb_4().px(ui::gutter(16.0))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -109,5 +109,6 @@ impl Render for ActionsView {
                     .child(grid)
                     .children(self.notice.clone().map(|n| div().text_sm().text_color(rgb(p.bad)).child(n))),
             )
+            .child(ui::pinned(ui::view_header("Actions")))
     }
 }

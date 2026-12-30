@@ -210,7 +210,6 @@ fn bar(title: &'static str) -> gpui::Div {
 
 /// A small grey button, as the Mac draws the ones inside a card.
 fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, colour: u32) -> gpui::Stateful<gpui::Div> {
-    let p = ui::palette();
     div()
         .id(id)
         .flex_none()
@@ -219,7 +218,7 @@ fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, 
         .flex()
         .items_center()
         .rounded_md()
-        .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+        .bg(crate::ui::quiet_fill())
         .text_size(crate::ui::tpx(11.0))
         .text_color(rgb(colour))
         .cursor_pointer()
@@ -320,7 +319,7 @@ impl AutomationsView {
                     .flex_col()
                     .rounded_lg()
                     .border_1()
-                    .border_color(ui::divider())
+                    .border_color(ui::popover_edge())
                     .bg(ui::popover_bg())
                     .shadow_md()
                     .occlude();
@@ -409,17 +408,17 @@ impl AutomationsView {
             );
         }
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(ui::view_header("Automations").child(div().flex_1()).child(ui::search_box(self.search.clone())))
             .child(
                 div()
                     .id("automation-list")
                     .flex_1()
                     .overflow_y_scroll()
-                    .py_3().px(ui::gutter(12.0))
+                    .pt(ui::under_header(12.0)).pb_3().px(ui::gutter(12.0))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -427,6 +426,7 @@ impl AutomationsView {
                     .when(none && !loaded, |col| col.child(ui::muted(empty)))
                     .child(list),
             )
+            .child(ui::pinned(ui::view_header("Automations").child(div().flex_1()).child(ui::search_box(self.search.clone()))))
             .into_any_element()
     }
 
@@ -481,16 +481,16 @@ impl AutomationsView {
             })
             .into_any_element();
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(ui::view_header("Automations"))
             .child(
                 div()
                     .id("automation-detail")
                     .flex_1()
-                    .overflow_y_scroll().px(ui::gutter(0.0))
+                    .overflow_y_scroll().pt(ui::under_header(0.0)).px(ui::gutter(0.0))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -577,6 +577,7 @@ impl AutomationsView {
                         ),
                     ),
             )
+            .child(ui::pinned(ui::view_header("Automations")))
             .into_any_element()
     }
 
@@ -679,17 +680,18 @@ impl AutomationsView {
             }
         };
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(ui::view_header("Automations"))
             .child(
                 div()
                     .id("automation-logs")
                     .flex_1()
                     .min_h_0()
-                    .py_3()
+                    .pt(ui::under_header(12.0))
+                    .pb_3()
                     .px(ui::gutter(12.0))
                     .flex()
                     .flex_col()
@@ -718,7 +720,7 @@ impl AutomationsView {
                                 .px_2()
                                 .h(px(22.0))
                                 .rounded_md()
-                                .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+                                .bg(crate::ui::quiet_fill())
                                 .text_size(crate::ui::tpx(12.0))
                                 .child(SharedString::from(which))
                                 .child(icon("icons/chevron-down.svg", 10.0, p.muted)),
@@ -775,6 +777,7 @@ impl AutomationsView {
                     )
                     .child(div().flex_none().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child("Logs older than 14 days are deleted. Change this under Automations in the ironpet window on the host.")),
             )
+            .child(ui::pinned(ui::view_header("Automations")))
             .into_any_element()
     }
 }
@@ -808,20 +811,12 @@ impl Render for AutomationsView {
             .flex_col()
             .text_color(rgb(p.text))
             .child(page)
-            .child(div().flex_none().px(ui::gutter(12.0)).h(px(22.0)).text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(status))
+            .children((!status.is_empty()).then(|| {
+                div().absolute().bottom_0().left_0().w_full().px(ui::gutter(12.0)).py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(status)
+            }))
             .when_some(sheet, |root, sheet| {
                 root.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(gpui::rgba(0x00000066))
-                        .occlude()
-                        .child(sheet),
+                    ui::dialog_scrim().child(sheet),
                 )
             })
     }

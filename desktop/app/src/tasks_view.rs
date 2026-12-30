@@ -37,6 +37,9 @@ struct Panel {
 
 pub struct TasksView {
     state: Entity<AppState>,
+    /// The list's scroll position, and a position a preview asks for once the list has been laid out.
+    list_scroll: gpui::ScrollHandle,
+    scroll_to: Option<f32>,
     /// The Add a task form: its fields, and the choices it keeps.
     add_title: Entity<TextInput>,
     add_notes: Entity<TextInput>,
@@ -84,6 +87,8 @@ pub struct PreviewCase {
     pub resolved_open: bool,
     /// An item ticked in this visit.
     pub ticked: Option<&'static str>,
+    /// The list scrolled down by this many points, so rows sit under the title bar.
+    pub scrolled: Option<f32>,
 }
 
 impl TasksView {
@@ -136,6 +141,8 @@ impl TasksView {
             add_label,
             adding: false,
             add_line: cx.focus_handle().tab_stop(true),
+            list_scroll: gpui::ScrollHandle::new(),
+            scroll_to: None,
             refocus_add: false,
             form: AddForm::default(),
             add_picks_date: false,
@@ -178,6 +185,7 @@ impl TasksView {
             view.open_details(id, cx);
         }
         view.due_row = case.due_menu.map(str::to_string);
+        view.scroll_to = case.scrolled;
         view
     }
 
@@ -432,7 +440,7 @@ impl TasksView {
             .px_2p5()
             .h(px(24.0))
             .rounded_md()
-            .bg(ui::field_fill())
+            .bg(ui::quiet_fill())
             .border_1()
             .border_color(if chosen { rgb(p.accent) } else { gpui::rgba(0) })
             .text_size(crate::ui::tpx(12.0))
@@ -1158,7 +1166,7 @@ impl TasksView {
             .rounded_md()
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider());
+            .border_color(ui::popover_edge());
         match menu {
             Menu::Group => {
                 for (ix, group) in GroupBy::ALL.into_iter().enumerate() {
@@ -1309,12 +1317,26 @@ impl Render for TasksView {
         let group_label = self.filter.group_by.label();
         let label_text = self.filter.label.clone().unwrap_or_else(|| "Labels".into());
         let menu = self.menu;
+        // A preview asks for a scroll position. The list can scroll only after it has been laid out once, so it waits for a frame.
+        if let Some(y) = self.scroll_to {
+            if self.list_scroll.max_offset().y > px(0.0) {
+                self.list_scroll.set_offset(gpui::point(px(0.0), -px(y)));
+                self.scroll_to = None;
+            } else {
+                cx.notify();
+            }
+        }
 
         let mut list = div()
             .id("task-list")
+            .debug_selector(|| "task-list".to_string())
+            .track_scroll(&self.list_scroll)
             .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
             .px(ui::gutter(12.0))
+            // The title bar floats over the list, so the first row starts below it and scrolls up under it.
+            .pt(ui::under_header(12.0))
             .pb_4()
             .flex()
             .flex_col()
@@ -1358,7 +1380,7 @@ impl Render for TasksView {
                             .rounded(px(8.0))
                             .bg(ui::popover_bg())
                             .border_1()
-                            .border_color(ui::divider())
+                            .border_color(ui::popover_edge())
                             .child(self.due_choices(&task.id, self.due_picks_date, cx)),
                     );
                 }
@@ -1444,13 +1466,14 @@ impl Render for TasksView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .relative()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(header)
-                    .when_some(menu, |col, m| col.child(self.menu_panel(m, labels, cx)))
                     .child(list)
-                    .child(div().flex_none().px(ui::gutter(12.0)).h(px(24.0)).text_xs().text_color(rgb(p.bad)).child(status)),
+                    .children(ui::status_line(status))
+                    .child(ui::pinned(header))
+                    .when_some(menu, |col, m| col.child(div().absolute().top(ui::under_header(0.0)).left_0().w_full().child(self.menu_panel(m, labels, cx)))),
             )
             .children(details)
     }
@@ -1514,6 +1537,22 @@ mod view_tests {
 
     fn sent(rx: &Receiver<Command>) -> Vec<TaskCommand> {
         rx.try_iter().filter_map(|c| if let Command::Tasks(t) = c { Some(t) } else { None }).filter(|t| *t != TaskCommand::Refresh).collect()
+    }
+
+    /// The list runs under the title bar and down to the window's bottom edge, and the bar spans the window while the list keeps
+    /// its column.
+    #[gpui::test]
+    fn the_inbox_list_runs_under_the_title_bar_to_the_bottom_edge(cx: &mut TestAppContext) {
+        let (_view, _state, _rx, vcx) = view(cx);
+        crate::ui::set_content_width(1400.0);
+        vcx.simulate_resize(gpui::size(px(1400.0), px(700.0)));
+        vcx.run_until_parked();
+        let bar = vcx.debug_bounds("title-bar").expect("the title bar is drawn");
+        let list = vcx.debug_bounds("task-list").expect("the list is drawn");
+        assert_eq!(bar.size.width, px(1400.0), "the bar spans the window");
+        assert_eq!(list.top(), bar.top(), "the list scrolls under the bar");
+        assert_eq!(list.bottom(), px(700.0), "the list reaches the window's bottom edge");
+        crate::ui::set_content_width(0.0);
     }
 
     #[gpui::test]

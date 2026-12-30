@@ -725,7 +725,7 @@ impl DashboardsView {
             Some(Ok(v)) => v.updated.as_deref().and_then(|t| dashboards::updated_label(t, self.now.unwrap_or_else(ironpet_shell_core::inbox::now))),
             _ => None,
         };
-        let mut page = div().id("dashboard-page").flex_1().min_h_0().overflow_y_scroll().py_4().px(ui::gutter(16.0)).flex().flex_col().gap_3();
+        let mut page = div().id("dashboard-page").flex_1().min_h_0().overflow_y_scroll().pt(ui::under_header(16.0)).pb_4().px(ui::gutter(16.0)).flex().flex_col().gap_3();
         if let Some(notice) = open.notice.clone().or_else(|| self.problem.clone()) {
             page = page.child(
                 div()
@@ -794,15 +794,8 @@ impl DashboardsView {
                 }
             }
         }
-        let header = div()
-            .flex_none()
-            .flex()
-            .items_center()
+        let header = ui::bar()
             .gap_2()
-            .h(px(ui::HEADER_HEIGHT))
-            .px_4()
-            .border_b_1()
-            .border_color(ui::divider())
             .when(self.model.can_go_back(), |h| {
                 h.child(
                     div()
@@ -829,7 +822,7 @@ impl DashboardsView {
                     cx.notify();
                 }),
             ));
-        div().flex_1().min_h_0().flex().flex_col().child(header).child(page).into_any_element()
+        div().relative().flex_1().min_h_0().flex().flex_col().child(page).child(ui::pinned(header)).into_any_element()
     }
 
     fn header_button(&self, id: &'static str, icon: &'static str, on: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> gpui::Stateful<gpui::Div> {
@@ -1008,7 +1001,7 @@ impl DashboardsView {
             .rounded(px(8.0))
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_md()
             .flex()
             .flex_col()
@@ -1093,7 +1086,7 @@ impl DashboardsView {
             .rounded(px(10.0))
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_md()
             .flex()
             .flex_col()
@@ -1142,18 +1135,7 @@ impl DashboardsView {
     /// A question of the script, or a sheet, over the page.
     fn overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = ui::palette();
-        let backdrop = || {
-            div()
-                .absolute()
-                .top(px(0.0))
-                .left(px(0.0))
-                .size_full()
-                .occlude()
-                .bg(rgba(0x00000099))
-                .flex()
-                .items_center()
-                .justify_center()
-        };
+        let backdrop = ui::dialog_scrim;
         if self.delete_asked {
             let title = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)).map(|d| d.title.clone()).unwrap_or_default();
             return Some(
@@ -1163,7 +1145,9 @@ impl DashboardsView {
                             .w(px(360.0))
                             .p_4()
                             .rounded(px(12.0))
-                            .bg(rgb(p.sidebar_bg))
+                            .bg(ui::dialog_bg())
+                            .border_1()
+                            .border_color(ui::dialog_edge())
                             .flex()
                             .flex_col()
                             .gap_2()
@@ -1174,11 +1158,11 @@ impl DashboardsView {
                                     .flex()
                                     .justify_end()
                                     .gap_2()
-                                    .child(ui::button("delete-no", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                                    .child(ui::dialog_text_button("delete-no", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
                                         this.delete_asked = false;
                                         cx.notify();
                                     })))
-                                    .child(ui::button("delete-yes", "Delete dashboard", p.bad).on_click(cx.listener(|this, _, _, cx| this.delete(cx)))),
+                                    .child(ui::dialog_text_button("delete-yes", "Delete dashboard", p.bad).on_click(cx.listener(|this, _, _, cx| this.delete(cx)))),
                             ),
                     )
                     .into_any_element(),
@@ -1193,13 +1177,15 @@ impl DashboardsView {
                                 .w(px(520.0))
                                 .max_h(px(560.0))
                                 .rounded(px(12.0))
-                                .bg(rgb(p.sidebar_bg))
+                                .bg(ui::dialog_bg())
+                            .border_1()
+                            .border_color(ui::dialog_edge())
                                 .flex()
                                 .flex_col()
                                 .child(div().id("capabilities-body").overflow_y_scroll().p_3().child(self.approval(view, cx)))
                                 .child(
                                     div().flex().justify_end().px_3().pb_3().child(
-                                        ui::button("capabilities-close", "Close", p.text).on_click(cx.listener(|this, _, _, cx| {
+                                        ui::dialog_text_button("capabilities-close", "Close", p.text).on_click(cx.listener(|this, _, _, cx| {
                                             this.capabilities = false;
                                             cx.notify();
                                         })),
@@ -1219,7 +1205,9 @@ impl DashboardsView {
                             .w(px(340.0))
                             .p_4()
                             .rounded(px(12.0))
-                            .bg(rgb(p.sidebar_bg))
+                            .bg(ui::dialog_bg())
+                            .border_1()
+                            .border_color(ui::dialog_edge())
                             .flex()
                             .flex_col()
                             .gap_2()
@@ -1230,8 +1218,8 @@ impl DashboardsView {
                                     .flex()
                                     .justify_end()
                                     .gap_2()
-                                    .child(ui::button("confirm-no", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))))
-                                    .child(ui::button("confirm-yes", "OK", p.text).on_click(cx.listener(|this, _, _, cx| this.answer(true, cx)))),
+                                    .child(ui::dialog_text_button("confirm-no", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))))
+                                    .child(ui::dialog_text_button("confirm-yes", "OK", p.text).on_click(cx.listener(|this, _, _, cx| this.answer(true, cx)))),
                             ),
                     )
                     .into_any_element(),
@@ -1252,7 +1240,9 @@ impl DashboardsView {
                         .w(px(480.0))
                         .max_h(px(520.0))
                         .rounded(px(12.0))
-                        .bg(rgb(p.sidebar_bg))
+                        .bg(ui::dialog_bg())
+                            .border_1()
+                            .border_color(ui::dialog_edge())
                         .flex()
                         .flex_col()
                         .child(
@@ -1270,7 +1260,7 @@ impl DashboardsView {
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .child(SharedString::from(sheet.text.clone().unwrap_or_default())),
                                 )
-                                .child(ui::button("sheet-done", "Done", p.text).on_click(cx.listener(move |this, _, _, cx| {
+                                .child(ui::dialog_text_button("sheet-done", "Done", p.text).on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(action) = close.clone() {
                                         this.enqueue(Outgoing::click(&action), cx);
                                     }
@@ -1344,7 +1334,7 @@ impl Render for DashboardsView {
             .flex_col()
             .text_color(rgb(p.text))
             .child(body)
-            .when(!status.is_empty(), |c| c.child(div().px_3().h(px(24.0)).text_xs().text_color(rgb(p.bad)).child(SharedString::from(status))))
+            .when(!status.is_empty(), |c| c.child(div().absolute().bottom_0().left_0().w_full().px_3().py_1().text_xs().text_color(rgb(p.bad)).child(SharedString::from(status))))
             .children(popover)
             .children(overlay)
     }

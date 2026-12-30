@@ -166,19 +166,9 @@ impl SettingsView {
                     }))),
             );
         Some(
-            div()
+            ui::dialog_scrim()
                 .id("models-delete-sheet")
-                .absolute()
-                .top(px(0.0))
-                .bottom(px(0.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgba(0x00000066))
-                .occlude()
-                .child(div().w(px(420.0)).p_4().rounded(px(10.0)).bg(rgb(p.sidebar_bg)).border_1().border_color(ui::divider()).shadow_lg().child(card)),
+                .child(ui::dialog_card(420.0).child(card)),
         )
     }
 }

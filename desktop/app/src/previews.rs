@@ -2947,7 +2947,7 @@ const AGENTS_SCROLL: f32 = 820.0;
 const SESSIONS_SCROLL: f32 = 1400.0;
 
 /// The Inbox preview with nothing special open: By date, as the Mac shows it first.
-const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None };
+const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None, scrolled: None };
 
 const SHOTS: &[Shot] = &[
     Shot {
@@ -3087,6 +3087,58 @@ const SHOTS: &[Shot] = &[
         onboarding_step: None,
         chat: None,
         inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "w1400-chat",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "w1400-inbox",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "scrolled-chat",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "scrolled-inbox",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { scrolled: Some(240.0), ..PC }),
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
@@ -5972,6 +6024,11 @@ fn open_shot(
     } else if shot.name.starts_with("main-tasks") && !shot.name.ends_with("-extra-large") {
         // As tall as the Mac's Inbox designs, so Resolved today at the bottom shows.
         options(780.0, 1000.0, false)
+    } else if shot.name == "scrolled-chat" {
+        // Too short for the whole chat, which opens at its end, so the older messages sit under the title bar.
+        options(780.0, 380.0, false)
+    } else if shot.name.starts_with("w1400-") {
+        options(1400.0, 900.0, false)
     } else if shot.name.starts_with("wide-") {
         // 1,600 points wide, to check that titles and content line up on a wide window.
         options(1600.0, 900.0, false)

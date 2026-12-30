@@ -1365,7 +1365,7 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll)
             .child(
                 div()
-                    .py_5().px(ui::gutter(20.0))
+                    .pt(ui::under_header(20.0)).pb_5().px(ui::gutter(20.0))
                     .flex()
                     .flex_col()
                     .gap_5()
@@ -1375,28 +1375,10 @@ impl Render for SettingsView {
             );
         // Add Rule is a sheet over the whole page, with Cancel and Add, as on the Mac.
         let sheet = (self.adding_rule && self.tab == SettingsTab::WritingStyle).then(|| {
-            div()
+            ui::dialog_scrim()
                 .id("add-rule-sheet")
-                .absolute()
-                .top(px(0.0))
-                .bottom(px(0.0))
-                .left(px(0.0))
-                .right(px(0.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgba(0x00000066))
-                .occlude()
                 .child(
-                    div()
-                        .w(px(420.0))
-                        .p_4()
-                        .rounded(px(10.0))
-                        .bg(rgb(p.sidebar_bg))
-                        .border_1()
-                        .border_color(ui::divider())
-                        .shadow_lg()
-                        .child(self.add_rule_card(cx)),
+                    ui::dialog_card(420.0).child(self.add_rule_card(cx)),
                 )
         });
         div()
@@ -1411,10 +1393,11 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w(px(0.0))
                     .h_full()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .child(ui::view_header(self.tab.label()))
-                    .child(content),
+                    .child(content)
+                    .child(ui::pinned(ui::view_header(self.tab.label()))),
             )
             .children(sheet)
             .children((self.tab == SettingsTab::Models).then(|| self.delete_model_sheet(cx)).flatten())

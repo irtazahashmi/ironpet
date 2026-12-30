@@ -452,8 +452,8 @@ impl BrowseView {
             .flex()
             .flex_col()
             .text_color(rgb(p.text))
-            .child(self.trail_header(cx))
-            .child(div().id("memory-body").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(0.0)).child(body))
+            .child(div().id("memory-body").flex_1().min_h_0().overflow_y_scroll().pt(ui::under_header(0.0)).px(ui::gutter(0.0)).child(body))
+            .child(ui::pinned(self.trail_header(cx)))
             .children(merge)
             .into_any_element()
     }
@@ -1013,12 +1013,12 @@ impl BrowseView {
         }
         let count = selected.len();
         let chosen = selected.clone();
-        Some(modal(
+        Some(ui::dialog(
             div()
                 .flex()
                 .items_center()
                 .child(div().flex_1().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(format!("Merge into {title}"))))
-                .child(small("merge-cancel", 0, "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                .child(ui::dialog_button_view(("merge-cancel", 0usize), "Cancel").on_click(cx.listener(|this, _, _, cx| {
                     this.ui.merge = None;
                     cx.notify();
                 })))
@@ -1075,29 +1075,16 @@ impl BrowseView {
                         div()
                             .flex()
                             .gap_1p5()
-                            .child(small("approve", ix, "Approve", p.text).on_click(cx.listener(move |this, _, _, cx| this.answer_proposal(apply_id.clone(), true, cx))))
-                            .child(small("skip", ix, "Skip", p.text).on_click(cx.listener(move |this, _, _, cx| this.answer_proposal(skip_id.clone(), false, cx)))),
+                            .child(ui::dialog_button_view(("approve", ix), "Approve").on_click(cx.listener(move |this, _, _, cx| this.answer_proposal(apply_id.clone(), true, cx))))
+                            .child(ui::dialog_button_view(("skip", ix), "Skip").on_click(cx.listener(move |this, _, _, cx| this.answer_proposal(skip_id.clone(), false, cx)))),
                     ),
             );
         }
         Some(
-            div()
-                .absolute()
-                .size_full()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgba(0x00000066))
+            ui::dialog_scrim()
                 .child(
-                    div()
-                        .w(px(460.0))
+                    ui::dialog_card(460.0)
                         .h(px(400.0))
-                        .p_4()
-                        .rounded(px(12.0))
-                        .bg(rgb(p.content_bg))
-                        .border_1()
-                        .border_color(crate::ui::field_edge())
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -1106,7 +1093,7 @@ impl BrowseView {
                                 .flex()
                                 .items_center()
                                 .child(div().flex_1().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::BOLD).child("Clean up memory"))
-                                .child(small("cleanup-done", 0, "Done", p.text).on_click(cx.listener(|this, _, _, cx| {
+                                .child(ui::dialog_button_view(("cleanup-done", 0usize), "Done").on_click(cx.listener(|this, _, _, cx| {
                                     this.cleanup = None;
                                     cx.notify();
                                 }))),
@@ -1117,7 +1104,7 @@ impl BrowseView {
                             message.unwrap_or_default()
                         }))
                         .child(list)
-                        .child(div().flex().child(small("cleanup-again", 0, "Run again", p.text).on_click(cx.listener(|this, _, _, cx| {
+                        .child(div().flex().child(ui::dialog_button_view(("cleanup-again", 0usize), "Run again").on_click(cx.listener(|this, _, _, cx| {
                             if !this.cleanup.as_ref().is_some_and(|c| c.running) {
                                 this.start_cleanup(cx);
                             }
@@ -1129,7 +1116,6 @@ impl BrowseView {
 }
 
 fn small(id: &'static str, ix: usize, label: &'static str, colour: u32) -> gpui::Stateful<gpui::Div> {
-    let p = ui::palette();
     div()
         .id((id, ix))
         .h(px(20.0))
@@ -1137,7 +1123,7 @@ fn small(id: &'static str, ix: usize, label: &'static str, colour: u32) -> gpui:
         .flex()
         .items_center()
         .rounded_md()
-        .bg(gpui::rgba((p.field_hover << 8) | 0xaa))
+        .bg(crate::ui::quiet_fill())
         .text_size(crate::ui::tpx(11.0))
         .text_color(rgb(colour))
         .cursor_pointer()
@@ -1167,31 +1153,3 @@ fn primary(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .child(label)
 }
 
-/// A sheet over the screen: a title row, then the parts.
-fn modal(title: gpui::AnyElement, parts: Vec<gpui::AnyElement>) -> gpui::AnyElement {
-    let p = ui::palette();
-    div()
-        .absolute()
-        .size_full()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(gpui::rgba(0x00000066))
-        .child(
-            div()
-                .w(px(460.0))
-                .h(px(400.0))
-                .p_4()
-                .rounded(px(12.0))
-                .bg(rgb(p.content_bg))
-                .border_1()
-                .border_color(crate::ui::field_edge())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(title)
-                .children(parts),
-        )
-        .into_any_element()
-}

@@ -244,7 +244,7 @@ impl super::ChatView {
             .rounded(px(12.0))
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_lg()
             .text_color(rgb(p.text))
             .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _: &mut Window, cx| {

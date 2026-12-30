@@ -1336,7 +1336,7 @@ impl ChatView {
             .rounded(px(8.0))
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::divider())
+            .border_color(ui::popover_edge())
             .shadow_lg()
             .text_color(rgb(ui::palette().text))
             .child(item("menu-reply", "Reply").on_click(cx.listener(move |this, _, window, cx| this.quote(&reply_id, false, window, cx))))
@@ -1571,7 +1571,7 @@ impl ChatView {
             .rounded(px(12.0))
             .bg(crate::ui::popover_bg())
             .border_1()
-            .border_color(crate::ui::divider())
+            .border_color(crate::ui::popover_edge())
             .shadow_lg()
             .child(
                 div()
@@ -1600,9 +1600,8 @@ impl ChatView {
                         .flex()
                         .flex_col()
                         .rounded(px(7.0))
-                        .bg(crate::ui::field_fill())
-                        .border_1()
-                        .border_color(crate::ui::field_edge())
+                        // The Mac groups the pickers on a slightly lighter block, with no fill or frame of their own.
+                        .bg(crate::ui::popover_picker())
                         .child(
                             div()
                                 .id(("section", ix))
@@ -1629,7 +1628,7 @@ impl ChatView {
                             .overflow_y_scroll()
                             .p_1()
                             .border_t_1()
-                            .border_color(crate::ui::field_edge())
+                            .border_color(crate::ui::popover_edge())
                             .flex()
                             .flex_col();
                         // The folders are the server's. On another computer they are not folders here.
@@ -1729,7 +1728,7 @@ impl ChatView {
             .child(
                 panel.child(
                     div().flex().child(
-                        ui::button("popover-settings", "Open Settings", p.text).on_click(cx.listener(|this, _, _, cx| {
+                        ui::button("popover-settings", "Open Settings", p.text).bg(crate::ui::popover_button()).on_click(cx.listener(|this, _, _, cx| {
                             this.popover = None;
                             cx.emit(OpenSettings);
                             cx.notify();
@@ -1749,7 +1748,7 @@ impl Focusable for ChatView {
 /// A round button beside the message field.
 /// A solid base for what floats over the messages, so its text does not mix with theirs.
 fn over_messages() -> gpui::Div {
-    div().block_mouse_except_scroll().rounded(px(10.0)).bg(ui::composer_fill())
+    div().block_mouse_except_scroll().rounded(px(10.0)).bg(ui::popover_bg())
 }
 
 fn round_button(id: &'static str, icon: &'static str) -> gpui::Stateful<gpui::Div> {
@@ -1854,6 +1853,7 @@ impl Render for ChatView {
 
         let mut transcript = div()
             .id("transcript")
+            .debug_selector(|| "chat-transcript".to_string())
             .key_context("ChatTranscript")
             .track_focus(&self.transcript_focus)
             .on_action(cx.listener(Self::copy_selection))
@@ -1863,7 +1863,8 @@ impl Render for ChatView {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .pt_3()
+            // The title bar floats over the messages, so the first row starts below it and scrolls up under it.
+            .pt(crate::ui::under_header(12.0))
             // The composer floats over the messages. At the end the last row stands clear of it as far as on the Mac.
             .pb(self.foot + if typing { TYPING_GAP } else { END_GAP })
             .px(crate::ui::gutter(14.0))
@@ -2041,6 +2042,7 @@ impl Render for ChatView {
                     .child(
                         div()
                             .id("composer")
+                            .debug_selector(|| "composer".to_string())
                             .block_mouse_except_scroll()
                             .relative()
                             .flex_1()
@@ -2119,41 +2121,6 @@ impl Render for ChatView {
             .flex()
             .flex_col()
             .text_color(rgb(p.text))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    // The Mac's chat uses the same header as every page, so its title sits where theirs do.
-                    .px(crate::ui::gutter(16.0))
-                    .h(px(crate::ui::HEADER_HEIGHT))
-                    .border_b_1()
-                    .border_color(crate::ui::divider())
-                    .child(self.avatar(cx, 24.0))
-                    .child(
-                        div()
-                            .text_size(crate::ui::tpx(15.0))
-                            .font_weight(FontWeight::BOLD)
-                            .child(SharedString::from(title)),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        crate::ui::claims_press(div().id("chat-settings"))
-                            .p_1p5()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(popover.is_some(), |b| b.bg(crate::ui::hover_fill()))
-                            .hover(|s| s.bg(crate::ui::hover_fill()))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(cx)))
-                            .child(
-                                gpui::svg()
-                                    .path("icons/sliders.svg")
-                                    .size(px(18.0))
-                                    .text_color(rgb(p.muted)),
-                            ),
-                    ),
-            )
             .child(canvas(|_, _, _| (), {
                 let view = cx.entity();
                 move |_, _, window, _| {
@@ -2176,7 +2143,7 @@ impl Render for ChatView {
                     });
                 }
             }).absolute().size_full())
-            .child(div().relative().flex_1().min_h_0().child(transcript).child(self.ask_layer(cx)).child(foot).when(self.new_below, |body| {
+            .child(div().absolute().top_0().left_0().size_full().child(transcript).child(self.ask_layer(cx)).child(foot).when(self.new_below, |body| {
                 body.child(
                     div().absolute().bottom(self.foot + px(8.0)).left_0().w_full().flex().justify_center().child(
                         over_messages()
@@ -2202,6 +2169,39 @@ impl Render for ChatView {
                     ),
                 )
             }))
+                        .child(
+                // The Mac's chat uses the same title bar as every page.
+                crate::ui::bar()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .gap_2()
+                    .child(self.avatar(cx, 24.0))
+                    .child(
+                        div()
+                            .text_size(crate::ui::tpx(15.0))
+                            .font_weight(FontWeight::BOLD)
+                            .child(SharedString::from(title)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        crate::ui::claims_press(div().id("chat-settings"))
+                            .debug_selector(|| "chat-settings".to_string())
+                            .p_1p5()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(popover.is_some(), |b| b.bg(crate::ui::hover_fill()))
+                            .hover(|s| s.bg(crate::ui::hover_fill()))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(cx)))
+                            .child(
+                                gpui::svg()
+                                    .path("icons/sliders.svg")
+                                    .size(px(18.0))
+                                    .text_color(rgb(p.muted)),
+                            ),
+                    ),
+            )
             .children(popover.map(|model| self.popover_panel(&model, cx)))
             .children(self.menu.clone().map(|menu| self.row_menu(&menu, cx)))
     }
@@ -2316,6 +2316,26 @@ mod tests {
         let vcx = VisualTestContext::from_window(window.into(), cx);
         vcx.run_until_parked();
         (state, window, vcx, received)
+    }
+
+    /// At 1,400 px the title bar spans the window: its button sits 16 px from the right edge, while the messages and the message
+    /// field stay in their 840 px column. The scroll area runs under the bar, so its top is the bar's top.
+    #[gpui::test]
+    fn the_title_bar_spans_the_window_and_the_messages_run_under_it(cx: &mut TestAppContext) {
+        let (_state, _window, mut vcx, _received) = with_background(cx, serde_json::json!([]));
+        crate::ui::set_content_width(1400.0);
+        vcx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+        vcx.run_until_parked();
+        let bar = vcx.debug_bounds("title-bar").expect("the title bar is drawn");
+        let button = vcx.debug_bounds("chat-settings").expect("the settings button is drawn");
+        let composer = vcx.debug_bounds("composer").expect("the message field is drawn");
+        let transcript = vcx.debug_bounds("chat-transcript").expect("the messages are drawn");
+        assert_eq!(bar.size.width, px(1400.0), "the bar spans the window");
+        assert_eq!(button.right(), px(1400.0 - 16.0), "the right-hand button is 16 px from the window's edge");
+        assert!(composer.size.width <= px(840.0), "the message field stays in its column, it is {:?} wide", composer.size.width);
+        assert!(composer.size.width < bar.size.width);
+        assert_eq!(transcript.top(), bar.top(), "the messages scroll under the bar");
+        crate::ui::set_content_width(0.0);
     }
 
     fn centre(bounds: gpui::Bounds<Pixels>) -> gpui::Point<Pixels> {
