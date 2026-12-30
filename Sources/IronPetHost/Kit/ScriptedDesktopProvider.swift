@@ -8,21 +8,21 @@ import IronPetCore
 /// screen's tree whose line holds `Name`, so a script does not depend on the numbers of a tree. The tree is read from the screen block
 /// of the turn (`[12] button "Name"`), so the ids are the ones the agent itself would give.
 // @unchecked Sendable: `next` is only touched under `lock`; `turns` never changes after init.
-final class ScriptedDesktopProvider: DesktopModelProvider, @unchecked Sendable {
-    static let variable = "IRONPET_DESKTOP_SCRIPT"
-    let name = "Scripted model"
+package final class ScriptedDesktopProvider: DesktopModelProvider, @unchecked Sendable {
+    package static let variable = "IRONPET_DESKTOP_SCRIPT"
+    package let name = "Scripted model"
     private let lock = NSLock()
     private var turns: [[DesktopToolCall]]
     private var next = 0
 
-    init?(environment: [String: String] = ProcessInfo.processInfo.environment) {
+    package init?(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let path = environment[Self.variable], let data = FileManager.default.contents(atPath: path),
               let list = try? JSONSerialization.jsonObject(with: data) as? [[[String: Any]]] else { return nil }
         turns = list.map { $0.compactMap { item in (item["name"] as? String).map { DesktopToolCall(name: $0, args: item["args"] as? [String: Any] ?? [:]) } } }
     }
 
     /// Replaces `"@Name"` values (also inside lists and objects) by the id of the line that holds `Name`.
-    static func resolve(_ value: [String: Any], in tree: String) -> [String: Any] {
+    package static func resolve(_ value: [String: Any], in tree: String) -> [String: Any] {
         func walk(_ any: Any) -> Any {
             if let text = any as? String, text.hasPrefix("@") {
                 let label = String(text.dropFirst())
@@ -38,7 +38,7 @@ final class ScriptedDesktopProvider: DesktopModelProvider, @unchecked Sendable {
         return value.mapValues(walk)
     }
 
-    func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
+    package func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         let index: Int = lock.withLock { defer { next += 1 }; return next }
         var calls = index < turns.count ? turns[index] : []

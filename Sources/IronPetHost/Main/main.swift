@@ -76,7 +76,7 @@ struct IronPetHostMain {
             // A server that does not read its own screen keeps what desktop apps send.
             host.add(ClientHostCapture.hostExtension())
             #endif
-            #if os(Windows)
+            #if !os(macOS)
             // The voice agent acts through the desktop app's tool channel, on this computer or another.
             host.add(HostDesktopAgent.hostExtension())
             #endif

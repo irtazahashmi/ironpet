@@ -1,10 +1,9 @@
-#if os(Windows)
 import Foundation
 import IronPetCore
 import IronPetKit
 
-/// The voice agent on a Windows server. The engine is the Mac server's: `DesktopAgent` and `DesktopAgentRunner` carry a request from a
-/// recording to the end and publish what the avatar, the card and the marker show. Windows has none of the Mac adapters, so the base
+/// The voice agent on a Windows or Linux server. The engine is the Mac server's: `DesktopAgent` and `DesktopAgentRunner` carry a request from a
+/// recording to the end and publish what the avatar, the card and the marker show. These servers have none of the Mac adapters, so the base
 /// screen refuses every call, and every run goes through `makeRemoteScreen`: the tool channel of the desktop app that spoke, which is
 /// the one on this computer or one on another. The recording is read by the models of this computer when no voice key is set.
 @MainActor
@@ -15,20 +14,32 @@ package final class HostDesktopAgent {
     }
 
     package private(set) var runner: DesktopAgentRunner?
+    /// A model that replaces the keys' choice, for a test or a check with a made-up model. Nil reads the settings.
+    package var model: (() -> DesktopModelProvider?)?
+    private var refusing: RefusingDeviceCalls?
     private var configToken: ChangeToken?
 
     package init() {}
 
+    /// How many calls reached the base screen, which refuses all of them. Every run goes through a desktop app, so this stays 0.
+    package var refusedCalls: Int { refusing?.refused ?? 0 }
+
     package func start(on host: HostApp) {
         guard runner == nil else { return }
         let config = ConfigStore.shared
-        let base = DeviceDesktopScreen(device: RefusingDeviceCalls())
+        let refusing = RefusingDeviceCalls()
+        self.refusing = refusing
+        let base = DeviceDesktopScreen(device: refusing)
         let agent = DesktopAgent(screen: base, fastPath: DesktopFastPath(appExists: { _ in false }))
         agent.fastPath.removesFillers = { config.config.voice.removeFillerWords }
         agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         agent.locked = { false }
         agent.modeOn = { false }
-        agent.makeProvider = { [weak agent] in
+        agent.makeProvider = { [weak self, weak agent] in
+            if let model = self?.model { return model() }
+            #if DEBUG
+            if let scripted = ScriptedDesktopProvider() { return scripted }
+            #endif
             // Anthropic and OpenAI with the server's keys. The Codex CLI needs a launcher this host does not have, so ChatGPT plan is not
             // offered here and the choice reads as a missing key.
             switch DesktopProviders(keys: BuiltinAgent.keys, transport: WholeBodyDesktopTransport(), codex: nil).resolve(config.config.desktopControl) {
@@ -77,4 +88,3 @@ package final class HostDesktopAgent {
         runner?.closeHelper()
     }
 }
-#endif

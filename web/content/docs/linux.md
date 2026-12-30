@@ -36,12 +36,20 @@ The package is not signed with an apt key. Check it against the `.sha256` file f
 
 ## What does not work on Linux yet
 
-- **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has on-device speech once you download the models (see [Voice](/docs/voice/#on-a-windows-or-linux-server)), and no voice agent (a desktop app on Linux cannot use one either, but one on Windows or a Mac can use a Mac or Windows server), and it does not read its own screen. It does keep the screen history that desktop apps send it, when you turn on Screen capture in the server's Settings (off by default), and the journal, the weekly review and the writing style learning use that history. The server does not record meetings itself. The desktop app on the same or another computer records them, see [Meeting transcripts](/docs/meetings/#recording-on-windows-and-linux). Each feature page has a Systems line.
+- **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has on-device speech once you download the models (see [Voice](/docs/voice/#on-a-windows-or-linux-server)), and it does not read its own screen. The desktop app on Linux has no voice agent, but the server does run it for a desktop app on a Mac or Windows (see below). It does keep the screen history that desktop apps send it, when you turn on Screen capture in the server's Settings (off by default), and the journal, the weekly review and the writing style learning use that history. The server does not record meetings itself. The desktop app on the same or another computer records them, see [Meeting transcripts](/docs/meetings/#recording-on-windows-and-linux). Each feature page has a Systems line.
 - **Notifications need a notification service.** The app shows its notifications (bubbles, approvals that wait for you, update notices) through the desktop's notification service on D-Bus. A click opens the matching window. Buttons such as Approve and Reject show when the service lists "actions"; without it the notification ends with "Answer in IronPet" and you answer in the app. The body is shown as plain text. When no service answers, the app writes one line per notification to the log, which is the terminal output of `ironpet`.
 - **No reply drafts.** Fill this field is not available on Linux. Settings > General says "Reply drafts are not available on Linux." and the shortcut is not registered.
 - **Only x86_64.** There is no arm64 package.
 - **A CPU with AVX2.** The speech models need it. On an older CPU the app or the speech helper stops with an illegal instruction.
 - **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the six shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
+
+## The voice agent with a server on Linux
+
+A server on Linux runs the voice agent for the desktop app on a Mac or on Windows, on another computer. The server needs no screen, no display server and nobody signed in, because it never touches its own computer. The desktop app listens on its own computer, and every action goes through that app's tools, as with a server on Windows. The avatar, the card, the marker, the ink of the `draw` tool, the task chip, pause and stop work the same.
+
+- The agent's model is an Anthropic or OpenAI key set on the server. The ChatGPT plan (Codex) is not offered on a Linux server.
+- The server reads your recording with its own speech models (Settings, Models, on the server) or with a voice key. With neither, the request ends with a card that says "On-device voice is not set up. Download the models in Settings, Models." and nothing runs.
+- Turn it on in the desktop app, in Settings, Desktop agent, with **Use the voice agent on this computer** for that server, and give the app Desktop control. The desktop app on Linux itself has no voice agent yet. See [The desktop agent](/docs/desktop/#the-voice-agent-with-a-server-on-another-mac).
 
 ## Updates
 

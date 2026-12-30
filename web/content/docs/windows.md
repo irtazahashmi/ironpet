@@ -152,7 +152,7 @@ An agent reads a window with `desktop_snapshot` (`app`, `window`, `depth`, `root
 
 ### The voice agent
 
-The desktop app on Windows uses the voice agent of a server on a Mac or Windows, on this computer or another: the app listens, and the agent acts on this computer through the same `desktop_*` tools. It has its own switch, **Use the voice agent on this computer** in Settings, Desktop agent, which is off for every server and needs **Desktop control**. [The desktop agent page](/docs/desktop/#the-voice-agent-with-a-server-on-another-mac) has the details. The shortcut is Ctrl+Alt+D. Linux has no voice agent.
+The desktop app on Windows uses the voice agent of a server on a Mac, Windows or Linux, on this computer or another: the app listens, and the agent acts on this computer through the same `desktop_*` tools. It has its own switch, **Use the voice agent on this computer** in Settings, Desktop agent, which is off for every server and needs **Desktop control**. [The desktop agent page](/docs/desktop/#the-voice-agent-with-a-server-on-another-mac) has the details. The shortcut is Ctrl+Alt+D. The desktop app on Linux has no voice agent.
 
 ## Let the server's agents read and add to Calendar and Reminders
 

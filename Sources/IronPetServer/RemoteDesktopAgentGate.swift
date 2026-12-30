@@ -11,7 +11,7 @@ extension RemoteServer {
     }
 
     /// The gate of every `/v1/desktop-agent` route (`RemoteDesktopHost.voiceAgentAccess`). The desktop app on the server's own computer
-    /// passes with no remote calls, except on a server with no adapters of its own (Windows), where it passes with its tool channel as
+    /// passes with no remote calls, except on a server with no adapters of its own (Windows or Linux), where it passes with its tool channel as
     /// another computer does. A desktop app on another computer passes with Full control and an open tool channel, and its calls are the
     /// channel's. Everything else answers 403.
     nonisolated func voiceGate(_ context: RemoteContext) async -> VoiceGate {

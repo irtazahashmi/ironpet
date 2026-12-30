@@ -46,9 +46,9 @@ final class VoiceAgentOwnerTests: XCTestCase {
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(same, local: true, channelOpen: false), .sameMachine, "a Mac server keeps its adapters")
     }
 
-    /// A server with no voice agent engine answers 503 with the sentence for Mac or Windows.
-    func testTheTextOfAServerWithNoEngineNamesMacAndWindows() async {
-        XCTAssertEqual(DesktopAgentAPI.hostUnavailableText, "the voice agent runs on a Mac or Windows server")
+    /// A server with no voice agent engine answers 503 with a sentence that names no system.
+    func testTheTextOfAServerWithNoEngineNamesNoSystem() async {
+        XCTAssertEqual(DesktopAgentAPI.hostUnavailableText, "this server has no voice agent")
     }
 
     /// The base screen of a Windows server refuses every call, and the refusal is counted.

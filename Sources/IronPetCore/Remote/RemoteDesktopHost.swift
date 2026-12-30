@@ -42,7 +42,7 @@ package struct RemoteDesktopHost {
         case remote
         /// A phone, a watch, a Mac, a desktop app without Full control, or one with no open tool channel.
         case refused
-        /// The desktop app on the server's own computer, on a server that has no adapters of its own (Windows): the agent acts through
+        /// The desktop app on the server's own computer, on a server that has no adapters of its own (Windows or Linux): the agent acts through
         /// the app's tool channel, as for another computer, and this answer says the channel is not open. It never passes.
         case sameMachineNoChannel
     }
@@ -52,7 +52,7 @@ package struct RemoteDesktopHost {
     /// the user on the server's computer) and an open device tool channel from that device (`channelOpen`, read from the server's own
     /// channel table). The client's own Desktop control switch is checked by the client, which refuses every call when it is off.
     ///
-    /// `hostActsThroughDevice` is true on a server with no adapters of its own, which is the Windows server: the desktop app on its own
+    /// `hostActsThroughDevice` is true on a server with no adapters of its own, which is the Windows or Linux server: the desktop app on its own
     /// computer then passes as `remote` with its tool channel, and is refused as `sameMachineNoChannel` while the channel is not open.
     /// A phone, or any device that is not the same-machine desktop app, gets what it got before.
     package nonisolated static func voiceAgentAccess(_ device: RemoteDevice?, local: Bool, channelOpen: Bool, hostActsThroughDevice: Bool = false) -> VoiceAgentAccess {
