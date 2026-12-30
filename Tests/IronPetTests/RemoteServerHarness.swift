@@ -7,6 +7,7 @@ import XCTest
 @testable import IronPetCore
 @testable import IronPetMacServer
 @testable import IronPetRemoteNetwork
+@testable import IronPetServer
 
 final class RemoteTestClock: @unchecked Sendable {
     private let lock = NSLock()
@@ -40,6 +41,66 @@ final class PinningDelegate: NSObject, URLSessionDelegate {
     }
 }
 
+/// The Mac's network as a test sees it, changeable while the controller runs: the interfaces, the answer of `tailscale status`, the
+/// addresses the machine "has" for a listener, and the trigger that stands for a wake or a network change.
+final class RemoteNetworkFakes: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _interfaces: [InterfaceAddress]
+    private var _tailscale: TailscaleStatus?
+    private var _owned: Set<String> = []
+    private var _reads = 0
+    @MainActor var onChange: (@MainActor () -> Void)?
+
+    init(interfaces: [InterfaceAddress] = [], tailscale: TailscaleStatus? = nil) {
+        _interfaces = interfaces
+        _tailscale = tailscale
+    }
+
+    var interfaces: [InterfaceAddress] {
+        get { lock.lock(); defer { lock.unlock() }; return _interfaces }
+        set { lock.lock(); _interfaces = newValue; lock.unlock() }
+    }
+    var tailscale: TailscaleStatus? {
+        get { lock.lock(); defer { lock.unlock() }; return _tailscale }
+        set { lock.lock(); _tailscale = newValue; lock.unlock() }
+    }
+    /// The addresses a listener may bind. The real transport asks the interfaces, which a test cannot change.
+    var owned: Set<String> {
+        get { lock.lock(); defer { lock.unlock() }; return _owned }
+        set { lock.lock(); _owned = newValue; lock.unlock() }
+    }
+    /// How many times the controller ran `tailscale status`.
+    var reads: Int { lock.lock(); defer { lock.unlock() }; return _reads }
+
+    func readTailscale() async -> TailscaleStatus? {
+        lock.lock(); _reads += 1; lock.unlock()
+        return tailscale
+    }
+
+    /// A wake or a path change.
+    @MainActor func fire() { onChange?() }
+
+    /// The Mac transport, except that an address of `owned` counts as the Mac's own and the secure listener binds on ::1 instead: the plain
+    /// listener keeps 127.0.0.1, and both take the same port. A test reaches the secure one at `[::1]` with the pinned client.
+    var transport: RemoteTransport {
+        let real = MacRemoteTransport.transport
+        return RemoteTransport(eventLoopGroup: real.eventLoopGroup, hasAddress: { [self] in owned.contains($0) }, bind: real.bind,
+                               makeTLS: { material in
+            let tls = try real.makeTLS!(material)
+            return RemoteTLS(bind: { _, port, initializer in tls.bind("::1", port, initializer) }, close: tls.close, handle: tls.handle)
+        })
+    }
+}
+
+extension RemoteNetworkFakes: NetworkWatching {
+    @MainActor func start(onChange: @escaping @MainActor () -> Void) { self.onChange = onChange }
+}
+
+/// A network watcher that never fires, for tests that do not look at the network.
+@MainActor final class InertNetwork: NetworkWatching {
+    func start(onChange: @escaping @MainActor () -> Void) {}
+}
+
 /// The remote API over in-memory stores on an ephemeral port, with a fake clock and a real Announcer, so a test pairs the way a phone does.
 @MainActor
 final class RemoteServerHarness {
@@ -55,7 +116,8 @@ final class RemoteServerHarness {
     init(eventCapacity: Int = 500, interfaces: [InterfaceAddress] = [], sessions: SessionStore? = nil, signals: SignalStore? = nil,
          chat: ChatSession? = nil, petAssets: PetAssets? = nil, uploads: URL? = nil, automations: [Automation] = [],
          meeting: MeetingRecorder? = nil, meetingLibrary: MeetingLibrary? = nil, config: ConfigStore? = nil, usage: UsageStore? = nil, notifications: NotificationStore? = nil, agents: AgentRegistry? = nil,
-         configureAutomations: ((AutomationService) -> Void)? = nil) {
+         configureAutomations: ((AutomationService) -> Void)? = nil, fakes: RemoteNetworkFakes? = nil,
+         timing: RemoteController.Timing = RemoteController.Timing()) {
         events = APIEventBus(capacity: eventCapacity)
         database = APITestSupport.memoryDatabase()
         api = APITestSupport.makeAPI(events: events, database: database, automations: automations, signals: signals, bubbles: bubbles, notifications: notifications, sessions: sessions, chat: chat,
@@ -65,7 +127,9 @@ final class RemoteServerHarness {
         let clock = clock
         controller = RemoteController(api: api, settings: api.settings, database: database, bubbles: bubbles, activity: nil,
                                       storage: MemoryKeyStorage(), now: { clock.now },
-                                      interfaces: { interfaces }, tailscale: { nil }, uploads: uploads.map { RemoteUploads(directory: $0) })
+                                      interfaces: fakes.map { f in { f.interfaces } } ?? { interfaces }, tailscale: fakes.map { f in { await f.readTailscale() } } ?? { nil },
+                                      uploads: uploads.map { RemoteUploads(directory: $0) }, transport: fakes?.transport ?? MacRemoteTransport.transport,
+                                      network: fakes ?? InertNetwork(), timing: timing)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
         configuration.timeoutIntervalForRequest = 10

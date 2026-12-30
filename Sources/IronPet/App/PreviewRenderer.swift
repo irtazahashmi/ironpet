@@ -617,6 +617,16 @@ enum PreviewRenderer {
                                   ("failed", .failed("Studio Mac already syncs with this Mac, because it paired to this Mac."))] {
                 render(PairMacSheet(remote: controller, link: link, phase: phase).panel(), to: dir, "settings-devices-pair-mac-" + name, scheme: .light)
             }
+            // A saved Tailscale name while Tailscale is not connected: the page says it waits and listens on 127.0.0.1 only.
+            var waiting = patterned
+            waiting.remote = .init(enabled: true, port: Config.Remote.defaultPort, address: "mac-test.example-tail.ts.net", machineName: "Studio Mac")
+            ConfigStore.shared.usePreview(waiting)
+            let waitingController = RemoteController(preview: service, settings: SettingsAPI.live, bubbles: BubbleStore(), status: .listening(port: Config.Remote.defaultPort),
+                                                     interfaces: [.init(name: "en0", ip: "192.168.68.51")], jobHost: jobHost)
+            settingsModel.remote = waitingController
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(RemoteSettings(model: settingsModel).frame(width: 560, height: 700).panel(), to: dir, "settings-devices-waiting" + suffix, scheme: scheme)
+            }
         }
         // Settings → Memory with sample notes and recent changes, and with nothing learned yet.
         ConfigStore.shared.usePreview(patterned)

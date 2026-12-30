@@ -167,7 +167,7 @@ A paired device is trusted like you at the keyboard for these tools, so revoke a
 | --- | --- | --- |
 | Remote API | `remote.enabled` | Default off |
 | Port | `remote.port` | Default 47380. Ports 47321 to 47340 can't be used |
-| Address | `remote.address` | Empty uses the first line of the Network list in **Settings → Devices**, with Tailscale first. Otherwise an address from that list, an IPv4 address of this Mac, or the URL of your own HTTPS front, such as `https://mac.tailnet.ts.net` |
+| Address | `remote.address` | Empty uses the first line of the Network list in **Settings → Devices**, with Tailscale first. Otherwise an address from that list, an IPv4 address of this Mac, or the URL of your own HTTPS front, such as `https://mac.tailnet.ts.net`. A Tailscale name listens on the Tailscale address, and waits on 127.0.0.1 until Tailscale is connected |
 | Machine name | `remote.machineName` | Empty uses the name from System Settings |
 
 The remote API listens only on the address you pick. Any device on that network can reach the port, though only a paired device with a valid token gets past it. On a public Wi-Fi, keep the remote API off.
