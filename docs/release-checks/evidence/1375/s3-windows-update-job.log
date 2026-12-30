@@ -1,0 +1,29 @@
+# Desktop update run 52719521640, job windows (windows-2022), steps of check_update, trimmed
+ok: the unzipped app is 0.0.1
+ironpet e2e: Open(Settings, Some(General))
+ironpet e2e: CheckUpdates
+ironpet e2e: WaitUpdateReady(180.0)
+ironpet e2e: update ready: true
+ironpet e2e: DumpUpdates
+ironpet e2e: wrote D:\a\_temp\update-check\out\updates.json
+ironpet e2e: RestartToUpdate
+ironpet: Restart to update was pressed, the updater is IronPet 0.0.2 is ready
+ironpet: installing the update D:\a\_temp\update-check\appdata\IronPet\updates\IronPet-0.0.2-windows-x64-unsigned.zip
+ironpet: the update was unpacked: Installed
+ironpet: the local server was asked to quit: Terminated(9332)
+ironpet: the files were swapped, starting the new version
+ok: Settings showed "IronPet 0.0.2 is ready" with Restart to update
+ok: ironpet.exe in the folder is 0.0.2
+ok: the old app quit
+ok: a new ironpet.exe process ran (7268)
+ok: IronPetHost reports 0.0.2 (0.0.2)
+ok: IronPetHost runs from the install folder
+ok: the pairing file is unchanged
+ok: desktop-settings.json is unchanged ({"onboarding_done":true,"auto_hide":true})
+ok: .update-old is gone
+ok: .update-new is gone
+ok: .update-journal.json is gone
+ok: the downloaded zip is gone
+ok: no .part file is left
+ok: IronPetHost.version is 0.0.2
+check_update: all checks passed

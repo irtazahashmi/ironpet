@@ -1,0 +1,55 @@
+# Desktop update run 52719521640, job linux (fresh ubuntu:24.04), check_update.sh, trimmed
+^[[36;1m./desktop/release/linux/check_update.sh \^[[0m
+^[[36;1m  "e2e/dist/IronPet-$OLD_VERSION-linux-amd64.deb" \^[[0m
+^[[36;1m  "e2e/dist/IronPet-$NEW_VERSION-linux-amd64.deb" \^[[0m
+^[[36;1m  "e2e/dist/IronPet-$NEW_VERSION-linux-amd64.deb.sig"^[[0m
+shell: /usr/bin/bash -e {0}
+env:
+  OLD_VERSION: 0.0.1
+  NEW_VERSION: 0.0.2
+##[endgroup]
+Unable to find image 'ubuntu:24.04' locally
+24.04: Pulling from library/ubuntu
+973cd1c1109b: Already exists
+Digest: sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+Status: Downloaded newer image for ubuntu:24.04
+== install version 0.0.1 and the tools
+debconf: delaying package configuration, since apt-utils is not installed
+debconf: delaying package configuration, since apt-utils is not installed
+== serve the fake release list on 127.0.0.1:8123
+== start version 0.0.1 under Xvfb, with the update script
+--- old app stderr
+ironpet: waiting for you to allow this device on the host
+ironpet: no tray icon (D-Bus connection error: Failed to connect to address `unix:path=/run/user/0/bus`: No such file or directory (os error 2)). The app keeps running without one.
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+ironpet e2e: Open(Settings, Some(General))
+ironpet e2e: CheckUpdates
+ironpet e2e: WaitUpdateReady(180.0)
+ironpet e2e: update ready: true
+ironpet e2e: DumpUpdates
+ironpet e2e: wrote /tmp/out/updates.json
+ironpet e2e: RestartToUpdate
+ironpet: Restart to update was pressed, the updater is IronPet 0.0.2 is ready
+ironpet: installing the update /tmp/home/.config/IronPet/updates/IronPet-0.0.2-linux-amd64.deb
+ironpet: the update was unpacked: Installed
+---
+--- updates.json
+{
+  "version": "0.0.1",
+  "line": "IronPet 0.0.2 is ready",
+  "button": {
+    "text": "Restart to update",
+    "enabled": true
+  },
+  "page": null
+}
+== what the update did
+ok: Settings showed "IronPet 0.0.2 is ready" with Restart to update
+ok: dpkg shows 0.0.2
+ok: /usr/bin/ironpet is 0.0.2
+ok: a new ironpet process ran (13661)
+ok: IronPetHost reports 0.0.2
+ok: the pairing file is unchanged
+ok: the settings are unchanged
+check_update: all checks passed
