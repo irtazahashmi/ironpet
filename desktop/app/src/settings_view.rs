@@ -175,6 +175,9 @@ pub struct SettingsView {
     heard_poll: bool,
     /// A once-a-second read of the Helper log runs while its view shows.
     log_poll: bool,
+    /// Previews only: the listener state the Desktop agent page shows, which no listener has produced.
+    #[cfg(feature = "previews")]
+    preview_wake: Option<ironpet_shell_core::desktop_agent_voice::WakeInfo>,
     /// The "Use my own API key" disclosure of Connections is open, and the sign-in is being waited for.
     composio_key_open: bool,
     composio_poll: bool,
@@ -347,6 +350,12 @@ impl StatusSource for FixedStatus {
 }
 
 impl SettingsView {
+    /// Previews only: the Desktop agent page shows this listener state.
+    #[cfg(feature = "previews")]
+    pub fn preview_wake(&mut self, status: ironpet_shell_core::wake_word::Status, pet_phrase_on: bool, pet_name: &str) {
+        self.preview_wake = Some(ironpet_shell_core::desktop_agent_voice::WakeInfo { status, pet_name: pet_name.into(), pet_phrase_on });
+    }
+
     /// Previews only: shows Settings as on `kind` with the microphone and Accessibility in `status`.
     #[cfg(feature = "previews")]
     pub fn preview_permissions(&mut self, kind: Kind, status: Status) {
@@ -421,6 +430,8 @@ impl SettingsView {
             agent_poll: false,
             heard_poll: false,
             log_poll: false,
+            #[cfg(feature = "previews")]
+            preview_wake: None,
             composio_key_open: false,
             composio_poll: false,
             local_poll: false,
@@ -501,6 +512,8 @@ impl SettingsView {
             agent_poll: false,
             heard_poll: false,
             log_poll: false,
+            #[cfg(feature = "previews")]
+            preview_wake: None,
             composio_key_open: false,
             composio_poll: false,
             local_poll: false,
@@ -1089,6 +1102,9 @@ impl SettingsView {
             if tab == SettingsTab::DesktopAgent {
                 let ironpet_shell_core::pages::PagesModel { form, desktop_agent, .. } = pages;
                 desktop_agent.load(form, client, client, &place, same);
+                if *desktop_agent.place() == ironpet_shell_core::desktop_agent_settings::Place::Ready {
+                    desktop_agent.voice_mut().load(client, &place);
+                }
             }
             if tab == SettingsTab::General && reply_draft_settings::offered() && pages.form.has_reply_draft() {
                 let agent = pages.form.text("replyDraft.agent").map_or(chat_agent, str::to_string);

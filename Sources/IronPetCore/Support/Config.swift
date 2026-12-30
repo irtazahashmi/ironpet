@@ -1223,7 +1223,7 @@ package struct Config: Codable, Equatable {
     package static let file = Paths.root.appendingPathComponent("config.json")
 
     /// Settings that have no value until set, so the encoded defaults leave them out. `SettingsAPI.patch` accepts these.
-    package static let optionalKeys: Set<String> = ["pet.sprite", "pet.origin", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model"]
+    package static let optionalKeys: Set<String> = ["pet.sprite", "pet.origin", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model", "desktopControl.speech"]
 
     /// Reads the file, laying it over the defaults. An unreadable or invalid file gives the defaults plus an error.
     package static func load(from file: URL = Config.file) -> (config: Config, error: String?) {

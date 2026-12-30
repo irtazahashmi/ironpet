@@ -2058,10 +2058,27 @@ fn sample_sessions() -> ironpet_shell_core::watch_sessions::SessionsModel {
 /// How far the Desktop agent page scrolls to show Speak replies and Talking to the helper.
 const TALK_SCROLL: f32 = 640.0;
 
+/// How far the Desktop agent page scrolls to show Triggers and Speech to text.
+const VOICE_SCROLL: f32 = 1750.0;
+
 /// What a server that has the heard route and the talking settings publishes: the flag, Speak replies off, and the Mac's default words.
 const TALK_SUPPORTED: &str = r#", "talkDuringTask": true, "speakReplies": false,
     "stopWords": ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"],
     "waitWords": ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]"#;
+
+/// What a server with the start phrase, the agent's speech choice and the trigger routes publishes.
+fn voice_json(case: PagesCase) -> &'static str {
+    match case {
+        PagesCase::DesktopAgentVoice | PagesCase::DesktopAgentVoiceFailed => {
+            r#", "voiceSettings": true, "wakeWord": true, "speech": {"provider": "onDevice", "baseUrl": "", "model": ""}"#
+        }
+        PagesCase::DesktopAgentVoiceServer => {
+            r#", "voiceSettings": true, "wakeWord": true, "speech": {"provider": "server", "baseUrl": "https://speech.example.com/v1", "model": "whisper-1"}"#
+        }
+        PagesCase::DesktopAgentVoiceEmpty => r#", "voiceSettings": true, "wakeWord": false, "speech": {"provider": "onDevice", "baseUrl": "", "model": ""}"#,
+        _ => r#", "voiceSettings": true, "wakeWord": false, "speech": {"provider": "onDevice", "baseUrl": "", "model": ""}"#,
+    }
+}
 
 /// The `desktopControl` object of the sample settings: off on every page but the Desktop agent ones and the Screen page with its link.
 fn desktop_control_json(case: PagesCase) -> String {
@@ -2069,8 +2086,9 @@ fn desktop_control_json(case: PagesCase) -> String {
         format!(
             r#"{{"enabled": {enabled}, "agentProvider": "{provider}", "agentModel": "{model}", "defaultModel": "{default_model}", "companion": "flame",
                 "elementList": true, "showStatusLabel": true, "showTaskTime": false, "agentEffort": "low", "agentEffortMax": "high",
-                "taskLimit": {{"enabled": true, "dollars": 10.0}}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "flameHome": null{talk}{extra}}}"#,
-            talk = if case == PagesCase::DesktopAgentTalkOld { "" } else { TALK_SUPPORTED }
+                "taskLimit": {{"enabled": true, "dollars": 10.0}}, "agentEndPauseSeconds": 1.1, "saveFramesFolder": "", "flameHome": null{talk}{voice}{extra}}}"#,
+            talk = if case == PagesCase::DesktopAgentTalkOld { "" } else { TALK_SUPPORTED },
+            voice = if case == PagesCase::DesktopAgentTalkOld { "" } else { voice_json(case) }
         )
     };
     match case {
@@ -2090,6 +2108,10 @@ fn desktop_control_json(case: PagesCase) -> String {
                "waitWords": ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]"#,
             )
         }
+        PagesCase::DesktopAgentVoice
+        | PagesCase::DesktopAgentVoiceFailed
+        | PagesCase::DesktopAgentVoiceServer
+        | PagesCase::DesktopAgentVoiceEmpty => full(true, "anthropic", "", "claude-sonnet-5-5", ""),
         PagesCase::DesktopAgentOff => full(false, "anthropic", "", "claude-sonnet-5-5", ""),
         PagesCase::DesktopAgentPermissions | PagesCase::DesktopLink | PagesCase::DesktopAgentTalkOld => {
             full(true, "anthropic", "", "claude-sonnet-5-5", "")
@@ -2105,6 +2127,7 @@ fn sample_desktop_agent(
     case: PagesCase,
 ) -> ironpet_shell_core::desktop_agent_settings::DesktopAgentModel {
     use ironpet_shell_core::desktop_agent_settings::{DesktopAgentModel, LogRow, LogState, Place};
+    use ironpet_shell_core::desktop_agent_voice::{DesktopVoice, TriggerRow};
     let row = |id: &str,
                source: &str,
                time: &str,
@@ -2177,11 +2200,19 @@ fn sample_desktop_agent(
                 "this computer",
             )),
         ),
+        PagesCase::DesktopAgentVoiceEmpty => DesktopAgentModel::ready(rows).with_voice(DesktopVoice::with_triggers(Vec::new())),
+        PagesCase::DesktopAgentVoice | PagesCase::DesktopAgentVoiceFailed | PagesCase::DesktopAgentVoiceServer => {
+            let trigger = |id: &str, line: &str, enabled: bool| TriggerRow { id: id.into(), line: line.into(), enabled };
+            DesktopAgentModel::ready(rows).with_voice(DesktopVoice::with_triggers(vec![
+                trigger("a", "Say \"ship it\" in Mail: press Send. Kept until you remove it.", true),
+                trigger("b", "Say \"save it\" in any app: press Save. Until desktop mode turns off.", false),
+            ]))
+        }
         PagesCase::DesktopAgent
         | PagesCase::DesktopAgentTalk
         | PagesCase::DesktopAgentTalkOld
         | PagesCase::DesktopAgentOff
-        | PagesCase::DesktopAgentPermissions => DesktopAgentModel::ready(rows),
+        | PagesCase::DesktopAgentPermissions => DesktopAgentModel::ready(rows).with_voice(DesktopVoice::with_triggers(Vec::new())),
         _ => DesktopAgentModel::default(),
     }
 }
@@ -2796,6 +2827,12 @@ enum PagesCase {
     /// that cannot take them.
     DesktopAgentTalk,
     DesktopAgentTalkOld,
+    /// The start phrase with its status and the name warning, with Try again, and the lower groups with a speech server and triggers, or
+    /// this Mac and no triggers.
+    DesktopAgentVoice,
+    DesktopAgentVoiceFailed,
+    DesktopAgentVoiceServer,
+    DesktopAgentVoiceEmpty,
     DesktopAgentOther,
     DesktopAgentMacApp,
     DesktopAgentLog,
@@ -3946,6 +3983,58 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::DesktopAgent,
         pages: PagesCase::DesktopAgentTalkOld,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-voice",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentVoice,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-voice-failed",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentVoiceFailed,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-voice-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentVoiceServer,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-voice-empty",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentVoiceEmpty,
         panel: PanelCase::None,
     },
     Shot {
@@ -5997,6 +6086,17 @@ fn open_shot(
                     }
                     PagesCase::DesktopLink => view.preview_scroll(5000.0),
                     PagesCase::DesktopAgentTalk | PagesCase::DesktopAgentTalkOld => view.preview_scroll(TALK_SCROLL),
+                    PagesCase::DesktopAgentVoice => view.preview_wake(ironpet_shell_core::wake_word::Status::Waiting, true, "Blame"),
+                    PagesCase::DesktopAgentVoiceFailed => view.preview_wake(
+                        ironpet_shell_core::wake_word::Status::Unavailable("The microphone could not open. Allow it in System Settings, then try again.".into()),
+                        false,
+                        "Ghost",
+                    ),
+                    PagesCase::DesktopAgentVoiceServer => {
+                        view.preview_wake(ironpet_shell_core::wake_word::Status::Waiting, false, "Ghost");
+                        view.preview_scroll(VOICE_SCROLL);
+                    }
+                    PagesCase::DesktopAgentVoiceEmpty => view.preview_scroll(VOICE_SCROLL),
                     PagesCase::SignedOutKey => view.preview_composio_key(),
                     PagesCase::ConnectGrid => view.preview_scroll(240.0),
                     PagesCase::ConnectSearch => view.preview_apps_search("a", cx),

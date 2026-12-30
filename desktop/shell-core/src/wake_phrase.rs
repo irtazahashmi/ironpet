@@ -42,18 +42,24 @@ pub enum Target {
     Desktop,
 }
 
-/// The Mac's `WakePhrase.detect` for text from whisper.cpp: finds "Hey <pet>" or "Hey <companion>" at the start. `pet` and `desktop` are
-/// the phrases that are on. When each would match the other's phrase the desktop phrase is ignored. The phrase with more words is
-/// checked first, so "Hey Flame Thrower" is not taken for "Hey Flame".
-pub fn detect_whisper(heard: &str, pet: Option<&str>, desktop: Option<&str>) -> Option<(Target, Match)> {
-    let collide = match (pet, desktop) {
+/// The Mac's `WakePhrase.collides`: whether saying one of the two names would also match the other. Settings shows a caption for it,
+/// and `detect_whisper` lets voice mode win.
+pub fn collides(pet: Option<&str>, desktop: Option<&str>) -> bool {
+    match (pet, desktop) {
         (Some(p), Some(d)) => {
             !words(p).is_empty()
                 && !words(d).is_empty()
                 && (matches_whisper(&format!("Hey {d}"), p).is_some() || matches_whisper(&format!("Hey {p}"), d).is_some())
         }
         _ => false,
-    };
+    }
+}
+
+/// The Mac's `WakePhrase.detect` for text from whisper.cpp: finds "Hey <pet>" or "Hey <companion>" at the start. `pet` and `desktop` are
+/// the phrases that are on. When each would match the other's phrase the desktop phrase is ignored. The phrase with more words is
+/// checked first, so "Hey Flame Thrower" is not taken for "Hey Flame".
+pub fn detect_whisper(heard: &str, pet: Option<&str>, desktop: Option<&str>) -> Option<(Target, Match)> {
+    let collide = collides(pet, desktop);
     let mut phrases: Vec<(Target, &str)> = Vec::new();
     if let Some(p) = pet {
         phrases.push((Target::Voice, p));
@@ -203,6 +209,17 @@ mod tests {
 
     fn rest(heard: &str, name: &str) -> Option<String> {
         matches(heard, name).map(|m| m.rest)
+    }
+
+    #[test]
+    fn a_pet_named_like_the_companion_collides_in_either_direction_and_other_names_do_not() {
+        assert!(collides(Some("Flame"), Some("Flame")));
+        assert!(collides(Some("Blame"), Some("Flame")));
+        assert!(collides(Some("Flame"), Some("Blame")));
+        assert!(!collides(Some("Bunny"), Some("Flame")));
+        assert!(!collides(Some(""), Some("Flame")));
+        assert!(!collides(None, Some("Flame")));
+        assert!(!collides(Some("Flame"), None));
     }
 
     #[test]

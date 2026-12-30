@@ -36,15 +36,27 @@ pub enum Status {
 }
 
 impl Status {
-    /// One line for Settings, or `None` when there is nothing to say.
+    /// One line for Settings, or `None` when there is nothing to say. `pet_name` is the phrase of the pet's voice mode.
     pub fn summary(&self, pet_name: &str) -> Option<String> {
+        self.summary_for(Some(pet_name), None)
+    }
+
+    /// The Mac's `Status.summary(petName:desktopName:)`: `pet` and `desktop` are the phrases that are on, `None` for one that is off.
+    pub fn summary_for(&self, pet: Option<&str>, desktop: Option<&str>) -> Option<String> {
+        let named = [pet, desktop]
+            .into_iter()
+            .flatten()
+            .filter(|name| !name.is_empty())
+            .map(|name| format!("\"Hey {name}\""))
+            .collect::<Vec<_>>()
+            .join(" or ");
         match self {
             Status::Off | Status::Starting => None,
             Status::NeedsModel => Some("Needs the speech model below before it can listen.".into()),
-            Status::Waiting => Some(format!("Listening for \"Hey {pet_name}\".")),
+            Status::Waiting => Some(format!("Listening for {named}.")),
             Status::Paused(reason) => Some(format!("Paused during {reason}. It listens again when that is over.")),
-            Status::InConversation => Some(format!("In a conversation. It listens for \"Hey {pet_name}\" again when that ends.")),
-            Status::InDesktopMode => Some(format!("Desktop mode is on. It listens for \"Hey {pet_name}\" again when that ends.")),
+            Status::InConversation => Some(format!("In a conversation. It listens for {named} again when that ends.")),
+            Status::InDesktopMode => Some(format!("Desktop mode is on. It listens for {named} again when that ends.")),
             Status::Unavailable(message) => Some(message.clone()),
         }
     }
@@ -131,6 +143,14 @@ impl Listener {
         } else {
             self.close(Status::Off)
         }
+    }
+
+    /// "Try again" after the microphone or the model failed: opens the microphone again.
+    pub fn retry(&mut self, quiet: Option<&str>) -> Vec<Action> {
+        if self.enabled && matches!(self.status, Status::Unavailable(_)) {
+            return self.open(quiet);
+        }
+        vec![]
     }
 
     /// The model finished downloading, or was found on disk.
@@ -320,6 +340,29 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_status_line_names_both_phrases_that_are_on() {
+        let waiting = Status::Waiting;
+        assert_eq!(waiting.summary_for(Some("Ghost"), Some("Flame")).as_deref(), Some("Listening for \"Hey Ghost\" or \"Hey Flame\"."));
+        assert_eq!(waiting.summary_for(None, Some("Flame")).as_deref(), Some("Listening for \"Hey Flame\"."));
+        assert_eq!(waiting.summary("Ghost").as_deref(), Some("Listening for \"Hey Ghost\"."));
+        assert_eq!(Status::InDesktopMode.summary_for(Some("Ghost"), Some("Flame")).as_deref(),
+            Some("Desktop mode is on. It listens for \"Hey Ghost\" or \"Hey Flame\" again when that ends."));
+    }
+
+    #[test]
+    fn try_again_opens_the_microphone_from_unavailable_and_does_nothing_otherwise() {
+        let mut l = ready();
+        l.set_enabled(true, None);
+        assert_eq!(l.mic_failed("The microphone could not open."), vec![Action::CloseMic]);
+        assert_eq!(*l.status(), Status::Unavailable("The microphone could not open.".into()));
+        assert_eq!(l.retry(None), vec![Action::OpenMic]);
+        assert_eq!(*l.status(), Status::Starting);
+        assert_eq!(l.retry(None), vec![], "a second press while opening does nothing");
+        let mut off = ready();
+        assert_eq!(off.retry(None), vec![], "off stays off");
+    }
 
     fn ready() -> Listener {
         let mut l = Listener::new();

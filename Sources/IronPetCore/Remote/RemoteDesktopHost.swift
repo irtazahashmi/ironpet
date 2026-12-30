@@ -451,7 +451,9 @@ package struct RemoteDesktopHost {
         "desktopControl.saveFramesFolder": .freeText(max: 1024),
         "desktopControl.stopWords": .textList(max: DesktopInterruptWords.maxEntries),
         "desktopControl.waitWords": .textList(max: DesktopInterruptWords.maxEntries),
-        "desktopControl.speakReplies": .bool,
+        "desktopControl.speakReplies": .bool, "desktopControl.wakeWord": .bool,
+        "desktopControl.speech.provider": .choice(VoiceProvider.allCases.map(\.rawValue)),
+        "desktopControl.speech.baseUrl": .freeText(max: 500), "desktopControl.speech.model": .freeText(max: 128),
     ]
 
     private static func check(_ value: Any, _ rule: Rule, key: String) throws {

@@ -69,6 +69,8 @@ pub enum Action {
     TurnOff(OffReason),
     /// `POST /v1/desktop-agent/start` with this sentence as a WAV.
     Send(Vec<i16>),
+    /// `POST /v1/desktop-agent/start` with these words, which the wake phrase heard after "Hey <companion>".
+    SendText(String),
     /// `POST /v1/desktop-agent/heard` with this sentence as a WAV: it was said while a task runs, asks or waits paused. The server stops
     /// the task on a stop word, pauses it on a wait word and drops anything else.
     SendHeard(Vec<i16>),
@@ -283,6 +285,18 @@ impl DesktopMode {
         self.off(OffReason::Shortcut)
     }
 
+    /// "Hey <companion>" was heard, with the words after it (empty when there were none). Off turns the mode on, as the shortcut does,
+    /// because the machine ignores a mode the server turned on. The words become the first request. With the mode on already, they
+    /// are sent as a request and nothing else changes.
+    pub fn wake(&mut self, now: f64, rest: &str) -> Vec<Action> {
+        let mut actions = if self.on { vec![] } else { self.start(now) };
+        let words = rest.trim();
+        if !words.is_empty() {
+            actions.push(Action::SendText(words.to_string()));
+        }
+        actions
+    }
+
     /// The x on the avatar.
     pub fn close_button(&mut self) -> Vec<Action> {
         self.off(OffReason::CloseButton)
@@ -466,6 +480,30 @@ mod tests {
         mode.post_on_done(true);
         mode.view_changed(&idle());
         mode
+    }
+
+    #[test]
+    fn the_wake_phrase_turns_the_mode_on_and_sends_the_words_after_it_as_the_first_request() {
+        let mut mode = DesktopMode::default();
+        assert_eq!(
+            mode.wake(0.0, " open my calendar "),
+            vec![Action::OpenMic, Action::PostOn, Action::SendText("open my calendar".into())]
+        );
+        assert!(mode.is_on());
+    }
+
+    #[test]
+    fn the_wake_phrase_alone_turns_the_mode_on_and_listens() {
+        let mut mode = DesktopMode::default();
+        assert_eq!(mode.wake(0.0, ""), vec![Action::OpenMic, Action::PostOn]);
+    }
+
+    #[test]
+    fn the_wake_phrase_with_the_mode_on_sends_only_the_words() {
+        let mut mode = on();
+        assert_eq!(mode.wake(5.0, "open my calendar"), vec![Action::SendText("open my calendar".into())]);
+        assert_eq!(mode.wake(6.0, ""), vec![]);
+        assert!(mode.is_on());
     }
 
     /// One sentence: quiet, 0.6 s of speech, then the end pause and a little more. Each call is one 10 ms frame.

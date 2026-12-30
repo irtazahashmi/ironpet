@@ -19,7 +19,10 @@ use crate::whisper::Whisper;
 /// What Settings asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// The switch of "Hey <pet>" on the Voice page. The listener also runs for the companion phrase (`set_desktop_name`).
     SetEnabled(bool),
+    /// "Try again" after the microphone or the model failed.
+    Retry,
     /// The person approved the download that Settings showed with its size.
     Download,
     CancelDownload,
@@ -164,9 +167,21 @@ pub struct Controller {
     last_quiet_check: Instant,
     woke_at: Option<Instant>,
     pet_name: String,
+    /// The pet's phrase is on (the Voice page's switch).
+    pet_phrase: bool,
     /// The phrase of the desktop agent, when its wake word is on.
     desktop_name: Option<String>,
     enabled: bool,
+}
+
+/// The Mac's `WakeWordController.apply`: the microphone opens when the pet's phrase or the companion's phrase is on.
+pub fn listening(pet_phrase: bool, desktop_name: Option<&str>) -> bool {
+    pet_phrase || desktop_name.is_some_and(|n| !n.is_empty())
+}
+
+/// The phrases the listener matches: the pet's name only when its phrase is on, and the companion's name when that phrase is on.
+pub fn phrases<'a>(pet_phrase: bool, pet_name: &'a str, desktop_name: Option<&'a str>) -> (Option<&'a str>, Option<&'a str>) {
+    (pet_phrase.then_some(pet_name), desktop_name.filter(|n| !n.is_empty()))
 }
 
 impl Controller {
@@ -188,6 +203,7 @@ impl Controller {
             last_quiet_check: Instant::now(),
             woke_at: None,
             pet_name: String::new(),
+            pet_phrase: false,
             desktop_name: None,
             enabled: false,
         }
@@ -201,10 +217,27 @@ impl Controller {
         }
     }
 
+    /// The companion's phrase, or `None` while its start phrase is off. Turning it on opens the microphone, as the Mac does.
     pub fn set_desktop_name(&mut self, name: Option<&str>) {
+        let name = name.filter(|n| !n.is_empty());
         if self.desktop_name.as_deref() != name {
             self.desktop_name = name.map(String::from);
+            self.apply();
         }
+    }
+
+    /// Opens or closes the listener for what is on now.
+    fn apply(&mut self) {
+        let on = listening(self.pet_phrase, self.desktop_name.as_deref());
+        if on == self.enabled {
+            return;
+        }
+        self.enabled = on;
+        if !on {
+            self.cancel_download();
+        }
+        let actions = self.listener.set_enabled(on, None);
+        self.run(actions);
     }
 
     pub fn set_pet_name(&mut self, name: &str) {
@@ -270,11 +303,11 @@ impl Controller {
     fn command(&mut self, command: Command) {
         match command {
             Command::SetEnabled(on) => {
-                self.enabled = on;
-                if !on {
-                    self.cancel_download();
-                }
-                let actions = self.listener.set_enabled(on, None);
+                self.pet_phrase = on;
+                self.apply();
+            }
+            Command::Retry => {
+                let actions = self.listener.retry(None);
                 self.run(actions);
             }
             Command::Download => {
@@ -376,7 +409,10 @@ impl Controller {
         }
         for item in heard {
             let actions = match item {
-                Heard::Text(text) => self.listener.heard_for(&text, Some(&self.pet_name), self.desktop_name.as_deref(), None),
+                Heard::Text(text) => {
+                    let (pet, desktop) = phrases(self.pet_phrase, &self.pet_name, self.desktop_name.as_deref());
+                    self.listener.heard_for(&text, pet, desktop, None)
+                }
                 Heard::Failed(message) => self.listener.transcribe_failed(&message),
             };
             self.run(actions);
@@ -464,6 +500,47 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_listener_opens_for_the_pet_phrase_or_the_companion_phrase() {
+        assert!(!listening(false, None));
+        assert!(!listening(false, Some("")));
+        assert!(listening(true, None));
+        assert!(listening(false, Some("Flame")));
+        assert!(listening(true, Some("Flame")));
+    }
+
+    #[test]
+    fn the_pet_name_is_passed_only_when_its_phrase_is_on() {
+        assert_eq!(phrases(false, "Ghost", Some("Flame")), (None, Some("Flame")));
+        assert_eq!(phrases(true, "Ghost", Some("Flame")), (Some("Ghost"), Some("Flame")));
+        assert_eq!(phrases(true, "Ghost", None), (Some("Ghost"), None));
+    }
+
+    #[test]
+    fn with_only_the_companion_phrase_on_hey_pet_does_not_start_a_conversation() {
+        let mut controller = Controller::new();
+        controller.pet_name = "Ghost".into();
+        controller.set_desktop_name(Some("Flame"));
+        assert!(controller.enabled);
+        controller.listener.model_ready(None);
+        controller.listener.mic_started();
+        let (pet, desktop) = phrases(controller.pet_phrase, &controller.pet_name, controller.desktop_name.as_deref());
+        let actions = controller.listener.heard_for("hey ghost open my tasks", pet, desktop, None);
+        assert_eq!(actions, vec![]);
+        let actions = controller.listener.heard_for("hey flame open my calendar", pet, desktop, None);
+        assert!(actions.contains(&Action::DesktopWake { rest: "open my calendar".into() }), "{actions:?}");
+    }
+
+    #[test]
+    fn turning_both_phrases_off_closes_the_listener() {
+        let mut controller = Controller::new();
+        controller.set_desktop_name(Some("Flame"));
+        assert!(controller.enabled);
+        controller.set_desktop_name(None);
+        assert!(!controller.enabled);
+        assert_eq!(*controller.listener.status(), Status::Off);
+    }
 
     #[test]
     fn the_text_the_model_heard_reaches_the_snapshot_whether_or_not_it_woke_the_pet() {

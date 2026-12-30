@@ -107,6 +107,7 @@ The images here are scaled to 520 px on the long side, as PNG for the desktop ap
 | Pet on a flat background | #906 | none | ![before pet](desktop-ui-parity/rust-before/pet.png) | ![after pet](desktop-ui-parity/rust-after/pet.png) | not committed | The Mac capture is an animated gif, so it is not paired. |
 | Pet on the desktop | #906 | none | ![before pet-on-desktop](desktop-ui-parity/rust-before/pet-on-desktop.png) | ![after pet-on-desktop](desktop-ui-parity/rust-after/pet-on-desktop.png) | not committed | The Mac preview set has no such capture. |
 | Tray menu | #906 | none | ![before tray-menu](desktop-ui-parity/rust-before/tray-menu.png) | ![after tray-menu](desktop-ui-parity/rust-after/tray-menu.png) | not committed | The OS draws the real menu, so the Mac preview cannot render an NSMenu. |
+| Settings, Desktop agent, start phrase, speech to text and triggers | #1326 | none | none | `main-settings-desktop-agent-voice`, `-voice-failed`, `-voice-server`, `-voice-empty` and `-talk-old-server` previews | not committed | Start by saying "Hey <companion>" with its status line, Try again and the name warning, the Triggers group with a switch and Remove for each rule (or "No triggers yet."), and the agent's own Speech to text choice with a server address, model and key. A server that is too old shows one short line for each group. The Mac's wording is used. |
 
 ## What was built
 

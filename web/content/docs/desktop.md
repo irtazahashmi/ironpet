@@ -100,7 +100,7 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 | Companion | `desktopControl.companion` | `flame` (default), `star` or `heart`. A missing or unknown value is `flame`. |
 | Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
 | Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
-| Speech to text | `desktopControl.speech` | `provider` is `onDevice` (default) or `server`. With `server`, `baseUrl` and `model` name the speech server, and your speech is sent to it. It is separate from the Voice setting. |
+| Speech to text | `desktopControl.speech` | Set it in IronPet Desktop under Settings → Desktop agent. `provider` is `onDevice` (default) or `server`. With `server`, `baseUrl` and `model` name the speech server, and your speech is sent to it. It is separate from the Voice setting. |
 
 How a request runs:
 
@@ -536,6 +536,7 @@ The flame rests beside the pet and follows it, on the side that faces the middle
 On a Mac, IronPet Desktop has a **Settings → Desktop agent** page after Screen. It edits the settings of the Mac app's page through the server on the same Mac, so each row changes what the next task does. The rows are in the Mac's order:
 
 - Shortcut, with a link to Keyboard shortcuts.
+- Start by saying "Hey <companion>", with a line that says what the listener does (listening, paused, or the reason it cannot listen, in orange, with **Try again**). It needs Voice notes, and the on-device speech model that **Settings → Voice** downloads. Say the phrase and desktop mode turns on, the same as the shortcut. Words in the same breath ("Hey Flame, open my calendar") are the first request. The listener opens when this phrase or the pet's own phrase is on, and "Hey <pet name>" starts a conversation only when the pet's phrase is on. When the companion's name sounds like the pet's, the page says that "Hey <companion>" starts voice mode and not the desktop agent.
 - Model (Anthropic API key, OpenAI API key or ChatGPT plan), the API key to use (not for the ChatGPT plan) and the model name. Changing the model clears the name, and an empty name uses the default shown in the field.
 - Companion (Flame, Star or Heart), Element list with the screen, Show status under the flame and Show task time.
 - Save the helper's pictures, with a folder field, and Reset flame position when you gave the flame its own resting spot.
@@ -543,5 +544,7 @@ On a Mac, IronPet Desktop has a **Settings → Desktop agent** page after Screen
 - Money limit per task. The field takes 25, 25.50 or $7, and puts the last amount back for text it cannot read.
 - End of message pause, from 0.3 to 5 seconds in steps of 0.1.
 - Helper log, which opens the last 20 requests of the past hour in the page and reads them once a second while it shows.
+- Triggers, below the Helper log: the rules you made by voice, each with a switch and **Remove**, or "No triggers yet." You make a trigger by voice in desktop mode, so the page has no button for it.
+- Speech to text: where the agent hears you, on this computer or on a speech server (address, model and API key). It is separate from the Voice choice, which voice notes, dictation and meetings keep. With a server, only finished sentences are sent, never silence or background noise, and a wrong address shows its problem under the fields instead of switching to another engine.
 
-At the top, a line says what is missing: Desktop control off, Voice off, or Accessibility, Microphone or Screen Recording not allowed, each with a button. The page shows one line instead of the rows when the server runs on another computer, when it is the Mac app's own server, or when it is too old to publish these settings. Windows and Linux have no Desktop agent page. **Settings → Screen** has an **Open Desktop agent settings** button below Desktop control, and the failure card's **Open Settings** opens this page. Stop words, wait words and Speak replies are not on the page yet.
+At the top, a line says what is missing: Desktop control off, Voice off, or Accessibility, Microphone or Screen Recording not allowed, each with a button. The page shows one line instead of the rows when the server runs on another computer, when it is the Mac app's own server, or when it is too old to publish these settings. Windows and Linux have no Desktop agent page. **Settings → Screen** has an **Open Desktop agent settings** button below Desktop control, and the failure card's **Open Settings** opens this page. A server that is too old for the start phrase, the speech choice or the triggers shows one short line in place of that group.
