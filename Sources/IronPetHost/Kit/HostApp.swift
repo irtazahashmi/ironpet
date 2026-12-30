@@ -133,7 +133,11 @@ package final class HostApp {
     /// Direct and custom MCP connections.
     package let connections: ConnectionsAPI
     /// The three app tools (`apps_search`, `apps_describe`, `apps_call`) over the connections and Composio.
+    #if os(macOS)
     private lazy var apps = AppsService(connections: connections, composio: composio, approver: api.appsApprover())
+    #else
+    private lazy var apps = AppsService(connections: connections, composio: composio, approver: api.appsApprover(), calendarHint: true)
+    #endif
     /// The loopback listener behind `ironpet mcp`, running while the host does.
     private var agentListener: AgentListener?
     /// The coding agents' hooks and sessions.

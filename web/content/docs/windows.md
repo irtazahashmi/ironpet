@@ -162,7 +162,7 @@ With it on, any agent of that server can read your events and reminders and add 
 
 Who gets the permission depends on how ironpet was started. Started from a terminal, macOS asks for the terminal app, and every program you start from that terminal gets the same access. Started in another way, for example from a login item, macOS asks for the ironpet program itself. An ironpet that is not in a signed app bundle yet loses that permission when the program is rebuilt or replaced, and you allow it again.
 
-**On Windows and Linux** there is no Calendar and Reminders switch and the server lists none of the five tools.
+**On Windows and Linux** there is no Calendar and Reminders switch and the server lists none of the five tools. Agents read and add calendar events through Google Calendar or Outlook, which you connect in Settings, Connect apps, and each new event asks for your OK first. For a reminder, ask the agent: it sets an automation that shows a notification. Settings, Permissions has a Calendar and Reminders block with a button that opens Connect apps.
 
 ## Change the hotkey
 

@@ -17,12 +17,14 @@ package final class AppsService {
     private let catalog: ComposioCatalog
     private let approver: AppsApprover
     private let now: () -> Date
+    private let calendarHint: Bool
     private var fetched: [String: Date] = [:]
     private var cursors: [String: (text: [Character], offset: Int, created: Date)] = [:]
     private var composioSchemas: [String: (schema: [String: Any]?, fetched: Date)] = [:]
 
     package init(connections: ConnectionsAPI, composio: ComposioAPI? = nil, catalog: ComposioCatalog = .shared, approver: AppsApprover,
-                 now: @escaping () -> Date = Date.init) {
+                 now: @escaping () -> Date = Date.init, calendarHint: Bool = false) {
+        self.calendarHint = calendarHint
         self.connections = connections
         self.composio = composio
         self.catalog = catalog
@@ -172,6 +174,13 @@ package final class AppsService {
             answer["connect"] = ["app": suggestion.slug, "name": suggestion.name, "route": suggestion.route]
             notes.append("\(suggestion.name) is not connected. The user can connect it in Settings → Connect apps, or with the Connect \(suggestion.name) link under this call.")
         }
+        if calendarHint, Self.asksForCalendar(query), !hasCalendarApp() {
+            // A server without a Calendar app (Windows, Linux) reaches calendars only through a connected calendar app.
+            notes.append("No calendar is connected. The user connects Google Calendar or Outlook in Settings → Connect apps.")
+            if answer["connect"] == nil, let entry = catalog.entry("googlecalendar") {
+                answer["connect"] = ["app": entry.slug, "name": entry.name, "route": connections.effectiveRoute(of: entry.slug).rawValue]
+            }
+        }
         if !notes.isEmpty { answer["message"] = notes.joined(separator: " ") }
         return (Self.text(answer), false)
     }
@@ -198,6 +207,17 @@ package final class AppsService {
             if let entry = catalog.entry(item.slug) { return result(entry) }
         }
         return nil
+    }
+
+    private static let calendarWords: Set<String> = ["calendar", "calendars", "event", "events", "agenda", "schedule", "meeting", "meetings"]
+
+    private static func asksForCalendar(_ query: String) -> Bool {
+        let words = query.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) }).map(String.init)
+        return words.contains { calendarWords.contains($0) }
+    }
+
+    private func hasCalendarApp() -> Bool {
+        !Set(connectedAppSlugs()).isDisjoint(with: ["googlecalendar", "outlook"])
     }
 
     private func connectedAppSlugs() -> [String] {

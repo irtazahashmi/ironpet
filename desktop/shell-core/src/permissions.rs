@@ -174,6 +174,34 @@ pub fn page(kind: Kind, source: &dyn StatusSource) -> Page {
     }
 }
 
+// MARK: Calendar and Reminders elsewhere
+
+pub const CALENDAR_ELSEWHERE_TITLE: &str = "Calendar and Reminders";
+pub const CALENDAR_ELSEWHERE_HELP: &str = "On Windows and Linux, agents read and add events through a calendar you connect in Settings, Connect apps, such as Google Calendar or Outlook. For a reminder, ask the agent: it sets an automation that shows a notification.";
+pub const CALENDAR_ELSEWHERE_BUTTON: &str = "Open Connect apps";
+
+/// The block that stands where macOS has Calendar and Reminders: Windows and Linux have no such switch, so it points to Connect apps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElsewhereBlock {
+    pub title: &'static str,
+    pub help: &'static str,
+    pub button_label: &'static str,
+    pub target: crate::setup::SettingsTab,
+}
+
+/// The Calendar and Reminders block of the Permissions page on Windows and Linux. None on a Mac, where `tools_section` has the block.
+pub fn calendar_elsewhere(kind: Kind) -> Option<ElsewhereBlock> {
+    match kind {
+        Kind::Mac => None,
+        Kind::Windows | Kind::LinuxX11 | Kind::LinuxWayland => Some(ElsewhereBlock {
+            title: CALENDAR_ELSEWHERE_TITLE,
+            help: CALENDAR_ELSEWHERE_HELP,
+            button_label: CALENDAR_ELSEWHERE_BUTTON,
+            target: crate::setup::SettingsTab::Connections,
+        }),
+    }
+}
+
 // MARK: Server on this computer
 
 use crate::models::ServerPermission;
@@ -655,6 +683,20 @@ mod tests {
         assert!(server_group(Kind::Windows, true, &four()).is_none());
         assert!(server_group(Kind::LinuxX11, true, &four()).is_none());
         assert!(server_group(Kind::Mac, true, &[]).is_none());
+    }
+
+    #[test]
+    fn windows_and_linux_point_calendar_and_reminders_to_connect_apps_and_a_mac_has_no_such_block() {
+        for kind in [Kind::Windows, Kind::LinuxX11, Kind::LinuxWayland] {
+            let block = calendar_elsewhere(kind).unwrap();
+            assert_eq!(block.title, "Calendar and Reminders");
+            assert_eq!(block.button_label, "Open Connect apps");
+            assert_eq!(block.target, crate::setup::SettingsTab::Connections);
+            assert!(block.help.contains("Settings, Connect apps"));
+            assert!(block.help.contains("Google Calendar or Outlook"));
+            assert!(block.help.contains("automation"));
+        }
+        assert!(calendar_elsewhere(Kind::Mac).is_none());
     }
 
     struct Fake {

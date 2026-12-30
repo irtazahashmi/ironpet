@@ -2083,6 +2083,14 @@ impl SettingsView {
             }
             sections.push(group(Some(block.title), rows, None));
         }
+        if let Some(block) = ironpet_shell_core::permissions::calendar_elsewhere(self.permissions.kind()) {
+            let target = block.target;
+            let rows = vec![
+                div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(block.help),
+                div().py_2().flex().child(button("open-connect-apps", block.button_label, p.text).on_click(cx.listener(move |this, _, _, cx| this.open_tab(target, cx)))),
+            ];
+            sections.push(group(Some(block.title), rows, None));
+        }
         let mut channel = Vec::new();
         if let Some(sentence) = model.channel.public_certificate {
             channel.push(div().py_2().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.warn)).child(sentence));
