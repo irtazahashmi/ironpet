@@ -131,11 +131,11 @@ jobs:
       - name: Check scripts
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
-          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py scripts/power_bench.py scripts/main_thread_bench.py scripts/main_thread_bench_ios.py scripts/ios_ui_shards.py scripts/switch_check.py scripts/test_switch_check.py
+          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py scripts/power_bench.py scripts/main_thread_bench.py scripts/main_thread_bench_ios.py scripts/ios_ui_shards.py scripts/switch_check.py scripts/test_switch_check.py scripts/desktop_update_check.py scripts/test_desktop_update_check.py
           scripts/test_bundle_vars.sh
           tools/helper-bench/test_build_bench_app.sh
           python3 -m unittest discover -s tools/helper-bench -p 'test_bench.py'
-          python3 -m unittest scripts/test_power_bench.py scripts/test_main_thread_bench.py scripts/test_ios_ui_shards.py scripts/test_switch_check.py
+          python3 -m unittest scripts/test_power_bench.py scripts/test_main_thread_bench.py scripts/test_ios_ui_shards.py scripts/test_switch_check.py scripts/test_desktop_update_check.py
           for t in scripts/test_local_ci*.sh; do "$t" || exit 1; done
 
   # Script syntax only, when scripts/ changed without a Mac rebuild (e.g. e2e.py).
@@ -149,7 +149,7 @@ jobs:
       - name: Check scripts
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
-          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py scripts/power_bench.py scripts/ios_ui_shards.py scripts/switch_check.py scripts/test_switch_check.py
+          python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py scripts/power_bench.py scripts/ios_ui_shards.py scripts/switch_check.py scripts/test_switch_check.py scripts/desktop_update_check.py scripts/test_desktop_update_check.py
           python3 scripts/test_ios_ui_shards.py
           for t in scripts/test_local_ci*.sh; do "$t" || exit 1; done
 

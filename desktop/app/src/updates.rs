@@ -29,6 +29,8 @@ pub enum View {
 mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::{apply, check_now, install_now, start, view};
+#[cfg(all(target_os = "macos", feature = "e2e-hooks"))]
+pub use mac::check_in_background;
 
 // The notice code also compiles in a test build on a Mac, so a change to it fails here and not only on a Windows or Linux build. So does
 // the updater of Linux, which uses only Unix calls.

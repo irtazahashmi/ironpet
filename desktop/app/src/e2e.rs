@@ -21,9 +21,11 @@
 //! - `add-local-server <json>` adds a local-command server under Connections, On this computer, through the function the form's Save
 //!   calls (the person's own action, for the check on two computers). The JSON is the form's draft: `name`, `command`, `arguments`,
 //!   `environment`.
-//! - `check-updates` runs "Check for Updates..." (Linux and Windows, with the updater running). `wait-update-ready <seconds>` waits until Settings,
-//!   General, Updates shows "Restart to update" or the time is up. `restart-to-update` presses that button and waits for the app to
-//!   restart. `dump-updates` writes `updates.json`: the version, the state line, the button and the release link.
+//! - `check-updates` runs "Check for Updates..." (Linux and Windows, with the updater running). On macOS it asks Sparkle for a check in the
+//!   background, with no window, and Sparkle downloads the update. `wait-update-ready <seconds>` waits until Settings, General, Updates
+//!   shows "Restart to update" (macOS: Sparkle has an update that waits for a restart) or the time is up. `restart-to-update` presses
+//!   that button and waits for the app to restart. `dump-updates` writes `updates.json`: the version, the state line, the button and the
+//!   release link (macOS: `version`, `off` and `ready`, the version of the downloaded update).
 //! - `screen-history on|off` sets the "On this computer" switch of Settings, Screen, and `dump-screen-history [name]` writes its state into
 //!   `<name>.json`. `show-screen <json>` writes the made-up window (`app_id`, `app_name`, `title`, `url`, `lines`, `secure_lines`). With `IRONPET_E2E_SCREEN=<file>` the app reads that file as the window in front, in place of Accessibility.
 //! - `keys <keystroke>...` sends keystrokes (a single character is typed text; `space` is the space bar) to the main window through GPUI's own dispatch, for example `keys tab tab enter`. It
@@ -228,9 +230,21 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
     Ok(commands)
 }
 
-/// Whether Settings shows an enabled "Restart to update".
+/// Whether Settings shows an enabled "Restart to update" (Linux and Windows), or Sparkle has downloaded an update that waits for a
+/// restart (macOS).
 fn update_ready() -> bool {
-    matches!(crate::updates::view(), crate::updates::View::SelfUpdate { button: Some((_, true)), .. })
+    matches!(
+        crate::updates::view(),
+        crate::updates::View::SelfUpdate { button: Some((_, true)), .. } | crate::updates::View::Sparkle { ready: Some(_), .. }
+    )
+}
+
+/// `check-updates`: on macOS Sparkle checks in the background, because "Check for Updates..." would open its window and wait for a click.
+fn check_updates() {
+    #[cfg(target_os = "macos")]
+    crate::updates::check_in_background();
+    #[cfg(not(target_os = "macos"))]
+    crate::updates::check_now();
 }
 
 /// What a call through the client answered, for the dump.
@@ -446,7 +460,7 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
                     }
                 }
-                Command::CheckUpdates => crate::updates::check_now(),
+                Command::CheckUpdates => check_updates(),
                 Command::WaitUpdateReady(seconds) => {
                     let mut left = seconds;
                     while left > 0.0 && !update_ready() {
@@ -471,6 +485,7 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         crate::updates::View::SelfUpdate { version, line, button, page } => {
                             json!({"version": version, "line": line, "button": button.map(|(text, enabled)| json!({"text": text, "enabled": enabled})), "page": page})
                         }
+                        crate::updates::View::Sparkle { version, off, ready } => json!({"version": version, "off": off, "ready": ready}),
                         _ => json!({"error": "the updater does not run"}),
                     };
                     let path = out.join("updates.json");

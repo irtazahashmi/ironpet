@@ -10,10 +10,21 @@ name: Test build of the macOS desktop app
 #
 # It cannot publish. Every job has contents: read, so it cannot create a release or a tag or push. It makes no appcast, and sign_mac.sh
 # makes no Sparkle archive for a test build. release.yml refuses a version with `-test.`, so this build is never released by mistake.
+#
+# One optional input, update_test_key, is for scripts/desktop_update_check.py signed: the base64 public key of a throwaway Ed25519 key
+# (`desktop_update_check.py keygen` prints it). With it the bundle carries that key in SUPublicEDKey instead of the release key, the DMG
+# check compares against it, and sign_mac.sh also writes IronPet-Desktop-<version>.zip, which the artifact carries. Only the holder of the
+# throwaway private key can sign an appcast for that build, so it cannot update a release build. Without the input nothing changes.
 # sign_mac.sh signs a bundle with the server despite open checks only with IRONPET_TEST_BUILD=1, and prints each open row as a warning.
 
 on:
   workflow_dispatch:
+    inputs:
+      update_test_key:
+        description: "Optional. Base64 public key of a throwaway Ed25519 key (desktop_update_check.py keygen). The build then carries it and also makes the update archive."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -37,6 +48,8 @@ jobs:
 
       - name: Work out the version
         id: version
+        env:
+          UPDATE_TEST_KEY: ${{ inputs.update_test_key }}
         run: |
           set -euo pipefail
           # A run from another branch would put that branch's code into a signed build.
@@ -47,6 +60,11 @@ jobs:
           base=$(tr -d '[:space:]' < VERSION)
           if ! [[ $base =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "error: the VERSION file holds '$base', not a version like 0.1.0" >&2
+            exit 1
+          fi
+          # The key is a public key: 32 bytes in base64 are 43 characters and one "=".
+          if [ -n "$UPDATE_TEST_KEY" ] && ! [[ $UPDATE_TEST_KEY =~ ^[0-9A-Za-z+/]{43}=$ ]]; then
+            echo "error: update_test_key is not the base64 of a 32-byte public key" >&2
             exit 1
           fi
           echo "version=$base-test.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
@@ -113,8 +131,10 @@ jobs:
           NOTARY_KEY_B64: ${{ secrets.NOTARY_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
-          # The Swift app's public key, the variable its build reads. It is not a secret.
-          IRONPET_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+          # The Swift app's public key, the variable its build reads. It is not a secret. With update_test_key the throwaway public key
+          # replaces it and sign_mac.sh also makes the update archive.
+          IRONPET_SPARKLE_PUBLIC_KEY: ${{ inputs.update_test_key != '' && inputs.update_test_key || vars.SPARKLE_PUBLIC_ED_KEY }}
+          IRONPET_UPDATE_TEST_KEY: ${{ inputs.update_test_key != '' && '1' || '' }}
         run: |
           set -euo pipefail
           if [ -n "$NOTARY_KEY_B64" ]; then
@@ -138,8 +158,8 @@ jobs:
       - name: Check the app inside the DMG
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          # When the variable is set, check_mac.sh requires it to be the key in Info.plist.
-          IRONPET_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+          # When the variable is set, check_mac.sh requires it to be the key in Info.plist: the test key when update_test_key is given.
+          IRONPET_SPARKLE_PUBLIC_KEY: ${{ inputs.update_test_key != '' && inputs.update_test_key || vars.SPARKLE_PUBLIC_ED_KEY }}
         run: |
           set -euo pipefail
           . desktop/release/macos/names.sh
@@ -157,18 +177,23 @@ jobs:
           path: |
             dist-desktop/*.dmg
             dist-desktop/*.dmg.sha256
+            dist-desktop/IronPet-Desktop-*.zip
           if-no-files-found: error
           retention-days: 14
 
       - name: Summary
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          UPDATE_TEST_KEY: ${{ inputs.update_test_key }}
         run: |
           set -euo pipefail
           . desktop/release/macos/names.sh
+          archive=no
+          if [ -n "$UPDATE_TEST_KEY" ]; then archive=yes; fi
           {
             echo "Test build $VERSION"
             echo
             echo "- DMG: \`$APP_FILE_PREFIX-$VERSION-macos-arm64.dmg\`, in the artifact \`desktop-mac-test-build\` for 14 days"
+            echo "- Update archive with test key: $archive"
             echo "- No release, tag or feed was made."
           } >> "$GITHUB_STEP_SUMMARY"
