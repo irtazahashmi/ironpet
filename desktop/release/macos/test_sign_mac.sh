@@ -175,6 +175,21 @@ run test_no_notary IRONPET_TEST_BUILD=1 IRONPET_DEVELOPER_ID="Developer ID Appli
 { [ "$status" != 0 ] && grep -q "notary credentials are missing" "$work/test_no_notary.out"; } || fail "test_no_notary: a test build without notary credentials did not fail with the reason"
 lacks "hdiutil create"
 ok "a test build without an identity or without notary credentials fails and says what is missing"
+# A test build with IRONPET_UPDATE_TEST_KEY=1 (the workflow's update_test_key input) also writes the Sparkle archive, and needs the test key.
+version=1.2.3-test.4
+TESTKEY=$(head -c 32 /dev/urandom | base64)
+run test_zip "${signed[@]}" IRONPET_TEST_BUILD=1 IRONPET_UPDATE_TEST_KEY=1 IRONPET_SPARKLE_PUBLIC_KEY="$TESTKEY"
+[ "$status" = 0 ] || { cat "$work/test_zip.out"; fail "test_zip: exit $status, want 0"; }
+[ -f "$work/test_zip/$APP_FILE_PREFIX-1.2.3-test.4.zip" ] || fail "test_zip: no update archive in $(ls "$work/test_zip")"
+[ -f "$work/test_zip/$tdmg" ] || fail "test_zip: no DMG"
+grep -q "Built .*$APP_FILE_PREFIX-1.2.3-test.4.zip for Sparkle" "$work/test_zip.out" || fail "test_zip: the output does not say the archive was built"
+run test_zip_nokey "${signed[@]}" IRONPET_TEST_BUILD=1 IRONPET_UPDATE_TEST_KEY=1
+{ [ "$status" != 0 ] && grep -q "IRONPET_UPDATE_TEST_KEY=1 needs IRONPET_SPARKLE_PUBLIC_KEY" "$work/test_zip_nokey.out"; } || fail "test_zip_nokey: the test archive without a key did not fail with the reason"
+lacks "codesign"
+run test_nozip_key "${signed[@]}" IRONPET_TEST_BUILD=1 IRONPET_SPARKLE_PUBLIC_KEY="$TESTKEY"
+[ "$status" = 0 ] && [ "$(find "$work/test_nozip_key" -name '*.zip' | wc -l | tr -d ' ')" = 0 ] || fail "test_nozip_key: a test build with a key but without IRONPET_UPDATE_TEST_KEY=1 got a zip"
+grep -q "Test build: no update archive is made" "$work/test_nozip_key.out" || fail "test_nozip_key: the output does not say no archive is made"
+ok "a test build writes the zip only with IRONPET_UPDATE_TEST_KEY=1, then needs IRONPET_SPARKLE_PUBLIC_KEY, and without the flag still makes none"
 version=1.2.3
 sdir="$work/passed_tree/desktop/release/macos"
 

@@ -274,6 +274,24 @@ pub fn check_now() {
     });
 }
 
+/// The end-to-end check's "Check for Updates...": asks Sparkle for a check without its window. With automatic downloads on, Sparkle
+/// downloads the update and calls the delegate's `updater:willInstallUpdateOnQuit:immediateInstallationBlock:`, which fills `READY`.
+/// `check_now` would open Sparkle's window and wait for a click.
+#[cfg(feature = "e2e-hooks")]
+pub fn check_in_background() {
+    RUNNING.with(|r| {
+        if let Some(running) = r.borrow().as_ref() {
+            // SAFETY: `updater` is the controller's SPUUpdater, and `checkForUpdatesInBackground` takes no argument.
+            unsafe {
+                let updater: *mut AnyObject = msg_send![&*running.controller, updater];
+                if !updater.is_null() {
+                    let _: () = msg_send![updater, checkForUpdatesInBackground];
+                }
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +430,12 @@ mod tests {
         assert!(read(checks) && !read(downloads), "updates_install_off did not turn only the download off");
         set_switches(&running, &DesktopSettings::default());
         assert!(read(checks) && read(downloads), "the default is not both on");
+        // The end-to-end check sends `checkForUpdatesInBackground`, which only the real SPUUpdater can answer.
+        // SAFETY: `updater` answers the controller's SPUUpdater, and `respondsToSelector:` answers a BOOL for any object.
+        let responds: Bool = unsafe {
+            let updater: *mut AnyObject = msg_send![&*running.controller, updater];
+            msg_send![updater, respondsToSelector: objc2::sel!(checkForUpdatesInBackground)]
+        };
+        assert!(responds.as_bool(), "SPUUpdater has no checkForUpdatesInBackground");
     }
 }

@@ -11,6 +11,9 @@
 # (release_checks.sh). The only way past that guard is a test build (IRONPET_TEST_BUILD=1, a version like 1.2.3-test.4): it requires
 # the identity and the notary credentials, prints each open row as a warning, and makes no Sparkle archive, so it cannot be published as
 # an update. release.yml refuses a test version. An ad hoc local build is not a release and is not held back.
+# One exception, for the update check on a signed build (scripts/desktop_update_check.py signed): IRONPET_UPDATE_TEST_KEY=1 makes a test
+# build write <prefix>-<version>.zip too. It then requires IRONPET_SPARKLE_PUBLIC_KEY, the public half of a throwaway key, so the zip
+# can only be signed for by that key and never by the release key. The test-build workflow sets both from its update_test_key input.
 # Sparkle: the app carries Sparkle.framework, signed here from the inside out with the app's identity. IRONPET_SPARKLE_PUBLIC_KEY (the
 # Swift app's public key, a repository variable, not a secret) is written into Info.plist when the bundle has none. With a Developer ID
 # identity the script also writes <prefix>-<version>.zip, the archive Sparkle downloads; scripts/make_appcast.sh signs it in the release
@@ -35,6 +38,9 @@ if [ "${IRONPET_TEST_BUILD:-}" = "1" ]; then
   TEST_BUILD=1
   [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-test\.[0-9]+$ ]] || fail "a test build needs a version like 0.1.0-test.1, not $VERSION"
   export IRONPET_REQUIRE_NOTARIZED=1
+  if [ "${IRONPET_UPDATE_TEST_KEY:-}" = "1" ]; then
+    [ -n "${IRONPET_SPARKLE_PUBLIC_KEY:-}" ] || fail "IRONPET_UPDATE_TEST_KEY=1 needs IRONPET_SPARKLE_PUBLIC_KEY, the public half of the throwaway update key"
+  fi
 fi
 
 IDENTITY="${IRONPET_DEVELOPER_ID:-}"
@@ -185,7 +191,7 @@ hdiutil verify "$DMG" >/dev/null
 # The archive Sparkle downloads. Only a Developer ID build gets one: an ad hoc build cannot replace a signed one. The app inside the DMG
 # is covered by the DMG's notarization ticket, so staple it here before it is zipped, to open without a network check.
 ZIP=""
-if [ "$TEST_BUILD" = 1 ]; then
+if [ "$TEST_BUILD" = 1 ] && [ "${IRONPET_UPDATE_TEST_KEY:-}" != "1" ]; then
   echo "Test build: no update archive is made"
 elif [ -n "$IDENTITY" ]; then
   if [ "$NOTARIZED" = yes ]; then
