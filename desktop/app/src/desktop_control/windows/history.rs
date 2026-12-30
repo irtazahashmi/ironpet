@@ -236,13 +236,13 @@ impl ScreenSource for WindowsScreenSource {
 
 /// A browser is never read from a picture (its address and private state are in the tree, not the picture), and neither is a private
 /// window.
-fn may_read_picture(app_id: &str, title: &str) -> bool {
+pub(super) fn may_read_picture(app_id: &str, title: &str) -> bool {
     use ironpet_shell_core::screen_history::privacy::BROWSERS;
     !BROWSERS.contains(&app_id.to_lowercase().as_str()) && !Privacy::is_private_window(app_id, Some(title))
 }
 
 /// One picture of the window, read to lines of text and dropped. `None` when the picture or the engine fails.
-fn picture_lines(hwnd: HWND) -> Option<Vec<String>> {
+pub(super) fn picture_lines(hwnd: HWND) -> Option<Vec<String>> {
     let image = crate::screen_capture::print_window(hwnd).ok()?;
     ocr_lines(&image)
 }

@@ -9,7 +9,7 @@ package enum WritingRuleScope: Hashable, Sendable, Codable, CustomStringConverti
     case website(String)
 
     /// An app scope with the bundle id lowercased, so `com.tinyspeck.slackmacgap` and its capitalised form are one scope.
-    package static func app(bundleId: String) -> WritingRuleScope { .app(bundleId.trimmingCharacters(in: .whitespaces).lowercased()) }
+    package static func app(bundleId: String) -> WritingRuleScope { .app(CaptureFloor.canonicalAppID(bundleId)) }
 
     /// A website scope from a host or an address: lowercased, without scheme, path, port or `www.`. Nil when nothing is left.
     package static func website(host raw: String) -> WritingRuleScope? {

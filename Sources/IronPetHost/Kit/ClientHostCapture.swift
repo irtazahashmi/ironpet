@@ -17,7 +17,7 @@ package final class ClientHostCapture {
     }
 
     package private(set) var service: ClientCaptureService?
-    private var history: HostScreenHistory?
+    package private(set) var history: HostScreenHistory?
     private var token: ChangeToken?
     private var applied = Config()
     private var pruneJob: RepeatingJob?

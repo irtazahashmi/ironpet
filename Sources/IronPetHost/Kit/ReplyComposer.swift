@@ -9,7 +9,9 @@ import IronPetServer
 /// answers with the cleaned draft and the mode (`ReplyDraft.mode`: a reply, an instruction or a rewrite of the selection). The desktop app
 /// writes the draft into its field and reports what happened (`.../result`), so the run is recorded as the Mac records it.
 ///
-/// There is no OCR here: a window whose tree holds too little text is answered with what it has, or `noConversation` when it has none.
+/// There is no OCR here. When the tree holds too little text, the desktop app may send the lines it read from a picture of the window
+/// (`picture_lines`, taken only after its own privacy checks), and the draft reads them as the Mac reads its own screenshot: secrets
+/// redacted, the field's own text left out. Without them the window is answered with what the tree has, or `noConversation`.
 @MainActor
 package final class ReplyComposer: ReplyComposing {
     /// What a draft needs. `init(api:spawner:)` fills it from the host, and tests replace each one.
@@ -54,6 +56,9 @@ package final class ReplyComposer: ReplyComposing {
     package static let maxNodes = 6_000
     /// Deepest nesting that is kept, so a crafted tree cannot overflow the stack.
     package static let maxDepth = 80
+    /// Most lines of a picture, and most characters of one, that count.
+    package static let maxPictureLines = 400
+    package static let maxPictureLineCharacters = 500
 
     package var dependencies: Dependencies
     package var capture: Capture?
@@ -65,6 +70,7 @@ package final class ReplyComposer: ReplyComposing {
 
     private struct Waiting {
         var deviceID: String
+        var deviceName: String
         var run: ReplyRun
         var mode: ReplyDraft.Mode
         var expires: Date
@@ -130,6 +136,8 @@ package final class ReplyComposer: ReplyComposing {
         package var fieldText: String?
         package var selection: String?
         package var field: FieldDescription?
+        /// Lines read from a picture of the window, by a client whose tree gave too little text. Nil when it sent none.
+        package var pictureLines: [String]?
     }
 
     /// Reads `body`: `{id, app_id, app_name, title?, url?, field: {text?, selection?, role?, subrole?, label?, placeholder?, title?, help?}, tree}`.
@@ -150,7 +158,8 @@ package final class ReplyComposer: ReplyComposing {
                                            title: text("title"), help: text("help"), text: text("text"), selection: text("selection"))
         }
         return Input(id: id, app: CaptureApp(bundleId: appId, name: name), title: body["title"] as? String, url: body["url"] as? String,
-                     root: root, fieldText: fields["text"] as? String, selection: fields["selection"] as? String, field: description)
+                     root: root, fieldText: fields["text"] as? String, selection: fields["selection"] as? String, field: description,
+                     pictureLines: (body["picture_lines"] as? [String]).map { Array($0.prefix(maxPictureLines).map { String($0.prefix(maxPictureLineCharacters)) }) })
     }
 
     private static func node(from object: [String: Any], depth: Int, budget: inout Int) -> AXNode? {
@@ -194,7 +203,16 @@ package final class ReplyComposer: ReplyComposing {
         // The address is in the page's web area, not on the window. Without it a browser window fails closed, as the capture does.
         window.url = window.url ?? CaptureText.pageURL(in: window.root)
         if let skip = ReplyDraft.checkAfterReading(window, privacy: privacy, now: dependencies.now()) { throw Self.denied(skip) }
-        guard let conversation = ReplyDraft.conversation(in: window) else { return Composed(outcome: .message(ReplyDraftSkip.noConversation.message)) }
+        var found = ReplyDraft.conversation(in: window)
+        if ReplyDraft.isThin(found), let lines = input.pictureLines {
+            // The picture was taken after the app's own checks, and the server's checks above passed too. As on the Mac, a picture with no
+            // messages in it is not a conversation to answer.
+            guard let text = ReplyDraft.conversation(fromOCR: lines, excluding: [input.fieldText, input.selection].compactMap { $0 }) else {
+                return Composed(outcome: .message(ReplyDraftSkip.noConversation.message))
+            }
+            if text.count > (found?.count ?? 0) { found = text }
+        }
+        guard let conversation = found else { return Composed(outcome: .message(ReplyDraftSkip.noConversation.message)) }
         let mode = ReplyDraft.mode(fieldText: input.fieldText, selection: input.selection)
         // A long selection in an app that is not named as chat or email reads as a document being edited.
         let selected = input.selection?.isEmpty == false ? input.selection : nil
@@ -248,7 +266,7 @@ package final class ReplyComposer: ReplyComposing {
 
     // MARK: ReplyComposing
 
-    package func compose(deviceID: String, body: [String: Any]) async throws -> [String: Any] {
+    package func compose(deviceID: String, deviceName: String, body: [String: Any]) async throws -> [String: Any] {
         let input = try Self.input(from: body)
         prune()
         // One draft per computer: a new press cancels the one that is still running.
@@ -271,7 +289,7 @@ package final class ReplyComposer: ReplyComposing {
             reply["text"] = text
             reply["mode"] = Self.name(of: mode)
             if let run = composed.run {
-                waiting[input.id] = Waiting(deviceID: deviceID, run: run, mode: mode, expires: dependencies.now().addingTimeInterval(Self.resultSeconds))
+                waiting[input.id] = Waiting(deviceID: deviceID, deviceName: deviceName, run: run, mode: mode, expires: dependencies.now().addingTimeInterval(Self.resultSeconds))
             }
         case .noReply:
             reply["outcome"] = "no_reply"
@@ -314,7 +332,8 @@ package final class ReplyComposer: ReplyComposing {
             run.outcome = .written
             // A rewrite changes part of the field, so the field's sent text is not this draft.
             if !entry.mode.replacesSelection, let text = run.draft {
-                dependencies.recordDraft(WrittenReplyDraft(app: run.app, title: run.title, url: run.url, text: text))
+                dependencies.recordDraft(WrittenReplyDraft(app: run.app, title: run.title, url: run.url, text: text,
+                                                         device: CaptureStore.deviceLabel(entry.deviceName)))
             }
         case "copied":
             // The Mac keeps a copied draft as written, without the pairing with a sent message.

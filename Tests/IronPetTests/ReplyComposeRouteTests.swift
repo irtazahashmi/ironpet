@@ -89,6 +89,40 @@ final class ReplyComposeRouteTests: XCTestCase {
 
     private func message(_ reply: RemoteReply) -> String? { (reply.json["error"] as? [String: Any])?["message"] as? String }
 
+    // MARK: Picture fallback
+
+    func testAThinWindowIsReadFromThePictureLinesTheAppSentWithSecretsRedacted() async throws {
+        let thin = node("Window", children: [node("StaticText", "Slack"), node("TextArea", focused: true)])
+        var request = body(id: "picture-1", text: "my own typing", tree: thin)
+        request["picture_lines"] = ["Ana", "Kannst du morgen die Folien schicken?", "my own typing", "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789"]
+        let reply = try await compose(request)
+        XCTAssertEqual(reply.json["outcome"] as? String, "draft", String(decoding: reply.data, as: UTF8.self))
+        let prompt = try XCTUnwrap(spy.prompts.last)
+        XCTAssertTrue(prompt.contains("Kannst du morgen die Folien schicken?"))
+        XCTAssertFalse(prompt.contains("my own typing\nkey"), "the field's own text is left out")
+        XCTAssertFalse(prompt.contains("abcdefghijklmnopqrstuvwxyz0123456789"), "secrets in the picture are redacted")
+    }
+
+    func testAThinWindowWithoutPictureLinesOrWithNoMessagesInThePictureGivesNoConversation() async throws {
+        let thin = node("Window", children: [node("TextArea", focused: true)])
+        let without = try await compose(body(id: "picture-2", tree: thin))
+        XCTAssertEqual(without.json["outcome"] as? String, "message")
+        var empty = body(id: "picture-3", tree: thin)
+        empty["picture_lines"] = [String]()
+        let none = try await compose(empty)
+        XCTAssertEqual(none.json["outcome"] as? String, "message")
+        XCTAssertEqual(none.json["message"] as? String, ReplyDraftSkip.noConversation.message)
+    }
+
+    func testAWindowWithEnoughTextIgnoresPictureLines() async throws {
+        let long = String(repeating: "Kannst du morgen die Folien schicken? ", count: 12)
+        let full = node("Window", children: [node("StaticText", long), node("TextArea", focused: true)])
+        var request = body(id: "picture-4", tree: full)
+        request["picture_lines"] = ["A line from a picture that must not be used"]
+        _ = try await compose(request)
+        XCTAssertFalse(try XCTUnwrap(spy.prompts.last).contains("A line from a picture"))
+    }
+
     // MARK: S1 and S2
 
     func testTheDraftComesBackCleanedWithTheConversationInThePrompt() async throws {
@@ -117,6 +151,7 @@ final class ReplyComposeRouteTests: XCTestCase {
         XCTAssertEqual(spy.drafts.map(\.text), ["Ja, mache ich."])
         XCTAssertEqual(spy.drafts.first?.app.bundleId, "slack")
         XCTAssertEqual(spy.drafts.first?.title, "Ana - Slack")
+        XCTAssertEqual(spy.drafts.first?.device, "Studio PC", "the draft names the computer it was written on, as capture labels it")
         let again = try await h.request("POST", "/v1/reply-draft/compose/\(id)/result", token: far, body: ["state": "written"], headers: network)
         XCTAssertEqual(again.status, 404, "a result counts once")
     }

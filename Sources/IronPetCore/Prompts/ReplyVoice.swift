@@ -88,14 +88,15 @@ package enum ReplyVoice {
     /// a window or text that names a person from the conversation, then the rest by time.
     package static func examples(_ sent: [SentMessage], privacy: CapturePrivacy, app: CaptureApp, windowTitle: String?, url: String?,
                                  conversation: String, now: Date = Date()) -> [String] {
-        let key = windowTitle.map { CaptureStore.windowKey(app: app.bundleId, title: $0, url: url) }
+        let key = windowTitle.map { CaptureStore.windowKey(app: CaptureFloor.canonicalAppID(app.bundleId), title: $0, url: url) }
         let names = ReplyDraft.names(in: conversation).map { $0.lowercased() }
         func rank(_ message: SentMessage) -> Int {
-            if let key, CaptureStore.windowKey(app: message.app.bundleId, title: message.title, url: message.url) == key { return 0 }
+            if let key, CaptureStore.windowKey(app: CaptureFloor.canonicalAppID(message.app.bundleId), title: message.title, url: message.url) == key { return 0 }
             let haystack = (message.title + " " + message.text).lowercased()
             return names.contains { haystack.contains($0) } ? 1 : 2
         }
-        let allowed = sent.filter { $0.app.bundleId == app.bundleId && isAllowed($0, privacy: privacy, now: now) && !$0.text.isEmpty }
+        let own = CaptureFloor.canonicalAppID(app.bundleId)
+        let allowed = sent.filter { CaptureFloor.canonicalAppID($0.app.bundleId) == own && isAllowed($0, privacy: privacy, now: now) && !$0.text.isEmpty }
         let ordered = allowed.enumerated().sorted { (rank($0.element), $0.element.at.timeIntervalSince1970 * -1, $0.offset)
             < (rank($1.element), $1.element.at.timeIntervalSince1970 * -1, $1.offset) }
         return ordered.prefix(maxExamples).map(\.element.text)
@@ -156,7 +157,12 @@ extension CaptureStore {
             WHERE d.status = 'sent'
             """
         var args: [Database.Value] = []
-        if let app { sql += " AND w.app = ?"; args.append(app) }
+        if let app {
+            // A Windows window is stored as `slack.exe`, and a reply draft names the same app `slack`.
+            let id = CaptureFloor.canonicalAppID(app)
+            sql += " AND lower(w.app) IN (?, ?)"
+            args += [id, id + ".exe"]
+        }
         sql += " ORDER BY d.updated DESC LIMIT ?"
         args.append(Int64(limit))
         let rows = (try? database.read { try $0.rows(sql, args) }) ?? []

@@ -77,6 +77,9 @@ package enum CaptureFloor {
 
     package static func isBrowser(_ bundleId: String) -> Bool { browserKeys.contains(appKey(bundleId)) }
 
+    /// An app id in one form, whichever computer read it. Same as `appKey`.
+    package static func canonicalAppID(_ id: String) -> String { appKey(id) }
+
     package static func deniesApp(_ bundleId: String) -> Bool {
         let key = appKey(bundleId)
         return appFragments.contains { key.contains(appKey($0)) }

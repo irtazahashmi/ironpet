@@ -1235,8 +1235,7 @@ package struct RemoteDesktopHost {
                                           inputLines: item["input_lines"] as? [String], at: when ?? now, redacted: true))
         }
         // An empty name, or the words that mean the server's own computer in a search, would label these as the server's own.
-        let trimmed = device.trimmingCharacters(in: .whitespacesAndNewlines)
-        let label = trimmed.isEmpty || trimmed.caseInsensitiveCompare(CaptureStore.thisComputer) == .orderedSame ? "Another computer" : trimmed
+        let label = CaptureStore.deviceLabel(device)
         // Two computers may send the same span id, and one computer can be paired twice. The paired device's id keeps them apart.
         let prefix = (deviceID?.isEmpty == false ? deviceID! : label) + ":"
         var spans: [ClientSpan] = []
