@@ -1,7 +1,8 @@
-## The old phone token (paired with the Swift app) used on the desktop app server; no new pairing
-devices/me: Release check script 41893549-2894-42e7-b970-c789a437dd74
-## /v1/voice over the phone front, WAV made with say, voice server = a logging HTTP server in the VM
+## 2026-12-30, build 0.1.15-test.4, the old phone token (paired with the Swift app) on the desktop app server over the phone front, no new pairing
+{"created":"2026-12-30T18:08:11Z","full_control":false,"id":"e3c0958e-a571-434a-8874-5241d9159f72","last_seen":"2026-12-30T18:18:46Z","name":"seed phone","same_machine":false}
+## /v1/voice over the phone front, WAV made with say; voice server = a logging HTTP server in the VM
 {"id":"v1","text":"made-up transcript","type":"voice.transcript"}
-## Authorization header the server sent (log of the logging server)
-10:28:17 POST /v1/audio/transcriptions Authorization=None
-## made-up value of key 1, as typed in the Swift app (the VNC client types lower case): sk-made-up-openai-1301-aaaa
+## what the logging server saw after the mark line (log in the VM)
+mark
+10:25:03 POST /v1/audio/transcriptions Authorization=Bearer sk-made-up-voice-1301-bbbb
+## the made-up value typed in the Swift app for the voice key: sk-made-up-voice-1301-bbbb

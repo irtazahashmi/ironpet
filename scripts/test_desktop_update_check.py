@@ -6,6 +6,7 @@
 import argparse
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -357,6 +358,32 @@ class Signed(unittest.TestCase):
     def test_the_hypervisor_flag(self):
         self.assertTrue(duc.hypervisor_present("1\n"))
         self.assertFalse(duc.hypervisor_present("0\n"))
+
+    def test_the_newest_loopback_pairing_code_is_used(self):
+        log = ("ironpet host listening port=47380 secure=none kind=mac front=47381\n"
+               "pairing loopback ironpet://pair?u=http://127.0.0.1:47380&c=old-CODE_1\n"
+               "tls folder /Users/x/.ironpet/tls\n"
+               "pairing loopback ironpet://pair?u=http://127.0.0.1:47380&c=new-CODE_2\n")
+        self.assertEqual(duc.loopback_pairing_code(log), "new-CODE_2")
+        self.assertIsNone(duc.loopback_pairing_code("ironpet host listening port=47380\n"))
+
+    def test_the_update_is_checked_with_the_token_of_the_paired_device_not_the_agent_listener_token(self):
+        signed = duc.Signed(self.args(), [])
+        self.addCleanup(shutil.rmtree, signed.tmp, True)
+        signed.old_version, signed.token = "1", "made-up-device-token"
+        seen = []
+
+        class Answer:
+            status = 200
+
+        def urlopen(request, timeout=None):
+            seen.append(request.get_header("Authorization"))
+            return Answer()
+
+        with mock.patch.object(duc, "run_cmd", lambda *a, **k: (0, "")), mock.patch.object(duc, "plist_value", lambda *a: "2"), \
+                mock.patch.object(duc.urllib.request, "urlopen", urlopen):
+            signed.second_run()
+        self.assertEqual(seen, ["Bearer made-up-device-token"])
 
 
 class Keygen(unittest.TestCase):

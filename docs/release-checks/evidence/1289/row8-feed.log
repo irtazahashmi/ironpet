@@ -1,0 +1,4 @@
+enclosure IronPet-0.1.15.zip (version 0.1.15, build 34) https://github.com/irtazahashmi/ironpet/releases/download/v0.1.15/IronPet-0.1.15.zip
+Swift SUFeedURL: https://github.com/irtazahashmi/ironpet/releases/latest/download/appcast.xml
+desktop feed:    https://github.com/irtazahashmi/ironpet/releases/latest/download/appcast-desktop.xml
+PASS 1 enclosure(s), none named IronPet-Desktop-*, and the two feed URLs differ

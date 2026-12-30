@@ -1,0 +1,27 @@
+## row 5, build 0.1.15-test.4, a macOS VM with SIP enabled, 2026-12-30
+automation 'folders' (shell action, created from a paired phone, approved with the Approve button in IronPet Desktop), run once with run-now; made-up files in each folder
+== Desktop
+made-up-desktop.txt
+== Documents
+made-up-doc.txt
+== Downloads
+made-up-download.txt
+-rw-r--r--  1 admin  staff  94 Dec 30 10:35 /Users/admin/row
+## second run, same build (test.4), 10:36
+{"id":"folders","status":"started"}== Desktop
+made-up-desktop.txt
+== Documents
+made-up-doc.txt
+== Downloads
+made-up-download.txt
+## third run after replacing the app with 0.1.15-test.5 (same code, other update key); app quit, bundle replaced, opened again
+0.1.15-test.5
+  621 Wed Dec 30 10:31:37 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls /Users/admin/.ironpet/tls --li
+ 1006 Wed Dec 30 10:36:21 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet
+ 1015 Wed Dec 30 10:36:22 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+{"id":"folders","status":"started"}== Desktop
+made-up-desktop.txt
+== Documents
+made-up-doc.txt
+== Downloads
+made-up-download.txt
