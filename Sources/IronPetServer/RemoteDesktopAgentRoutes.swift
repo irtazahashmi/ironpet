@@ -123,6 +123,23 @@ extension RemoteServer {
                 return ["on": agent.runner.modeOn]
             }
         }
+        // What the user did on the computer the run acts on: `{"event": "key" | "escape" | "esc_twice" | "mouse_down" | "scroll" |
+        // "mouse_moved", "distance": <points, for mouse_moved only>}`. The desktop app sends the kind and a distance, never a key code but
+        // Esc, a typed character or a pointer position. Another device than the run's owner gets 409. No run of this device answers 204.
+        router.post("/v1/desktop-agent/input") { [self] request, context in
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
+            let api = api
+            let body = try await Self.object(request, context)
+            let distance = (body["distance"] as? Double) ?? (body["distance"] as? Int).map(Double.init)
+            var accepted = false
+            let reply = await Self.reply(200) {
+                let input = try DesktopAgentAPI.RemoteInput(event: body["event"] as? String, distance: distance)
+                accepted = try Self.agent(api).input(input, caller: caller)
+                return ["accepted": accepted]
+            }
+            return reply.status.code == 200 && !accepted ? Response(status: .noContent) : reply
+        }
         router.post("/v1/desktop-agent/resume") { [self] _, context in
             let gated = await voiceGate(context)
             guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }

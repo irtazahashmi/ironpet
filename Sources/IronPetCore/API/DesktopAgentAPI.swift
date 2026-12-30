@@ -131,7 +131,8 @@ package final class DesktopAgentAPI {
 
     /// The run, the listening and the mode belong to one device. Nothing owns once the avatar is idle and the mode is off.
     private func releaseIfIdle(_ view: DesktopAgentView) {
-        guard held != nil, view.mode == .idle, !view.modeOn, !runner.isActive else { return }
+        // Marks that stay on screen after the answer belong to the device too: its scroll clears them.
+        guard held != nil, view.mode == .idle, !view.modeOn, !runner.isActive, !runner.inkShowing else { return }
         held = nil
         // The next request, from the server's own computer or another device, starts on the screen it belongs to.
         useLocalScreen()
@@ -158,6 +159,61 @@ package final class DesktopAgentAPI {
             }
         }
         held = caller.deviceID
+    }
+
+    /// Whether a desktop app on another computer owns the run, the listening, the mode or the marks now. What the user does on the
+    /// server's own computer says nothing about such a run.
+    package var runsOnAnotherComputer: Bool { owner != nil && remoteScreen != nil }
+
+    /// The user's own key, click, scroll or pointer move on the server's computer, from the Mac's event monitor. A run that acts on another
+    /// computer ignores it: that computer's own desktop app reports what the user does there (`input`).
+    package func receiveOnServer(_ event: DesktopInputGuard.Event, userData: Int64 = 0) {
+        guard !runsOnAnotherComputer else { return }
+        runner.receive(event, userData: userData)
+    }
+
+    /// What the user did on the computer a run acts on, as the desktop app on that computer reports it. It carries no key code but Esc,
+    /// no typed character and no pointer position.
+    package enum RemoteInput: Equatable {
+        case key, escape, escTwice, mouseDown, scroll
+        /// The pointer moved this many points since the last report.
+        case mouseMoved(distance: Double)
+
+        /// The event of a request body: `key`, `escape`, `esc_twice`, `mouse_down`, `scroll` or `mouse_moved` with a distance.
+        package init(event: String?, distance: Double?) throws {
+            switch event {
+            case "key": self = .key
+            case "escape": self = .escape
+            case "esc_twice": self = .escTwice
+            case "mouse_down": self = .mouseDown
+            case "scroll": self = .scroll
+            case "mouse_moved":
+                let travelled = distance ?? 0
+                guard travelled.isFinite, travelled >= 0 else { throw APIError.invalid("distance is a number of points, zero or more") }
+                self = .mouseMoved(distance: min(travelled, 100_000))
+            default:
+                throw APIError.invalid("event is key, escape, esc_twice, mouse_down, scroll or mouse_moved")
+            }
+        }
+    }
+
+    /// The user's own input on the computer the run acts on. Only the device that owns the run may report it: another device gets 409.
+    /// Returns false, and changes nothing, when no run of a desktop app on another computer belongs to the caller.
+    @discardableResult
+    package func input(_ input: RemoteInput, caller: DesktopAgentCaller?) throws -> Bool {
+        try requireOwner(caller)
+        guard let caller, caller.remote != nil, owner == caller.deviceID, remoteScreen != nil else { return false }
+        switch input {
+        // Any key but Esc, as a local key press that is not Esc.
+        case .key: runner.receive(.key(code: 0))
+        case .escape: runner.receive(.key(code: DesktopInputGuard.escapeCode))
+        // The app saw two presses within `DesktopInputGuard.doubleEscape`: two posts over a network can arrive further apart.
+        case .escTwice: if runner.isActive { runner.stop(reason: "Esc twice", by: .voice) }
+        case .mouseDown: runner.receive(.mouseDown)
+        case .scroll: runner.receive(.scroll)
+        case .mouseMoved(let distance): runner.receive(.mouseMoved(distance: distance))
+        }
+        return true
     }
 
     /// For the routes that change a run that is not the caller's: refused with 409.

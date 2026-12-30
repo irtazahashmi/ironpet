@@ -8,7 +8,7 @@ use std::time::Duration;
 use core_foundation::array::CFArray;
 
 use core_graphics::display::CGDisplay;
-use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton};
+use core_graphics::event::{CGEvent, CGEventFlags, CGEventType, CGMouseButton};
 use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 use core_graphics::window::{
     create_image, create_image_from_array, kCGWindowImageBestResolution, kCGWindowImageBoundsIgnoreFraming,
@@ -162,14 +162,14 @@ pub(super) fn move_pointer(desktop: &MacDesktop, point: Point, cancel: &Cancel) 
     cancel.check()?;
     let before = pointer_location();
     let moved = mouse(CGEventType::MouseMoved, point, CGMouseButton::Left)?;
-    moved.post(CGEventTapLocation::HID);
+    super::post_event(&moved);
     // A second small step so a tooltip or a hover state that waits for movement inside the element sees one.
     std::thread::sleep(Duration::from_millis(30));
     let nudge = mouse(CGEventType::MouseMoved, Point { x: point.x + 1.0, y: point.y }, CGMouseButton::Left)?;
-    nudge.post(CGEventTapLocation::HID);
+    super::post_event(&nudge);
     std::thread::sleep(Duration::from_millis(30));
     let back = mouse(CGEventType::MouseMoved, point, CGMouseButton::Left)?;
-    back.post(CGEventTapLocation::HID);
+    super::post_event(&back);
     if let Some(before) = before {
         desktop.pointer.lock().unwrap_or_else(|e| e.into_inner()).moved(before, point);
     }
@@ -210,9 +210,9 @@ pub(super) fn drag(path: &[Point], cancel: &Cancel) -> Result<String, SourceErro
     let drags: Vec<CGEvent> = route[1..].iter().map(|p| mouse(CGEventType::LeftMouseDragged, *p, CGMouseButton::Left)).collect::<Result<_, _>>()?;
     let up = mouse(CGEventType::LeftMouseUp, last, CGMouseButton::Left)?;
     cancel.check()?;
-    moved.post(CGEventTapLocation::HID);
+    super::post_event(&moved);
     std::thread::sleep(Duration::from_millis(40));
-    down.post(CGEventTapLocation::HID);
+    super::post_event(&down);
     std::thread::sleep(Duration::from_millis(80));
     let mut stopped = false;
     for event in &drags {
@@ -220,11 +220,11 @@ pub(super) fn drag(path: &[Point], cancel: &Cancel) -> Result<String, SourceErro
             stopped = true;
             break;
         }
-        event.post(CGEventTapLocation::HID);
+        super::post_event(event);
         std::thread::sleep(Duration::from_millis(8));
     }
     std::thread::sleep(Duration::from_millis(60));
-    up.post(CGEventTapLocation::HID);
+    super::post_event(&up);
     std::thread::sleep(Duration::from_millis(30));
     if let Some(original) = original {
         let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(original.x, original.y));
@@ -293,7 +293,7 @@ fn post_key(code: u16, command: bool) -> Result<(), SourceError> {
         events.push(release);
     }
     for event in &events {
-        event.post(CGEventTapLocation::HID);
+        super::post_event(event);
         std::thread::sleep(Duration::from_millis(12));
     }
     Ok(())

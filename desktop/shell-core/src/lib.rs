@@ -36,6 +36,7 @@ pub mod first_start;
 pub mod host_parts;
 pub mod hotkey;
 pub mod inbox;
+pub mod input_watch;
 pub mod job_updates;
 pub mod memory;
 #[cfg(unix)]
