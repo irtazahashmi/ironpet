@@ -27,6 +27,9 @@ if [ "${1:-}" = "--inside" ]; then
 
   export DEBIAN_FRONTEND=noninteractive
   note "install the package"
+  # The ubuntu:24.04 container image drops /usr/share/doc/* (except copyright) on install. A normal Ubuntu install keeps it, and the Lucide
+  # licence lives there, so the container has to as well.
+  rm -f /etc/dpkg/dpkg.cfg.d/excludes
   apt-get update -qq
   apt-get install -y ./"$deb" || { bad "apt-get install failed"; exit 1; }
   dpkg-deb --info "$deb"
