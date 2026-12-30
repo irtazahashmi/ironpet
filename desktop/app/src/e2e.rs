@@ -195,6 +195,9 @@ pub enum Command {
     VoiceSwitch(bool),
     VoiceSay(String),
     DumpVoice(Option<String>),
+    /// `require-window <app> <text>`: reads the app's front window as the agent's tools do and exits with 5 and the reason unless
+    /// the text is in it.
+    RequireWindow(String, String),
     /// `synthetic-input move|scroll|key|esc`: one event the input watch takes for the user's.
     SyntheticInput(SyntheticKind),
     Wait(f64),
@@ -330,6 +333,10 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
             }
             "voice-switch" if matches!(rest, "on" | "off") => Command::VoiceSwitch(rest == "on"),
             "voice-say" if !rest.is_empty() => Command::VoiceSay(rest.to_string()),
+            "require-window" if rest.split_once(' ').is_some_and(|(app, text)| !app.is_empty() && !text.trim().is_empty()) => {
+                let (app, text) = rest.split_once(' ').unwrap_or_default();
+                Command::RequireWindow(app.to_string(), text.trim().to_string())
+            }
             "dump-voice" if !rest.contains(['/', '\\']) && !rest.contains(char::is_whitespace) => Command::DumpVoice((!rest.is_empty()).then(|| rest.to_string())),
             "synthetic-input" => Command::SyntheticInput(match rest {
                 "move" => SyntheticKind::Move,
@@ -397,6 +404,34 @@ fn run_call(client: &Client, command: &Command) -> Value {
             answer
         }
         _ => json!({}),
+    }
+}
+
+/// Reads the first window of `app` the way the agent's tools do (the system's window list, then its Accessibility tree) and checks that
+/// `needle` is in the text of its elements. The answer says what was found, or why it cannot be read.
+fn require_window(app: &str, needle: &str) -> Result<String, String> {
+    use ironpet_shell_core::device_tools::desktop::source::{Budget, Node, Root};
+    use ironpet_shell_core::device_tools::screen::ScreenPermission;
+    let source = crate::desktop_control::system_source().ok_or("this computer has no desktop control")?;
+    if source.permission() != ScreenPermission::Allowed {
+        return Err("Accessibility is not allowed for this app. Allow it in System Settings, Privacy & Security, Accessibility.".into());
+    }
+    let windows = source.windows().map_err(|e| format!("the window list failed: {e:?}"))?;
+    let of_app: Vec<_> = windows.iter().filter(|w| w.app.eq_ignore_ascii_case(app)).collect();
+    let Some(window) = of_app.first() else {
+        let apps: Vec<String> = windows.iter().map(|w| w.app.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        return Err(format!("{app} has no window on screen. Apps with windows: {}", apps.join(", ")));
+    };
+    let tree = source
+        .tree(&Root::Window((*window).clone()), 12, &Budget::new(3000, Duration::from_secs(5)))
+        .map_err(|e| format!("{app} has {} window(s) on screen but its window cannot be read: {e:?}", of_app.len()))?;
+    fn has(node: &Node, needle: &str) -> bool {
+        [node.name.as_deref(), node.value.as_deref()].into_iter().flatten().any(|t| t.contains(needle)) || node.children.iter().any(|c| has(c, needle))
+    }
+    if has(&tree, needle) {
+        Ok(format!("{app}: {} window(s) on screen, the first one shows the text", of_app.len()))
+    } else {
+        Err(format!("{app} has {} window(s) on screen but the first one does not show \"{needle}\"", of_app.len()))
     }
 }
 
@@ -540,6 +575,21 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                     }
                     *VOICE_LAST.lock().unwrap() = Some(json!({ "decision": format!("{decision:?}"), "note": note, "answer": answer }));
                 }
+                Command::RequireWindow(app, text) => {
+                    let found = cx.background_executor().spawn(async move { require_window(&app, &text) }).await;
+                    let (ok, detail) = match &found {
+                        Ok(detail) => (true, detail.clone()),
+                        Err(reason) => (false, reason.clone()),
+                    };
+                    let json = json!({"ok": ok, "detail": detail});
+                    let _ = std::fs::write(out.join("window-check.json"), serde_json::to_vec_pretty(&json).unwrap_or_default());
+                    if ok {
+                        eprintln!("ironpet e2e: window check passed: {detail}");
+                    } else {
+                        eprintln!("ironpet e2e: window check failed, so the script stops: {detail}");
+                        std::process::exit(5);
+                    }
+                }
                 Command::DumpVoice(name) => {
                     let (view, tools) = cx.update(|cx| {
                         let rows = ironpet_shell_core::device_tools::service::global().snapshot(1000).rows;
@@ -551,6 +601,8 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                         "last": VOICE_LAST.lock().unwrap().clone(),
                         "owner": view.owner, "look": format!("{:?}", view.look), "mode": format!("{:?}", view.mode), "title": view.title,
                         "card": view.card.as_ref().map(|c| c.text.clone()),
+                        "card_kind": view.card.as_ref().map(|c| c.kind.clone()),
+                        "card_buttons": view.card.as_ref().map(|c| c.buttons.iter().map(|b| b.title.clone()).collect::<Vec<_>>()),
                         "target": view.target.as_ref().map(|t| json!({"shape": t.shape, "frame": t.frame.as_ref().map(rect), "label": t.label})),
                         "ink": view.ink.as_ref().map(|i| json!({"window": i.window.as_ref().map(rect), "shapes": i.shapes.iter().map(|s| json!({"rect": s.rect.as_ref().map(rect), "label": s.label})).collect::<Vec<_>>()})),
                         "tool_log_rows": rows,
@@ -851,7 +903,7 @@ mod tests {
 
     #[test]
     fn a_script_reads_one_command_per_line() {
-        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nscreen-history on\nshow-screen {\"app_id\": \"a\"}\ndump-screen-history named\ndump-screen-history\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nmeeting-switch on\nmeeting-start room\nmeeting-start\nmeeting-stop\nkeys tab enter shift-tab\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
+        let script = "# the server goes down\nopen main\n\nopen settings.devices\nopen automations\nconnect ironpet://pair?u=https%3A%2F%2Fx&c=1&f=2\nsend hello there\nset-setting {\"a\": {\"b\": 1}}\nsave-prompt first New text here\nnew-automation {\"name\": \"x\"}\nread-prompts\ntools-switch on\ntools-switch off\ntools-switch notifications on\ntools-switch screen on\ntools-switch connections on\ntools-switch desktop on\nscreen-history on\nshow-screen {\"app_id\": \"a\"}\ndump-screen-history named\ndump-screen-history\nadd-local-server {\"name\": \"Files\", \"command\": \"python3\"}\ndump-tool-log\nchoose-local\nrun-here\ncheck-updates\nwait-update-ready 90\nrestart-to-update\ndump-updates\nmeeting-switch on\nmeeting-start room\nmeeting-start\nmeeting-stop\nkeys tab enter shift-tab\nrequire-window TextEdit marmot note\nwait 1.5\nwait-file /tmp/go\nsnapshot s8-down\ndump\ndump named-dump\nunpair\nquit-and-stop\nquit\n";
         assert_eq!(
             parse(script).unwrap(),
             vec![
@@ -887,6 +939,7 @@ mod tests {
                 Command::MeetingStart(false),
                 Command::MeetingStop,
                 Command::Keys(["tab", "enter", "shift-tab"].map(|k| gpui::Keystroke::parse(k).unwrap()).to_vec()),
+                Command::RequireWindow("TextEdit".into(), "marmot note".into()),
                 Command::Wait(1.5),
                 Command::WaitFile("/tmp/go".into()),
                 Command::Snapshot("s8-down".into()),
