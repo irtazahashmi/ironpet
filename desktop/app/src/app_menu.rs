@@ -8,6 +8,8 @@ actions!(app_menu, [Quit, QuitAndStop, HideApp, HideOthers, OpenSettings, Toggle
 
 pub fn install(cx: &mut App) {
     if !cfg!(target_os = "macos") {
+        // Windows and Linux have no menu bar. Settings has Ctrl+, there, as on the Mac it has Cmd+,.
+        cx.bind_keys([KeyBinding::new("ctrl-,", OpenSettings, None)]);
         return;
     }
     cx.bind_keys([
@@ -56,4 +58,36 @@ pub fn install(cx: &mut App) {
             MenuItem::action("Minimize", Minimize),
         ]),
     ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn settings_has_a_shortcut_on_every_platform(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            install(cx);
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let bindings: Vec<_> = keymap.bindings_for_action(&OpenSettings).collect();
+            assert!(!bindings.is_empty(), "OpenSettings has no key");
+            let stroke = &bindings[0].keystrokes()[0];
+            assert_eq!(stroke.key(), ",");
+            let modifiers = stroke.modifiers();
+            assert_eq!((modifiers.platform, modifiers.control), (cfg!(target_os = "macos"), !cfg!(target_os = "macos")));
+        });
+    }
+
+    #[gpui::test]
+    fn only_the_mac_binds_the_mac_keys(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            install(cx);
+            let keymap = cx.key_bindings();
+            let bound = |action: &dyn gpui::Action| keymap.borrow().bindings_for_action(action).next().is_some();
+            assert_eq!(bound(&CloseWindow), cfg!(target_os = "macos"));
+            assert_eq!(bound(&Minimize), cfg!(target_os = "macos"));
+            assert_eq!(bound(&ToggleSidebar), cfg!(target_os = "macos"));
+        });
+    }
 }

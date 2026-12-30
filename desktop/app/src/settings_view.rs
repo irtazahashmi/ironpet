@@ -797,6 +797,39 @@ impl SettingsView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn tab(&self) -> SettingsTab {
+        self.tab
+    }
+
+    /// Test hook: a pop-up menu of a page is open.
+    #[cfg(test)]
+    pub fn open_menu_for_test(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.menu = Some(key.to_string().into());
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// Esc: closes the pop-up menu or the sheet that is open. Returns false when none was, so the dialog closes instead.
+    pub fn close_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = if self.menu.take().is_some() {
+            true
+        } else if self.adding_rule {
+            self.adding_rule = false;
+            true
+        } else {
+            false
+        };
+        if closed {
+            cx.notify();
+        }
+        closed
+    }
+
     pub fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.launch_at_login = Self::read_login();
         self.permissions.refresh();
@@ -1304,6 +1337,19 @@ impl Focusable for SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pages centre their column in the width of the dialog's page, not in the window. The width is put back for the views drawn
+        // after this one.
+        let outer = ui::content_width();
+        let (card, _) = ui::settings_dialog_size(window.viewport_size());
+        ui::set_content_width(card - 190.0 * ui::text_scale().max(1.0));
+        let page = self.render_page(window, cx);
+        ui::set_content_width(outer);
+        page
+    }
+}
+
+impl SettingsView {
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         // Coming back from Windows Settings: read the permissions again before drawing them.
         let active = window.is_window_active();
@@ -1323,6 +1369,8 @@ impl Render for SettingsView {
         let message_colour = if self.model.error().is_some() { p.bad } else { p.good };
 
         let mut list = div()
+            .id("settings-sections")
+            .overflow_y_scroll()
             .w(px(190.0 * ui::text_scale().max(1.0)))
             .flex_none()
             .h_full()
@@ -1337,6 +1385,7 @@ impl Render for SettingsView {
             list = list.child(
                 div()
                     .id(("settings-tab", tab as usize))
+                    .debug_selector(move || format!("settings-tab-{}", tab as usize))
                     .h(px(28.0))
                     .px_2()
                     .flex()

@@ -2618,6 +2618,8 @@ fn sample_automations_json() -> String {
 struct Shot {
     name: &'static str,
     item: NavItem,
+    /// The Settings dialog is open over the item.
+    settings_open: bool,
     collapsed: bool,
     /// None draws the window as it is after the first run. Some(n) draws first-run step n, counted as `Step::ALL` does (0 welcome, 1 agent,
     /// 2 sign-in, 3 apps, 4 voice, 5 screen, 6 about you, 7 pet, 8 ready). 9 is the About you summary and 10 the Apps step with no Composio account.
@@ -2661,6 +2663,8 @@ enum PanelCase {
     AutomationsApprove,
     /// Two files attached to a message and a third uploading.
     ChatAttach,
+    /// A 4000 x 3000 picture and a 100 x 100 one attached.
+    ChatAttachPictures,
     /// A screen picture attached by a shortcut, and the notice that Screen Recording is not allowed.
     ChatScreenAsk,
     /// A chat after a file that does not open from the chat was shown in its folder.
@@ -2928,6 +2932,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     Shot {
         name,
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: Some(step),
         chat: None,
@@ -2952,7 +2957,8 @@ const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { grou
 const SHOTS: &[Shot] = &[
     Shot {
         name: "main-settings-sessions-this-computer",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -2965,7 +2971,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-sessions-other-computer",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -2979,6 +2986,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-waiting-one",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -2992,6 +3000,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-waiting-several",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3005,6 +3014,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-waiting-group",
         item: NavItem::Notifications,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3018,6 +3028,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Done),
@@ -3031,6 +3042,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "chat-background-running",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::BackgroundRunning),
@@ -3044,6 +3056,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "chat-background-failed",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::BackgroundFailed),
@@ -3057,6 +3070,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "background-list",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::BackgroundList),
@@ -3070,6 +3084,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-files",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Files),
@@ -3083,6 +3098,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "wide-chat",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3096,6 +3112,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "w1400-chat",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3109,6 +3126,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "w1400-inbox",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3122,6 +3140,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "scrolled-chat",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3135,6 +3154,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "scrolled-inbox",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3148,6 +3168,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "wide-inbox",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3161,6 +3182,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "wide-automations",
         item: NavItem::Automations,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3174,6 +3196,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "wide-dashboard",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3186,7 +3209,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "wide-settings",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3200,6 +3224,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-pets-sidebar",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3213,6 +3238,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-pets-rail",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: true,
         onboarding_step: None,
         chat: None,
@@ -3226,6 +3252,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3239,6 +3266,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-attach",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3250,8 +3278,23 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::ChatAttach,
     },
     Shot {
+        name: "main-chat-attach-pictures",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatAttachPictures,
+    },
+    Shot {
         name: "main-chat-screen-ask",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3265,6 +3308,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-file-shown",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3278,6 +3322,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-popover",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3291,6 +3336,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-voice-recording",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3304,6 +3350,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-voice-unavailable",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3317,6 +3364,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-collapsed",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: true,
         onboarding_step: None,
         chat: None,
@@ -3330,6 +3378,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3343,6 +3392,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-by-source",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3356,6 +3406,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-adding",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3369,6 +3420,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-details",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3382,6 +3434,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-calendar",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3395,6 +3448,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-labels-menu",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3408,6 +3462,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-details-long",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3421,6 +3476,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-done",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3434,6 +3490,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-due-menu",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3447,6 +3504,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-details-done",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3460,6 +3518,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-automations",
         item: NavItem::Automations,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3473,6 +3532,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-automations-detail",
         item: NavItem::Automations,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3486,6 +3546,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-automations-logs",
         item: NavItem::Automations,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3499,6 +3560,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-automations-new",
         item: NavItem::Automations,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3512,6 +3574,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-automations-approve",
         item: NavItem::Automations,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3525,6 +3588,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-automations-json",
         item: NavItem::Automations,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3538,6 +3602,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-tools-open",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3550,7 +3615,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3563,7 +3629,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-server-secret-service",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3576,7 +3643,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-server-dpapi",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3589,7 +3657,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-server-file",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3602,7 +3671,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-server-move-failed",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3615,7 +3685,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-server-full-control",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3628,7 +3699,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-server-grant",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3641,7 +3713,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-devices",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3654,7 +3727,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-memory",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3667,7 +3741,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-inbox",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3680,7 +3755,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-inbox-off",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3693,7 +3769,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-prompts",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3706,7 +3783,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-prompts-update",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3719,7 +3797,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-writing-style",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3732,7 +3811,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-writing-style-slack",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3745,7 +3825,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-writing-style-add",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3758,7 +3839,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-writing-style-draft",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3771,7 +3853,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3784,7 +3867,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-signed-out",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3797,7 +3881,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-own-key",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3810,7 +3895,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-search",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3823,7 +3909,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-connected-list",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3836,7 +3923,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-composio-step",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3849,7 +3937,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-sign-out",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3862,7 +3951,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-custom-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3875,7 +3965,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-custom-command",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3888,7 +3979,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-local",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3901,7 +3993,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-local-file",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3914,7 +4007,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-local-command",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3927,7 +4021,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-connections-category",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3940,7 +4035,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-meetings-bottom",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3953,7 +4049,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-pet-images",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3966,7 +4063,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-pet-images-second",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3979,7 +4077,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-pet-images-build",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -3992,7 +4091,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-shortcuts",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4005,7 +4105,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-shortcuts",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4018,7 +4119,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-voice",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4031,7 +4133,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-api-keys-empty",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4044,7 +4147,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-api-keys",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4057,7 +4161,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-api-keys-add",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4070,7 +4175,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-api-keys-remove",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4083,7 +4189,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-api-keys-old-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4096,7 +4203,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4109,7 +4217,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-talk",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4122,7 +4231,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-talk-old-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4135,7 +4245,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-voice",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4148,7 +4259,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-voice-failed",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4161,7 +4273,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-voice-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4174,7 +4287,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-voice-empty",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4187,7 +4301,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-off",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4200,7 +4315,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-permissions",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4213,7 +4329,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-windows",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4226,7 +4343,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-windows-footer",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4239,7 +4357,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-windows-mic",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4252,7 +4371,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-windows-off",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4265,7 +4385,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-windows-old-build",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4278,7 +4399,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-linux",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4291,7 +4413,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-old-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4304,7 +4427,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-other-computer",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4317,7 +4441,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-voice-here-off",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4330,7 +4455,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-voice-here-on",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4343,7 +4469,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-voice-here-needs-control",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4356,7 +4483,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-mac-app",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4369,7 +4497,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-log",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4382,7 +4511,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-log-empty",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4395,7 +4525,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-desktop-agent-log-old-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4408,7 +4539,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-screen-desktop-agent-link",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4421,7 +4553,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-voice-key-picker",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4434,7 +4567,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-voice-key-picker-add",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4447,7 +4581,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-models-ready",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4460,7 +4595,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-models-host",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4473,7 +4609,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-models-downloading",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4486,7 +4623,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-models-failed",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4499,7 +4637,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-models-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4512,7 +4651,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-models-unavailable",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4525,7 +4665,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-models-delete",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4538,7 +4679,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-voice-mic-off",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4551,7 +4693,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4564,7 +4707,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4577,7 +4721,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-log",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4590,7 +4735,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-screen-mac",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4603,7 +4749,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-screen-mac-block",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4616,7 +4763,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-screen-no-portal",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4629,7 +4777,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-connections",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4642,7 +4791,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-desktop-on",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4655,7 +4805,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-desktop-mac",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4668,7 +4819,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-calendar-mac",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4681,7 +4833,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-calendar-elsewhere",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4694,7 +4847,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-calendar-on",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4707,7 +4861,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-desktop-linux",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4720,7 +4875,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-permissions-public",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4733,7 +4889,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-meetings",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4746,7 +4903,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-meetings-here-off",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4759,7 +4917,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-meetings-here-on",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4772,7 +4931,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-usage",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4785,7 +4945,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-usage-month",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4798,7 +4959,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-usage-today",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4811,7 +4973,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-usage-week-cost",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4824,7 +4987,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-usage-week-hover",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4837,7 +5001,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-screen",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4850,7 +5015,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-screen-history",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4863,7 +5029,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-screen-history-here",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4876,7 +5043,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-screen-off",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4889,7 +5057,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-agents-idle",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4902,7 +5071,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-agents-downloading",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4915,7 +5085,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-agents-failed",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4928,7 +5099,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-agents-signed-in",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4941,7 +5113,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-agents-openrouter",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4954,7 +5127,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-agents-other-computer",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4967,7 +5141,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-agents-old-server",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4980,7 +5155,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-skills",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -4993,7 +5169,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-screen-bottom",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5006,7 +5183,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-reply-draft",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5019,7 +5197,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-reply-draft-old-host",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5032,7 +5211,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-reply-draft-windows",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5045,7 +5225,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-general-reply-draft-linux",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5058,7 +5239,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-screen-unavailable",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5071,7 +5253,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-meetings-unavailable",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5084,7 +5267,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-memory-failed",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5097,7 +5281,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-voice-heard",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5110,7 +5295,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-memory-confirm",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5124,6 +5310,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-alerts",
         item: NavItem::Alerts,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5137,6 +5324,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-agents",
         item: NavItem::Agents,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5150,6 +5338,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-memory",
         item: NavItem::Memory,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5163,6 +5352,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-memory-person",
         item: NavItem::Memory,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5176,6 +5366,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-memory-project",
         item: NavItem::Memory,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5189,6 +5380,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-memory-about-me",
         item: NavItem::Memory,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5202,6 +5394,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-memory-cleanup",
         item: NavItem::Memory,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5215,6 +5408,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-timeline",
         item: NavItem::Timeline,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5228,6 +5422,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-timeline-day",
         item: NavItem::Timeline,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5241,6 +5436,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-timeline-off",
         item: NavItem::Timeline,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5254,6 +5450,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-notifications",
         item: NavItem::Notifications,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5267,6 +5464,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-notifications-empty",
         item: NavItem::Notifications,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5280,6 +5478,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-notification-detail",
         item: NavItem::Notifications,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5293,6 +5492,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-notifications-type",
         item: NavItem::Notifications,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5306,6 +5506,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-notifications-source",
         item: NavItem::Notifications,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5319,6 +5520,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-view",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5332,6 +5534,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-long-names",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5345,6 +5548,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-menu",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5358,6 +5562,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-icons",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5371,6 +5576,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-approval",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5384,6 +5590,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-actions",
         item: NavItem::Actions,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5397,6 +5604,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-screen",
         item: NavItem::Screen,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5410,6 +5618,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-screen-capture",
         item: NavItem::Screen,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5423,6 +5632,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-screen-unavailable",
         item: NavItem::Screen,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5436,6 +5646,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-transcript-detail",
         item: NavItem::Transcripts,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5449,6 +5660,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-transcript-text",
         item: NavItem::Transcripts,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5462,6 +5674,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-transcript-suggestions",
         item: NavItem::Transcripts,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5475,6 +5688,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-transcripts",
         item: NavItem::Transcripts,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5487,7 +5701,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5500,7 +5715,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-app-group",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5513,7 +5729,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-app-group-changed",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5526,7 +5743,8 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         name: "main-settings-extra-large",
-        item: NavItem::Settings,
+        item: NavItem::Chat,
+        settings_open: true,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5540,6 +5758,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-extra-large",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5553,6 +5772,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-tasks-extra-large",
         item: NavItem::Tasks,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5593,6 +5813,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-streaming",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Streaming),
@@ -5606,6 +5827,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-markdown-text",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::RichText),
@@ -5619,6 +5841,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-markdown-blocks",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::RichBlocks),
@@ -5632,6 +5855,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-tool-steps",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::RichTools),
@@ -5645,6 +5869,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-selection",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Select),
@@ -5658,6 +5883,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-selection-user",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Select),
@@ -5671,6 +5897,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-menu",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Select),
@@ -5684,6 +5911,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-quote",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Quoted),
@@ -5697,6 +5925,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-reply-hover",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Select),
@@ -5710,6 +5939,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-reading",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Select),
@@ -5723,6 +5953,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-typing",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Typing),
@@ -5736,6 +5967,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-components",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5749,6 +5981,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-table",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5762,6 +5995,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-dashboard-terminal",
         item: NavItem::Dashboards,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -5775,6 +6009,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-widgets",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Widgets),
@@ -5788,6 +6023,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "main-chat-empty",
         item: NavItem::Chat,
+        settings_open: false,
         collapsed: false,
         onboarding_step: None,
         chat: Some(ChatCase::Empty),
@@ -5997,6 +6233,7 @@ fn open_shot(
     let panel = shot.panel;
     let open_tools = shot.open_tools;
     let settings_tab = shot.settings_tab;
+    let settings_open = shot.settings_open;
     let pages = sample_pages(shot.pages);
     let case_pages = shot.pages;
     let journal_on = shot.item == NavItem::Timeline;
@@ -6090,6 +6327,7 @@ fn open_shot(
                 let mut view = ChatView::for_preview(state.clone(), window, open_tools, cx);
                 match panel {
                     PanelCase::ChatAttach => view.preview_attachments(cx),
+                    PanelCase::ChatAttachPictures => view.preview_attached_pictures(cx),
                     PanelCase::ChatScreenAsk => view.preview_screen_ask(cx),
                     PanelCase::ChatFileShown => view.preview_file_shown(),
                     PanelCase::ChatPictures => view.preview_pictures(),
@@ -6512,7 +6750,13 @@ fn open_shot(
                 .collect(),
             onboarding: cx.new(|cx| OnboardingView::with_model(state.clone(), onboarding, other, cx)),
         };
-        cx.new(|cx| MainView::from_screens(state, nav, screens, window, cx))
+        cx.new(|cx| {
+            let mut view = MainView::from_screens(state, nav, screens, window, cx);
+            if settings_open {
+                view.preview_open_settings(window, cx);
+            }
+            view
+        })
     })
 }
 

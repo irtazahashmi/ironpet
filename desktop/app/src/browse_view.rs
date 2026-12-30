@@ -431,8 +431,12 @@ impl gpui::EventEmitter<OpenSection> for BrowseView {}
 impl gpui::EventEmitter<AttachToChat> for BrowseView {}
 
 impl Focusable for BrowseView {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        // Transcripts draws a view of its own in place of the list, and that view holds the focus.
+        match &self.transcripts {
+            Some(screen) => screen.read(cx).focus_handle(cx),
+            None => self.focus.clone(),
+        }
     }
 }
 

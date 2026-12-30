@@ -342,6 +342,18 @@ pub fn dialog_card(width: f32) -> Div {
     div().w(px(width)).p_4().rounded(px(12.0)).bg(dialog_bg()).border_1().border_color(dialog_edge()).shadow_lg()
 }
 
+/// The Settings dialog is the Mac's Settings window: 190 px of sections and 540 px of page wide and 600 px high. A smaller window
+/// keeps a 24 px margin around it.
+pub const SETTINGS_DIALOG: (f32, f32) = (760.0, 600.0);
+const SETTINGS_MARGIN: f32 = 24.0;
+
+pub fn settings_dialog_size(viewport: gpui::Size<gpui::Pixels>) -> (f32, f32) {
+    (
+        SETTINGS_DIALOG.0.min(f32::from(viewport.width) - 2.0 * SETTINGS_MARGIN).max(0.0),
+        SETTINGS_DIALOG.1.min(f32::from(viewport.height) - 2.0 * SETTINGS_MARGIN).max(0.0),
+    )
+}
+
 /// A dialog over the screen: a title row, then the parts. Every dialog of the app draws through this or `dialog_card`.
 pub fn dialog(title: gpui::AnyElement, parts: Vec<gpui::AnyElement>) -> gpui::AnyElement {
     dialog_scrim()

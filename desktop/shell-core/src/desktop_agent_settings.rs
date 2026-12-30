@@ -1915,10 +1915,7 @@ mod tests {
             Some(SettingsTab::Integrations)
         );
         assert_eq!(Target::Chat.settings_tab(), None);
-        assert_eq!(
-            crate::nav::NavItem::for_target(Target::DesktopAgent),
-            crate::nav::NavItem::Settings
-        );
+        assert_eq!(crate::nav::NavItem::for_target(Target::DesktopAgent), None);
     }
 
     // MARK: Linux and Windows

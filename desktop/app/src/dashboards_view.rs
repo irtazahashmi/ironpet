@@ -233,7 +233,7 @@ impl DashboardsView {
     }
 
     /// A view with a list, and a dashboard open with the view the host sent, for previews.
-    #[cfg(feature = "previews")]
+    #[cfg(any(test, feature = "previews"))]
     pub fn for_preview(
         state: Entity<AppState>,
         list: Vec<dashboards::Dashboard>,

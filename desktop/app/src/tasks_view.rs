@@ -1865,6 +1865,7 @@ impl Render for TasksView {
 
         div()
             .id("tasks")
+            .debug_selector(|| "inbox".to_string())
             .track_focus(&self.focus)
             .size_full()
             .relative()

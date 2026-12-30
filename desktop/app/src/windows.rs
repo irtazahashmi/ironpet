@@ -292,8 +292,9 @@ mod tests {
             (Target::Tasks, NavItem::Tasks),
             (Target::Automations, NavItem::Automations),
             (Target::Notifications, NavItem::Notifications),
-            (Target::Integrations, NavItem::Settings),
-            (Target::DesktopAgent, NavItem::Settings),
+            // A Settings page opens as a dialog over the item that is selected.
+            (Target::Integrations, NavItem::Notifications),
+            (Target::DesktopAgent, NavItem::Notifications),
             (Target::Tasks, NavItem::Tasks),
         ] {
             cx.update(|cx| open_target(cx, &state, &windows, target));

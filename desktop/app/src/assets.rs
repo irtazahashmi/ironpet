@@ -202,6 +202,9 @@ impl AssetSource for Assets {
     }
 }
 
+/// The icon of the Settings button at the bottom of the sidebar.
+pub const SETTINGS_ICON: &str = "icons/settings.svg";
+
 /// The icon file of a sidebar item.
 pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
     use ironpet_shell_core::nav::NavItem;
@@ -218,7 +221,6 @@ pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
         NavItem::Dashboards => "icons/dashboards.svg",
         NavItem::Tasks => "icons/tasks.svg",
         NavItem::Automations => "icons/automations.svg",
-        NavItem::Settings => "icons/settings.svg",
     }
 }
 

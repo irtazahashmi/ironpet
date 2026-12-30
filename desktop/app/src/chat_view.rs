@@ -146,6 +146,9 @@ fn time_label(time: Option<String>) -> Option<gpui::Div> {
 /// the top of the composer: 29 points on the Mac for a message and 19 for the dots. This app draws its last row 11 and 5 points
 /// short of that with the Mac's own 14 points of air, so the room is 14 plus the difference.
 const END_GAP: Pixels = px(25.0);
+
+/// The side of an attached picture's thumbnail in the composer.
+const THUMBNAIL: f32 = 48.0;
 const TYPING_GAP: Pixels = px(19.0);
 
 /// The buttons a message row gets beside its time.
@@ -186,6 +189,8 @@ pub struct ChatView {
     last_row: Option<Row>,
     /// The next frame goes to the end: the person sent a message or asked for the end.
     to_end: bool,
+    /// The last frame pinned the chat to its end.
+    pinned: bool,
     /// Something new arrived below while the person was reading further up. Shows "Jump to latest".
     new_below: bool,
     /// The window, the column width and `foot` of the last frame. A change moves the messages.
@@ -301,6 +306,7 @@ impl ChatView {
             last_rows: 0,
             last_row: None,
             to_end: false,
+            pinned: false,
             new_below: false,
             last_size: Default::default(),
             foot: px(60.0),
@@ -432,6 +438,28 @@ impl ChatView {
                     self.attachments.finished(key, Ok(format!("up-{key}")));
                 }
             }
+        }
+    }
+
+    /// A large and a small picture attached, for previews. The files are made here, in a gradient, so the crop shows.
+    #[cfg(feature = "previews")]
+    pub fn preview_attached_pictures(&mut self, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.set_text("What do you make of these two?", cx));
+        let dir = std::env::temp_dir().join(format!("ironpet-preview-pictures-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut paths = Vec::new();
+        for (name, w, h) in [("big-photo.png", 4000u32, 3000u32), ("icon.png", 100, 100)] {
+            let picture = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, 160, 255]));
+            let path = dir.join(name);
+            if picture.save(&path).is_ok() {
+                paths.push(path);
+            }
+        }
+        self.attach_paths(paths, cx);
+        // The render ends before the background read does, so the pictures are read here.
+        for (path, slot) in self.thumbnails.values_mut() {
+            let picture = std::fs::read(&*path).ok().and_then(|bytes| crate::dashboards_view::decode_picture_to(&bytes, Some(960)));
+            *slot = Some(picture.map_or(Picture::Missing, Picture::Ready));
         }
     }
 
@@ -686,15 +714,23 @@ impl ChatView {
         let len = rows.len() + usize::from(typing);
         let new_content = self.last_row.as_ref() != rows.last();
         let other_chat = self.last_row.as_ref().is_some_and(|last| !rows.iter().rev().any(|row| row.id() == last.id()));
-        let at_end = self.scroll.offset().y <= -self.scroll.max_offset().y + px(24.0);
+        // The offset and the largest offset are the ones the last frame ended with. A chat that was pinned to its end then is exactly at
+        // it, so any step up unpins it. A reader further up gets 24 px to come back to the end.
+        let slack = if self.pinned { px(2.0) } else { px(24.0) };
+        let at_end = self.scroll.offset().y <= -self.scroll.max_offset().y + slack;
         if std::mem::take(&mut self.to_end) || other_chat || at_end {
             self.new_below = false;
-            if new_content || len != self.last_len || !at_end {
-                self.held = None;
-                self.scroll.scroll_to_bottom();
+            self.held = None;
+            // The pin is applied while the frame is laid out, with the height the messages and the composer have then. It is asked for
+            // on every frame at the end, so a reply that grows inside its row, a picture that loads or a composer that shrinks keeps
+            // the end in view as well.
+            self.scroll.scroll_to_bottom();
+            self.pinned = true;
+        } else {
+            self.pinned = false;
+            if new_content {
+                self.new_below = true;
             }
-        } else if new_content {
-            self.new_below = true;
         }
         self.last_len = len;
         self.last_rows = rows.len();
@@ -1491,19 +1527,18 @@ impl ChatView {
         let key = chip.key;
         let entry = self.thumbnails.get(&(self.shown.clone().unwrap_or_default(), key));
         let body = match entry.and_then(|(_, picture)| picture.as_ref()) {
-            Some(Picture::Ready(picture)) => {
-                let real = picture.size(0);
-                let (w, h) = (i32::from(real.width).max(1) as f32, i32::from(real.height).max(1) as f32);
-                gpui::img(picture.clone())
-                    .w(px((w * 48.0 / h).clamp(24.0, 240.0)))
-                    .h(px(48.0))
-                    .object_fit(gpui::ObjectFit::Cover)
-                    .rounded(px(8.0))
-                    .into_any_element()
-            }
-            Some(Picture::Loading) => div().size(px(48.0)).into_any_element(),
+            // Every picture is the same square, cropped to fill it, whatever its own size. The box clips what the picture draws, so a large
+            // one cannot run down over the text.
+            Some(Picture::Ready(picture)) => div()
+                .size(px(THUMBNAIL))
+                .flex_none()
+                .overflow_hidden()
+                .rounded(px(8.0))
+                .child(gpui::img(picture.clone()).size_full().object_fit(gpui::ObjectFit::Cover))
+                .into_any_element(),
+            Some(Picture::Loading) => div().size(px(THUMBNAIL)).into_any_element(),
             _ => div()
-                .h(px(48.0))
+                .h(px(THUMBNAIL))
                 .pl_2()
                 .pr(px(22.0))
                 .flex()
@@ -1517,6 +1552,7 @@ impl ChatView {
         let path = entry.map(|(path, _)| path.clone());
         div()
             .id(("attached-file", ix))
+            .debug_selector(move || format!("attached-file-{ix}"))
             .relative()
             .flex_none()
             .rounded(px(8.0))
@@ -2123,10 +2159,10 @@ impl Render for ChatView {
                             })
                             .when(!chips.is_empty(), |field| {
                                 let files: Vec<_> = chips.iter().enumerate().map(|(ix, chip)| self.thumbnail(ix, chip, cx)).collect();
-                                field.child(div().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
+                                field.child(div().flex_none().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
                             })
                             // The field stays while a recording covers it, so it keeps the keyboard and Escape cancels.
-                            .child(div().min_w_0().pr(px(36.0)).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
+                            .child(div().min_w_0().pr(px(36.0)).debug_selector(|| "composer-text".to_string()).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
                             .map(|field| match voice_bar {
                                 Some(bar) => field.child(bar.absolute().left(px(4.0)).right(px(6.0)).bottom(px(3.0))),
                                 None => field.child(self.send_button(has_text, running, cx)),
@@ -2743,5 +2779,163 @@ mod tests {
         vcx.simulate_click(point(px(400.0), px(500.0) - foot - px(20.0)), Modifiers::none());
         vcx.run_until_parked();
         assert!(at_end() && !new_below(&mut vcx));
+    }
+    /// A chat of 40 short messages in a 800 x 700 window, a draft of 40 lines in the composer, and the view of the chat.
+    fn long_message_setup(cx: &mut TestAppContext) -> (Entity<AppState>, gpui::WindowHandle<ChatView>, VisualTestContext, gpui::ScrollHandle) {
+        cx.update(crate::text_input::bind_keys);
+        let (commands, rx) = channel();
+        std::mem::forget(rx);
+        let state = cx.new(|_| AppState::new(commands));
+        let items: Vec<_> = (0..40)
+            .map(|n| serde_json::json!({ "id": format!("m{n}"), "kind": if n % 2 == 0 { "user" } else { "assistant" }, "order": n, "text": format!("message {n}") }))
+            .collect();
+        let snapshot = serde_json::from_value(serde_json::json!({ "items": items })).unwrap();
+        state.update(cx, |state, _| {
+            let key = state.pets.selected_key();
+            state.pets.apply_snapshot(&key, snapshot);
+        });
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        ui::set_content_width(800.0);
+        vcx.simulate_resize(gpui::size(px(800.0), px(700.0)));
+        vcx.run_until_parked();
+        let scroll = window.update(&mut vcx, |v, _, _| v.scroll.clone()).unwrap();
+        (state, window, vcx, scroll)
+    }
+
+    /// The room between the end of the last message and the top of the composer. END_GAP when the chat is at its end.
+    fn room_below_last(window: gpui::WindowHandle<ChatView>, vcx: &mut VisualTestContext, scroll: &gpui::ScrollHandle, height: f32) -> Pixels {
+        let foot = window.update(vcx, |v, _, _| v.foot).unwrap();
+        let last = scroll.bounds_for_item(scroll.children_count() - 1).unwrap().bottom() + scroll.offset().y;
+        px(height) - foot - last
+    }
+
+    fn forty_lines() -> String {
+        (0..40).map(|n| format!("line {n} of the message")).collect::<Vec<_>>().join("\n")
+    }
+
+    fn send_forty_lines(window: gpui::WindowHandle<ChatView>, vcx: &mut VisualTestContext) {
+        window.update(vcx, |v, _, cx| v.type_draft(&forty_lines(), cx)).unwrap();
+        vcx.run_until_parked();
+        window.update(vcx, |v, _, cx| v.submit(cx)).unwrap();
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn sending_a_long_message_from_the_end_shows_all_of_it(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, scroll) = long_message_setup(cx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "the chat opens at its end");
+        send_forty_lines(window, &mut vcx);
+        assert_eq!(window.update(&mut vcx, |v, _, cx| v.draft(cx)).unwrap(), "", "the message was sent");
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "at the end");
+        let room = room_below_last(window, &mut vcx, &scroll, 700.0);
+        assert!((room - END_GAP).abs() < px(0.5), "{room:?} between the sent message and the composer");
+    }
+
+    #[gpui::test]
+    fn sending_a_long_message_from_further_up_goes_to_the_end(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, scroll) = long_message_setup(cx);
+        scroll.set_offset(point(px(0.0), px(-300.0)));
+        window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        assert_eq!(scroll.offset().y, px(-300.0));
+        send_forty_lines(window, &mut vcx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "at the end");
+        let room = room_below_last(window, &mut vcx, &scroll, 700.0);
+        assert!((room - END_GAP).abs() < px(0.5), "{room:?} between the sent message and the composer");
+    }
+
+    #[gpui::test]
+    fn a_reply_that_streams_in_is_followed_unless_the_reader_scrolled_up(cx: &mut TestAppContext) {
+        let (state, window, mut vcx, scroll) = long_message_setup(cx);
+        let stream = |words: usize, vcx: &mut VisualTestContext| {
+            let mut items: Vec<serde_json::Value> = (0..40)
+                .map(|n| serde_json::json!({ "id": format!("m{n}"), "kind": if n % 2 == 0 { "user" } else { "assistant" }, "order": n, "text": format!("message {n}") }))
+                .collect();
+            items.push(serde_json::json!({ "id": "reply", "kind": "assistant", "order": 100, "text": "word ".repeat(words) }));
+            let snapshot = serde_json::from_value(serde_json::json!({ "items": items })).unwrap();
+            state.update(vcx, |state, cx| {
+                let key = state.pets.selected_key();
+                state.pets.apply_snapshot(&key, snapshot);
+                cx.notify();
+            });
+            vcx.run_until_parked();
+        };
+        stream(20, &mut vcx);
+        stream(400, &mut vcx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "the chat follows the reply");
+        stream(800, &mut vcx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y, "and keeps following");
+        scroll.set_offset(point(px(0.0), px(-300.0)));
+        window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        stream(1200, &mut vcx);
+        assert_eq!(scroll.offset().y, px(-300.0), "the reader who scrolled up stays where they put it");
+    }
+
+    #[gpui::test]
+    fn a_sent_message_and_the_reply_that_grows_in_its_row_keep_the_end_in_view(cx: &mut TestAppContext) {
+        for scrolled_up in [false, true] {
+            let (state, window, mut vcx, scroll) = long_message_setup(cx);
+            if scrolled_up {
+                scroll.set_offset(point(px(0.0), px(-300.0)));
+                window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+                vcx.run_until_parked();
+            }
+            send_forty_lines(window, &mut vcx);
+            // The host's copy of the message, then a reply that streams in and grows in its row.
+            let mut host = |words: usize, vcx: &mut VisualTestContext| {
+                let mut items: Vec<serde_json::Value> = (0..40)
+                    .map(|n| serde_json::json!({ "id": format!("m{n}"), "kind": if n % 2 == 0 { "user" } else { "assistant" }, "order": n, "text": format!("message {n}") }))
+                    .collect();
+                items.push(serde_json::json!({ "id": "echo", "kind": "user", "order": 50, "text": forty_lines() }));
+                if words > 0 {
+                    items.push(serde_json::json!({ "id": "reply", "kind": "assistant", "order": 100, "text": "word ".repeat(words) }));
+                }
+                let snapshot = serde_json::from_value(serde_json::json!({ "items": items, "running": true })).unwrap();
+                state.update(vcx, |state, cx| {
+                    let key = state.pets.selected_key();
+                    state.pets.apply_snapshot(&key, snapshot);
+                    cx.notify();
+                });
+                vcx.run_until_parked();
+            };
+            for words in [0, 30, 400, 900] {
+                host(words, &mut vcx);
+                assert_eq!(scroll.offset().y, -scroll.max_offset().y, "scrolled up {scrolled_up}, reply of {words} words");
+                let room = room_below_last(window, &mut vcx, &scroll, 700.0);
+                assert!(room >= px(0.0), "scrolled up {scrolled_up}, reply of {words} words: the last message is under the composer by {room:?}");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn attached_pictures_are_fixed_size_thumbnails_in_a_row_above_the_text(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, _scroll) = long_message_setup(cx);
+        let dir = std::env::temp_dir().join(format!("ironpet-thumbs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (big, small) = (dir.join("big.png"), dir.join("small.png"));
+        image::RgbaImage::new(4000, 3000).save(&big).unwrap();
+        image::RgbaImage::new(100, 100).save(&small).unwrap();
+        let before = vcx.debug_bounds("composer-text").expect("the text field is drawn");
+        window.update(&mut vcx, |v, _, cx| v.attach_paths(vec![big.clone(), small.clone()], cx)).unwrap();
+        for _ in 0..50 {
+            vcx.run_until_parked();
+            let ready = window.update(&mut vcx, |v, _, _| v.thumbnails.values().filter(|(_, p)| matches!(p, Some(Picture::Ready(_)))).count()).unwrap();
+            if ready == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        vcx.run_until_parked();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (first, second) = (vcx.debug_bounds("attached-file-0").expect("first thumbnail"), vcx.debug_bounds("attached-file-1").expect("second thumbnail"));
+        let text = vcx.debug_bounds("composer-text").expect("the text field is drawn");
+        assert_eq!((first.size.width, first.size.height), (px(48.0), px(48.0)), "the large picture");
+        assert_eq!(first.size, second.size, "both pictures show at one size");
+        assert!(text.top() >= first.bottom() && text.top() >= second.bottom(), "the text starts at {:?}, under the row that ends at {:?}", text.top(), first.bottom());
+        assert!(text.size.height <= before.size.height + px(1.0), "the text field does not grow with the picture");
+        assert!(first.top() <= before.top() - px(48.0), "the composer grew upward by the row: it starts at {:?}, the text was at {:?}", first.top(), before.top());
+        assert_eq!(first.top(), second.top(), "one row");
     }
 }

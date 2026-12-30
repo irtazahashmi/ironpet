@@ -22,7 +22,6 @@ pub enum NavItem {
     Timeline,
     Dashboards,
     Automations,
-    Settings,
 }
 
 /// What the content area of the main window draws.
@@ -41,14 +40,13 @@ pub enum Screen {
     Notifications,
     /// One of the read-only lists: Alerts, Agents, Memory or Transcripts.
     Browse(Kind),
-    Settings,
     /// The first-run screens. They replace the sidebar and every item until they are finished.
     Onboarding,
 }
 
 impl NavItem {
-    /// The entries above the divider, in the Mac's order. Timeline joins them when the journal is on (see `items`). Settings sits alone
-    /// at the bottom.
+    /// The entries above the divider, in the Mac's order. Timeline joins them when the journal is on (see `items`). Settings is not an
+    /// entry: it opens as a dialog over the entry that is selected.
     pub const MAIN: [NavItem; 10] = [
         NavItem::Chat,
         NavItem::Agents,
@@ -93,7 +91,6 @@ impl NavItem {
             Self::Dashboards => "Dashboards",
             Self::Tasks => "Inbox",
             Self::Automations => "Automations",
-            Self::Settings => "Settings",
         }
     }
 
@@ -111,24 +108,24 @@ impl NavItem {
             Self::Actions => Screen::Actions,
             Self::Timeline => Screen::Timeline,
             Self::Dashboards => Screen::Dashboards,
-            Self::Settings => Screen::Settings,
         }
     }
 
-    /// The item a notification click, the hotkey or a window request opens.
-    pub fn for_target(target: Target) -> Self {
+    /// The item a notification click, the hotkey or a window request opens. The targets that name a Settings page open the Settings
+    /// dialog over the selected item and have none.
+    pub fn for_target(target: Target) -> Option<Self> {
         match target {
-            Target::Chat => Self::Chat,
-            Target::Tasks => Self::Tasks,
-            Target::Automations => Self::Automations,
-            Target::Notifications => Self::Notifications,
-            Target::Integrations | Target::DesktopAgent => Self::Settings,
+            Target::Chat => Some(Self::Chat),
+            Target::Tasks => Some(Self::Tasks),
+            Target::Automations => Some(Self::Automations),
+            Target::Notifications => Some(Self::Notifications),
+            Target::Integrations | Target::DesktopAgent => None,
         }
     }
 
     /// The item a tray action opens. The pet toggle and Quit open none.
     pub fn for_action(action: MenuAction) -> Option<Self> {
-        action.target().map(Self::for_target)
+        action.target().and_then(Self::for_target)
     }
 }
 
@@ -411,7 +408,9 @@ impl Nav {
 
     /// Opens the item a target names, as the tray, the hotkey and a notification click do.
     pub fn open(&mut self, target: Target) {
-        self.select(NavItem::for_target(target));
+        if let Some(item) = NavItem::for_target(target) {
+            self.select(item);
+        }
     }
 
     pub fn toggle_collapsed(&mut self) {
@@ -541,7 +540,6 @@ mod tests {
             NavItem::Chat,
             NavItem::Tasks,
             NavItem::Automations,
-            NavItem::Settings,
         ]
         .map(NavItem::screen)
         .to_vec();
@@ -550,8 +548,7 @@ mod tests {
             [
                 Screen::Chat,
                 Screen::Tasks,
-                Screen::Automations,
-                Screen::Settings
+                Screen::Automations
             ]
         );
     }
@@ -563,8 +560,18 @@ mod tests {
             labels,
             ["Chat", "Agents", "Alerts", "Notifications", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory"]
         );
-        assert_eq!(NavItem::Settings.label(), "Settings");
-        assert!(!NavItem::MAIN.contains(&NavItem::Settings));
+        assert!(NavItem::items(true).iter().all(|i| i.label() != "Settings"), "Settings is a dialog, not an entry");
+    }
+
+    #[test]
+    fn a_target_that_names_a_settings_page_selects_no_item() {
+        let mut nav = Nav::in_memory(false, false);
+        nav.select(NavItem::Tasks);
+        for target in [Target::Integrations, Target::DesktopAgent] {
+            assert_eq!(NavItem::for_target(target), None);
+            nav.open(target);
+            assert_eq!(nav.selected(), NavItem::Tasks, "Settings opens over the selected item");
+        }
     }
 
     #[test]
