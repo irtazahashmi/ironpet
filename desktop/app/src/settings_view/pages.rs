@@ -56,9 +56,25 @@ const SPEAKERS_NOTE: &str = "Splits the other side of a call into speakers. Afte
 const CALLS_NOTE: &str = "When another app, such as WhatsApp, Zoom or a browser, uses your microphone for about 10 seconds, PET asks whether to record the call. Nothing is recorded until you click Record.";
 const ROOM_NOTE: &str = "Off by default. About 5 minutes before an event that has a location and no Zoom, Teams, Meet or other call link, PET asks whether to record it in the room, and names the meeting after the event. ironpet reads event titles, locations, links and notes on the host only, and changes nothing in your calendar. Nothing is recorded until you click Record in the room.";
 const SUMMARY_NOTE: &str = "When a meeting ends, the transcript is sent to the summary harness, which only gets the meeting folder and has every permission request refused: it can read the transcript and answer, and it cannot change files or run commands. ironpet writes summary.md itself. The server, model and key are the ones under Voice.";
-const SCREEN_NOTE: &str = "Off by default. When on, ironpet reads the text of the window you are using through Accessibility, with no rules for particular apps, and keeps what changed in ~/.ironpet/ironpet.db on the host. Keys, tokens and passwords are replaced by [redacted:\u{2026}] before the text is stored, and password fields are never read. Your pets can search it with the screen_search and screen_window tools. Nothing leaves the host otherwise. Password managers and private browser windows are never captured. When off, nothing is read.";
+#[cfg(target_os = "macos")]
+const READS_THROUGH: &str = " through Accessibility";
+#[cfg(not(target_os = "macos"))]
+const READS_THROUGH: &str = "";
+
+/// The note under the Screen capture switch. On a Mac it names Accessibility, which is the Mac's own way of reading windows.
+fn screen_note() -> String {
+    format!("Off by default. When on, ironpet reads the text of the window you are using{READS_THROUGH}, with no rules for particular apps, and keeps what changed in ~/.ironpet/ironpet.db on the host. Keys, tokens and passwords are replaced by [redacted:\u{2026}] before the text is stored, and password fields are never read. Your pets can search it with the screen_search and screen_window tools. Nothing leaves the host otherwise. Password managers and private browser windows are never captured. When off, nothing is read.")
+}
 const JOURNAL_NOTE: &str = "Once an hour while you are active, and once more when the day ends, your active agent writes a few lines about what you did, from your screen captures (when capture is on), meetings, tasks, chat and agent runs. Only text ironpet already keeps is sent, only to that agent, and the entries stay in ~/.ironpet/ironpet.db on the host. Excluded apps, private windows and denied sites never reach it. Your pets can read it with the journal_get tool.";
-const OCR_NOTE: &str = "Some windows (a canvas, a remote desktop, a game) expose no text to Accessibility. With this on, ironpet takes a screenshot of that window, reads its text on the host, and drops the image. The image is never saved to disk. With it off, such windows are skipped.";
+#[cfg(target_os = "macos")]
+const OCR_TO: &str = " to Accessibility";
+#[cfg(not(target_os = "macos"))]
+const OCR_TO: &str = "";
+
+/// The note under the screenshot fallback switch.
+fn ocr_note() -> String {
+    format!("Some windows (a canvas, a remote desktop, a game) expose no text{OCR_TO}. With this on, ironpet takes a screenshot of that window, reads its text on the host, and drops the image. The image is never saved to disk. With it off, such windows are skipped.")
+}
 const EXCLUDE_NOTE: &str = "These apps are not read at all. Password managers, authenticator apps and private browser windows are always excluded and do not need to be listed.";
 const DESKTOP_NOTE: &str = "Off by default. When on, your pets can read and operate other apps through Accessibility with the desktop_* tools, using the Accessibility access ironpet has. They press buttons, set text, pick options, tick boxes, expand rows and focus elements, open web addresses, and can press keys in one app. They send no mouse events. Password fields, password managers, the apps you excluded from screen capture and private browser windows are never read or operated, and nothing works while capture is paused. An action on an element or window that says send, pay, delete, submit or buy waits for your Approve. So does a key press of Cmd+Return, Cmd+Q or Cmd+W, or of Return or a Cmd combo in such a window. A window picture needs Screen Recording access.";
 const USAGE_NOTE: &str = "Only what ironpet runs itself: chat (Telegram included), automation prompts, meeting summaries and transcription. Band sessions and Claude Code or Codex sessions started elsewhere are not counted. Numbers come from the harness or provider, never estimated, and stay on the host.";
@@ -4534,29 +4550,32 @@ impl SettingsView {
         sections
     }
 
-    /// "On this computer": the switch that sends this computer's screen text to a server on another computer. Not drawn for a server on
-    /// this computer, which captures for itself, nor where this system cannot read windows.
+    /// "On this computer": the switch that sends this computer's screen text to a server on another computer, or for a server on this
+    /// Windows or Linux computer the line that says the Screen capture switch above is the switch. Both list the apps that could not be
+    /// read. Not drawn for a server on this Mac, which captures for itself, nor where this system cannot read windows.
     fn screen_history_group(&self, cx: &mut Context<Self>) -> Option<Div> {
         let snapshot = ironpet_shell_core::screen_history::service::global().snapshot();
         #[cfg(feature = "previews")]
         let snapshot = self.preview_history.clone().unwrap_or(snapshot);
-        if !snapshot.offered {
-            return None;
-        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let mut note = format!("Screen history goes to {}.", snapshot.server);
-        if snapshot.on {
-            note.push(' ');
-            note.push_str(&snapshot.stats.summary(now));
+        let words = snapshot.group_text(now)?;
+        let mut rows = Vec::new();
+        match &words.status {
+            None => rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_2()
+                    .child(div().flex_1().min_w(px(0.0)).text_size(crate::ui::tpx(12.0)).child("Keep screen history of this computer"))
+                    .child(div().flex_none().child(ui::switch("screen-history", snapshot.on, true).on_click(cx.listener(|this, _, _, cx| this.toggle_screen_history(cx))))),
+            ),
+            Some(status) => rows.push(div().py_2().child(muted(status.clone()))),
         }
-        let row = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .py_2()
-            .child(div().flex_1().min_w(px(0.0)).text_size(crate::ui::tpx(12.0)).child("Keep screen history of this computer"))
-            .child(div().flex_none().child(ui::switch("screen-history", snapshot.on, true).on_click(cx.listener(|this, _, _, cx| this.toggle_screen_history(cx)))));
-        Some(group(Some("On this computer"), vec![row], Some(note)))
+        if let Some(unreadable) = &words.unreadable {
+            rows.push(div().py_2().child(muted(unreadable.clone())));
+        }
+        Some(group(Some("On this computer"), rows, Some(words.note)))
     }
 
     fn screen_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
@@ -4569,7 +4588,7 @@ impl SettingsView {
         let mut sections = vec![group(
             None,
             vec![self.toggle_row("screenCapture.enabled", cx)],
-            Some(SCREEN_NOTE.to_string()),
+            Some(screen_note()),
         )];
         sections.extend(self.screen_history_group(cx));
         let mut journal = vec![self.toggle_row("journal.enabled", cx)];
@@ -4603,7 +4622,7 @@ impl SettingsView {
                     ocr.push(line("Screen Recording", None, value));
                 }
             }
-            sections.push(group(Some("Screenshot fallback"), ocr, Some(OCR_NOTE.to_string())));
+            sections.push(group(Some("Screenshot fallback"), ocr, Some(ocr_note())));
             let apps = form.list("screenCapture.excludedApps");
             let mut rows: Vec<Div> = Vec::new();
             if apps.is_empty() {

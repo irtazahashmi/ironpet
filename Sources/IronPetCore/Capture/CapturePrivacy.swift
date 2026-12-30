@@ -42,6 +42,8 @@ package enum CaptureFloor {
         "com.apple.keychainaccess", "com.apple.passwords", "com.apple.loginwindow", "com.apple.securityagent",
         "com.apple.accessibility.universalaccessauthwarn", "com.apple.usernotificationcenter", "com.apple.systempreferences",
         "com.okta.mobile", "authy", "com.proxyman", "com.xk72.charles",
+        // Windows and Linux: password managers, system security prompts and lock screens.
+        "keepass", "nordpass", "roboform", "seahorse", "gnome-keyring", "gcr-prompter", "pinentry", "polkit", "consent.exe", "credentialuibroker", "lockapp.exe", "logonui.exe", "gnome-screensaver", "xscreensaver", "swaylock", "gtklock", "i3lock", "hyprlock",
     ]
 
     /// "example.com" or "*.example.com" (the host and everything below it).
@@ -60,15 +62,24 @@ package enum CaptureFloor {
         "com.brave.browser", "com.brave.browser.beta", "com.brave.browser.nightly", "company.thebrowser.browser", "company.thebrowser.dia",
         "com.vivaldi.vivaldi", "com.operasoftware.opera", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
         "app.zen-browser.zen", "com.kagi.kagimacos", "com.duckduckgo.macos.browser",
-        // Process names of the browsers on Windows (the file name without `.exe`).
-        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
+        // Windows (the executable name) and Linux (the desktop id or process name).
+        "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "vivaldi.exe", "opera.exe", "iexplore.exe", "arc.exe", "zen.exe", "librewolf.exe", "chromium", "chromium-browser", "google-chrome", "microsoft-edge", "brave-browser", "vivaldi-stable", "firefox", "firefox-esr", "opera", "librewolf", "zen-browser", "org.gnome.epiphany", "org.kde.falkon", "chrome", "msedge", "brave", "vivaldi-bin", "firefox-bin",
     ]
 
-    package static func isBrowser(_ bundleId: String) -> Bool { browsers.contains(bundleId.lowercased()) }
+    /// An app id or a list entry as the lists compare it: lowercase, without one trailing ".exe". A Windows program is "msedge.exe"
+    /// to the desktop app's reader and "msedge" in some lists, and both name the same app.
+    package static func appKey(_ id: String) -> String {
+        let lower = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasSuffix(".exe") ? String(lower.dropLast(4)) : lower
+    }
+
+    private static let browserKeys = Set(browsers.map { appKey($0) })
+
+    package static func isBrowser(_ bundleId: String) -> Bool { browserKeys.contains(appKey(bundleId)) }
 
     package static func deniesApp(_ bundleId: String) -> Bool {
-        let lower = bundleId.lowercased()
-        return appFragments.contains { lower.contains($0) }
+        let key = appKey(bundleId)
+        return appFragments.contains { key.contains(appKey($0)) }
     }
 
     package static func deniesHost(_ host: String) -> Bool {
@@ -133,7 +144,7 @@ package final class CapturePrivacy {
 
     package func setExcluded(_ apps: [String]) {
         lock.lock()
-        excludedApps = Set(apps)
+        excludedApps = Set(apps.map { CaptureFloor.appKey($0) })
         lock.unlock()
     }
 
@@ -167,7 +178,7 @@ package final class CapturePrivacy {
         lock.unlock()
         if isLocked { return .locked }
         if CaptureFloor.deniesApp(app.bundleId) { return .deniedApp(app.bundleId) }
-        if excluded.contains(app.bundleId) || excluded.contains(where: { $0.caseInsensitiveCompare(app.name) == .orderedSame }) {
+        if excluded.contains(CaptureFloor.appKey(app.bundleId)) || excluded.contains(CaptureFloor.appKey(app.name)) {
             return .deniedApp(app.bundleId)
         }
         return nil

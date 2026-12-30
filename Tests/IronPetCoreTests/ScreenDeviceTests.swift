@@ -121,4 +121,22 @@ final class ScreenDeviceTests: XCTestCase {
         privacy.pause(for: 60)
         XCTAssertEqual(privacy.checkClient(ClientCapture(app: "com.example.notes", appName: "Notes", trigger: "idle", lines: ["x"], redacted: true)), .paused)
     }
+
+    func testOneTrailingExeIsIgnoredOnBothSidesOfAComparison() {
+        XCTAssertEqual(CaptureFloor.appKey("MSEdge.EXE"), "msedge")
+        XCTAssertEqual(CaptureFloor.appKey("a.exe.exe"), "a.exe")
+        for id in ["msedge", "msedge.exe", "MSEdge.EXE", "chrome", "chrome.exe"] { XCTAssertTrue(CaptureFloor.isBrowser(id), id) }
+        XCTAssertFalse(CaptureFloor.isBrowser("notepad.exe"))
+        XCTAssertTrue(CaptureFloor.deniesApp("consent"))
+        XCTAssertTrue(CaptureFloor.deniesApp("Consent.exe"))
+        XCTAssertFalse(CaptureFloor.deniesApp("notepad.exe"))
+        let withSuffix = CapturePrivacy()
+        withSuffix.setExcluded(["slack.exe"])
+        XCTAssertNotNil(withSuffix.checkApp(CaptureApp(bundleId: "slack", name: "Slack")))
+        XCTAssertNotNil(withSuffix.checkApp(CaptureApp(bundleId: "SLACK.EXE", name: "Slack")))
+        let without = CapturePrivacy()
+        without.setExcluded(["outlook"])
+        XCTAssertNotNil(without.checkApp(CaptureApp(bundleId: "outlook.exe", name: "Outlook")))
+        XCTAssertNil(without.checkApp(CaptureApp(bundleId: "outlooks.exe", name: "Other")))
+    }
 }

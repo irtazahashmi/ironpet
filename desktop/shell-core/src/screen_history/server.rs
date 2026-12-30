@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::{Capture, Host, SendError};
+use super::{ActiveSpan, Capture, Host, SendError};
 use crate::client::{Client, ClientError};
 
 pub struct ServerHost {
@@ -27,16 +27,26 @@ pub fn classify(error: &ClientError) -> SendError {
 }
 
 impl Host for ServerHost {
-    fn send(&self, batch: &[Capture]) -> Result<(), SendError> {
-        let body = json!({ "captures": batch.iter().map(Capture::to_json).collect::<Vec<_>>() });
-        self.client.post::<Value>("/v1/screen/captures", body).map(|_| ()).map_err(|e| classify(&e))
+    fn send(&self, batch: &[Capture], spans: &[ActiveSpan]) -> Result<(), SendError> {
+        self.client.post::<Value>("/v1/screen/captures", body(batch, spans)).map(|_| ()).map_err(|e| classify(&e))
     }
+}
+
+/// The body of `POST /v1/screen/captures`. `spans` is left out when there are none, so a server from before spans sees what it knew.
+pub fn body(batch: &[Capture], spans: &[ActiveSpan]) -> Value {
+    let mut body = json!({ "captures": batch.iter().map(Capture::to_json).collect::<Vec<_>>() });
+    if !spans.is_empty() {
+        body["spans"] = Value::Array(spans.iter().map(ActiveSpan::to_json).collect());
+    }
+    body
 }
 
 /// What the server's own settings say about screen history: whether Screen capture is on there, and its Never capture list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerScreen {
     pub enabled: bool,
+    /// `screenCapture.ocr`: a window that gives no text may be read from a picture of it (Windows).
+    pub ocr: bool,
     pub excluded_apps: Vec<String>,
 }
 
@@ -44,6 +54,7 @@ pub fn parse_settings(settings: &Value) -> ServerScreen {
     let capture = &settings["screenCapture"];
     ServerScreen {
         enabled: capture["enabled"].as_bool().unwrap_or(false),
+        ocr: capture["ocr"].as_bool().unwrap_or(false),
         excluded_apps: capture["excludedApps"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default(),
     }
 }
@@ -71,9 +82,28 @@ mod tests {
 
     #[test]
     fn the_servers_settings_give_the_switch_and_the_never_capture_list() {
-        let s = parse_settings(&json!({"screenCapture": {"enabled": true, "excludedApps": ["com.example.secret", "Vault"]}}));
-        assert!(s.enabled);
+        let s = parse_settings(&json!({"screenCapture": {"enabled": true, "ocr": true, "excludedApps": ["com.example.secret", "Vault"]}}));
+        assert!(s.enabled && s.ocr);
         assert_eq!(s.excluded_apps, vec!["com.example.secret", "Vault"]);
         assert_eq!(parse_settings(&json!({})), ServerScreen::default());
+    }
+
+    #[test]
+    fn spans_go_in_the_body_next_to_the_captures_and_a_body_with_none_has_no_spans_key() {
+        let capture = Capture {
+            at: "2027-01-15T08:00:00Z".into(),
+            app_id: "msedge.exe".into(),
+            app_name: "Edge".into(),
+            title: "Trip".into(),
+            url: None,
+            trigger: "idle".into(),
+            lines: vec!["Hotel Aurora 184 EUR per night".into()],
+            input_lines: vec![],
+        };
+        let span = ActiveSpan { id: "s1".into(), start: 1_800_000_000.0, end: 1_800_000_060.0, app_id: "msedge.exe".into(), app_name: "Edge".into(), title: "Trip".into(), url: None };
+        let with = body(&[capture.clone()], &[span]);
+        assert_eq!(with["spans"][0], json!({"id": "s1", "start": "2027-01-15T08:00:00Z", "end": "2027-01-15T08:01:00Z", "app_id": "msedge.exe", "app_name": "Edge", "title": "Trip"}));
+        assert_eq!(with["captures"][0]["lines"][0], "Hotel Aurora 184 EUR per night");
+        assert!(body(&[capture], &[]).get("spans").is_none());
     }
 }

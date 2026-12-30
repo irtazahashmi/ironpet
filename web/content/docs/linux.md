@@ -78,6 +78,17 @@ The switch **Screen** lets the agents of a server on another computer take a pic
 The switch **Connections on this computer** lets the agents of a server on another computer use the local-command MCP servers you added under Settings, Connections, On this computer. It is off until you turn it on for that server, and it is separate from the other two. With it on, the app starts each enabled server as your user in its own process group, and the agents call its tools with any arguments and no approval. Turning the switch off, unpairing and quitting stop the group with everything it started. A program that starts a new session (`setsid`) leaves the group. The program is found on the `PATH` of your login shell (`$SHELL -lc`), read once, since an app started from the desktop has a short one. The [Windows app page](/docs/windows/) has the rest.
 The switch **Desktop control**, which lets the agents of a server read and operate the apps on this computer, is not available on Linux yet. Settings, Permissions says so and shows no switch, and the server lists no desktop tool for this computer. The [Windows app page](/docs/windows/) describes it.
 
+### Screen history of this computer
+
+With a server on another computer, Settings, Screen has the switch **Keep screen history of this computer**, off until you turn it on. The app then reads the text of the window in front through AT-SPI, the accessibility bus of the desktop, and sends it, with the time you were active in each window, to the server. Linux asks for no permission for this, and ironpet never changes your accessibility settings.
+
+- **What is read.** Apps that expose their text on the accessibility bus, which most GTK, Qt and browser windows do. The window in front comes from the window manager on X11 and from the bus's window events on Wayland. An app that exposes no text is listed by name in Settings, Screen, On this computer as not readable. There is no screenshot fallback, and on Wayland the app takes no portal screenshot for this.
+- **No accessibility bus.** In a session without one, Settings says so and nothing is read.
+- **Never read.** Password fields, password managers (KeePassXC, Seahorse and others), polkit and other security prompts, private browser windows and the lock screen.
+- **A server on this computer.** The package's server cannot read the screen, so the app reads for it when the server's Screen capture switch is on. There is no second switch.
+
+See [Screen help](/docs/screen/#screen-history-of-a-computer-with-a-server-elsewhere) for the rest.
+
 ## Files in a chat
 
 The app opens a file that comes with a message with the system's program only when its type is a known data type: pictures, PDF, text, Word, Excel, PowerPoint and OpenDocument files, audio and video. Any other file is shown selected in its folder. Linux has no Mark of the Web, so the file carries none. The [Windows app page](/docs/windows/) has the rest.

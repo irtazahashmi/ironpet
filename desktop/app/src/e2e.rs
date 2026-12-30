@@ -469,10 +469,12 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                 }
                 Command::DumpScreenHistory(name) => {
                     let snapshot = ironpet_shell_core::screen_history::service::global().snapshot();
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                     let json = json!({
                         "server": snapshot.server, "offered": snapshot.offered, "on": snapshot.on, "state": snapshot.decision_label,
                         "waiting": snapshot.stats.waiting, "dropped": snapshot.stats.dropped, "sent": snapshot.stats.sent,
-                        "last_error": snapshot.stats.last_error,
+                        "last_error": snapshot.stats.last_error, "same_computer_reads": snapshot.same_computer_reads,
+                        "spans_waiting": snapshot.stats.spans_waiting, "unreadable": snapshot.stats.unreadable_apps(now),
                     });
                     let path = out.join(format!("{}.json", name.as_deref().unwrap_or("screen-history")));
                     match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {

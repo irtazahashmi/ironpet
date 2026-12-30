@@ -2818,6 +2818,7 @@ enum PagesCase {
     ScreenOff,
     /// Settings, Screen with the "On this computer" group, for a server on another computer.
     ScreenHistory,
+    ScreenHistoryHere,
     /// Screen with capture on, scrolled to the Status, Never capture and Data sections.
     ScreenBottom,
     /// General scrolled to the agent groups: nothing downloaded, both downloads running, both failed, signed in to Claude and ChatGPT,
@@ -4667,6 +4668,19 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-screen-history-here",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Screen,
+        pages: PagesCase::ScreenHistoryHere,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-screen-off",
         item: NavItem::Settings,
         collapsed: false,
@@ -6141,14 +6155,27 @@ fn open_shot(
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
                         view.preview_scroll(420.0);
                     }
-                    PagesCase::ScreenHistory => {
+                    PagesCase::ScreenHistory | PagesCase::ScreenHistoryHere => {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        let here = case_pages == PagesCase::ScreenHistoryHere;
+                        let unreadable = |app_id: &str, name: &str, at: u64| ironpet_shell_core::screen_history::Unreadable { app_id: app_id.into(), name: name.into(), at };
                         view.preview_screen_history(ironpet_shell_core::screen_history::service::Snapshot {
-                            server: "Studio".into(),
-                            offered: true,
-                            on: true,
+                            server: if here { "this computer".into() } else { "Studio".into() },
+                            offered: !here,
+                            same_computer_reads: here,
+                            on: !here,
                             decision_label: "On".into(),
-                            stats: ironpet_shell_core::screen_history::Stats { running: true, waiting: 3, dropped: 12, unreadable_at: vec![now - 600, now - 300], ..Default::default() },
+                            stats: ironpet_shell_core::screen_history::Stats {
+                                running: true,
+                                waiting: 3,
+                                dropped: 12,
+                                unreadable: vec![
+                                    unreadable("paint.exe", "Paint", now - 900),
+                                    unreadable("notepad.exe", "Notepad", now - 600),
+                                    unreadable("paint.exe", "Paint", now - 300),
+                                ],
+                                ..Default::default()
+                            },
                         });
                     }
                     PagesCase::NoCapture => view.preview_scroll(if settings_tab == SettingsTab::Screen { 560.0 } else { 0.0 }),

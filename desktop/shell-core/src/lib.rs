@@ -74,6 +74,7 @@ pub mod prompts;
 pub mod qr;
 pub mod screen;
 pub mod screen_history;
+pub mod uia_screen;
 pub mod secret;
 pub mod server;
 pub mod server_screens;

@@ -3446,12 +3446,14 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "ashpd 0.14.3",
+ "atspi-proxies",
  "block2 0.6.2",
  "chrono",
  "core-foundation",
  "core-graphics",
  "cpal",
  "futures",
+ "futures-lite",
  "futures-util",
  "global-hotkey",
  "gpui",
@@ -3478,6 +3480,7 @@ dependencies = [
  "windows-core 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
+ "zbus 5.19.0",
 ]
 
 [[package]]
