@@ -35,6 +35,9 @@ package enum RemoteEndpoint: Equatable {
     case direct(bindIP: String, host: String)
     /// The user's own front (`tailscale serve`, a tunnel) at `url` forwards to the loopback listener. The front has its own certificate.
     case front(url: String)
+    /// A Tailscale name (`.ts.net`) that is not a line of the picker: Tailscale is not connected yet, or the name belongs to another computer.
+    /// Only the loopback listener runs, and the controller looks again when the network changes.
+    case waiting(host: String)
     /// No usable address: only the loopback listener runs.
     case none
 
@@ -43,7 +46,7 @@ package enum RemoteEndpoint: Equatable {
         switch self {
         case .direct(_, let host): return "https://\(host):\(port)"
         case .front(let url): return url
-        case .none: return nil
+        case .waiting, .none: return nil
         }
     }
 
@@ -154,11 +157,18 @@ package enum RemoteNetwork {
         }.value
     }
 
+    /// Whether `text` is a Tailscale MagicDNS name: `.ts.net` for current tailnets, `.beta.tailscale.net` for old ones.
+    package static func isTailscaleName(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.hasSuffix(".ts.net") || lower.hasSuffix(".beta.tailscale.net")
+    }
+
     /// Turns the saved `remote.address` into what the server binds and the link says.
     /// - empty: the first line of the picker
     /// - a line of the picker: that line
     /// - `http://` or `https://`: the user's own front, which forwards to the loopback listener
     /// - an IPv4 address: bind it (never 0.0.0.0 or 127.x), even if the picker does not list it now
+    /// - a Tailscale name that is not a line of the picker: waiting for Tailscale, loopback only
     /// - any other text: a host name served by a front, taken as `https://<text>`
     package static func endpoint(setting: String, addresses: [NetworkAddress]) -> RemoteEndpoint {
         let text = setting.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -177,6 +187,7 @@ package enum RemoteNetwork {
             // 0.0.0.0 would listen on every interface, and 127.x is the loopback listener's own address.
             return text == "0.0.0.0" || text.hasPrefix("127.") ? .none : .direct(bindIP: text, host: text)
         }
+        if isTailscaleName(text) { return .waiting(host: text) }
         return .front(url: "https://\(text)")
     }
 }

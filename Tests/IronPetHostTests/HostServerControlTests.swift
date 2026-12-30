@@ -111,6 +111,10 @@ final class HostServerControlTests: XCTestCase {
         XCTAssertTrue(phone("127.0.0.1") == (false, "", 47380))
     }
 
+    func testATailscaleNameThatIsNotAnAddressYetIsNotEnabled() {
+        XCTAssertTrue(phone("mac-test.example-tail.ts.net") == (false, "", 47380))
+    }
+
     func testPhoneIsNotEnabledWhileRemoteIsOff() async {
         XCTAssertTrue(phone("192.168.1.20", enabled: false) == (false, "192.168.1.20", 47380))
         let none = HostPhone.describe(remote: Config.Remote(enabled: true), interfaces: [])

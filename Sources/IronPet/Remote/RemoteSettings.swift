@@ -67,15 +67,14 @@ private struct RemoteSettingsBody: View {
     @ViewBuilder private var statusLabel: some View {
         switch remote.status {
         case .off: Text("Off").foregroundStyle(.secondary)
-        case .listening(let port): Label(listeningText(port), systemImage: SharedSymbols.done).foregroundStyle(.green)
+        case .listening(let port):
+            let line = RemoteController.listeningLine(endpoint: remote.endpoint, port: port)
+            if line.waiting {
+                Label(line.text, systemImage: SharedSymbols.warning).foregroundStyle(.orange).font(.caption)
+            } else {
+                Label(line.text, systemImage: SharedSymbols.done).foregroundStyle(.green)
+            }
         case .failed(let message): Label(message, systemImage: SharedSymbols.warning).foregroundStyle(.orange).font(.caption)
-        }
-    }
-
-    private func listeningText(_ port: Int) -> String {
-        switch remote.endpoint {
-        case .direct(let ip, _): return "Listening on \(ip):\(String(port)) (HTTPS)"
-        case .front, .none: return "Listening on 127.0.0.1:\(String(port))"
         }
     }
 

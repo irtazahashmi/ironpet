@@ -63,6 +63,30 @@ final class RemoteController: ObservableObject {
     private let interfaces: () -> [InterfaceAddress]
     private let tailscale: () async -> TailscaleStatus?
     private var tailscaleStatus: TailscaleStatus?
+    private let transport: RemoteTransport
+    private let network: NetworkWatching?
+    private let timing: Timing
+    /// True while a `tailscale status` read runs, so a trigger or the retry never starts a second one.
+    private var reading = false
+    /// A trigger came in during a read: read once more when it ends.
+    private var readQueued = false
+    private var debounce: Task<Void, Never>?
+    private var retry: Task<Void, Never>?
+    /// When the current run of failed or waiting checks began. The retry slows down two minutes after it.
+    private var retrySince = ContinuousClock.now
+    /// The last start on a bind address failed, so the retry tries again.
+    private var bindFailed = false
+
+    /// How long the controller waits between looks at the network. Tests pass milliseconds.
+    struct Timing {
+        /// Triggers closer together than this make one read.
+        var debounce: Duration = .seconds(1)
+        /// The wait between retries while the address is not usable.
+        var retry: Duration = .seconds(5)
+        /// The wait after `slowAfter` of retries without success.
+        var slowRetry: Duration = .seconds(60)
+        var slowAfter: Duration = .seconds(120)
+    }
 
     /// A controller for `--render-previews`: a page over sample devices and sample addresses, with no server and no app.
     init(preview service: RemoteService, settings: SettingsAPI, bubbles: BubbleStore, status: Status, interfaces sample: [InterfaceAddress],
@@ -76,6 +100,9 @@ final class RemoteController: ObservableObject {
         self.status = status
         interfaces = { sample }
         tailscale = { nil }
+        transport = MacRemoteTransport.transport
+        network = nil
+        timing = Timing()
         addresses = RemoteNetwork.addresses(from: sample)
         isPreview = true
         refreshDevices()
@@ -84,7 +111,12 @@ final class RemoteController: ObservableObject {
     init(api: IronPetAPI, settings: SettingsAPI, database: Database, bubbles: BubbleStore, chime: @escaping () -> Void = {}, activity: ActivityLog?,
          storage: RemoteKeyStorage = FileKeyStorage(), now: @escaping () -> Date = Date.init,
          interfaces: @escaping () -> [InterfaceAddress] = RemoteNetwork.interfaces, tailscale: @escaping () async -> TailscaleStatus? = RemoteNetwork.readTailscale,
-         uploads: RemoteUploads? = nil) {
+         uploads: RemoteUploads? = nil, transport: RemoteTransport = MacRemoteTransport.transport,
+         network: NetworkWatching? = nil, timing: Timing = Timing()) {
+        self.transport = transport
+        let network = network ?? MacNetworkWatcher()
+        self.network = network
+        self.timing = timing
         self.settings = settings
         agentRecords = api.agentRecords
         self.api = api
@@ -93,7 +125,7 @@ final class RemoteController: ObservableObject {
         self.bubbles = bubbles
         self.chime = chime
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: storage), now: now)
-        server = RemoteServer(api: api, service: service, transport: MacRemoteTransport.transport, terminal: MacTerminalProcess.spawn, uploads: uploads)
+        server = RemoteServer(api: api, service: service, transport: transport, terminal: MacTerminalProcess.spawn, uploads: uploads)
         watchSyncClients()
         refreshDevices()
         addresses = RemoteNetwork.addresses(from: interfaces())
@@ -132,6 +164,9 @@ final class RemoteController: ObservableObject {
         settingsWatch = api.events.subscribe { [weak self] event in
             if event.kind == .settingsChanged { self?.reconcile() }
         }
+        // Tailscale and the network often come up after the app at login, and the address can change after a wake.
+        network.start { [weak self] in self?.networkChanged() }
+        refreshAddresses()
     }
 
     // MARK: Server
@@ -148,6 +183,7 @@ final class RemoteController: ObservableObject {
                 await match()
             } while again
             running = nil
+            updateRetry()
         }
     }
 
@@ -171,6 +207,7 @@ final class RemoteController: ObservableObject {
             } else if want.enabled, !server.isRunning {
                 do {
                     try await server.start(port: want.port, secureAddress: bind)
+                    bindFailed = false
                     status = .listening(port: server.port ?? want.port)
                     // Only the listener on the network is announced. A plain loopback listener is nobody else's to find.
                     bonjour.update(name: machineName, port: bind == nil ? nil : server.port ?? want.port)
@@ -178,11 +215,12 @@ final class RemoteController: ObservableObject {
                 } catch {
                     let place = bind.map { "\($0):\(want.port)" } ?? "127.0.0.1:\(want.port)"
                     status = .failed("Could not listen on \(place): \(error.localizedDescription)")
+                    bindFailed = bind != nil
                     return
                 }
             } else {
                 // Switching off after a failed start must not leave the failure on the page.
-                if !want.enabled { status = .off; bonjour.stop() }
+                if !want.enabled { status = .off; bonjour.stop(); bindFailed = false }
                 return
             }
         }
@@ -195,15 +233,91 @@ final class RemoteController: ObservableObject {
 
     /// Re-reads the Mac's interfaces and the Tailscale name, then moves the listener if the chosen address changed.
     func refreshAddresses() {
+        refreshInterfaces()
+        Task { [weak self] in await self?.readTailscaleStatus() }
+    }
+
+    /// The part of `refreshAddresses` that needs no process: the interface list, with the Tailscale answer read last.
+    private func refreshInterfaces() {
         addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: tailscaleStatus?.magicDNS, tailscaleIPs: tailscaleStatus?.ips ?? [])
         reconcile()
-        Task { [weak self] in
-            guard let self else { return }
-            let status = await tailscale()
-            guard status != tailscaleStatus else { return }
+    }
+
+    /// Runs `tailscale status` unless a read is already running, and moves the listener when the answer changed the picker.
+    private func readTailscaleStatus() async {
+        guard !reading else {
+            readQueued = true
+            return
+        }
+        reading = true
+        let status = await tailscale()
+        reading = false
+        if status != tailscaleStatus {
             tailscaleStatus = status
             addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: status?.magicDNS, tailscaleIPs: status?.ips ?? [])
             reconcile()
+        }
+        if readQueued {
+            readQueued = false
+            await readTailscaleStatus()
+        } else {
+            updateRetry()
+        }
+    }
+
+    /// The network or the clock changed. Several triggers for one change make one read.
+    private func networkChanged() {
+        debounce?.cancel()
+        debounce = Task { [weak self, delay = timing.debounce] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            retrySince = .now
+            refreshAddresses()
+        }
+    }
+
+    /// Whether the listener is not where the settings want it and looking again can fix that: the saved Tailscale name is not an address of
+    /// this Mac yet, or the last start on a bind address failed.
+    var needsRetry: Bool {
+        guard settings.config.remote.enabled, server != nil else { return false }
+        if case .waiting = endpoint { return true }
+        return bindFailed && endpoint.bindIP != nil
+    }
+
+    /// Starts the retry loop while `needsRetry`, and ends it when the listener matches, remote is off or the setting is a front.
+    private func updateRetry() {
+        guard needsRetry else {
+            retry?.cancel()
+            retry = nil
+            return
+        }
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let delay = self?.nextRetryDelay() else { return }
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, needsRetry else { break }
+                refreshInterfaces()
+                await settled()
+                await readTailscaleStatus()
+                await settled()
+            }
+            guard !Task.isCancelled, let self else { return }
+            retry = nil
+        }
+    }
+
+    private func nextRetryDelay() -> Duration {
+        ContinuousClock.now - retrySince >= timing.slowAfter ? timing.slowRetry : timing.retry
+    }
+
+    /// What the Devices page says next to Status while the server listens: the address, or why it is not the one asked for.
+    nonisolated static func listeningLine(endpoint: RemoteEndpoint, port: Int) -> (text: String, waiting: Bool) {
+        switch endpoint {
+        case .direct(let ip, _): return ("Listening on \(ip):\(port) (HTTPS)", false)
+        case .front, .none: return ("Listening on 127.0.0.1:\(port)", false)
+        case .waiting(let host):
+            return ("\(host) is not an address of this Mac yet. ironpet waits for Tailscale and listens on 127.0.0.1:\(port) until then. To use your own front at this name, enter https://\(host).", true)
         }
     }
 

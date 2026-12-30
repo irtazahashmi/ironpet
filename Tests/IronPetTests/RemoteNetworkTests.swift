@@ -81,6 +81,21 @@ final class RemoteNetworkTests: XCTestCase {
         XCTAssertEqual(front.baseURL(port: 47380), "https://mac.tailnet.ts.net")
     }
 
+    // S5
+    func testATailscaleNameThatIsNotAPickerLineWaits() {
+        let list = RemoteNetwork.addresses(from: sample)
+        for name in ["mac-test.example-tail.ts.net", "Mac-Test.Example-Tail.TS.NET", "old-mac.tail1234.beta.tailscale.net"] {
+            let endpoint = RemoteNetwork.endpoint(setting: name, addresses: list)
+            XCTAssertEqual(endpoint, .waiting(host: name))
+            XCTAssertNil(endpoint.bindIP)
+            XCTAssertNil(endpoint.baseURL(port: 47380))
+            XCTAssertFalse(endpoint.pinsCertificate)
+        }
+        let withName = RemoteNetwork.addresses(from: sample, magicDNS: "mac-test.example-tail.ts.net")
+        XCTAssertEqual(RemoteNetwork.endpoint(setting: "mac-test.example-tail.ts.net", addresses: withName), .direct(bindIP: "100.96.0.2", host: "mac-test.example-tail.ts.net"))
+        XCTAssertEqual(RemoteNetwork.endpoint(setting: "tunnel.example.com", addresses: list), .front(url: "https://tunnel.example.com"))
+    }
+
     func testNothingEverBindsEveryInterfaceOrLoopbackTwice() {
         XCTAssertEqual(RemoteNetwork.endpoint(setting: "0.0.0.0", addresses: []), .none)
         XCTAssertEqual(RemoteNetwork.endpoint(setting: "127.0.0.1", addresses: []), .none)

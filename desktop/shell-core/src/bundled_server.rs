@@ -2295,6 +2295,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unusable_answer_then_a_usable_one_starts_the_front_from_the_answer() {
+        let tls = Path::new("/tls");
+        let first = unusable(Unusable::NoAnswer("loopback only".into()));
+        assert_eq!(front_decision(&first, true, false, None, None, 47381, tls), FrontAction::Stop, "nothing to run while the server has no phone address");
+        let FrontAction::Start(plan, StartFrom::Answer) = front_decision(&PhoneAnswer::Usable(tailscale()), true, false, None, None, 47381, tls) else {
+            panic!("the next answer, once usable, starts the front");
+        };
+        assert_eq!(plan.listen, "100.64.0.9:47380".parse().unwrap());
+    }
+
+    #[test]
     fn the_listen_address_comes_out_of_the_running_arguments() {
         assert_eq!(listen_of_args("serve --tls /t --listen 100.64.0.9:47380 --upstream 7"), Some("100.64.0.9:47380".parse().unwrap()));
         assert_eq!(listen_of_args("serve --tls /t"), None);
