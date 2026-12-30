@@ -439,6 +439,26 @@ mod tests {
     }
 
     #[test]
+    fn marks_the_server_draws_from_this_computers_own_frames_land_on_the_display_those_frames_are_on() {
+        // This computer has a second display to the left of the first, so its frames have negative x. The server takes element frames
+        // from the app's `desktop_read` unchanged and pads a box by 6 points, so the mark's middle is the element's middle.
+        let displays = [Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }, Rect { x: -1920.0, y: -100.0, width: 1920.0, height: 1080.0 }];
+        let element = Rect { x: -1500.0, y: 300.0, width: 80.0, height: 30.0 };
+        let padded = Rect { x: element.x - 6.0, y: element.y - 6.0, width: element.width + 12.0, height: element.height + 12.0 };
+        let ink = Ink {
+            id: 1,
+            shapes: vec![InkShape { kind: Default::default(), rect: Some(padded), points: vec![], label: String::new(), number: 0 }],
+            message: Some("Here".into()),
+            window: Some(Rect { x: -1700.0, y: 100.0, width: 600.0, height: 400.0 }),
+        };
+        let split = split_by_display(&ink, &displays);
+        assert!(split[0].shapes.is_empty() && !split[0].message);
+        assert_eq!(split[1].shapes, vec![0], "the mark is drawn on the display the element is on, not on the first one");
+        assert!(split[1].message, "the message goes to the display of the window");
+        assert_eq!(padded.center(), element.center());
+    }
+
+    #[test]
     fn a_dropped_flame_is_saved_as_fractions_of_its_display_and_comes_back_there() {
         let displays = two_displays();
         // The middle of the right display, a quarter up from its bottom.

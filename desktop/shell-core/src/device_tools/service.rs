@@ -1263,7 +1263,7 @@ mod tests {
             service.set_desktop_source(source.clone());
             service.start(&pairing(Some("p1"), "https://192.0.2.1:9", None, Some("S")));
             service.set_switch(Group::Desktop, true).unwrap();
-            let entry = Entry { handle: 41, pid: 2, app: "Notes".into(), window: "W".into(), role: "AXButton".into(), name: "Add".into() };
+            let entry = Entry { handle: 41, pid: 2, app: "Notes".into(), window: "W".into(), role: "AXButton".into(), name: "Add".into(), secure: false };
             let (reference, _) = service.desktop_refs.insert("p1:dev-1:-", entry);
             match how {
                 "off" => service.set_switch(Group::Desktop, false).unwrap(),

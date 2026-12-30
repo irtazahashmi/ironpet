@@ -642,6 +642,45 @@ impl DesktopSource for MacDesktop {
         Ok("sent".into())
     }
 
+    fn open_app(&self, name: &str) -> Result<String, SourceError> {
+        if name.starts_with('-') || name.chars().any(char::is_control) {
+            return Err(SourceError::failed("That is not an app name."));
+        }
+        let output = std::process::Command::new("/usr/bin/open").arg("-a").arg(name).output().map_err(|e| SourceError::failed(format!("macOS would not run open: {e}")))?;
+        if output.status.success() {
+            Ok(format!("Opened {name}."))
+        } else {
+            Err(SourceError::failed(format!("No app named {name} could be opened on this computer.")))
+        }
+    }
+
+    fn open_url(&self, url: &str, browser: Option<&str>) -> Result<String, SourceError> {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        if let Some(browser) = browser {
+            if browser.starts_with('-') || browser.chars().any(char::is_control) {
+                return Err(SourceError::failed("That is not a browser name."));
+            }
+            command.arg("-a").arg(browser);
+        }
+        let output = command.arg(url).output().map_err(|e| SourceError::failed(format!("macOS would not run open: {e}")))?;
+        if output.status.success() {
+            Ok("Opened the address.".to_string())
+        } else {
+            Err(SourceError::failed("macOS could not open the address in that browser."))
+        }
+    }
+
+    fn displays(&self) -> Vec<Rect> {
+        CGDisplay::active_displays()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|id| {
+                let bounds = CGDisplay::new(id).bounds();
+                Rect::new(bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height)
+            })
+            .collect()
+    }
+
     fn release(&self, handles: &[u64]) {
         let mut elements = self.elements.lock().unwrap_or_else(|e| e.into_inner());
         for handle in handles {

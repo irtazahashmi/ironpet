@@ -48,6 +48,22 @@ pub const DESKTOP_SCROLL: &str = "desktop_scroll";
 pub const TOOL_NAMES: [&str; 9] =
     [DESKTOP_SNAPSHOT, DESKTOP_FIND, DESKTOP_PRESS, DESKTOP_SET_VALUE, DESKTOP_TYPE, DESKTOP_FOCUS, DESKTOP_KEY, DESKTOP_CLICK, DESKTOP_SCROLL];
 
+/// The tools the voice agent adds when the server is on another computer. The engine reads a window with element frames and a secure flag
+/// (`desktop_read`), asks which window is in front (`desktop_front`), lists and raises windows, and opens apps and addresses. They follow
+/// the same switch, gate, refs and log as the nine above, and are not part of `TOOL_NAMES`.
+pub const DESKTOP_READ: &str = "desktop_read";
+pub const DESKTOP_FRONT: &str = "desktop_front";
+pub const DESKTOP_WINDOWS: &str = "desktop_windows";
+pub const DESKTOP_FOCUS_WINDOW: &str = "desktop_focus_window";
+pub const DESKTOP_OPEN_APP: &str = "desktop_open_app";
+pub const DESKTOP_OPEN_URL: &str = "desktop_open_url";
+pub const AGENT_TOOL_NAMES: [&str; 6] = [DESKTOP_READ, DESKTOP_FRONT, DESKTOP_WINDOWS, DESKTOP_FOCUS_WINDOW, DESKTOP_OPEN_APP, DESKTOP_OPEN_URL];
+
+/// The most elements a `desktop_read` returns, so its answer stays well under the channel's 1 MiB frame.
+pub const READ_MAX_ELEMENTS: usize = 1_200;
+/// The levels a `desktop_read` walks.
+pub const READ_DEPTH: usize = 14;
+
 /// How long a call may take in all, the wait for the call before it included.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Calls that did not return and are still running. At this many, further calls answer at once.
@@ -202,6 +218,12 @@ enum Request {
     Key { app: String, window: Option<String>, key: String },
     Click { aim: Aim, button: MouseButton, count: u8, modifiers: Vec<String> },
     Scroll { aim: Aim, direction: Direction, amount: u32 },
+    Read { app: Option<String>, window: Option<String> },
+    Front,
+    Windows,
+    FocusWindow { app: String, window: Option<String> },
+    OpenApp { name: String },
+    OpenUrl { url: String, browser: Option<String> },
 }
 
 struct Args<'a>(&'a Map<String, Value>);
@@ -344,6 +366,19 @@ fn parse(name: &str, arguments: &Map<String, Value>) -> Result<Request, String> 
             let amount = args.integer("amount")?.map_or(DEFAULT_SCROLL_LINES, |a| a.clamp(1, MAX_SCROLL_LINES as i64) as u32);
             Request::Scroll { aim, direction, amount }
         }
+        DESKTOP_READ => Request::Read { app: args.string("app")?, window: args.string("window")? },
+        DESKTOP_FRONT => Request::Front,
+        DESKTOP_WINDOWS => Request::Windows,
+        DESKTOP_FOCUS_WINDOW => Request::FocusWindow { app: args.required("app")?, window: args.string("window")? },
+        DESKTOP_OPEN_APP => Request::OpenApp { name: args.required("name")? },
+        DESKTOP_OPEN_URL => {
+            let url = args.required("url")?;
+            let lower = url.to_lowercase();
+            if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+                return Err("url must start with https:// or http://.".into());
+            }
+            Request::OpenUrl { url, browser: args.string("browser")? }
+        }
         other => return Err(format!("this computer has no tool named {}", text::clean(other))),
     })
 }
@@ -476,6 +511,7 @@ impl Engine {
             window: window.to_string(),
             role: node.role.clone(),
             name: node.name.clone().unwrap_or_default(),
+            secure: node.secure,
         };
         let (reference, gone) = self.refs.insert(&self.key, entry);
         dropped.extend(gone);
@@ -489,6 +525,9 @@ impl Engine {
             Request::Press { reference } => self.element(&reference, |source, entry| source.press(entry.handle, &self.cancel).map(|what| format!("Pressed {} ({what}).", Self::label(entry))), None),
             Request::Focus { reference } => self.element(&reference, |source, entry| source.focus(entry.handle, &self.cancel).map(|what| format!("{what} {}.", Self::label(entry))), None),
             Request::SetValue { reference, text } => {
+                if let Some(refused) = self.refuse_secure(&reference) {
+                    return refused;
+                }
                 let detail = format!("{} characters", text.chars().count());
                 self.element(
                     &reference,
@@ -496,10 +535,162 @@ impl Engine {
                     Some(detail.clone()),
                 )
             }
-            Request::Type { reference, text } => self.type_into(&reference, &text),
+            Request::Type { reference, text } => match self.refuse_secure(&reference) {
+                Some(refused) => refused,
+                None => self.type_into(&reference, &text),
+            },
             Request::Key { app, window, key } => self.key(&app, window.as_deref(), &key),
             Request::Click { aim, button, count, modifiers } => self.pointer(&aim, Pointer::Click { button, count, modifiers }),
             Request::Scroll { aim, direction, amount } => self.pointer(&aim, Pointer::Scroll { direction, amount }),
+            Request::Read { app, window } => self.read(app.as_deref(), window.as_deref()),
+            Request::Front => self.front(),
+            Request::Windows => self.list_windows(),
+            Request::FocusWindow { app, window } => self.focus_window(&app, window.as_deref()),
+            Request::OpenApp { name } => self.open_app(&name),
+            Request::OpenUrl { url, browser } => self.open_url(&url, browser.as_deref()),
+        }
+    }
+
+    /// A password field is never typed into or set, whatever the server asks.
+    fn refuse_secure(&self, reference: &str) -> Option<Outcome> {
+        let entry = self.refs.lookup(&self.key, reference)?;
+        entry.secure.then(|| Outcome::failed(format!("{} is a password field. ironpet never types into or sets a password field. Ask the user to type it.", Self::label(&entry)), format!("{}, refused: password field", Self::log_label(&entry))))
+    }
+
+    /// The window that is in front: the app in front, and its top window. None when the app in front is ironpet or has no window.
+    fn front_window(&self) -> Result<DesktopWindow, String> {
+        let own = self.source.own_pid();
+        let front = self.source.frontmost_pid();
+        if front == Some(own) {
+            return Err(self.own());
+        }
+        let windows = self.visible()?;
+        let pick = match front {
+            Some(pid) => windows.iter().find(|w| w.pid == pid && w.focused).or_else(|| windows.iter().find(|w| w.pid == pid)),
+            None => windows.first(),
+        };
+        pick.cloned().ok_or_else(|| "No app is in front, so there is no window to read.".to_string())
+    }
+
+    fn rect_json(rect: &Rect) -> Value {
+        json!({"x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height})
+    }
+
+    /// `desktop_read`: the window in front (or the one `app` and `window` name) as a flat list in pre-order, with each element's depth,
+    /// ref, role, name, value, frame in this computer's display points, whether it is a password field and whether it has focus. The
+    /// voice agent of a server on another computer reads it. A password field has no value.
+    fn read(&self, app: Option<&str>, window: Option<&str>) -> Outcome {
+        let chosen = match app {
+            Some(app) => self.window(Some(app), window).map(|(w, _)| w),
+            None => self.front_window(),
+        };
+        let chosen = match chosen {
+            Ok(chosen) => chosen,
+            Err(message) => return Outcome::failed(message, format!("{}", shown(app.unwrap_or("front window"), 60))),
+        };
+        let detail = format!("{}: {}", shown(&chosen.app, 60), shown(&chosen.title, 100));
+        let budget = Budget::new(READ_MAX_ELEMENTS, Duration::from_secs(outline::MAX_SECONDS));
+        let tree = match self.source.tree(&Root::Window(chosen.clone()), READ_DEPTH, &budget) {
+            Ok(tree) => tree,
+            Err(error) => return Outcome::failed(self.describe_error(error, &chosen.app), detail),
+        };
+        let mut dropped = Vec::new();
+        let mut kept: HashSet<u64> = HashSet::new();
+        let mut elements: Vec<Value> = Vec::new();
+        fn walk(node: &Node, depth: usize, engine: &Engine, chosen: &DesktopWindow, kept: &mut HashSet<u64>, dropped: &mut Vec<u64>, out: &mut Vec<Value>) {
+            kept.insert(node.handle);
+            let reference = engine.make_ref(node, &chosen.app, &chosen.title, dropped, chosen.pid);
+            let role = node.role.strip_prefix("AX").unwrap_or(&node.role).to_string();
+            let subrole = node.subrole.as_deref().map(|s| s.strip_prefix("AX").unwrap_or(s).to_string());
+            let mut item = json!({"ref": reference, "depth": depth, "role": role, "secure": node.secure, "enabled": node.enabled, "focused": node.focused});
+            if let Some(subrole) = subrole {
+                item["subrole"] = json!(subrole);
+            }
+            if let Some(name) = outline::name_text(node, false) {
+                item["name"] = json!(name);
+            }
+            if let Some(value) = outline::value_text(node, false) {
+                item["value"] = json!(value);
+            }
+            if let Some(frame) = &node.frame {
+                item["frame"] = Engine::rect_json(frame);
+            }
+            out.push(item);
+            for child in &node.children {
+                walk(child, depth + 1, engine, chosen, kept, dropped, out);
+            }
+        }
+        walk(&tree, 0, self, &chosen, &mut kept, &mut dropped, &mut elements);
+        let mut all = Vec::new();
+        collect_handles(&tree, &mut all);
+        let unused: Vec<u64> = all.into_iter().filter(|h| !kept.contains(h)).chain(dropped).collect();
+        self.source.release(&unused);
+        let displays: Vec<Value> = self.source.displays().iter().map(Self::rect_json).collect();
+        let answer = json!({
+            "app": chosen.app, "window": chosen.title, "pid": chosen.pid, "frame": Self::rect_json(&chosen.frame),
+            "displays": displays, "truncated": budget.stopped(), "elements": elements,
+        });
+        Outcome::done(answer.to_string(), detail)
+    }
+
+    /// `desktop_front`: the app and window in front and the window's frame, so the voice agent can tell that a drawing's window moved.
+    fn front(&self) -> Outcome {
+        match self.front_window() {
+            Ok(window) => Outcome::done(json!({"app": window.app, "window": window.title, "frame": Self::rect_json(&window.frame)}).to_string(), shown(&window.app, 60)),
+            Err(message) => Outcome::failed(message, "front window".into()),
+        }
+    }
+
+    /// `desktop_windows`: the windows on this computer, the top of the stack first, with the one in front marked.
+    fn list_windows(&self) -> Outcome {
+        let windows = match self.visible() {
+            Ok(windows) => windows,
+            Err(message) => return Outcome::failed(message, "windows".into()),
+        };
+        let front = self.source.frontmost_pid();
+        let mut seen_front = false;
+        let list: Vec<Value> = windows
+            .iter()
+            .take(outline::MAX_WINDOWS)
+            .map(|w| {
+                let is_front = !seen_front && Some(w.pid) == front && w.focused;
+                seen_front |= is_front;
+                json!({"app": w.app, "title": text::clean_to(&w.title, 100), "front": is_front, "frame": Self::rect_json(&w.frame)})
+            })
+            .collect();
+        Outcome::done(Value::Array(list).to_string(), format!("{} windows", windows.len()))
+    }
+
+    fn focus_window(&self, app: &str, window: Option<&str>) -> Outcome {
+        let (chosen, _) = match self.window(Some(app), window) {
+            Ok(found) => found,
+            Err(message) => return Outcome::failed(message, shown(app, 60)),
+        };
+        let detail = format!("{}: {}", shown(&chosen.app, 60), shown(&chosen.title, 100));
+        match self.cancel.check().and_then(|()| self.source.bring_to_front(&chosen)) {
+            Ok(()) => Outcome::done(format!("Brought {} to the front.", shown(&chosen.app, 60)), detail),
+            Err(error) => Outcome::failed(self.describe_error(error, &chosen.app), detail),
+        }
+    }
+
+    fn open_app(&self, name: &str) -> Outcome {
+        let detail = shown(name, 60);
+        if name.to_lowercase().contains("ironpet") {
+            return Outcome::failed(self.own(), detail);
+        }
+        match self.cancel.check().and_then(|()| self.source.open_app(name)) {
+            Ok(text) => Outcome::done(text, detail),
+            Err(error) => Outcome::failed(self.describe_error(error, name), detail),
+        }
+    }
+
+    fn open_url(&self, url: &str, browser: Option<&str>) -> Outcome {
+        // The address is never in the log, only its host.
+        let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?', '#']).next()).unwrap_or("").to_string();
+        let detail = shown(&host, 80);
+        match self.cancel.check().and_then(|()| self.source.open_url(url, browser)) {
+            Ok(text) => Outcome::done(text, detail),
+            Err(error) => Outcome::failed(self.describe_error(error, browser.unwrap_or("the browser")), detail),
         }
     }
 
@@ -524,7 +715,7 @@ impl Engine {
             Err(error) => {
                 let message = match (&root, error) {
                     (Some(reference), error) => {
-                        let entry = Entry { handle: 0, pid, app: app_name.clone(), window: title.clone(), role: String::new(), name: String::new() };
+                        let entry = Entry { handle: 0, pid, app: app_name.clone(), window: title.clone(), role: String::new(), name: String::new(), secure: false };
                         self.element_error(error, reference, &entry)
                     }
                     (None, error) => self.describe_error(error, &app_name),
@@ -967,15 +1158,17 @@ impl DesktopGroup {
 
 impl Handler for DesktopGroup {
     fn owns(&self, name: &str) -> bool {
-        TOOL_NAMES.contains(&name)
+        TOOL_NAMES.contains(&name) || AGENT_TOOL_NAMES.contains(&name)
     }
 
+    /// The nine tools. The voice agent's tools (`AGENT_TOOL_NAMES`) are not listed, so the server's other agents do not see them. A call
+    /// to one of them still passes the switch, the gate, the refs and the log.
     fn list(&self) -> Vec<Value> {
         self.definitions()
     }
 
     fn call(&self, name: &str, arguments: &Map<String, Value>, agent: Option<&str>) -> Answer {
-        if !TOOL_NAMES.contains(&name) {
+        if !TOOL_NAMES.contains(&name) && !AGENT_TOOL_NAMES.contains(&name) {
             return Answer::Unknown(format!("this computer has no tool named {}", text::clean(name)));
         }
         let target = Self::target_of(arguments);
@@ -1118,6 +1311,46 @@ pub fn definitions(platform: Platform, device_name: &str) -> Vec<Value> {
                 "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
                 "amount": {"type": "integer", "minimum": 1, "maximum": MAX_SCROLL_LINES, "description": format!("Lines. Default {DEFAULT_SCROLL_LINES}")},
             }), &["direction"]),
+        }),
+    ]
+}
+
+/// The tools of the voice agent of a server on another computer, as the schemas the docs and the tests read. They are not listed to the
+/// server (see `DesktopGroup::list`), which knows their names and arguments.
+pub fn agent_definitions(platform: Platform, device_name: &str) -> Vec<Value> {
+    let computer = format!("this computer ({device_name}, {})", os_name(platform));
+    let text = |what: &str| json!({"type": "string", "description": what});
+    let schema = |properties: Value, required: &[&str]| json!({"type": "object", "properties": properties, "required": required});
+    vec![
+        json!({
+            "name": DESKTOP_READ,
+            "description": format!("Reads the window in front on {computer}, or the window app and window name, as a JSON list in pre-order. Each element has depth, ref, role, name, value, frame (x, y, width, height in this computer's display points), secure (a password field, which has no value) and focused. Also the displays. It is the read the voice agent of ironpet uses.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"app": text("The app. Default: the app in front"), "window": text("A part of the window title")}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_FRONT,
+            "description": format!("The app and window in front on {computer} and the window's frame, as JSON.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_WINDOWS,
+            "description": format!("Lists the windows on {computer}, the top of the stack first, as JSON with app, title, front and frame.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({}), &[]),
+        }),
+        json!({
+            "name": DESKTOP_FOCUS_WINDOW,
+            "description": format!("Brings a window on {computer} to the front.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"app": text("The app"), "window": text("A part of the window title")}), &["app"]),
+        }),
+        json!({
+            "name": DESKTOP_OPEN_APP,
+            "description": format!("Opens an app on {computer} by name, or brings it to the front when it runs.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"name": text("The app's name")}), &["name"]),
+        }),
+        json!({
+            "name": DESKTOP_OPEN_URL,
+            "description": format!("Opens a web address (https or http) on {computer}, in the browser named or the default one.\n\n{GUIDE}"),
+            "inputSchema": schema(json!({"url": text("The address"), "browser": text("The browser's name. Default: the default browser")}), &["url"]),
         }),
     ]
 }
@@ -2068,5 +2301,128 @@ mod tests {
         assert!(refs.len("key-1") > 0);
         assert!(!refs.forget_all().is_empty());
         let _ = source;
+    }
+
+    // MARK: The voice agent's tools
+
+    fn with_password(mut fake: Fake) -> Fake {
+        fake.tree.children.push(Node {
+            handle: 9,
+            role: "AXTextField".into(),
+            subrole: Some("AXSecureTextField".into()),
+            name: Some("Password".into()),
+            value: None,
+            secure: true,
+            enabled: true,
+            frame: Some(Rect::new(120.0, 300.0, 200.0, 24.0)),
+            ..Node::default()
+        });
+        fake.tree.child_count += 1;
+        fake
+    }
+
+    fn parsed(text: &str) -> Value {
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    }
+
+    #[test]
+    fn a_read_gives_every_element_a_ref_a_frame_and_a_secure_flag_and_a_password_has_no_value() {
+        let (_dir, _source, group) = setup(true, with_password(Fake::new()));
+        let (text, is_error) = call(&group, DESKTOP_READ, json!({}));
+        assert!(!is_error, "{text}");
+        let read = parsed(&text);
+        assert_eq!(read["app"], "Notes");
+        assert_eq!(read["window"], "Shopping list");
+        assert_eq!(read["frame"], json!({"x": 100.0, "y": 200.0, "width": 800.0, "height": 600.0}));
+        let elements = read["elements"].as_array().unwrap();
+        assert_eq!(elements[0]["depth"], 0);
+        assert_eq!(elements[0]["role"], "Window");
+        let add = elements.iter().find(|e| e["name"] == "Add").unwrap();
+        assert_eq!(add["depth"], 1);
+        assert_eq!(add["frame"], json!({"x": 110.0, "y": 220.0, "width": 100.0, "height": 40.0}));
+        assert_eq!(add["secure"], false);
+        assert!(add["ref"].as_str().unwrap().starts_with('#'));
+        let password = elements.iter().find(|e| e["name"] == "Password").unwrap();
+        assert_eq!(password["secure"], true);
+        assert_eq!(password["subrole"], "SecureTextField");
+        assert!(password.get("value").is_none(), "{password}");
+        // The ref of a read works for the tools that act.
+        let (pressed, is_error) = call(&group, DESKTOP_PRESS, json!({"ref": add["ref"]}));
+        assert!(!is_error, "{pressed}");
+    }
+
+    #[test]
+    fn a_read_of_the_front_window_follows_the_app_in_front_and_never_reads_ironpet() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        *source.frontmost.lock().unwrap() = Some(11);
+        let (text, is_error) = call(&group, DESKTOP_FRONT, json!({}));
+        assert!(!is_error && parsed(&text)["app"] == "Terminal", "{text}");
+        *source.frontmost.lock().unwrap() = Some(OWN);
+        let (text, is_error) = call(&group, DESKTOP_READ, json!({}));
+        assert!(is_error && text == own_window_text(&"this computer".to_string()).replace("this computer", &text_device(&text)), "{text}");
+        let (text, is_error) = call(&group, DESKTOP_READ, json!({"app": "ironpet"}));
+        assert!(is_error && text.contains("ironpet's own window"), "{text}");
+    }
+
+    fn text_device(text: &str) -> String {
+        text.trim_start_matches("That is ironpet's own window on ").split(',').next().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn a_password_field_is_never_typed_into_or_set_whatever_the_server_asks() {
+        let (_dir, source, group) = setup(true, with_password(Fake::new()));
+        let read = parsed(&call(&group, DESKTOP_READ, json!({})).0);
+        let password = read["elements"].as_array().unwrap().iter().find(|e| e["name"] == "Password").unwrap()["ref"].clone();
+        for (tool, args) in [(DESKTOP_SET_VALUE, json!({"ref": password, "text": "hunter2"})), (DESKTOP_TYPE, json!({"ref": password, "text": "hunter2"}))] {
+            let (text, is_error) = call(&group, tool, args);
+            assert!(is_error && text.contains("password field"), "{tool}: {text}");
+        }
+        assert!(source.calls().iter().all(|c| !c.starts_with("set_value") && !c.starts_with("type")), "{:?}", source.calls());
+        // A field that is not a password still takes text.
+        let name = read["elements"].as_array().unwrap().iter().find(|e| e["name"] == "Name").unwrap()["ref"].clone();
+        let (text, is_error) = call(&group, DESKTOP_SET_VALUE, json!({"ref": name, "text": "Eggs"}));
+        assert!(!is_error, "{text}");
+    }
+
+    #[test]
+    fn the_window_list_leaves_out_ironpet_and_marks_the_front_one_and_a_window_can_be_raised() {
+        let (_dir, source, group) = setup(true, Fake::new());
+        let list = parsed(&call(&group, DESKTOP_WINDOWS, json!({})).0);
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), 3, "{list:?}");
+        assert!(list.iter().all(|w| w["app"] != "ironpet"));
+        assert_eq!(list.iter().filter(|w| w["front"] == true).count(), 1);
+        let (text, is_error) = call(&group, DESKTOP_FOCUS_WINDOW, json!({"app": "terminal"}));
+        assert!(!is_error && text.contains("Terminal"), "{text}");
+        assert!(source.calls().iter().any(|c| c.starts_with("front ")), "{:?}", source.calls());
+    }
+
+    #[test]
+    fn opening_an_address_takes_only_web_addresses_and_logs_only_the_host() {
+        let (dir, _source, group) = setup(true, Fake::new());
+        for bad in ["file:///etc/passwd", "javascript:alert(1)", "ssh://host"] {
+            let (text, is_error) = call(&group, DESKTOP_OPEN_URL, json!({"url": bad}));
+            assert!(is_error && text.contains("https://"), "{bad}: {text}");
+        }
+        let (text, is_error) = call(&group, DESKTOP_OPEN_URL, json!({"url": "https://example.com/a?token=secret"}));
+        // The fake source cannot open anything: it says so, as a source with no way to open does.
+        assert!(is_error && text.contains("cannot open"), "{text}");
+        let log = log_text(&dir);
+        assert!(log.contains("example.com") && !log.contains("secret"), "{log}");
+        let (text, is_error) = call(&group, DESKTOP_OPEN_APP, json!({"name": "ironpet"}));
+        assert!(is_error && text.contains("ironpet's own window"), "{text}");
+    }
+
+    #[test]
+    fn the_voice_agents_tools_are_not_listed_but_follow_the_switch_like_the_others() {
+        let (_dir, _source, group) = setup(true, Fake::new());
+        let listed: Vec<String> = group.list().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        assert!(AGENT_TOOL_NAMES.iter().all(|name| !listed.contains(&name.to_string()) && group.owns(name)));
+        assert_eq!(agent_definitions(Platform::Mac, "Studio").len(), AGENT_TOOL_NAMES.len());
+        let (_dir, _source, off) = setup(false, Fake::new());
+        for name in AGENT_TOOL_NAMES {
+            let (text, is_error) = call(&off, name, json!({"app": "Notes", "name": "Notes", "url": "https://example.com"}));
+            assert!(is_error && text.contains("Desktop control"), "{name}: {text}");
+        }
     }
 }

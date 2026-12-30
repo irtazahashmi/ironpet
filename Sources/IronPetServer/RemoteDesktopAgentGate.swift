@@ -1,0 +1,34 @@
+import Foundation
+import NIOCore
+import NIOHTTP1
+import IronPetCore
+
+extension RemoteServer {
+    /// What the voice agent's gate decided: the caller, or the answer that refuses it.
+    struct VoiceGate {
+        var caller: DesktopAgentCaller?
+        var refusal: Response?
+    }
+
+    /// The gate of every `/v1/desktop-agent` route (`RemoteDesktopHost.voiceAgentAccess`). The desktop app on the server's own computer
+    /// passes with no remote calls. A desktop app on another computer passes with Full control and an open tool channel, and its calls
+    /// are the channel's. Everything else answers 403.
+    nonisolated func voiceGate(_ context: RemoteContext) async -> VoiceGate {
+        guard let device = context.device else { return VoiceGate(refusal: Self.error(401, "unauthorized", "unauthorized")) }
+        let local = context.local
+        return await MainActor.run { [self] in
+            let open = toolChannels.isReachable(deviceID: device.id)
+            switch RemoteDesktopHost.voiceAgentAccess(device, local: local, channelOpen: open) {
+            case .sameMachine:
+                return VoiceGate(caller: DesktopAgentCaller(deviceID: device.id, name: device.name))
+            case .remote:
+                return VoiceGate(caller: DesktopAgentCaller(deviceID: device.id, name: device.name, remote: ChannelDeviceCalls(channels: toolChannels, device: device)))
+            case .refused:
+                if device.kind == .windows, device.has(RemoteScope.desktop), !open {
+                    return VoiceGate(refusal: Self.error(403, "forbidden", "the desktop app has no open tool channel, so the voice agent cannot act on its computer"))
+                }
+                return VoiceGate(refusal: Self.error(403, "forbidden", "only the ironpet desktop app with Full control can use the voice agent"))
+            }
+        }
+    }
+}

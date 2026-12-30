@@ -150,6 +150,10 @@ An agent reads a window with `desktop_snapshot` (`app`, `window`, `depth`, `root
 
 **On macOS** the app needs Accessibility. Settings, Permissions shows an Accessibility row with its state, and turning Desktop control on asks macOS once. Allow ironpet in System Settings, Privacy & Security, Accessibility, then restart ironpet. Until then a call does nothing and the agent gets "Accessibility is not allowed for ironpet on <this computer>" with those steps. The server never asks for anything.
 
+### The voice agent on a Mac
+
+On a Mac, the desktop app can also use the voice agent of a server on another Mac: the app listens, and the agent acts on this computer through the same `desktop_*` tools. It has its own switch, **Use the voice agent on this computer** in Settings, Desktop agent, which is off for every server and needs **Desktop control**. [The desktop agent page](/docs/desktop/#the-voice-agent-with-a-server-on-another-mac) has the details. Windows and Linux have no voice agent.
+
 ## Let the server's agents read and add to Calendar and Reminders
 
 The switch **Calendar and Reminders** in Settings, Permissions lets the agents of a server on another computer list and add events in the Calendar app, and list, add and mark done reminders in the Reminders app, on this computer. It adds five tools with the names and arguments of the Mac's tools: `calendar_events`, `calendar_add`, `reminders_list`, `reminder_add` and `reminder_done`. It is off for every server you pair with, and you turn it on per server. It is separate from the other switches. The server lists the tools as `<computer>__calendar_events` and so on, only while the switch is on.

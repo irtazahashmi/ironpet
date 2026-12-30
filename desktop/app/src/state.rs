@@ -33,6 +33,11 @@ impl Setup {
     pub fn same_computer(&self) -> bool {
         ironpet_shell_core::pairing::base_is_same_computer(self.client.base_url())
     }
+
+    /// What the voice agent shortcut does with this server: the server's own adapters, this computer, or nothing with a note.
+    pub fn voice_agent_decision(&self) -> ironpet_shell_core::voice_agent_here::Decision {
+        ironpet_shell_core::voice_agent_here::decide(ironpet_shell_core::voice_agent_here::read_inputs(self.same_computer()))
+    }
 }
 
 /// A request for the chat window from a global shortcut (Ask about front window, Ask about a region). The window takes it when it is

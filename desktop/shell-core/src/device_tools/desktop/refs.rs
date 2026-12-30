@@ -18,6 +18,8 @@ pub struct Entry {
     pub window: String,
     pub role: String,
     pub name: String,
+    /// A password field. The client never types into it or sets its value, whatever the server asks.
+    pub secure: bool,
 }
 
 #[derive(Default)]
@@ -127,7 +129,7 @@ mod tests {
     use super::*;
 
     fn entry(handle: u64) -> Entry {
-        Entry { handle, pid: 10, app: "Notes".into(), window: "List".into(), role: "button".into(), name: "Add".into() }
+        Entry { handle, pid: 10, app: "Notes".into(), window: "List".into(), role: "button".into(), name: "Add".into(), secure: false }
     }
 
     #[test]

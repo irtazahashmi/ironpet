@@ -31,6 +31,11 @@
 //! - `keys <keystroke>...` sends keystrokes (a single character is typed text; `space` is the space bar) to the main window through GPUI's own dispatch, for example `keys tab tab enter`. It
 //!   sends nothing to the system. The Inbox page is the one the steps are written for: Tab walks its controls and Enter or Space
 //!   presses the one that has the focus. The dump's `inbox` object shows what the page holds afterwards.
+//! - `voice-switch on|off` flips "Use the voice agent on this computer" as the Settings, Desktop agent page does. `voice-say <words>` is the
+//!   shortcut followed by a spoken request, with the words typed in place of the recording: it applies the same decision as the shortcut
+//!   (`voice_agent_here::decide`), and when it says to go on, posts `listening` and `start` with the words. Nothing opens the microphone.
+//!   `dump-voice [name]` writes `<name>.json` (default `voice`): the decision, the note, the owner, the look, the card and the marks the app
+//!   draws, at this computer's display positions, and how many rows the tool log has.
 //! - `wait <seconds>`, `wait-file <path>`, `snapshot <name>`, `dump [name]`, `quit`, `quit-and-stop`.
 //!
 //! `snapshot` and `dump` write into `IRONPET_E2E_OUT`, or next to the script when that is not set.
@@ -53,6 +58,9 @@ use serde_json::{json, Value};
 
 use crate::state::AppState;
 use crate::windows::{open_target, Windows};
+
+/// What the last `voice-say` decided and answered, for `dump-voice`.
+static VOICE_LAST: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -85,6 +93,10 @@ pub enum Command {
     MeetingStop,
     /// Keystrokes for the main window, such as `tab` or `enter`.
     Keys(Vec<gpui::Keystroke>),
+    /// `voice-switch on|off`, `voice-say <words>`, `dump-voice [name]`: the voice agent with a server on another computer.
+    VoiceSwitch(bool),
+    VoiceSay(String),
+    DumpVoice(Option<String>),
     Wait(f64),
     WaitFile(PathBuf),
     Snapshot(String),
@@ -216,6 +228,9 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
                 }
                 Command::Keys(keys)
             }
+            "voice-switch" if matches!(rest, "on" | "off") => Command::VoiceSwitch(rest == "on"),
+            "voice-say" if !rest.is_empty() => Command::VoiceSay(rest.to_string()),
+            "dump-voice" if !rest.contains(['/', '\\']) && !rest.contains(char::is_whitespace) => Command::DumpVoice((!rest.is_empty()).then(|| rest.to_string())),
             "wait" => Command::Wait(rest.parse::<f64>().ok().filter(|s| *s >= 0.0).ok_or_else(|| at("wait takes a number of seconds"))?),
             "wait-file" if !rest.is_empty() => Command::WaitFile(PathBuf::from(rest)),
             "snapshot" if !rest.is_empty() && !rest.contains(['/', '\\']) => Command::Snapshot(rest.to_string()),
@@ -382,6 +397,58 @@ pub fn start(cx: &mut App, state: Entity<AppState>, windows: Rc<RefCell<Windows>
                 Command::MeetingStop => {
                     // What the pill's Stop button does for a recording on this computer.
                     cx.background_executor().spawn(async { crate::meeting_client::stop() }).await;
+                }
+                Command::VoiceSwitch(on) => {
+                    // What the Settings toggle writes: the switch file of the current pairing.
+                    let key = ironpet_shell_core::device_tools::service::global().pairing_key();
+                    match (key, ironpet_shell_core::voice_agent_here::default_store()) {
+                        (Some(key), Some(store)) => {
+                            if let Err(e) = store.set(&key, on) {
+                                eprintln!("ironpet e2e: cannot set the voice agent switch: {e}");
+                            }
+                        }
+                        _ => eprintln!("ironpet e2e: voice-switch needs a pairing"),
+                    }
+                }
+                Command::VoiceSay(words) => {
+                    let setup = cx.update(|cx| state.read(cx).setup.clone());
+                    let Some(setup) = setup else {
+                        eprintln!("ironpet e2e: voice-say needs a pairing");
+                        continue;
+                    };
+                    let decision = setup.voice_agent_decision();
+                    let note = ironpet_shell_core::voice_agent_here::note(decision, &setup.host_name);
+                    let mut answer = Value::Null;
+                    if note.is_none() {
+                        let client = setup.client.clone();
+                        let sent = cx
+                            .background_executor()
+                            .spawn(async move { client.desktop_agent_listening().and_then(|()| client.desktop_agent_start_text(&words)) })
+                            .await;
+                        answer = match sent {
+                            Ok(()) => json!("started"),
+                            Err(e) => json!(e.to_string()),
+                        };
+                    }
+                    *VOICE_LAST.lock().unwrap() = Some(json!({ "decision": format!("{decision:?}"), "note": note, "answer": answer }));
+                }
+                Command::DumpVoice(name) => {
+                    let (view, rows) = cx
+                        .update(|cx| (state.read(cx).desktop_agent.view().clone(), ironpet_shell_core::device_tools::service::global().snapshot(1000).rows.len()));
+                    let rect = |r: &ironpet_shell_core::desktop_agent::Rect| json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height});
+                    let json = json!({
+                        "last": VOICE_LAST.lock().unwrap().clone(),
+                        "owner": view.owner, "look": format!("{:?}", view.look), "mode": format!("{:?}", view.mode), "title": view.title,
+                        "card": view.card.as_ref().map(|c| c.text.clone()),
+                        "target": view.target.as_ref().map(|t| json!({"shape": t.shape, "frame": t.frame.as_ref().map(rect), "label": t.label})),
+                        "ink": view.ink.as_ref().map(|i| json!({"window": i.window.as_ref().map(rect), "shapes": i.shapes.iter().map(|s| json!({"rect": s.rect.as_ref().map(rect), "label": s.label})).collect::<Vec<_>>()})),
+                        "tool_log_rows": rows,
+                    });
+                    let path = out.join(format!("{}.json", name.as_deref().unwrap_or("voice")));
+                    match std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap_or_default()) {
+                        Ok(()) => eprintln!("ironpet e2e: wrote {}", path.display()),
+                        Err(e) => eprintln!("ironpet e2e: cannot write {}: {e}", path.display()),
+                    }
                 }
                 Command::ScreenHistory(on) => {
                     // The same function the Settings, Screen switch calls.
@@ -701,6 +768,22 @@ mod tests {
                 Command::Quit,
             ]
         );
+    }
+
+    #[test]
+    fn the_voice_agent_commands_read() {
+        let commands = parse("voice-switch on\nvoice-switch off\nvoice-say open the Notes app\ndump-voice\ndump-voice after-say\n").unwrap();
+        assert_eq!(
+            commands,
+            vec![
+                Command::VoiceSwitch(true),
+                Command::VoiceSwitch(false),
+                Command::VoiceSay("open the Notes app".into()),
+                Command::DumpVoice(None),
+                Command::DumpVoice(Some("after-say".into())),
+            ]
+        );
+        assert!(parse("voice-say").is_err() && parse("voice-switch maybe").is_err() && parse("dump-voice a/b").is_err());
     }
 
     #[test]

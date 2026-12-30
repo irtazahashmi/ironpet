@@ -2205,7 +2205,7 @@ fn sample_desktop_agent(
     let model = |place: Place, name: &str| DesktopAgentModel::with_place(place, name);
     match case {
         PagesCase::DesktopAgentOld => model(Place::TooOld, "this computer"),
-        PagesCase::DesktopAgentOther => model(Place::OtherComputer, "Office Mac"),
+        PagesCase::DesktopAgentOther | PagesCase::DesktopAgentVoiceHereOff | PagesCase::DesktopAgentVoiceHereOn | PagesCase::DesktopAgentVoiceHereNeedsControl => model(Place::OtherComputer, "Studio"),
         PagesCase::DesktopAgentMacApp => model(Place::MacApp, "this computer"),
         PagesCase::DesktopAgentLogEmpty => DesktopAgentModel::ready(Vec::new()).with_log_open(true),
         PagesCase::DesktopAgentLog => DesktopAgentModel::ready(rows).with_log_open(true),
@@ -2858,6 +2858,11 @@ enum PagesCase {
     DesktopAgentVoiceServer,
     DesktopAgentVoiceEmpty,
     DesktopAgentOther,
+    /// Settings, Desktop agent, with the server on another computer: the group "On this computer" with the switch off, on, and with
+    /// Desktop control off.
+    DesktopAgentVoiceHereOff,
+    DesktopAgentVoiceHereOn,
+    DesktopAgentVoiceHereNeedsControl,
     DesktopAgentMacApp,
     DesktopAgentLog,
     DesktopAgentLogEmpty,
@@ -4113,6 +4118,45 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::DesktopAgent,
         pages: PagesCase::DesktopAgentOther,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-voice-here-off",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentVoiceHereOff,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-voice-here-on",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentVoiceHereOn,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-voice-here-needs-control",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentVoiceHereNeedsControl,
         panel: PanelCase::None,
     },
     Shot {
@@ -6156,6 +6200,11 @@ fn open_shot(
                     PagesCase::DesktopAgentOther => {
                         use ironpet_shell_core::server::ServerStatus;
                         view.preview_server(ServerStatus::from_parts(Some("Office Mac"), "https://192.168.1.20:47800"));
+                    }
+                    PagesCase::DesktopAgentVoiceHereOff | PagesCase::DesktopAgentVoiceHereOn | PagesCase::DesktopAgentVoiceHereNeedsControl => {
+                        use ironpet_shell_core::server::ServerStatus;
+                        view.preview_server(ServerStatus::from_parts(Some("Studio"), "https://192.0.2.10:47800"));
+                        view.preview_voice_here(matches!(case_pages, PagesCase::DesktopAgentVoiceHereOn), !matches!(case_pages, PagesCase::DesktopAgentVoiceHereNeedsControl));
                     }
                     PagesCase::DesktopLink => view.preview_scroll(5000.0),
                     PagesCase::DesktopAgentTalk | PagesCase::DesktopAgentTalkOld => view.preview_scroll(TALK_SCROLL),

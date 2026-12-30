@@ -600,14 +600,14 @@ fn run_worker(
                     // A server that is not a Mac, or has the agent off, answers 503 or 403. That shows nothing.
                     if cfg!(target_os = "macos") {
                         if let Ok(view) = client.desktop_agent() {
-                            let _ = updates.send(Update::DesktopAgent(None, view));
+                            let _ = updates.send(Update::DesktopAgent(None, view.for_this_computer()));
                         }
                     }
                 }
                 Command::RefreshDesktopAgentPart(part) => {
                     if cfg!(target_os = "macos") {
                         if let Ok(view) = client.desktop_agent_part(part) {
-                            let _ = updates.send(Update::DesktopAgent(Some(part), view));
+                            let _ = updates.send(Update::DesktopAgent(Some(part), view.for_this_computer()));
                         }
                     }
                 }

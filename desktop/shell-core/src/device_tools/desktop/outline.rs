@@ -70,6 +70,10 @@ fn clipped(text: &str, full: bool) -> String {
     shown.replace('"', "'")
 }
 
+pub fn name_text(node: &Node, full: bool) -> Option<String> { name_of(node, full) }
+
+pub fn value_text(node: &Node, full: bool) -> Option<String> { value_of(node, full) }
+
 fn name_of(node: &Node, full: bool) -> Option<String> {
     node.name.as_deref().map(|n| clipped(n, full)).filter(|n| !n.trim().is_empty())
 }

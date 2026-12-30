@@ -67,6 +67,15 @@ package final class DesktopAgent {
     private var confirmingSince: Date?
 
     package var screen: DesktopScreen
+    /// Tools the model is not offered, for a screen that cannot do them (a computer driven through the desktop app).
+    package var hiddenTools: Set<String> = []
+
+    /// The system prompt, with a line that names the tools this run does not offer, so the model does not ask for them.
+    private func systemPrompt(effort: Bool) -> String {
+        let base = DesktopAgentPrompt.system(effort: effort)
+        guard !hiddenTools.isEmpty else { return base }
+        return base + "\n- This computer does not offer these tools: \(hiddenTools.sorted().joined(separator: ", ")). Do not call them, and the screen comes as text, with no picture. Use key, open_app, open_url and the element actions instead."
+    }
     package var fastPath: DesktopFastPath
     /// The model loop of a request starts (not for a fast-path command) and the request ends, whichever way it ends. The app starts and
     /// stops the screen stream with them.
@@ -1195,7 +1204,7 @@ package final class DesktopAgent {
             }
             if stopped { return ending(.stopped, path: path, lastText: lastText) }
             let messages = history.messages
-            largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: DesktopAgentPrompt.system(effort: effort.offered), tools: DesktopAgentTools.tools(effort: effort.offered)))
+            largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: systemPrompt(effort: effort.offered), tools: DesktopAgentTools.tools(effort: effort.offered, hiding: hiddenTools)))
             if effort.offered { writeLog(effort.stepLine(turn)) }
             lastScreenEstimate = DesktopCompaction.screenEstimate(block, limit: imageLimit)
             let started = now()
@@ -1513,8 +1522,8 @@ package final class DesktopAgent {
             let sent = block
             let offered = effort.offered
             let request = Task { () throws -> DesktopTurn in
-                try await provider.turn(history: messages, screen: sent, system: DesktopAgentPrompt.system(effort: offered),
-                                        tools: DesktopAgentTools.tools(effort: offered)) { [weak self] call in
+                try await provider.turn(history: messages, screen: sent, system: systemPrompt(effort: offered),
+                                        tools: DesktopAgentTools.tools(effort: offered, hiding: hiddenTools)) { [weak self] call in
                     guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
                     await self.noteCall()
                     return await self.handle(call)

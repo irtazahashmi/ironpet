@@ -182,6 +182,13 @@ final class DesktopModeServerTests: XCTestCase {
         }
     }
 
+    func testTheClientsMeetingReasonTurnsTheModeOffWithTheMeetingWording() async throws {
+        try api.setMode(on: true, reason: nil)
+        try api.setMode(on: false, reason: "meeting")
+        XCTAssertFalse(runner.modeOn)
+        XCTAssertEqual(runner.view.card?.text, "A meeting is being recorded, so desktop mode turned off.")
+    }
+
     func testAnOffWithTheModeAlreadyOffDoesNothing() async throws {
         let before = runner.view.revision
         try api.setMode(on: false, reason: "shortcut")
