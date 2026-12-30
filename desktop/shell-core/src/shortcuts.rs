@@ -28,7 +28,7 @@ pub enum Shortcut {
     ReplyDraft,
     /// The Meetings page's Start or stop. Off until the person sets one.
     Meeting,
-    /// Records a request and lets the voice agent carry it out on the Mac. Offered only on a Mac build.
+    /// Records a request and lets the voice agent carry it out on this computer. Offered on a Mac and on Windows, not on Linux.
     DesktopAgent,
 }
 
@@ -77,9 +77,9 @@ impl Shortcut {
         Shortcut::Meeting,
         Shortcut::DesktopAgent,
     ];
-    /// Windows has reply drafts (UI Automation reads the field and the window around it). The screen pictures and the voice agent are
+    /// Windows has reply drafts (UI Automation reads the field and the window around it) and the voice agent. The screen pictures are
     /// the Mac's.
-    const WINDOWS: [Shortcut; 7] = [
+    const WINDOWS: [Shortcut; 8] = [
         Shortcut::OpenChat,
         Shortcut::ReplyDraft,
         Shortcut::CopyVersion,
@@ -87,6 +87,7 @@ impl Shortcut {
         Shortcut::Dictation,
         Shortcut::Spoken,
         Shortcut::Meeting,
+        Shortcut::DesktopAgent,
     ];
     /// Linux has no reply drafts: no way to read another app's field or to write into it that works on both X11 and Wayland.
     const LINUX: [Shortcut; 6] =
@@ -97,7 +98,7 @@ impl Shortcut {
     #[cfg(target_os = "macos")]
     pub const ALL: [Shortcut; 10] = Self::MAC;
     #[cfg(windows)]
-    pub const ALL: [Shortcut; 7] = Self::WINDOWS;
+    pub const ALL: [Shortcut; 8] = Self::WINDOWS;
     #[cfg(not(any(target_os = "macos", windows)))]
     pub const ALL: [Shortcut; 6] = Self::LINUX;
 
@@ -377,9 +378,18 @@ mod tests {
             .collect()
     }
 
+    /// The desktop agent's shortcut is in the registration list on a Mac only for now, and never on Linux: nothing listens for it there.
+    #[test]
+    fn the_desktop_agent_shortcut_is_never_offered_on_linux() {
+        if cfg!(target_os = "linux") {
+            assert!(!Shortcut::DesktopAgent.offered());
+            assert!(!Shortcut::offered_all().any(|s| s == Shortcut::DesktopAgent));
+        }
+    }
+
     fn titles_offered() -> Vec<&'static str> {
         if cfg!(windows) {
-            vec!["Open chat", "Reply draft", "Copy version", "Voice note", "Dictation", "Spoken message", "Start or stop a meeting"]
+            vec!["Open chat", "Reply draft", "Copy version", "Voice note", "Dictation", "Spoken message", "Start or stop a meeting", "Desktop agent"]
         } else if cfg!(target_os = "macos") {
             vec![
                 "Open chat",
@@ -437,7 +447,7 @@ mod tests {
                 "Ctrl+Alt+D",
             ]
         } else if cfg!(windows) {
-            vec!["Ctrl+Alt+Space", "Ctrl+Alt+R", "", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""]
+            vec!["Ctrl+Alt+Space", "Ctrl+Alt+R", "", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", "", "Ctrl+Alt+D"]
         } else {
             vec!["Ctrl+Alt+Space", "", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""]
         };

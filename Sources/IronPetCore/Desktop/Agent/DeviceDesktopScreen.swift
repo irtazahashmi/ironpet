@@ -114,6 +114,10 @@ package final class DeviceDesktopScreen: DesktopScreen {
     package static let pictureTools: Set<String> = ["click_at", "element_at", "screenshot"]
     package var hiddenTools: Set<String> { pictureAllowed == true ? [] : Self.pictureTools }
 
+    /// How the desktop app on Windows ends its answer for a window that runs as administrator, which ironpet cannot operate. The request
+    /// stops with that sentence on the card, as it does for a lost connection: no other call can do what this one could not.
+    package static let elevatedEnding = " runs as administrator, so ironpet cannot operate it."
+
     /// What the app answers for a window the privacy rules refuse. A remote run says what a local run says.
     package static let refusalText = "That window is private, so ironpet reads and operates nothing in it."
 
@@ -155,7 +159,12 @@ package final class DeviceDesktopScreen: DesktopScreen {
     func send(_ name: String, _ arguments: [String: Any]) async -> DeviceDesktopReply {
         if let lostText { return DeviceDesktopReply(text: lostText, isError: true) }
         do {
-            return try await device.call(name, arguments)
+            let reply = try await device.call(name, arguments)
+            if reply.isError, reply.text.hasSuffix(Self.elevatedEnding) {
+                lostText = reply.text
+                onLost(reply.text)
+            }
+            return reply
         } catch let failure as DeviceDesktopFailure {
             if let text = failure.lostText {
                 lostText = text

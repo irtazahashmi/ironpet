@@ -120,6 +120,8 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_UI_Accessibility",
     # Meetings: WASAPI loopback of one app or of the default output.
     "Win32_Media_Audio",
+    # The voice agent reads the output volume after a volume key.
+    "Win32_Media_Audio_Endpoints",
     "Win32_System_Com_StructuredStorage",
     # Screen history: the picture fallback reads a window's picture with the Windows OCR engine.
     "Foundation",

@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 use ironpet_shell_core::device_tools::desktop::keys::{self, Key, KeyStroke, Modifiers};
 use ironpet_shell_core::device_tools::desktop::typing;
 use ironpet_shell_core::device_tools::desktop::{
-    Budget, Cancel, DesktopSource, DesktopSupport, DesktopWindow, Direction, MouseButton, MouseKind, Node, Point, Rect, Root, SourceError, TypeMethod, Typed,
+    Budget, Cancel, DesktopSource, DesktopSupport, DesktopWindow, Direction, MenuBarEntry, MouseButton, MouseKind, Node, OpenedMenu, Point, Rect, Root, Shot, ShotTarget,
+    SourceError, SystemKey, TypeMethod, Typed,
 };
 use ironpet_shell_core::device_tools::screen::ScreenPermission;
 use windows::core::{Interface, BSTR};
@@ -41,11 +42,30 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE, WS_EX_TOOLWINDOW,
 };
 
+use crate::desktop_control::launch;
 use crate::screen_capture::{app_name, aware, cloaked};
 
 mod reply;
 pub use reply::WindowsReplyTarget;
 pub(crate) mod history;
+// The voice agent's building blocks. `input_plan` (the events, tested on any system) is in `desktop_control`.
+mod audio;
+mod input;
+pub(crate) mod input_watch;
+mod picture;
+mod uia;
+
+/// Runs a PowerShell script that reads its inputs from environment variables, with no window, and waits for it.
+fn run_powershell(script: &str, env: &[(&str, &str)]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let mut command = std::process::Command::new("powershell.exe");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    let output = command.output().map_err(|e| format!("PowerShell did not start: {e}"))?;
+    if output.status.success() { Ok(()) } else { Err("PowerShell found nothing to open.".into()) }
+}
 
 /// How long one UI Automation call waits for an app.
 const TIMEOUT_MS: u32 = 2_000;
@@ -167,6 +187,9 @@ struct Uia {
     /// The field a reply draft read and the number it was given, so the same field gets the same number on the next read.
     reply: Option<(IUIAutomationElement, u64)>,
     reply_next: u64,
+    /// The items of the last menu bar list, and the menu the last `open_menu_item` opened.
+    menu_items: Vec<uia::MenuItemRef>,
+    open_menu: Option<IUIAutomationElement>,
 }
 
 impl Uia {
@@ -188,7 +211,7 @@ impl Uia {
             let count_cache = automation.CreateCacheRequest().ok()?;
             count_cache.AddProperty(UIA_ControlTypePropertyId).ok()?;
             let every = automation.CreateTrueCondition().ok()?;
-            Some(Self { automation, cache, count_cache, every, elements: HashMap::new(), next: 1, reply: None, reply_next: 0 })
+            Some(Self { automation, cache, count_cache, every, elements: HashMap::new(), next: 1, reply: None, reply_next: 0, menu_items: Vec::new(), open_menu: None })
         }
     }
 
@@ -755,6 +778,131 @@ impl DesktopSource for WindowsDesktop {
         result.map(|()| "sent".into())
     }
 
+    fn open_app(&self, name: &str) -> Result<String, SourceError> {
+        let name = launch::app_name(name).map_err(SourceError::failed)?;
+        run_powershell(launch::OPEN_APP_SCRIPT, &[(launch::APP_VAR, &name)]).map_err(|_| SourceError::failed(format!("No app named {name} could be opened on this computer.")))?;
+        Ok(format!("Opened {name}."))
+    }
+
+    fn open_url(&self, url: &str, browser: Option<&str>) -> Result<String, SourceError> {
+        let url = url.trim();
+        if !launch::address_ok(url) {
+            return Err(SourceError::failed("That is not a web address."));
+        }
+        match browser {
+            Some(browser) => {
+                let browser = launch::browser_name(browser).map_err(SourceError::failed)?;
+                run_powershell(launch::OPEN_URL_IN_SCRIPT, &[(launch::BROWSER_VAR, &browser), (launch::URL_VAR, url)])
+                    .map_err(|_| SourceError::failed("Windows could not open the address in that browser."))?;
+            }
+            None => {
+                run_powershell(launch::OPEN_URL_SCRIPT, &[(launch::URL_VAR, url)]).map_err(|_| SourceError::failed("Windows could not open the address."))?;
+            }
+        }
+        Ok("Opened the address.".to_string())
+    }
+
+    fn displays(&self) -> Vec<Rect> {
+        input::displays().iter().map(|d| Rect::new(d.frame_px.x, d.frame_px.y, d.frame_px.width, d.frame_px.height)).collect()
+    }
+
+    fn bundle_id(&self, pid: u32) -> String {
+        history::bundle_id(pid).unwrap_or_default()
+    }
+
+    fn window_url(&self, window: &DesktopWindow) -> Option<String> {
+        let budget = Budget::new(history::ELEMENTS, history::TIME);
+        let tree = self.tree(&Root::Window(window.clone()), history::DEPTH, &budget).ok()?;
+        self.release(&history::handles(&tree));
+        ironpet_shell_core::uia_screen::page_address(&tree)
+    }
+
+    fn focused_secure(&self) -> bool {
+        self.run(|uia| Ok(uia.focused_secure())).unwrap_or(false)
+    }
+
+    fn picture_permission(&self) -> ScreenPermission {
+        // Windows has no setting for pictures of the screen.
+        ScreenPermission::Allowed
+    }
+
+    fn capture(&self, target: &ShotTarget, _nominal: bool) -> Result<Shot, SourceError> {
+        let window = match target {
+            ShotTarget::Window { app, title } => {
+                let wanted_app = app.as_ref().map(|a| a.to_lowercase());
+                let wanted_title = title.as_ref().map(|t| t.to_lowercase());
+                let found = self.windows()?.into_iter().find(|w| {
+                    wanted_app.as_ref().is_none_or(|a| w.app.to_lowercase().contains(a)) && wanted_title.as_ref().is_none_or(|t| w.title.to_lowercase().contains(t))
+                });
+                Some(hwnd_of(found.ok_or_else(|| SourceError::failed("No window matches."))?.id))
+            }
+            _ => None,
+        };
+        picture::shot(target, window)
+    }
+
+    fn move_pointer(&self, point: Point, cancel: &Cancel) -> Result<String, SourceError> {
+        input::move_pointer(point, cancel)
+    }
+
+    fn restore_pointer(&self) {
+        input::restore_pointer();
+    }
+
+    fn drag(&self, path: &[Point], cancel: &Cancel) -> Result<String, SourceError> {
+        input::drag_along(path, cancel)
+    }
+
+    fn system_key(&self, key: SystemKey, count: u32, cancel: &Cancel) -> Result<String, SourceError> {
+        cancel.check()?;
+        input::press_system_key(key.name(), count)
+    }
+
+    fn output_volume(&self) -> Option<(f64, bool)> {
+        self.run(|_| Ok(audio::output_volume())).ok().flatten()
+    }
+
+    fn show_menu(&self, handle: u64, cancel: &Cancel) -> Result<String, SourceError> {
+        let cancel = cancel.clone();
+        self.run(move |uia| uia.show_menu(handle, &cancel))
+    }
+
+    fn menu_bar(&self) -> Result<Vec<MenuBarEntry>, SourceError> {
+        let hwnd = foreground().ok_or(SourceError::SecureDesktop)?;
+        let pid = pid_of_window(hwnd);
+        if pid == unsafe { GetCurrentProcessId() } {
+            return Ok(Vec::new());
+        }
+        if blocked(pid) {
+            return Err(SourceError::Elevated);
+        }
+        let app = app_name(hwnd);
+        let window = hwnd as usize as u64;
+        self.run(move |uia| uia.list_menu_bar(hwnd_of(window), app, pid))
+    }
+
+    fn open_menu_bar_item(&self, index: usize, depth: usize, budget: &Budget, cancel: &Cancel) -> Result<OpenedMenu, SourceError> {
+        let budget_ptr = budget as *const Budget as usize;
+        let cancel = cancel.clone();
+        self.run(move |uia| {
+            // SAFETY: the caller waits for this job, so the budget outlives it.
+            let budget = unsafe { &*(budget_ptr as *const Budget) };
+            uia.open_menu_item(index, depth, budget, &cancel)
+        })
+    }
+
+    fn close_menu(&self, cancel: &Cancel) {
+        let cancel = cancel.clone();
+        let _ = self.run(move |uia| {
+            uia.close_open_menu(&cancel);
+            Ok(())
+        });
+    }
+
+    fn element_at(&self, point: Point) -> Result<Option<(u32, Node)>, SourceError> {
+        self.run(move |uia| uia.element_at(point))
+    }
+
     fn release(&self, handles: &[u64]) {
         let handles = handles.to_vec();
         let job: Job = Box::new(move |uia| {
@@ -766,6 +914,11 @@ impl DesktopSource for WindowsDesktop {
         });
         let _ = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).send(job);
     }
+}
+
+/// The displays with their scale, for the helper's windows to place themselves. The primary one is first.
+pub(crate) fn displays() -> Vec<ironpet_shell_core::desktop_coords::Display> {
+    input::displays()
 }
 
 #[cfg(test)]

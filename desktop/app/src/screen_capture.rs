@@ -19,7 +19,7 @@ pub(crate) mod macos;
 mod windows;
 /// The window list helpers the desktop tools share with the screen tool (Windows).
 #[cfg(windows)]
-pub(crate) use windows::{app_name, aware, cloaked, print_window};
+pub(crate) use windows::{app_name, aware, capture_display_image, cloaked, display_index_of_window, print_window};
 #[cfg(all(unix, not(target_os = "macos")))]
 mod linux;
 

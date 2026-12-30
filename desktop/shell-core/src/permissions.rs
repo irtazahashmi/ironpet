@@ -39,6 +39,15 @@ impl Kind {
         }
     }
 
+    /// The platform this system is.
+    pub fn platform(self) -> Platform {
+        match self {
+            Self::Windows => Platform::Windows,
+            Self::Mac => Platform::Mac,
+            Self::LinuxX11 | Self::LinuxWayland => Platform::Linux,
+        }
+    }
+
     pub fn current() -> Self {
         let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland")
             || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
@@ -94,6 +103,10 @@ pub trait StatusSource {
     /// Whether the system lets ironpet read and change Reminders (macOS).
     fn reminders(&self) -> Status {
         Status::Unknown
+    }
+    /// The Windows build number (19045 for Windows 10 22H2), or none off Windows or when it cannot be read.
+    fn windows_build(&self) -> Option<u32> {
+        None
     }
 }
 
@@ -505,6 +518,9 @@ impl<S: StatusSource> StatusSource for Permissions<S> {
     fn screen_recording(&self) -> Status {
         self.screen_recording
     }
+    fn windows_build(&self) -> Option<u32> {
+        self.source.windows_build()
+    }
 }
 
 impl StatusSource for Box<dyn StatusSource> {
@@ -522,6 +538,9 @@ impl StatusSource for Box<dyn StatusSource> {
     }
     fn reminders(&self) -> Status {
         (**self).reminders()
+    }
+    fn windows_build(&self) -> Option<u32> {
+        (**self).windows_build()
     }
 }
 
@@ -599,6 +618,17 @@ impl StatusSource for SystemStatus {
     fn reminders(&self) -> Status {
         access_status(self.reminders_probe)
     }
+
+    fn windows_build(&self) -> Option<u32> {
+        #[cfg(windows)]
+        {
+            registry::build_number()
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
 }
 
 /// A probe of EventKit's status as a row of the page: only a granted one is allowed.
@@ -613,7 +643,7 @@ fn access_status(probe: Option<fn() -> Access>) -> Status {
 #[cfg(windows)]
 mod registry {
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE};
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE};
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -621,13 +651,18 @@ mod registry {
 
     /// The `Value` string of `key` under the current user, or None when the key or value is missing.
     fn value(key_path: &str) -> Option<String> {
+        string_value(HKEY_CURRENT_USER, key_path, "Value")
+    }
+
+    /// The string `name` of `key_path` under `hive`, or None when the key or value is missing.
+    fn string_value(hive: HKEY, key_path: &str, value_name: &str) -> Option<String> {
         let mut key: HKEY = std::ptr::null_mut();
         let path = wide(key_path);
         // SAFETY: `path` is a NUL-terminated UTF-16 string and `key` is a valid out pointer.
-        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) } != ERROR_SUCCESS {
+        if unsafe { RegOpenKeyExW(hive, path.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) } != ERROR_SUCCESS {
             return None;
         }
-        let name = wide("Value");
+        let name = wide(value_name);
         let mut buffer = [0u16; 32];
         let mut bytes = std::mem::size_of_val(&buffer) as u32;
         // SAFETY: `buffer` holds `bytes` bytes and the call writes at most that many.
@@ -641,6 +676,12 @@ mod registry {
         }
         let units = (bytes as usize / 2).min(buffer.len());
         Some(String::from_utf16_lossy(&buffer[..units]).trim_end_matches('\0').to_string())
+    }
+
+    /// `CurrentBuildNumber` of the running Windows, such as "19045".
+    pub fn build_number() -> Option<u32> {
+        let text = string_value(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")?;
+        text.trim().parse().ok()
     }
 
     pub fn microphone() -> super::Status {

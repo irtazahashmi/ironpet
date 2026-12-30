@@ -17,7 +17,7 @@ extension RemoteServer {
             let bytes = Data(body.readableBytesView)
             let mime = type.isEmpty ? "audio/wav" : String(type.split(separator: ";").first ?? "audio/wav")
             return await Self.reply(200) {
-                guard let agent = api.desktopAgent else { throw APIError.unavailable("the voice agent runs only on a Mac server") }
+                guard let agent = api.desktopAgent else { throw APIError.unavailable(DesktopAgentAPI.hostUnavailableText) }
                 return ["outcome": try await agent.heard(clip: bytes, mime: mime, caller: caller).rawValue]
             }
         }
@@ -39,7 +39,7 @@ extension RemoteServer {
             guard let id = Int(Self.parameter(context, "id")) else { return Self.error(400, "invalid", "the id is a number") }
             let api = api
             return await Self.reply(200) {
-                guard let agent = api.desktopAgent else { throw APIError.unavailable("the voice agent runs only on a Mac server") }
+                guard let agent = api.desktopAgent else { throw APIError.unavailable(DesktopAgentAPI.hostUnavailableText) }
                 try agent.requireOwner(caller)
                 agent.speechEnded(id: id)
                 return ["ended": true]

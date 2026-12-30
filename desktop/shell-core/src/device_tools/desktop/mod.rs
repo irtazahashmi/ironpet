@@ -592,7 +592,7 @@ impl Engine {
         let app = shown(app, 60);
         match error {
             SourceError::Gone => format!("{app} or the window asked for is gone. Take a new desktop_snapshot."),
-            SourceError::Elevated => format!("{app} runs as administrator, and Windows does not let ironpet operate it."),
+            SourceError::Elevated => crate::windows_input::elevated_message(&app),
             SourceError::SecureDesktop => "Windows shows a screen no program can operate right now (a permission prompt or the lock screen). Nothing was done.".to_string(),
             SourceError::NotInFront => {
                 let system = os_name(self.platform);
@@ -2669,9 +2669,9 @@ mod tests {
         let (_dir, source, group) = setup_on(true, Fake::new(), Platform::Windows);
         source.fail("front", SourceError::Elevated);
         let (text, is_error) = call(&group, DESKTOP_KEY, json!({"app": "Notes", "key": "return"}));
-        assert!(is_error && text == "Notes runs as administrator, and Windows does not let ironpet operate it.", "{text}");
+        assert!(is_error && text == "Notes runs as administrator, so ironpet cannot operate it.", "{text}");
         let (text, _) = call(&group, DESKTOP_CLICK, json!({"app": "Notes", "x": 1, "y": 1}));
-        assert_eq!(text, "Notes runs as administrator, and Windows does not let ironpet operate it.");
+        assert_eq!(text, "Notes runs as administrator, so ironpet cannot operate it.");
         source.failures.lock().unwrap().clear();
         source.fail("front", SourceError::SecureDesktop);
         let (text, _) = call(&group, DESKTOP_KEY, json!({"app": "Notes", "key": "return"}));

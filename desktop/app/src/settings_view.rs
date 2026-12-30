@@ -333,10 +333,14 @@ struct FixedStatus {
     screen_recording: Status,
     calendars: Status,
     reminders: Status,
+    build: Option<u32>,
 }
 
 #[cfg(feature = "previews")]
 impl StatusSource for FixedStatus {
+    fn windows_build(&self) -> Option<u32> {
+        self.build
+    }
     fn microphone(&self) -> Status {
         self.status
     }
@@ -364,19 +368,25 @@ impl SettingsView {
     /// Previews only: shows Settings as on `kind` with the microphone and Accessibility in `status`.
     #[cfg(feature = "previews")]
     pub fn preview_permissions(&mut self, kind: Kind, status: Status) {
-        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording: status, calendars: status, reminders: status }));
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording: status, calendars: status, reminders: status, build: None }));
+    }
+
+    /// Previews only: shows Settings as Windows with the microphone in `status` and the given build number.
+    #[cfg(feature = "previews")]
+    pub fn preview_windows(&mut self, status: Status, build: u32) {
+        self.permissions = Permissions::new(Kind::Windows, Box::new(FixedStatus { status, screen_recording: Status::Unknown, calendars: Status::Unknown, reminders: Status::Unknown, build: Some(build) }));
     }
 
     /// Previews only: shows Settings as on `kind` with Screen Recording in its own state.
     #[cfg(feature = "previews")]
     pub fn preview_screen_recording(&mut self, kind: Kind, status: Status, screen_recording: Status) {
-        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording, calendars: status, reminders: status }));
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus { status, screen_recording, calendars: status, reminders: status, build: None }));
     }
 
     /// Previews only: shows Settings as on a Mac with Accessibility and Screen Recording allowed and Calendars and Reminders as given.
     #[cfg(feature = "previews")]
     pub fn preview_calendar_access(&mut self, calendars: Status, reminders: Status) {
-        self.permissions = Permissions::new(Kind::Mac, Box::new(FixedStatus { status: Status::Allowed, screen_recording: Status::Allowed, calendars, reminders }));
+        self.permissions = Permissions::new(Kind::Mac, Box::new(FixedStatus { status: Status::Allowed, screen_recording: Status::Allowed, calendars, reminders, build: None }));
     }
 
     /// Previews only: the Meetings page of an app whose server is on another computer, with the switch on or off, a Start refusal and a
@@ -1125,7 +1135,7 @@ impl SettingsView {
             pages.load_tab(tab, client);
             if tab == SettingsTab::DesktopAgent {
                 let ironpet_shell_core::pages::PagesModel { form, desktop_agent, .. } = pages;
-                desktop_agent.load(form, client, client, &place, same);
+                desktop_agent.load_for(ironpet_shell_core::setup::Platform::current(), form, client, client, &place, same);
                 if *desktop_agent.place() == ironpet_shell_core::desktop_agent_settings::Place::Ready {
                     desktop_agent.voice_mut().load(client, &place);
                 }

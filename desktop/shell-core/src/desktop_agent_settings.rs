@@ -1,6 +1,7 @@
 //! Settings, Desktop agent: the rows of the Mac's page for the agent that works on the screen, with the Mac's labels, footers and order,
 //! and the Helper log. Every value comes from `GET /v1/settings` through `SettingsForm`, and every change is one `PATCH`, so the next task
-//! uses it. The page is the Mac's own: on Windows and Linux there is no such tab. No GUI code.
+//! uses it. The page is the Mac's own, with Windows lines for what Windows needs. On Linux it holds one line that says the feature is not
+//! available there. No GUI code.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -46,9 +47,33 @@ pub const SUGGESTED_FOLDER: &str = "~/.ironpet/helper-frames";
 /// app does not have yet.
 pub const FOOTER: &str = "Press the shortcut and say what to do on screen. The agent does it in the front window. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Drag the flame, when no task runs, to give it its own resting spot. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control.";
 
+/// The text under the section on `platform`. Windows has the same text with its own system keys and its own microphone indicator.
+pub fn footer_for(platform: Platform) -> String {
+    match platform {
+        Platform::Windows => crate::desktop_agent_voice::FOOTER
+            .replace(
+                "It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control.",
+                "It can press Windows' own keys too: volume, media, Win+S for search and Win+Tab for task view.",
+            )
+            .replace("so the macOS microphone indicator is on", "so the Windows microphone indicator is on")
+            .replace("the phrase is found on this Mac with", "the phrase is found on this computer with"),
+        _ => crate::desktop_agent_voice::FOOTER.to_string(),
+    }
+}
+
 pub const LOG_EMPTY: &str = "The helper has not run a request in the last hour.";
 pub const LOG_FOOTER: &str = "The last hour, up to 20 requests and the sentences the voice gate dropped. ironpet keeps them in memory only, so they are gone when it quits.";
 pub const MAC_APP_LINE: &str = "The IronPet Mac app runs the desktop agent on this Mac. Change it in the Mac app's Settings, Desktop agent.";
+
+/// The whole page on Linux. There are no switches and no buttons, and nothing listens or captures.
+pub const LINUX_LINE: &str = "The desktop agent is not available on Linux.";
+
+/// The first Windows build with `WDA_EXCLUDEFROMCAPTURE`, which keeps the helper's windows out of every picture: Windows 10 version 2004.
+pub const MIN_WINDOWS_BUILD: u32 = 19041;
+pub const WINDOWS_TOO_OLD: &str = "The desktop agent needs Windows 10 version 2004 (build 19041) or later.";
+pub const MICROPHONE_WINDOWS_URL: &str = "ms-settings:privacy-microphone";
+pub const OPEN_SETTINGS: &str = "Open Settings";
+pub const OPEN_SYSTEM_SETTINGS: &str = "Open System Settings";
 
 pub const MICROPHONE_MAC_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
@@ -164,10 +189,9 @@ pub fn stepped_pause(seconds: f64, up: bool) -> f64 {
 
 // MARK: Links
 
-/// The tab the Screen page's link opens. It is there on macOS only, and only while Desktop control is on.
+/// The tab the Screen page's link opens. It is there on macOS only (Windows follows with the voice agent), and only while Desktop control is on.
 pub fn screen_link(platform: Platform, desktop_control_on: bool) -> Option<SettingsTab> {
-    (desktop_control_on && SettingsTab::for_platform(platform).contains(&SettingsTab::DesktopAgent))
-        .then_some(SettingsTab::DesktopAgent)
+    (desktop_control_on && platform == Platform::Mac).then_some(SettingsTab::DesktopAgent)
 }
 
 // MARK: Notices
@@ -177,7 +201,8 @@ pub fn screen_link(platform: Platform, desktop_control_on: bool) -> Option<Setti
 pub struct PermissionLine {
     /// "Accessibility: not allowed".
     pub text: String,
-    pub button: &'static str,
+    /// The button that opens the system's page for it. None where the system has no page to open (a Windows build that is too old).
+    pub button: Option<&'static str>,
     pub url: &'static str,
 }
 
@@ -202,10 +227,33 @@ pub fn permission_lines(source: &dyn StatusSource) -> Vec<PermissionLine> {
         .filter(|(_, status, _)| *status == Status::NotAllowed)
         .map(|(label, status, url)| PermissionLine {
             text: format!("{label}: {}", status.text().to_lowercase()),
-            button: "Open System Settings",
+            button: Some(OPEN_SYSTEM_SETTINGS),
             url,
         })
         .collect()
+}
+
+/// The lines for what `platform` needs and does not have. The Mac's are above. Windows has no Accessibility or Screen Recording
+/// permission, so it lists the microphone (a button to Windows' privacy page) and a build that is too old (no button). Linux lists none.
+pub fn permission_lines_for(platform: Platform, source: &dyn StatusSource) -> Vec<PermissionLine> {
+    match platform {
+        Platform::Mac => permission_lines(source),
+        Platform::Linux => Vec::new(),
+        Platform::Windows => {
+            let mut lines = Vec::new();
+            if source.microphone() == Status::NotAllowed {
+                lines.push(PermissionLine {
+                    text: "Microphone: not allowed".into(),
+                    button: Some(OPEN_SETTINGS),
+                    url: MICROPHONE_WINDOWS_URL,
+                });
+            }
+            if source.windows_build().is_some_and(|build| build < MIN_WINDOWS_BUILD) {
+                lines.push(PermissionLine { text: WINDOWS_TOO_OLD.into(), button: None, url: "" });
+            }
+            lines
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,11 +272,12 @@ impl Notice {
         }
     }
 
-    pub fn button(&self) -> &'static str {
+    /// The button of the line, or none for a line that only tells.
+    pub fn button(&self) -> Option<&'static str> {
         match self {
             Self::Permission(line) => line.button,
-            Self::DesktopControlOff => TURN_ON_DESKTOP,
-            Self::VoiceOff => TURN_ON_VOICE,
+            Self::DesktopControlOff => Some(TURN_ON_DESKTOP),
+            Self::VoiceOff => Some(TURN_ON_VOICE),
         }
     }
 }
@@ -323,6 +372,8 @@ pub enum Row {
     HelperLog {
         summary: String,
     },
+    /// The only row of the page on Linux: `LINUX_LINE`.
+    NotAvailable,
 }
 
 impl Row {
@@ -345,6 +396,7 @@ impl Row {
             Self::TaskLimit { .. } => "Money limit per task",
             Self::EndPause { .. } => "End of message pause",
             Self::HelperLog { .. } => LOG_ROW,
+            Self::NotAvailable => LINUX_LINE,
         }
     }
 
@@ -384,6 +436,14 @@ pub fn shown_start(form: &SettingsForm) -> String {
     let start = text_of(form, "desktopControl.agentEffort", "low");
     let max = text_of(form, "desktopControl.agentEffortMax", "high");
     choosing_start(&start, &max).0
+}
+
+/// The rows of the page on `platform`: the Mac's and Windows' are `rows`, Linux has the one line and nothing else.
+pub fn rows_for(platform: Platform, form: &SettingsForm, summary: &str) -> Vec<Row> {
+    match platform {
+        Platform::Linux => vec![Row::NotAvailable],
+        Platform::Mac | Platform::Windows => rows(form, summary),
+    }
 }
 
 /// The rows in the Mac's order. `summary` is the Helper log's line.
@@ -857,6 +917,8 @@ pub enum Place {
     TooOld,
     /// The Swift Mac app serves the desktop app and runs the agent itself.
     MacApp,
+    /// Linux: the feature does not exist there, so the page is one line and nothing is read.
+    NotAvailable,
     /// The settings could not be read.
     Failed(String),
     Ready,
@@ -954,7 +1016,24 @@ impl DesktopAgentModel {
         place: &str,
         same_computer: bool,
     ) {
+        self.load_for(Platform::Mac, form, host, agent, place, same_computer);
+    }
+
+    /// `load` on `platform`. Linux reads nothing and calls no route: the page is its one line.
+    pub fn load_for(
+        &mut self,
+        platform: Platform,
+        form: &mut SettingsForm,
+        host: &dyn PagesHost,
+        agent: &dyn AgentHost,
+        place: &str,
+        same_computer: bool,
+    ) {
         self.place_name = place.to_string();
+        if platform == Platform::Linux {
+            self.place = Place::NotAvailable;
+            return;
+        }
         if !same_computer {
             self.place = Place::OtherComputer;
             return;
@@ -1009,6 +1088,7 @@ impl DesktopAgentModel {
             Place::OtherComputer => Some(other_computer_line(&self.place_name)),
             Place::TooOld => Some(too_old_line(&self.place_name)),
             Place::MacApp => Some(MAC_APP_LINE.into()),
+            Place::NotAvailable => Some(LINUX_LINE.into()),
             Place::Failed(text) => Some(text.clone()),
             Place::Loading | Place::Ready => None,
         }
@@ -1311,7 +1391,7 @@ mod tests {
             ["Accessibility: not allowed", "Microphone: not allowed"]
         );
         assert_eq!(missing[0].url, crate::permissions::ACCESSIBILITY_URL);
-        assert_eq!(missing[0].button, "Open System Settings");
+        assert_eq!(missing[0].button, Some("Open System Settings"));
 
         let mut on = defaults();
         assert_eq!(
@@ -1333,9 +1413,9 @@ mod tests {
         assert_eq!(lines(&form(on), &[]), [DESKTOP_OFF]);
         assert_eq!(
             Notice::DesktopControlOff.button(),
-            "Turn on Desktop control"
+            Some("Turn on Desktop control")
         );
-        assert_eq!(Notice::VoiceOff.button(), "Turn on Voice notes");
+        assert_eq!(Notice::VoiceOff.button(), Some("Turn on Voice notes"));
     }
 
     #[test]
@@ -1839,5 +1919,92 @@ mod tests {
             crate::nav::NavItem::for_target(Target::DesktopAgent),
             crate::nav::NavItem::Settings
         );
+    }
+
+    // MARK: Linux and Windows
+
+    struct Windows(Status, Option<u32>);
+    impl StatusSource for Windows {
+        fn microphone(&self) -> Status {
+            self.0
+        }
+        fn accessibility(&self) -> Status {
+            Status::NotAllowed
+        }
+        fn screen_recording(&self) -> Status {
+            Status::NotAllowed
+        }
+        fn windows_build(&self) -> Option<u32> {
+            self.1
+        }
+    }
+
+    #[test]
+    fn the_linux_page_is_one_line_and_nothing_else() {
+        assert_eq!(LINUX_LINE, "The desktop agent is not available on Linux.");
+        let f = form(defaults());
+        assert_eq!(rows_for(Platform::Linux, &f, ""), vec![Row::NotAvailable]);
+        assert_eq!(Row::NotAvailable.label(), LINUX_LINE);
+        assert_eq!(Row::NotAvailable.help(), None);
+        assert!(permission_lines_for(Platform::Linux, &Windows(Status::NotAllowed, Some(100))).is_empty());
+        assert!(rows_for(Platform::Windows, &f, "").len() > 1);
+        assert!(SettingsTab::for_platform(Platform::Linux).contains(&SettingsTab::DesktopAgent));
+    }
+
+    #[test]
+    fn linux_reads_no_setting_and_calls_no_route() {
+        let host = FakePages::new();
+        let agent = Agent::new(Ok(()), Ok(Vec::new()));
+        let mut f = SettingsForm::new();
+        let mut model = DesktopAgentModel::default();
+        model.load_for(Platform::Linux, &mut f, &host, &agent, "this computer", true);
+        assert_eq!(*model.place(), Place::NotAvailable);
+        assert_eq!(model.line().as_deref(), Some(LINUX_LINE));
+        assert_eq!(*agent.calls.borrow(), 0);
+        assert!(!f.loaded(), "the settings were not read");
+    }
+
+    #[test]
+    fn the_windows_lines_are_the_microphone_with_a_button_and_an_old_build_without_one() {
+        let lines = permission_lines_for(Platform::Windows, &Windows(Status::NotAllowed, Some(19045)));
+        assert_eq!(lines.len(), 1, "Accessibility and Screen Recording are never listed on Windows");
+        assert_eq!(lines[0].text, "Microphone: not allowed");
+        assert_eq!(lines[0].button, Some("Open Settings"));
+        assert_eq!(lines[0].url, "ms-settings:privacy-microphone");
+
+        let old = permission_lines_for(Platform::Windows, &Windows(Status::Allowed, Some(18363)));
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].text, "The desktop agent needs Windows 10 version 2004 (build 19041) or later.");
+        assert_eq!(old[0].button, None);
+        assert_eq!(Notice::Permission(old[0].clone()).button(), None);
+
+        assert!(permission_lines_for(Platform::Windows, &Windows(Status::Allowed, Some(19041))).is_empty());
+        assert!(permission_lines_for(Platform::Windows, &Windows(Status::Unknown, None)).is_empty());
+    }
+
+    #[test]
+    fn on_windows_desktop_control_off_and_the_voice_switch_off_keep_their_turn_on_buttons() {
+        let mut values = defaults();
+        values["desktopControl"]["enabled"] = json!(false);
+        values["voice"]["enabled"] = json!(false);
+        let list = notices(&form(values), &permission_lines_for(Platform::Windows, &Windows(Status::NotAllowed, Some(19045))));
+        assert_eq!(list, [Notice::DesktopControlOff, Notice::VoiceOff]);
+        assert_eq!(list[0].button(), Some(TURN_ON_DESKTOP));
+        assert_eq!(list[1].button(), Some(TURN_ON_VOICE));
+    }
+
+    #[test]
+    fn the_windows_footer_names_windows_keys_and_keeps_the_rest() {
+        let windows = footer_for(Platform::Windows);
+        assert!(!windows.contains("Mac's own keys") && !windows.contains("Spotlight"));
+        assert!(!windows.contains("macOS") && !windows.contains("this Mac"), "no Mac wording on Windows: {windows}");
+        assert!(windows.contains("so the Windows microphone indicator is on") && windows.contains("found on this computer with"));
+        assert!(windows.ends_with("Win+S for search and Win+Tab for task view."));
+        // Everything after the wake word sentence is the Mac's text but for the keys.
+        assert_eq!(
+            windows.split("which is downloaded").nth(1).and_then(|t| t.split("It can press").next()),
+            crate::desktop_agent_voice::FOOTER.split("which is downloaded").nth(1).and_then(|t| t.split("It can press").next())
+        );
+        assert_eq!(footer_for(Platform::Mac), crate::desktop_agent_voice::FOOTER);
     }
 }
