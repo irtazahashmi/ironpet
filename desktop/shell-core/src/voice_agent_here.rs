@@ -33,7 +33,8 @@ pub fn read_inputs(same_computer: bool) -> Inputs {
     let on = |store: Option<SwitchStore>| key.as_deref().zip(store).is_some_and(|(k, s)| s.is_on(k));
     Inputs {
         same_computer,
-        supported_platform: cfg!(target_os = "macos"),
+        supported_platform: cfg!(any(target_os = "macos", windows)),
+        host_acts_through_device: cfg!(windows),
         voice_switch_on: on(default_store()),
         desktop_control_on: on(Some(service.switch_store(Group::Desktop))),
     }
@@ -70,14 +71,17 @@ pub enum Decision {
 pub struct Inputs {
     /// `Pairing::is_same_computer`.
     pub same_computer: bool,
-    /// Only macOS drives the desktop for a server elsewhere.
+    /// Only macOS and Windows drive the desktop for a server elsewhere.
     pub supported_platform: bool,
+    /// A server on this computer has no adapters of its own here, so its agent acts through this app as a server elsewhere does. True
+    /// on Windows. A Mac server on the same Mac acts through its own adapters, so the agent works as before there.
+    pub host_acts_through_device: bool,
     pub voice_switch_on: bool,
     pub desktop_control_on: bool,
 }
 
 pub fn decide(i: Inputs) -> Decision {
-    if i.same_computer || !i.supported_platform {
+    if !i.supported_platform || (i.same_computer && !i.host_acts_through_device) {
         return Decision::Server;
     }
     if !i.voice_switch_on {
@@ -123,7 +127,7 @@ mod tests {
     use super::*;
 
     fn inputs() -> Inputs {
-        Inputs { same_computer: false, supported_platform: true, voice_switch_on: true, desktop_control_on: true }
+        Inputs { same_computer: false, supported_platform: true, host_acts_through_device: false, voice_switch_on: true, desktop_control_on: true }
     }
 
     #[test]
@@ -133,7 +137,27 @@ mod tests {
             assert_eq!(decision, Decision::Server);
             assert_eq!(note(decision, "Studio"), None);
         }
-        assert_eq!(decide(Inputs { supported_platform: false, ..inputs() }), Decision::Server, "Windows and Linux change nothing");
+        assert_eq!(decide(Inputs { supported_platform: false, ..inputs() }), Decision::Server, "Linux changes nothing");
+    }
+
+    // The same computer, per platform: a Mac server acts through its own adapters, a Windows server through this app.
+    #[test]
+    fn a_server_on_this_windows_computer_acts_through_this_app_and_needs_both_switches_but_a_mac_one_does_not() {
+        let windows = Inputs { same_computer: true, host_acts_through_device: true, ..inputs() };
+        assert_eq!(decide(windows), Decision::ThisComputer);
+        assert_eq!(decide(Inputs { voice_switch_on: false, ..windows }), Decision::VoiceSwitchOff);
+        assert_eq!(decide(Inputs { desktop_control_on: false, ..windows }), Decision::DesktopControlOff);
+        let mac = Inputs { same_computer: true, host_acts_through_device: false, ..inputs() };
+        assert_eq!(decide(mac), Decision::Server);
+        assert_eq!(decide(Inputs { voice_switch_on: false, ..mac }), Decision::Server, "the Mac's switches do not apply on the same Mac");
+        assert_eq!(decide(Inputs { supported_platform: false, same_computer: true, host_acts_through_device: true, ..inputs() }), Decision::Server);
+    }
+
+    #[test]
+    fn the_inputs_of_this_build_follow_its_platform() {
+        let read = read_inputs(true);
+        assert_eq!(read.supported_platform, cfg!(any(target_os = "macos", windows)));
+        assert_eq!(read.host_acts_through_device, cfg!(windows));
     }
 
     #[test]

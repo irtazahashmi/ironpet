@@ -55,6 +55,28 @@ fn monitors() -> Vec<RECT> {
     found.into_iter().map(|(_, rect)| rect).collect()
 }
 
+/// A picture of display `index` of the screen tool's list (the primary one first), as the screen tool takes it. `BitBlt` from the screen
+/// does not include a window that has `WDA_EXCLUDEFROMCAPTURE`, so the helper's own windows are not in it.
+pub(crate) fn capture_display_image(index: usize) -> Result<RgbaImage, String> {
+    WindowsScreen.capture_display(index)
+}
+
+/// The position in the screen tool's display list of the display that holds most of the window.
+pub(crate) fn display_index_of_window(hwnd: HWND) -> Option<usize> {
+    aware();
+    // SAFETY: an all-zero RECT is valid and the call fills it.
+    let mut rect: RECT = unsafe { zeroed() };
+    // SAFETY: `rect` is valid for the call.
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return None;
+    }
+    let (cx, cy) = ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
+    let all = monitors();
+    all.iter()
+        .position(|m| cx >= m.left && cx < m.right && cy >= m.top && cy < m.bottom)
+        .or_else(|| (!all.is_empty()).then_some(0))
+}
+
 /// A memory bitmap of `width` x `height` with its pixels, as blue, green, red, unused.
 struct Canvas {
     dc: HDC,

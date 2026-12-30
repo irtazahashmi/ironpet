@@ -45,6 +45,12 @@ package final class DesktopAgentAPI {
     }
     /// Builds the screen of a run for a desktop app on another computer. The Mac server sets it. Nil leaves such a caller unserved.
     package var makeRemoteScreen: ((DeviceDesktopCalls) -> DeviceDesktopScreen)?
+    /// True on a server with no adapters of its own (Windows): every run, also the one of the desktop app on the server's own computer,
+    /// acts through a desktop app's tool channel. The gate reads it (`RemoteDesktopHost.voiceAgentAccess`).
+    package var actsThroughDevice = false
+
+    /// What a server with no voice agent engine (Linux) answers with 503.
+    package static let hostUnavailableText = "the voice agent runs on a Mac or Windows server"
     /// What a run on another computer replaces, so the next run on the server's own computer gets it back.
     private struct Local {
         var screen: DesktopScreen

@@ -45,6 +45,22 @@ pub const BROWSERS: &[&str] = &[
     "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "vivaldi.exe", "opera.exe", "iexplore.exe", "arc.exe", "zen.exe", "librewolf.exe", "chromium", "chromium-browser", "google-chrome", "microsoft-edge", "brave-browser", "vivaldi-stable", "firefox", "firefox-esr", "opera", "librewolf", "zen-browser", "org.gnome.epiphany", "org.kde.falkon", "chrome", "msedge", "brave", "vivaldi-bin", "firefox-bin",
 ];
 
+/// Windows programs, by process name: lowercase, without `.exe`. Matched whole, since a process name has no reverse-domain id to take a
+/// fragment of. The shared `APP_FRAGMENTS` apply to them too. Password managers, then the screens Windows uses for sign-in and consent.
+pub const WINDOWS_APPS: &[&str] = &[
+    "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "keeper", "keeperpasswordmanager", "enpass", "protonpass",
+    "credentialuibroker", "consent", "logonui", "lockapp", "sechealthui",
+];
+
+/// Windows browsers, by process name as above. A window of one of these whose title says it is private is refused.
+pub const WINDOWS_BROWSERS: &[&str] = &["msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "arc", "zen"];
+
+/// A Windows program's name as the lists spell it: lowercase, without a trailing `.exe`.
+pub fn windows_key(app: &str) -> String {
+    let lower = app.trim().to_lowercase();
+    lower.strip_suffix(".exe").unwrap_or(&lower).to_string()
+}
+
 pub const PRIVATE_WINDOW_MARKERS: &[&str] = &["private browsing", "incognito", "inprivate", "(private)", "\u{2014} private", "- private", "private window"];
 
 /// An app id or a list entry as the lists compare it: lowercase, without one trailing `.exe`. A Windows program is `msedge.exe` to
@@ -61,7 +77,7 @@ fn is_browser(bundle_id: &str) -> bool {
 
 fn denies_app(bundle_id: &str) -> bool {
     let key = app_key(bundle_id);
-    APP_FRAGMENTS.iter().any(|f| key.contains(&app_key(f)))
+    APP_FRAGMENTS.iter().any(|f| key.contains(&app_key(f))) || WINDOWS_APPS.contains(&key.as_str())
 }
 
 /// "example.com" matches itself, "*.example.com" matches the host and everything below it.
@@ -117,7 +133,7 @@ impl Privacy {
 
     pub fn is_private_window(bundle_id: &str, title: Option<&str>) -> bool {
         let lower_id = bundle_id.to_lowercase();
-        if !(is_browser(bundle_id) || lower_id.contains("browser")) {
+        if !(is_browser(bundle_id) || lower_id.contains("browser") || WINDOWS_BROWSERS.contains(&windows_key(bundle_id).as_str())) {
             return false;
         }
         let lower = title.unwrap_or("").to_lowercase();
@@ -168,6 +184,42 @@ mod tests {
         assert_eq!(list(&f, "blockedSchemes"), sorted(BLOCKED_SCHEMES));
         assert_eq!(list(&f, "browsers"), sorted(BROWSERS));
         assert_eq!(list(&f, "privateWindowMarkers"), PRIVATE_WINDOW_MARKERS.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_windows_names_are_the_ones_the_server_reads() {
+        let windows = &fixture()["windows"];
+        assert_eq!(list(windows, "apps"), WINDOWS_APPS.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(list(windows, "browsers"), WINDOWS_BROWSERS.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_windows_cases_get_the_shared_answers() {
+        let privacy = Privacy::default();
+        for case in fixture()["windows"]["cases"].as_array().unwrap() {
+            let app = case["app"].as_str().unwrap();
+            let title = case["title"].as_str();
+            let url = case["url"].as_str();
+            let got = privacy.check_window(app, app, title, url);
+            let want = case["skip"].as_str();
+            let ok = match (want, &got) {
+                (None, None) => true,
+                (Some("unsafeURL"), Some(Skip::UnsafeUrl)) => true,
+                (Some("deniedApp"), Some(Skip::DeniedApp(_))) => true,
+                (Some("privateWindow"), Some(Skip::PrivateWindow)) => true,
+                _ => false,
+            };
+            assert!(ok, "{app} {title:?} {url:?}: wanted {want:?}, got {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_windows_name_in_the_never_capture_list_is_refused_with_or_without_exe() {
+        let privacy = Privacy::new(&["Vault Notes".to_string(), "secretapp".to_string()]);
+        assert!(privacy.check_app("SecretApp.exe", "Secret App").is_some());
+        assert!(privacy.check_app("secretapp", "Secret App").is_some());
+        assert!(privacy.check_app("vaultnotes", "Vault Notes").is_some());
+        assert!(privacy.check_app("notepad", "Notepad").is_none());
     }
 
     #[test]

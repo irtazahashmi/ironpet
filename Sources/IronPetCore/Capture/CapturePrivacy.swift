@@ -46,6 +46,21 @@ package enum CaptureFloor {
         "keepass", "nordpass", "roboform", "seahorse", "gnome-keyring", "gcr-prompter", "pinentry", "polkit", "consent.exe", "credentialuibroker", "lockapp.exe", "logonui.exe", "gnome-screensaver", "xscreensaver", "swaylock", "gtklock", "i3lock", "hyprlock",
     ]
 
+    /// Windows programs by process name, lowercase and without .exe, matched whole. `appFragments` apply to them too.
+    package static let windowsApps = [
+        "1password", "bitwarden", "keepass", "keepassxc", "lastpass", "dashlane", "keeper", "keeperpasswordmanager", "enpass", "protonpass",
+        "credentialuibroker", "consent", "logonui", "lockapp", "sechealthui",
+    ]
+
+    /// Windows browsers by process name as above. A window of one of them whose title says it is private is refused.
+    package static let windowsBrowsers = ["msedge", "chrome", "firefox", "brave", "opera", "vivaldi", "arc", "zen"]
+
+    /// A Windows program's name as the lists spell it: lowercase, without a trailing .exe.
+    package static func windowsKey(_ app: String) -> String {
+        let lower = app.trimmingCharacters(in: .whitespaces).lowercased()
+        return lower.hasSuffix(".exe") ? String(lower.dropLast(4)) : lower
+    }
+
     /// "example.com" or "*.example.com" (the host and everything below it).
     package static let hostPatterns = ["*.1password.com", "*.bitwarden.com", "*.lastpass.com", "*.dashlane.com", "*.keepersecurity.com", "pass.proton.me"]
 
@@ -82,7 +97,7 @@ package enum CaptureFloor {
 
     package static func deniesApp(_ bundleId: String) -> Bool {
         let key = appKey(bundleId)
-        return appFragments.contains { key.contains(appKey($0)) }
+        return appFragments.contains { key.contains(appKey($0)) } || windowsApps.contains(key)
     }
 
     package static func deniesHost(_ host: String) -> Bool {
@@ -191,7 +206,8 @@ package final class CapturePrivacy {
     package static let privateWindowMarkers = ["private browsing", "incognito", "inprivate", "(private)", "— private", "- private", "private window"]
 
     package func isPrivateWindow(app: CaptureApp, title: String?) -> Bool {
-        guard CaptureFloor.isBrowser(app.bundleId) || app.bundleId.lowercased().contains("browser") else { return false }
+        guard CaptureFloor.isBrowser(app.bundleId) || app.bundleId.lowercased().contains("browser")
+            || CaptureFloor.windowsBrowsers.contains(CaptureFloor.windowsKey(app.bundleId)) else { return false }
         let lower = (title ?? "").lowercased()
         return Self.privateWindowMarkers.contains { lower.contains($0) }
     }

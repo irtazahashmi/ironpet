@@ -33,9 +33,9 @@ use super::{frame_of_window, pid_of_window, WindowsDesktop};
 use crate::screen_capture::aware;
 
 /// How deep one window is read, and how much.
-const DEPTH: usize = 40;
-const ELEMENTS: usize = 5000;
-const TIME: Duration = Duration::from_millis(1500);
+pub(super) const DEPTH: usize = 40;
+pub(super) const ELEMENTS: usize = 5000;
+pub(super) const TIME: Duration = Duration::from_millis(1500);
 
 pub struct WindowsScreenSource {
     desktop: Arc<WindowsDesktop>,
@@ -90,6 +90,12 @@ impl Default for WindowsScreenSource {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The id the privacy lists know a program by: its file name, lowercase, with the `.exe`.
+pub(super) fn bundle_id(pid: u32) -> Option<String> {
+    let path = process_path(pid)?;
+    Some(path.rsplit(['\\', '/']).next().unwrap_or(&path).to_lowercase())
 }
 
 fn process_path(pid: u32) -> Option<String> {
@@ -156,7 +162,7 @@ fn has_secure_field(node: &Node) -> bool {
     node.secure || node.children.iter().any(has_secure_field)
 }
 
-fn handles(node: &Node) -> Vec<u64> {
+pub(super) fn handles(node: &Node) -> Vec<u64> {
     let mut out = vec![node.handle];
     for child in &node.children {
         out.extend(handles(child));

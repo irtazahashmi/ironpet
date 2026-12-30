@@ -1054,12 +1054,10 @@ impl SettingsTab {
         Self::Devices,
     ];
 
-    /// The tabs the sidebar lists on `platform`. The Desktop agent page is the Mac's, so Windows and Linux do not list it.
-    pub fn for_platform(platform: Platform) -> Vec<SettingsTab> {
-        Self::ALL
-            .into_iter()
-            .filter(|tab| *tab != Self::DesktopAgent || platform == Platform::Mac)
-            .collect()
+    /// The tabs the sidebar lists on `platform`. Every platform lists the Desktop agent page: on Linux it holds one line that says the
+    /// feature is not available there.
+    pub fn for_platform(_platform: Platform) -> Vec<SettingsTab> {
+        Self::ALL.to_vec()
     }
 
     pub fn label(self) -> &'static str {
@@ -1708,15 +1706,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_mac_lists_the_desktop_agent_and_it_follows_screen() {
-        let mac = SettingsTab::for_platform(Platform::Mac);
-        let screen = mac.iter().position(|t| *t == SettingsTab::Screen).unwrap();
-        assert_eq!(mac[screen + 1], SettingsTab::DesktopAgent);
-        assert_eq!(mac.len(), SettingsTab::ALL.len());
-        for platform in [Platform::Windows, Platform::Linux] {
+    fn every_platform_lists_the_desktop_agent_and_it_follows_screen() {
+        for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
             let tabs = SettingsTab::for_platform(platform);
-            assert!(!tabs.contains(&SettingsTab::DesktopAgent), "{platform:?}");
-            assert_eq!(tabs.len(), SettingsTab::ALL.len() - 1);
+            let screen = tabs.iter().position(|t| *t == SettingsTab::Screen).unwrap();
+            assert_eq!(tabs[screen + 1], SettingsTab::DesktopAgent, "{platform:?}");
+            assert_eq!(tabs.len(), SettingsTab::ALL.len(), "{platform:?}");
         }
     }
 }

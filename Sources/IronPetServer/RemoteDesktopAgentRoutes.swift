@@ -7,7 +7,7 @@ extension RemoteServer {
     /// The voice agent's routes for the desktop app, on the server's own computer or on another one that holds Full control and has a tool
     /// channel open (`voiceGate`). The app records the request, posts it, draws the avatar, the card and the marker from
     /// `GET /v1/desktop-agent`, and sends the answer to a question. The agent acts on the computer of the app that spoke. One device owns
-    /// a run at a time: another gets 409. Any other caller gets 403. A host with no Mac engine (Linux, Windows) answers 503 `unavailable`.
+    /// a run at a time: another gets 409. Any other caller gets 403. A host with no engine (Linux) answers 503 `unavailable`.
     func addDesktopAgentRoutes(to router: Router) {
         // `?part=ink` or `?part=chip` reads that part alone, `?part=state` all but those two, and no part everything.
         router.get("/v1/desktop-agent") { [self] request, context in
@@ -150,7 +150,7 @@ extension RemoteServer {
 
     @MainActor
     private static func agent(_ api: IronPetAPI) throws -> DesktopAgentAPI {
-        guard let agent = api.desktopAgent else { throw APIError.unavailable("the voice agent runs only on a Mac server") }
+        guard let agent = api.desktopAgent else { throw APIError.unavailable(DesktopAgentAPI.hostUnavailableText) }
         return agent
     }
 }

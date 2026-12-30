@@ -10,12 +10,22 @@ use std::sync::Arc;
 
 use ironpet_shell_core::device_tools::desktop::DesktopSource;
 
+// The events of a Windows pointer move, drag, system key and context menu, with a fake sink to test them. Built on every system in tests.
+#[cfg(any(windows, test))]
+mod input_plan;
+#[cfg(any(windows, test))]
+mod launch;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(windows)]
 pub(crate) mod windows;
+
+#[cfg(windows)]
+pub(crate) use self::windows::displays;
+#[cfg(windows)]
+pub(crate) use self::windows::input_watch::InputWatch as UserInputWatch;
 
 /// The source for this system, or None where ironpet cannot read or operate other apps (Linux).
 pub fn system_source() -> Option<Arc<dyn DesktopSource>> {

@@ -86,6 +86,8 @@ final class ScreenDeviceTests: XCTestCase {
         var browsers: [String]
         var privateWindowMarkers: [String]
         var cases: [Case]
+        struct Windows: Decodable { var apps: [String]; var browsers: [String]; var cases: [Case] }
+        var windows: Windows
     }
 
     private func fixture() throws -> Fixture {
@@ -100,6 +102,24 @@ final class ScreenDeviceTests: XCTestCase {
         XCTAssertEqual(CaptureFloor.blockedSchemes.sorted(), fixture.blockedSchemes)
         XCTAssertEqual(CaptureFloor.browsers.sorted(), fixture.browsers)
         XCTAssertEqual(CapturePrivacy.privateWindowMarkers, fixture.privateWindowMarkers)
+    }
+
+    func testTheWindowsNamesAreTheOnesTheDesktopAppReads() throws {
+        let windows = try fixture().windows
+        XCTAssertEqual(CaptureFloor.windowsApps, windows.apps)
+        XCTAssertEqual(CaptureFloor.windowsBrowsers, windows.browsers)
+    }
+
+    func testTheServerRefusesTheWindowsNamesTheFixtureListsForAClientToo() throws {
+        let privacy = CapturePrivacy()
+        for item in try fixture().windows.cases {
+            let capture = ClientCapture(app: item.app, appName: item.app, title: item.title, url: item.url, trigger: "idle", lines: ["text"], redacted: true)
+            let skip = privacy.checkClient(capture)
+            switch (item.skip, skip) {
+            case (nil, nil), ("deniedApp", .deniedApp?), ("privateWindow", .privateWindow?), ("unsafeURL", .unsafeURL?): break
+            default: XCTFail("\(item.app) \(item.title): expected \(item.skip ?? "none"), got \(String(describing: skip))")
+            }
+        }
     }
 
     func testTheServerRefusesWhatTheFixtureSaysIsRefused() throws {
@@ -138,5 +158,12 @@ final class ScreenDeviceTests: XCTestCase {
         without.setExcluded(["outlook"])
         XCTAssertNotNil(without.checkApp(CaptureApp(bundleId: "outlook.exe", name: "Outlook")))
         XCTAssertNil(without.checkApp(CaptureApp(bundleId: "outlooks.exe", name: "Other")))
+    }
+
+    func testAWindowsProgramOnTheNeverCaptureListIsRefusedWithItsExe() {
+        let privacy = CapturePrivacy()
+        privacy.setExcluded(["secretapp"])
+        XCTAssertNotNil(privacy.checkClient(ClientCapture(app: "SecretApp.exe", appName: "Secret App", trigger: "idle", lines: ["x"], redacted: true)))
+        XCTAssertNil(privacy.checkClient(ClientCapture(app: "notepad.exe", appName: "Notepad", trigger: "idle", lines: ["x"], redacted: true)))
     }
 }

@@ -143,10 +143,19 @@ mod tests {
         for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
             assert_eq!(Shortcut::all_for(platform).contains(&Shortcut::ReplyDraft), offered_on(platform), "{platform:?}");
         }
-        // Windows lists its own seven, in the order of the page: the Mac's screen pictures and desktop agent are not there.
+        // Windows lists its own eight, in the order of the page: the Mac's screen pictures are not there, the desktop agent is.
         assert_eq!(
             Shortcut::all_for(Platform::Windows),
-            [Shortcut::OpenChat, Shortcut::ReplyDraft, Shortcut::CopyVersion, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting]
+            [
+                Shortcut::OpenChat,
+                Shortcut::ReplyDraft,
+                Shortcut::CopyVersion,
+                Shortcut::Voice,
+                Shortcut::Dictation,
+                Shortcut::Spoken,
+                Shortcut::Meeting,
+                Shortcut::DesktopAgent
+            ]
         );
         assert_eq!(
             Shortcut::all_for(Platform::Linux),

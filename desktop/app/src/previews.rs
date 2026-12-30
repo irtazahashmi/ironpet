@@ -1627,7 +1627,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         },
     )
     .replace("DESKTOP_CONTROL", &desktop_control_json(case))
-    .replace("VOICE_ON", if matches!(case, PagesCase::DesktopAgentOff) { "false" } else { "true" })
+    .replace("VOICE_ON", if matches!(case, PagesCase::DesktopAgentOff | PagesCase::DesktopAgentWindowsOff) { "false" } else { "true" })
     .replace("HAS_CAPTURE", if matches!(case, PagesCase::NoCapture) { "false" } else { "true" })
     .replace("CAPTURE_ON", if matches!(case, PagesCase::ScreenOff) { "false" } else { "true" })
     .replace("INBOX_ON", if matches!(case, PagesCase::InboxOff) { "false" } else { "true" }),
@@ -2076,6 +2076,9 @@ const TALK_SCROLL: f32 = 640.0;
 /// How far the Desktop agent page scrolls to show Triggers and Speech to text.
 const VOICE_SCROLL: f32 = 1750.0;
 
+/// How far the Desktop agent page scrolls on Windows to show the footer under its group.
+const WINDOWS_FOOTER_SCROLL: f32 = 1230.0;
+
 /// What a server that has the heard route and the talking settings publishes: the flag, Speak replies off, and the Mac's default words.
 const TALK_SUPPORTED: &str = r#", "talkDuringTask": true, "speakReplies": false,
     "stopWords": ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"],
@@ -2127,8 +2130,15 @@ fn desktop_control_json(case: PagesCase) -> String {
         | PagesCase::DesktopAgentVoiceFailed
         | PagesCase::DesktopAgentVoiceServer
         | PagesCase::DesktopAgentVoiceEmpty => full(true, "anthropic", "", "claude-sonnet-5-5", ""),
-        PagesCase::DesktopAgentOff => full(false, "anthropic", "", "claude-sonnet-5-5", ""),
-        PagesCase::DesktopAgentPermissions | PagesCase::DesktopLink | PagesCase::DesktopAgentTalkOld => {
+        PagesCase::DesktopAgentOff | PagesCase::DesktopAgentWindowsOff => full(false, "anthropic", "", "claude-sonnet-5-5", ""),
+        PagesCase::DesktopAgentPermissions
+        | PagesCase::DesktopLink
+        | PagesCase::DesktopAgentTalkOld
+        | PagesCase::DesktopAgentWindowsMic
+        | PagesCase::DesktopAgentWindowsOld
+        | PagesCase::DesktopAgentWindows
+        | PagesCase::DesktopAgentWindowsFooter
+        | PagesCase::DesktopAgentLinux => {
             full(true, "anthropic", "", "claude-sonnet-5-5", "")
         }
         // An older server publishes only the switch.
@@ -2227,6 +2237,12 @@ fn sample_desktop_agent(
         | PagesCase::DesktopAgentTalk
         | PagesCase::DesktopAgentTalkOld
         | PagesCase::DesktopAgentOff
+        | PagesCase::DesktopAgentWindowsMic
+        | PagesCase::DesktopAgentWindowsOff
+        | PagesCase::DesktopAgentWindowsOld
+        | PagesCase::DesktopAgentWindows
+        | PagesCase::DesktopAgentWindowsFooter
+        | PagesCase::DesktopAgentLinux
         | PagesCase::DesktopAgentPermissions => DesktopAgentModel::ready(rows).with_voice(DesktopVoice::with_triggers(Vec::new())),
         _ => DesktopAgentModel::default(),
     }
@@ -2847,6 +2863,15 @@ enum PagesCase {
     DesktopAgent,
     DesktopAgentOff,
     DesktopAgentPermissions,
+    /// The Desktop agent page on Windows: microphone not allowed, Desktop control and the voice switch off, a build before 19041, and
+    /// everything in order. And on Linux, where the page is one line.
+    DesktopAgentWindowsMic,
+    DesktopAgentWindowsOff,
+    DesktopAgentWindowsOld,
+    DesktopAgentWindows,
+    /// The same page scrolled to the footer under the Desktop agent group.
+    DesktopAgentWindowsFooter,
+    DesktopAgentLinux,
     DesktopAgentOld,
     /// The Desktop agent page scrolled to Speak replies and Talking to the helper, with the words changed, and the same rows on a server
     /// that cannot take them.
@@ -4093,6 +4118,84 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::DesktopAgent,
         pages: PagesCase::DesktopAgentPermissions,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-windows",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentWindows,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-windows-footer",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentWindowsFooter,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-windows-mic",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentWindowsMic,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-windows-off",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentWindowsOff,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-windows-old-build",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentWindowsOld,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-desktop-agent-linux",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::DesktopAgent,
+        pages: PagesCase::DesktopAgentLinux,
         panel: PanelCase::None,
     },
     Shot {
@@ -6223,6 +6326,22 @@ fn open_shot(
                     PagesCase::DesktopAgentPermissions => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Mac, Status::NotAllowed);
+                    }
+                    PagesCase::DesktopAgentWindowsMic => {
+                        view.preview_windows(ironpet_shell_core::permissions::Status::NotAllowed, 22631);
+                    }
+                    PagesCase::DesktopAgentWindowsOff | PagesCase::DesktopAgentWindows | PagesCase::DesktopAgentWindowsFooter => {
+                        view.preview_windows(ironpet_shell_core::permissions::Status::Allowed, 22631);
+                        if matches!(case_pages, PagesCase::DesktopAgentWindowsFooter) {
+                            view.preview_scroll(WINDOWS_FOOTER_SCROLL);
+                        }
+                    }
+                    PagesCase::DesktopAgentWindowsOld => {
+                        view.preview_windows(ironpet_shell_core::permissions::Status::Allowed, 18363);
+                    }
+                    PagesCase::DesktopAgentLinux => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::LinuxX11, Status::Unknown);
                     }
                     PagesCase::DesktopAgentOther => {
                         use ironpet_shell_core::server::ServerStatus;

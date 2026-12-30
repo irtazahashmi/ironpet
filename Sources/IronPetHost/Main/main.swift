@@ -76,6 +76,10 @@ struct IronPetHostMain {
             // A server that does not read its own screen keeps what desktop apps send.
             host.add(ClientHostCapture.hostExtension())
             #endif
+            #if os(Windows)
+            // The voice agent acts through the desktop app's tool channel, on this computer or another.
+            host.add(HostDesktopAgent.hostExtension())
+            #endif
             // A quit from the desktop app and SIGTERM end the host the same way: stop the agents, then exit 0.
             host.onQuit = { Task { @MainActor in await host.stop(); exit(0) } }
             for signalNumber in [SIGTERM, SIGINT] {

@@ -153,6 +153,18 @@ fn line(label: impl Into<SharedString>, help: Option<&'static str>, control: imp
         .child(div().flex_none().child(control))
 }
 
+/// A sentence that wraps over as many lines as it needs, and a control on the right. For a line that explains something, such as a
+/// notice, where an ellipsis would hide the reason.
+fn wrapped_line(text: impl Into<SharedString>, control: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .py_2()
+        .child(div().flex_1().min_w(px(0.0)).text_size(crate::ui::tpx(12.0)).child(text.into()))
+        .child(div().flex_none().child(control))
+}
+
 /// A title with its detail under it, which wraps, and a control on the right.
 fn shortcut_line(title: &'static str, detail: &'static str, control: impl IntoElement) -> Div {
     div()

@@ -221,7 +221,7 @@ impl Agent {
 
     /// The Desktop agent shortcut went down. It records, sends the recording, stops the run or resumes a paused one.
     pub fn press(&mut self, press: Press, cx: &mut Context<Self>) {
-        if !press.down || !cfg!(target_os = "macos") {
+        if !press.down || !cfg!(any(target_os = "macos", windows)) {
             return;
         }
         let model = self.model(cx);
@@ -252,7 +252,7 @@ impl Agent {
 
     /// "Hey <companion>" was heard: the mode turns on as for the shortcut, and the words after the phrase become the first request.
     pub fn wake(&mut self, rest: &str, cx: &mut Context<Self>) {
-        if !cfg!(target_os = "macos") {
+        if !cfg!(any(target_os = "macos", windows)) {
             return;
         }
         // With a server on another computer the phrase starts nothing until the voice agent is on for this computer.
@@ -670,7 +670,7 @@ impl Agent {
 
     /// Opens, closes and reports the windows to match what the server says. It runs after each change of the state.
     pub fn sync(&mut self, cx: &mut Context<Self>) {
-        if !cfg!(target_os = "macos") {
+        if !cfg!(any(target_os = "macos", windows)) {
             return;
         }
         let model = self.model(cx);
@@ -1080,6 +1080,9 @@ impl Agent {
                         return;
                     }
                     this.ink_wins.push(InkWin { handle, has_message });
+                    if let Slot::Open(avatar) = &this.avatar {
+                        let _ = avatar.update(cx, |_, window, _| lift(window));
+                    }
                     if has_message {
                         this.ensure_pointer(cx);
                     }
@@ -1385,10 +1388,10 @@ fn set_ignore_mouse(window: &Window, ignore: bool) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn ignore_mouse(_window: &Window) {}
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn set_ignore_mouse(_window: &Window, _ignore: bool) {}
 
 /// Leaves the window out of every screenshot and screen recording, so the agent never sees its own flame, card or marks.
@@ -1411,7 +1414,7 @@ fn keep_out_of_screenshots(window: &Window) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn keep_out_of_screenshots(_window: &Window) {}
 
 /// Moves the window so its top left corner is at `to` (y down from the main display's top left). AppKit's origin is the window's bottom
@@ -1436,7 +1439,7 @@ fn move_window(window: &Window, to: ScreenPoint, height: f64, primary_height: f6
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn move_window(_window: &Window, _to: ScreenPoint, _height: f64, _primary_height: f64) {}
 
 /// Whether the person asked the system for less motion.
@@ -1456,7 +1459,7 @@ fn reduce_motion() -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn reduce_motion() -> bool {
     false
 }
@@ -1484,7 +1487,7 @@ fn prepare_ink(window: &Window) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn prepare_ink(_window: &Window) {}
 
 /// The pointer in screen points, y down from the main display's top left corner (CoreGraphics' space, the same as GPUI's).
@@ -1498,7 +1501,128 @@ fn global_mouse() -> Option<(f64, f64)> {
     Some((location.x, location.y))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn global_mouse() -> Option<(f64, f64)> {
     None
+}
+
+// MARK: Windows
+//
+// The helper's windows on Windows are click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`), never take focus (`WS_EX_NOACTIVATE`) and stay out
+// of every capture (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 version 2004 or later). Positions the agent works in are GPUI's logical ones, and
+// `desktop_coords` converts them to the physical pixels Win32 uses, on the display that holds the point.
+
+/// The window's own HWND, for the Win32 calls below. None where the handle is not a Win32 one.
+#[cfg(windows)]
+fn hwnd_of(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else { return None };
+    Some(win32.hwnd.get() as windows_sys::Win32::Foundation::HWND)
+}
+
+/// Lets every click pass through the window to the app below it. The marker covers the display, and the person keeps working.
+#[cfg(windows)]
+fn ignore_mouse(window: &Window) {
+    set_ignore_mouse(window, true);
+}
+
+/// Lets clicks pass through the window (true) or takes them (false). The window never takes focus either way.
+#[cfg(windows)]
+fn set_ignore_mouse(window: &Window, ignore: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    };
+
+    let Some(hwnd) = hwnd_of(window) else { return };
+    // SAFETY: the handle is the window's own HWND, alive while `window` is borrowed, and this runs on the window's thread.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let wanted = if ignore { style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE } else { (style | WS_EX_LAYERED | WS_EX_NOACTIVATE) & !WS_EX_TRANSPARENT };
+        if wanted != style {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, wanted as i32);
+            // A layered window draws nothing until it has its attributes. Fully opaque keeps the look as it was.
+            SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        }
+    }
+}
+
+/// Leaves the window out of every screenshot and screen recording, so the agent never sees its own flame, card or marks. Windows 10
+/// before version 2004 does not know this, and the voice agent does not start there.
+#[cfg(windows)]
+fn keep_out_of_screenshots(window: &Window) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity;
+
+    /// `WDA_EXCLUDEFROMCAPTURE`.
+    const EXCLUDE_FROM_CAPTURE: u32 = 0x11;
+    let Some(hwnd) = hwnd_of(window) else { return };
+    // SAFETY: the handle is the window's own HWND and this runs on the window's thread, after the window exists.
+    unsafe { SetWindowDisplayAffinity(hwnd, EXCLUDE_FROM_CAPTURE) };
+}
+
+/// Moves the window so its top left corner is at `to`, a GPUI logical point.
+#[cfg(windows)]
+fn move_window(window: &Window, to: ScreenPoint, _height: f64, _primary_height: f64) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+
+    let Some(hwnd) = hwnd_of(window) else { return };
+    let Some((x, y)) = ironpet_shell_core::desktop_coords::logical_to_physical(&crate::desktop_control::displays(), to.x, to.y) else { return };
+    // SAFETY: the handle is the window's own HWND. The call moves the window and leaves its size, its place in the stack and focus.
+    unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x.round() as i32, y.round() as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+}
+
+/// Whether the person turned off animations in Windows (Settings, Accessibility, Visual effects).
+#[cfg(windows)]
+fn reduce_motion() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SystemParametersInfoW;
+
+    /// `SPI_GETCLIENTAREAANIMATION`.
+    const GET_CLIENT_AREA_ANIMATION: u32 = 0x1042;
+    let mut animations: i32 = 1;
+    // SAFETY: the out parameter is a BOOL, which is what this query writes.
+    let ok = unsafe { SystemParametersInfoW(GET_CLIENT_AREA_ANIMATION, 0, &mut animations as *mut i32 as *mut std::ffi::c_void, 0) } != 0;
+    ok && animations == 0
+}
+
+/// An ink window passes clicks and stays out of screenshots. It sits in the topmost band, and the avatar is raised above it afterwards
+/// (`lift`), because a window just made topmost lands on top of the band.
+#[cfg(windows)]
+fn prepare_ink(window: &Window) {
+    set_ignore_mouse(window, true);
+    keep_out_of_screenshots(window);
+    stack(window, true);
+}
+
+/// Puts the window on top of the topmost band, without taking focus or moving it.
+#[cfg(windows)]
+fn lift(window: &Window) {
+    stack(window, true);
+}
+
+#[cfg(windows)]
+fn stack(window: &Window, topmost: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE};
+
+    let Some(hwnd) = hwnd_of(window) else { return };
+    // SAFETY: the handle is the window's own HWND. The call only changes the z-order.
+    unsafe { SetWindowPos(hwnd, if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+}
+
+#[cfg(not(windows))]
+fn lift(_window: &Window) {}
+
+/// The pointer as a GPUI logical point: `GetCursorPos` gives physical pixels of the virtual screen.
+#[cfg(windows)]
+fn global_mouse() -> Option<(f64, f64)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    crate::screen_capture::aware();
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: `at` is a valid out pointer.
+    if unsafe { GetCursorPos(&mut at) } == 0 {
+        return None;
+    }
+    ironpet_shell_core::desktop_coords::physical_to_logical(&crate::desktop_control::displays(), f64::from(at.x), f64::from(at.y))
 }

@@ -312,5 +312,88 @@
    "url": null,
    "skip": "unsafeURL"
   }
- ]
+ ],
+ "windows": {
+  "_about": "Process names on Windows, lowercase and without .exe. apps are matched whole, browsers decide which windows may be private. Both lists also apply the shared appFragments.",
+  "apps": [
+   "1password",
+   "bitwarden",
+   "keepass",
+   "keepassxc",
+   "lastpass",
+   "dashlane",
+   "keeper",
+   "keeperpasswordmanager",
+   "enpass",
+   "protonpass",
+   "credentialuibroker",
+   "consent",
+   "logonui",
+   "lockapp",
+   "sechealthui"
+  ],
+  "browsers": [
+   "msedge",
+   "chrome",
+   "firefox",
+   "brave",
+   "opera",
+   "vivaldi",
+   "arc",
+   "zen"
+  ],
+  "cases": [
+   {
+    "app": "notepad",
+    "title": "notes.txt - Notepad",
+    "skip": null
+   },
+   {
+    "app": "1Password.exe",
+    "title": "Vault",
+    "skip": "deniedApp"
+   },
+   {
+    "app": "KeePassXC",
+    "title": "Database",
+    "skip": "deniedApp"
+   },
+   {
+    "app": "keepass",
+    "title": "Database",
+    "skip": "deniedApp"
+   },
+   {
+    "app": "CredentialUIBroker.exe",
+    "title": "Windows Security",
+    "skip": "deniedApp"
+   },
+   {
+    "app": "msedge",
+    "title": "Docs - InPrivate",
+    "skip": "privateWindow"
+   },
+   {
+    "app": "chrome.exe",
+    "title": "New Incognito tab - Google Chrome",
+    "skip": "privateWindow"
+   },
+   {
+    "app": "firefox",
+    "title": "Docs - Private Browsing",
+    "skip": "privateWindow"
+   },
+   {
+    "app": "msedge",
+    "title": "Docs - Microsoft Edge",
+    "skip": null,
+    "url": "https://example.com/page"
+   },
+   {
+    "app": "chrome.exe",
+    "title": "Docs - Google Chrome",
+    "skip": "unsafeURL"
+   }
+  ]
+ }
 }

@@ -147,6 +147,35 @@ final class DeviceDesktopScreenTests: XCTestCase {
         XCTAssertEqual(device.names, ["desktop_read", "desktop_press"], "the press was not retried")
     }
 
+    // S7: a window that runs as administrator ends the request with the app's sentence, and nothing is sent after it.
+    func testAWindowThatRunsAsAdministratorStopsTheRequestWithTheAppsSentence() async throws {
+        let tree = await screen.readTree()
+        let send = try id(of: "Archive", in: tree)
+        var told: [String] = []
+        screen.onLost = { told.append($0) }
+        let sentence = "Registry Editor runs as administrator, so ironpet cannot operate it."
+        device.replies["desktop_press"] = DeviceDesktopReply(text: sentence, isError: true)
+        let first = await screen.perform(DesktopToolCall(name: "press", args: ["id": send]), approved: true, ask: { _ in true })
+        XCTAssertTrue(first.isError)
+        XCTAssertEqual(told, [sentence])
+        let second = await screen.perform(DesktopToolCall(name: "press", args: ["id": send]), approved: true, ask: { _ in true })
+        XCTAssertTrue(second.isError)
+        XCTAssertEqual(told, [sentence], "told once")
+        XCTAssertEqual(device.names, ["desktop_read", "desktop_press"], "nothing was sent after it")
+    }
+
+    func testAnotherErrorDoesNotStopTheRequest() async throws {
+        let tree = await screen.readTree()
+        let send = try id(of: "Archive", in: tree)
+        var told: [String] = []
+        screen.onLost = { told.append($0) }
+        device.replies["desktop_press"] = DeviceDesktopReply(text: "This element cannot be pressed.", isError: true)
+        _ = await screen.perform(DesktopToolCall(name: "press", args: ["id": send]), approved: true, ask: { _ in true })
+        _ = await screen.perform(DesktopToolCall(name: "press", args: ["id": send]), approved: true, ask: { _ in true })
+        XCTAssertTrue(told.isEmpty)
+        XCTAssertEqual(device.names.filter { $0 == "desktop_press" }.count, 2)
+    }
+
     func testTheDeviceCanListAndFocusWindowsAndOpenAnApp() async {
         device.replies["desktop_windows"] = DeviceDesktopReply(text: #"[{"app":"Notes","title":"Shopping","front":true},{"app":"Mail","title":"Inbox","front":false}]"#)
         _ = await screen.readTree()

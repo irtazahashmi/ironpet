@@ -30,6 +30,8 @@ pub struct InputWatch {
     /// Held for its `Drop`, which stops the tap.
     #[cfg(target_os = "macos")]
     _tap: mac::Tap,
+    #[cfg(windows)]
+    _hooks: win::Hooks,
 }
 
 impl Drop for InputWatch {
@@ -48,10 +50,87 @@ impl InputWatch {
             RUNNING.store(true, Ordering::Relaxed);
             Ok(InputWatch { _tap: tap })
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            let hooks = win::Hooks::start(sender)?;
+            HEARS_KEYS.store(true, Ordering::Relaxed);
+            RUNNING.store(true, Ordering::Relaxed);
+            Ok(InputWatch { _hooks: hooks })
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = sender;
             Err("This computer has no input watch yet.".into())
+        }
+    }
+}
+
+/// The Windows watch: the two low-level hooks of `desktop_control`, whose filter drops this app's own injected input, feed the same
+/// relay the Mac's tap does. Esc, a click, a key and a scroll post at once. A pointer move posts at most once per 250 ms.
+#[cfg(windows)]
+mod win {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use ironpet_shell_core::input_watch::{Relay, Sender};
+
+    use crate::desktop_control::UserInputWatch;
+
+    pub struct Hooks {
+        hooks: Option<UserInputWatch>,
+        flusher: Option<std::thread::JoinHandle<()>>,
+        stopping: Arc<AtomicBool>,
+    }
+
+    impl Hooks {
+        pub fn start(sender: Sender) -> Result<Hooks, String> {
+            let began = Instant::now();
+            let sender = Arc::new(sender);
+            let relay = Arc::new(Mutex::new(Relay::new()));
+            let stopping = Arc::new(AtomicBool::new(false));
+            let hooks = {
+                let (sender, relay) = (sender.clone(), relay.clone());
+                UserInputWatch::start(move |input| {
+                    // The hooks' filter already dropped what ironpet injected, so no event here carries the own-event marker.
+                    let posted = relay.lock().ok().and_then(|mut relay| relay.feed(input.raw(), 0, began.elapsed()));
+                    if let Some(posted) = posted {
+                        sender.send(posted);
+                    }
+                })
+                .map_err(|e| match e {
+                    ironpet_shell_core::device_tools::desktop::SourceError::Failed(text) => text,
+                    other => format!("The input watch did not start: {other:?}"),
+                })?
+            };
+            // The end of a quick pointer move is held back for up to 250 ms. This posts it when no further event comes.
+            let flusher = {
+                let stopping = stopping.clone();
+                std::thread::Builder::new()
+                    .name("input-watch-flush".into())
+                    .spawn(move || {
+                        while !stopping.load(Ordering::Relaxed) {
+                            std::thread::sleep(Duration::from_millis(50));
+                            let posted = relay.lock().ok().and_then(|mut relay| relay.flush(began.elapsed()));
+                            if let Some(posted) = posted {
+                                sender.send(posted);
+                            }
+                        }
+                    })
+                    .ok()
+            };
+            Ok(Hooks { hooks: Some(hooks), flusher, stopping })
+        }
+    }
+
+    impl Drop for Hooks {
+        fn drop(&mut self) {
+            self.stopping.store(true, Ordering::Relaxed);
+            // Removing the hooks first means no event arrives while the flusher ends.
+            drop(self.hooks.take());
+            if let Some(flusher) = self.flusher.take() {
+                let _ = flusher.join();
+            }
         }
     }
 }

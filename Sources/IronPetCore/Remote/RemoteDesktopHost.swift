@@ -42,22 +42,38 @@ package struct RemoteDesktopHost {
         case remote
         /// A phone, a watch, a Mac, a desktop app without Full control, or one with no open tool channel.
         case refused
+        /// The desktop app on the server's own computer, on a server that has no adapters of its own (Windows): the agent acts through
+        /// the app's tool channel, as for another computer, and this answer says the channel is not open. It never passes.
+        case sameMachineNoChannel
     }
 
     /// The voice agent's gate. The desktop app on the server's own computer passes (`isSameMachineDesktop`). A desktop app on another
     /// computer passes only with all three: device kind `windows` (the desktop app's kind), Full control (`RemoteScope.desktop`, set by
     /// the user on the server's computer) and an open device tool channel from that device (`channelOpen`, read from the server's own
     /// channel table). The client's own Desktop control switch is checked by the client, which refuses every call when it is off.
-    package nonisolated static func voiceAgentAccess(_ device: RemoteDevice?, local: Bool, channelOpen: Bool) -> VoiceAgentAccess {
+    ///
+    /// `hostActsThroughDevice` is true on a server with no adapters of its own, which is the Windows server: the desktop app on its own
+    /// computer then passes as `remote` with its tool channel, and is refused as `sameMachineNoChannel` while the channel is not open.
+    /// A phone, or any device that is not the same-machine desktop app, gets what it got before.
+    package nonisolated static func voiceAgentAccess(_ device: RemoteDevice?, local: Bool, channelOpen: Bool, hostActsThroughDevice: Bool = false) -> VoiceAgentAccess {
         guard let device else { return .refused }
-        if isSameMachineDesktop(device, local: local) { return .sameMachine }
+        if isSameMachineDesktop(device, local: local) {
+            if !hostActsThroughDevice { return .sameMachine }
+            return channelOpen ? .remote : .sameMachineNoChannel
+        }
         if device.kind == .windows, device.has(RemoteScope.desktop), channelOpen { return .remote }
         return .refused
     }
 
-    package nonisolated static func mayUseVoiceAgent(_ device: RemoteDevice?, local: Bool, channelOpen: Bool) -> Bool {
-        voiceAgentAccess(device, local: local, channelOpen: channelOpen) != .refused
+    package nonisolated static func mayUseVoiceAgent(_ device: RemoteDevice?, local: Bool, channelOpen: Bool, hostActsThroughDevice: Bool = false) -> Bool {
+        switch voiceAgentAccess(device, local: local, channelOpen: channelOpen, hostActsThroughDevice: hostActsThroughDevice) {
+        case .sameMachine, .remote: return true
+        case .refused, .sameMachineNoChannel: return false
+        }
     }
+
+    /// What a same-machine desktop app reads when its tool channel is not open on a server that acts through it.
+    package static let channelClosedText = "Turn on Desktop control in the desktop app first."
 
     /// The one rule for every desktop-only route, including the runtime download of `POST /v1/chat/runtime`: the desktop app on the same
     /// computer (`isSameMachineDesktop`), or a device of kind `windows` that holds Full control. Nothing the client sends sets the

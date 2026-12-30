@@ -9,7 +9,7 @@ use ironpet_shell_core::desktop_agent_settings::{
 use ironpet_shell_core::desktop_agent_voice as voice;
 use ironpet_shell_core::shortcuts::Shortcut;
 
-use super::{button, framed, group, group_with, id, line, muted, text_line};
+use super::{button, framed, group, group_with, id, line, muted, text_line, wrapped_line};
 use crate::settings_view::{Effect, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
@@ -260,7 +260,8 @@ impl SettingsView {
                 da::turn_on_voice(&mut pages.form, client);
                 Effect::None
             }),
-            Notice::Permission(line) => crate::paste::open_system_settings(line.url),
+            Notice::Permission(line) if !line.url.is_empty() => crate::paste::open_system_settings(line.url),
+            Notice::Permission(_) => {}
         }
     }
 
@@ -268,10 +269,16 @@ impl SettingsView {
 
     pub(super) fn desktop_agent_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let model = &self.pages.desktop_agent;
+        // The system the permissions were read on: the real one, or the one a preview shows.
+        let platform = self.permissions.kind().platform();
+        // Linux: the one line, whatever else the model holds. Nothing else is drawn.
+        if platform == ironpet_shell_core::setup::Platform::Linux {
+            return vec![group(None, vec![text_line(da::LINUX_LINE)], None)];
+        }
         if let Some(text) = model.line() {
             let mut sections = vec![group(None, vec![text_line(text)], None)];
             if *model.place() == da::Place::OtherComputer {
-                sections.extend(self.voice_here_group(model.place_name(), cx));
+                sections.extend(self.voice_here_group(model.place_name(), false, cx));
             }
             return sections;
         }
@@ -283,23 +290,25 @@ impl SettingsView {
         }
         let form = &self.pages.form;
         let mut sections = Vec::new();
-        let notices = da::notices(form, &da::permission_lines(&self.permissions));
+        let notices = da::notices(form, &da::permission_lines_for(platform, &self.permissions));
         if !notices.is_empty() {
             let rows = notices
                 .into_iter()
                 .enumerate()
                 .map(|(ix, notice)| {
-                    let label = notice.button();
                     let text = notice.text().to_string();
+                    let Some(label) = notice.button() else {
+                        return text_line(text);
+                    };
                     let button = button(("agent-notice", ix), label, ui::palette().text).on_click(
                         cx.listener(move |this, _, _, cx| this.press_notice(notice.clone(), cx)),
                     );
-                    line(text, None, button)
+                    wrapped_line(text, button)
                 })
                 .collect();
             sections.push(group(None, rows, None));
         }
-        let rows = da::rows(form, &model.log_summary());
+        let rows = da::rows_for(platform, form, &model.log_summary());
         let mut agent_rows = Vec::new();
         let mut log_row = None;
         for row in &rows {
@@ -315,28 +324,34 @@ impl SettingsView {
         sections.push(group_with(
             Some(SharedString::from(da::TITLE)),
             agent_rows,
-            Some(voice::FOOTER.to_string()),
+            Some(da::footer_for(platform)),
         ));
         if let Some(row) = log_row {
             sections.push(group(None, vec![row], Some(da::LOG_HELP.to_string())));
+        }
+        // A Windows server on this computer acts through this app, so it has the switch a server elsewhere has.
+        if *model.place() == da::Place::Ready {
+            sections.extend(self.voice_here_group("this computer's server", true, cx));
         }
         sections.push(self.triggers_group(model, cx));
         sections.push(self.agent_speech_group(model, cx));
         sections
     }
 
-    /// "On this computer": the switch that lets the voice agent of a server on another computer listen and act here. Drawn on macOS only.
+    /// "On this computer": the switch that lets the voice agent of a server on another computer, or of a Windows server on this computer,
+    /// listen and act here. Drawn on a Mac and on Windows.
     /// It needs Desktop control, which the agent acts through, so without it the switch is off and says where to turn it on.
-    fn voice_here_group(&self, server_name: &str, cx: &mut Context<Self>) -> Option<Div> {
+    fn voice_here_group(&self, server_name: &str, same_computer: bool, cx: &mut Context<Self>) -> Option<Div> {
         #[allow(unused_mut)]
-        let mut inputs = ironpet_shell_core::voice_agent_here::read_inputs(false);
+        let mut inputs = ironpet_shell_core::voice_agent_here::read_inputs(same_computer);
         #[cfg(feature = "previews")]
         if let Some((voice, desktop)) = self.preview_voice_here {
             inputs.voice_switch_on = voice;
             inputs.desktop_control_on = desktop;
             inputs.supported_platform = true;
         }
-        if !inputs.supported_platform {
+        // A server on this Mac acts through its own adapters, so only a server elsewhere, or a Windows server, has these switches.
+        if !inputs.supported_platform || (same_computer && !inputs.host_acts_through_device) {
             return None;
         }
         let enabled = inputs.desktop_control_on;
@@ -356,11 +371,11 @@ impl SettingsView {
         if inputs.voice_switch_on && enabled {
             if let Some(missing) = da::permission_lines(&self.permissions).into_iter().find(|l| l.text.starts_with("Screen Recording")) {
                 let note = ironpet_shell_core::voice_agent_here::screen_recording_note(server_name);
-                let label = missing.button;
+                let label = missing.button.unwrap_or(da::OPEN_SYSTEM_SETTINGS);
                 let notice = da::Notice::Permission(missing);
                 let open = button("voice-here-screen-recording", label, ui::palette().text)
                     .on_click(cx.listener(move |this, _, _, cx| this.press_notice(notice.clone(), cx)));
-                rows.push(line(note, None, open));
+                rows.push(wrapped_line(note, open));
             }
         }
         Some(group(Some("On this computer"), rows, Some(footer)))
@@ -546,7 +561,7 @@ impl SettingsView {
                     super::stepper(id("stepper", "agent-pause"), true, up, down),
                 )
             }
-            Row::HelperLog { .. } => return None,
+            Row::HelperLog { .. } | Row::NotAvailable => return None,
         };
         let _ = form;
         Some(Self::captioned(row, body))

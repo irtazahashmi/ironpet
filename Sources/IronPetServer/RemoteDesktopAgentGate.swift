@@ -11,14 +11,18 @@ extension RemoteServer {
     }
 
     /// The gate of every `/v1/desktop-agent` route (`RemoteDesktopHost.voiceAgentAccess`). The desktop app on the server's own computer
-    /// passes with no remote calls. A desktop app on another computer passes with Full control and an open tool channel, and its calls
-    /// are the channel's. Everything else answers 403.
+    /// passes with no remote calls, except on a server with no adapters of its own (Windows), where it passes with its tool channel as
+    /// another computer does. A desktop app on another computer passes with Full control and an open tool channel, and its calls are the
+    /// channel's. Everything else answers 403.
     nonisolated func voiceGate(_ context: RemoteContext) async -> VoiceGate {
         guard let device = context.device else { return VoiceGate(refusal: Self.error(401, "unauthorized", "unauthorized")) }
         let local = context.local
         return await MainActor.run { [self] in
             let open = toolChannels.isReachable(deviceID: device.id)
-            switch RemoteDesktopHost.voiceAgentAccess(device, local: local, channelOpen: open) {
+            let throughDevice = api.desktopAgent?.actsThroughDevice ?? false
+            switch RemoteDesktopHost.voiceAgentAccess(device, local: local, channelOpen: open, hostActsThroughDevice: throughDevice) {
+            case .sameMachineNoChannel:
+                return VoiceGate(refusal: Self.error(403, "forbidden", RemoteDesktopHost.channelClosedText))
             case .sameMachine:
                 return VoiceGate(caller: DesktopAgentCaller(deviceID: device.id, name: device.name))
             case .remote:

@@ -201,9 +201,10 @@ mod tests {
             out.push(Shortcut::DesktopAgent);
             out
         } else if cfg!(windows) {
-            // Windows registers the reply draft right after the chat shortcut.
+            // Windows registers the reply draft right after the chat shortcut, and the desktop agent last.
             let mut out = vec![Shortcut::ReplyDraft];
             out.extend(list);
+            out.push(Shortcut::DesktopAgent);
             out
         } else {
             list

@@ -26,6 +26,43 @@ final class VoiceAgentOwnerTests: XCTestCase {
         XCTAssertFalse(RemoteDesktopHost.mayUseVoiceAgent(remote, local: false, channelOpen: false))
     }
 
+    /// A Windows server has no adapters of its own: the desktop app on its own computer acts through its tool channel, and without one
+    /// it reads the sentence that tells it to turn Desktop control on. A phone still fails.
+    func testAServerWithNoAdaptersSendsTheSameMachineAppThroughItsToolChannel() async {
+        let same = device("a", scopes: [], local: true)
+        func access(_ d: RemoteDevice?, local: Bool = true, open: Bool) -> RemoteDesktopHost.VoiceAgentAccess {
+            RemoteDesktopHost.voiceAgentAccess(d, local: local, channelOpen: open, hostActsThroughDevice: true)
+        }
+        XCTAssertEqual(access(same, open: true), .remote)
+        XCTAssertEqual(access(same, open: false), .sameMachineNoChannel)
+        XCTAssertFalse(RemoteDesktopHost.mayUseVoiceAgent(same, local: true, channelOpen: false, hostActsThroughDevice: true))
+        XCTAssertTrue(RemoteDesktopHost.mayUseVoiceAgent(same, local: true, channelOpen: true, hostActsThroughDevice: true))
+        XCTAssertEqual(RemoteDesktopHost.channelClosedText, "Turn on Desktop control in the desktop app first.")
+        XCTAssertEqual(access(device("f", kind: .phone, local: true), open: true), .refused, "a phone never passes")
+        XCTAssertEqual(access(device("p", kind: .phone), local: false, open: true), .refused)
+        XCTAssertEqual(access(device("b"), local: false, open: true), .remote, "another computer still passes with its channel")
+        XCTAssertEqual(access(device("b"), local: false, open: false), .refused)
+        XCTAssertEqual(access(same, local: false, open: true), .refused, "a request that did not come in on the loopback listener")
+        XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(same, local: true, channelOpen: false), .sameMachine, "a Mac server keeps its adapters")
+    }
+
+    /// A server with no voice agent engine answers 503 with the sentence for Mac or Windows.
+    func testTheTextOfAServerWithNoEngineNamesMacAndWindows() async {
+        XCTAssertEqual(DesktopAgentAPI.hostUnavailableText, "the voice agent runs on a Mac or Windows server")
+    }
+
+    /// The base screen of a Windows server refuses every call, and the refusal is counted.
+    func testTheBaseScreenOfAServerWithNoAdaptersRefusesEveryCall() async {
+        let calls = RefusingDeviceCalls()
+        do {
+            _ = try await calls.call("desktop_screenshot", [:])
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error as? DeviceDesktopFailure, .failed(DesktopHostAgent.refusalText))
+        }
+        XCTAssertEqual(calls.refused, 1)
+    }
+
     // MARK: The owner
 
     private var local: FakeScreen!
@@ -91,6 +128,37 @@ final class VoiceAgentOwnerTests: XCTestCase {
         XCTAssertTrue(phone.names.contains("desktop_press"), "\(phone.names)")
         XCTAssertTrue(local.performed.isEmpty, "the server's own adapters did nothing")
         XCTAssertEqual(local.reads, 0, "the server's own screen was not read")
+    }
+
+    /// S2 for an engine that acts only through a device (the Windows server): a step that sends asks first, and no press reaches the
+    /// device before `approve` or after `deny`.
+    func testASendStepOfARunThroughTheDeviceWaitsForApprovalAndDenyNeverPresses() async throws {
+        phone.replies["desktop_read"] = DeviceDesktopReply(text: DeviceDesktopScreenTests.read.replacingOccurrences(of: "\"Archive\"", with: "\"Send\""))
+        let send = try await {
+            let tree = await DeviceDesktopScreen(device: phone).readTree()
+            let line = try XCTUnwrap(tree.text.split(separator: "\n").first { $0.contains("Send") }, tree.text)
+            let open = try XCTUnwrap(line.firstIndex(of: "["))
+            let close = try XCTUnwrap(line.firstIndex(of: "]"))
+            return try XCTUnwrap(Int(line[line.index(after: open)..<close]))
+        }()
+        // Approved: the press goes out only after the answer.
+        provider = FakeProvider([[DesktopToolCall(name: "press", args: ["id": send])], [DesktopToolCall(name: "done", args: ["summary": "Sent.", "check": "sent"])]])
+        try api.start(transcript: "send it", caller: caller("b", remote: true))
+        try await waitUntil("the question shows") { self.runner.view.mode == .asking }
+        XCTAssertFalse(phone.names.contains("desktop_press"), "nothing pressed before the answer: \(phone.names)")
+        try api.approve(caller: caller("b", remote: true))
+        try await XCTUnwrap(api.currentRun).value
+        XCTAssertTrue(phone.names.contains("desktop_press"), "\(phone.names)")
+
+        // Denied: no press at all.
+        let pressed = phone.names.filter { $0 == "desktop_press" }.count
+        provider = FakeProvider([[DesktopToolCall(name: "press", args: ["id": send])], [DesktopToolCall(name: "done", args: ["summary": "Left it.", "check": "x"])]])
+        try api.start(transcript: "send it again", caller: caller("b", remote: true))
+        try await waitUntil("the question shows again") { self.runner.view.mode == .asking }
+        try api.deny(caller: caller("b", remote: true))
+        try await XCTUnwrap(api.currentRun).value
+        XCTAssertEqual(phone.names.filter { $0 == "desktop_press" }.count, pressed, "a denied step presses nothing")
+        XCTAssertTrue(local.performed.isEmpty)
     }
 
     func testARemoteRunIsNotOfferedTheToolsTheDeviceCannotDo() async throws {
