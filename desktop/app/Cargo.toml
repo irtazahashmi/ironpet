@@ -146,3 +146,5 @@ block2 = "0.6"
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile = "3"
+# Parses the icons in the test that checks they are SVG with one stroke width. Already in the lock through GPUI.
+roxmltree = "=0.21.3"

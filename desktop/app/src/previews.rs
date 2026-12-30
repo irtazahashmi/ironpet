@@ -1103,6 +1103,64 @@ fn spoken_pill(pill: ironpet_shell_core::spoken::Pill) -> crate::pill::Bar {
     crate::pill::Bar::Pill { title: pill.title().into(), subtitle, listening }
 }
 
+/// The icon sheet: each file name with its icon at 16 and 24 px, and two empty boxes beside them where the Swift sheet script draws the
+/// Mac's SF Symbol at the same sizes. The geometry is fixed so the script knows where each box is, see `ICON_SHEET_*`.
+const ICON_SHEET_COLS: usize = 4;
+const ICON_SHEET_CELL_W: f32 = 270.0;
+const ICON_SHEET_CELL_H: f32 = 40.0;
+const ICON_SHEET_HEADER_H: f32 = 24.0;
+
+struct IconSheet {
+    light: bool,
+}
+
+impl Render for IconSheet {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        let p = crate::ui::palette();
+        let slot = |width: f32, icon: Option<(&'static str, f32)>| {
+            let mut slot = div().w(px(width)).h(px(ICON_SHEET_CELL_H)).flex().items_center().justify_center();
+            if let Some((path, side)) = icon {
+                slot = slot.child(gpui::svg().path(path).size(px(side)).flex_none().text_color(rgb(p.text)));
+            }
+            slot
+        };
+        let label = |text: &'static str, width: f32| div().w(px(width)).text_size(px(10.0)).text_color(rgb(p.muted)).child(text);
+        let mut root = div().size_full().bg(rgb(p.content_bg)).flex().flex_col();
+        let mut header = div().h(px(ICON_SHEET_HEADER_H)).flex().items_center();
+        for _ in 0..ICON_SHEET_COLS {
+            header = header.child(
+                div().w(px(ICON_SHEET_CELL_W)).flex().items_center().pl(px(8.0))
+                    .child(label("file", 124.0)).child(label("Rust 16", 28.0)).child(label("Rust 24", 40.0)).child(label("Mac 16", 28.0)).child(label("Mac 24", 40.0)),
+            );
+        }
+        root = root.child(header);
+        let names = crate::assets::icon_files();
+        for row in names.chunks(ICON_SHEET_COLS) {
+            let mut line = div().h(px(ICON_SHEET_CELL_H)).flex().items_center();
+            for name in row {
+                let short: &'static str = name.trim_start_matches("icons/").trim_end_matches(".svg");
+                line = line.child(
+                    div().w(px(ICON_SHEET_CELL_W)).h(px(ICON_SHEET_CELL_H)).flex().items_center().pl(px(8.0))
+                        .child(div().w(px(124.0)).text_size(px(11.0)).text_color(rgb(p.text)).child(short))
+                        .child(slot(28.0, Some((*name, 16.0))))
+                        .child(slot(40.0, Some((*name, 24.0))))
+                        .child(slot(28.0, None))
+                        .child(slot(40.0, None)),
+                );
+            }
+            root = root.child(line);
+        }
+        root
+    }
+}
+
+/// The size of the icon sheet window in points.
+fn icon_sheet_size() -> (f32, f32) {
+    let rows = crate::assets::icon_files().len().div_ceil(ICON_SHEET_COLS);
+    (ICON_SHEET_COLS as f32 * ICON_SHEET_CELL_W, ICON_SHEET_HEADER_H + rows as f32 * ICON_SHEET_CELL_H)
+}
+
 /// The dictation bar or the voice pill, as the Mac draws them over the desktop.
 struct PillPreview {
     bar: crate::pill::Bar,
@@ -6971,6 +7029,9 @@ pub fn run(dir: PathBuf) {
                 })
                 .collect()
             };
+            let (sheet_w, sheet_h) = icon_sheet_size();
+            let sheet_light = theme == ThemeChoice::Light;
+            let icon_sheet = cx.open_window(options(sheet_w, sheet_h, false), move |_, cx| cx.new(|_| IconSheet { light: sheet_light }));
             let agent_windows: Vec<_> = sample_agent_views()
                 .into_iter()
                 .map(|(name, model)| (format!("desktop-agent-{name}"), cx.open_window(options(560.0, 380.0, false), move |_, cx| cx.new(|_| AgentPreview { model, light: theme == ThemeChoice::Light }))))
@@ -7210,6 +7271,13 @@ pub fn run(dir: PathBuf) {
                             eprintln!("ironpet: the {name} window did not open: {e}");
                             std::process::exit(1);
                         }
+                    }
+                }
+                match icon_sheet.await {
+                    Ok(handle) => images.push(("icon-sheet".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the icon sheet window did not open: {e}");
+                        std::process::exit(1);
                     }
                 }
                 for (name, task) in agent_windows {

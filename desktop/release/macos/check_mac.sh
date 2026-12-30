@@ -59,6 +59,7 @@ done
 "$here/check_updates.sh" "$APP" || exit 1
 framework="$APP/Contents/Frameworks/Sparkle.framework"
 [ -f "$APP/Contents/Resources/AppIcon.icns" ] || fail "no AppIcon.icns"
+[ -s "$APP/Contents/Resources/LICENSE-lucide.txt" ] || fail "Contents/Resources/LICENSE-lucide.txt is missing or empty"
 [ "$(key CFBundleIconFile)" = "AppIcon" ] || fail "CFBundleIconFile is not AppIcon"
 
 exe="$APP/Contents/MacOS/$APP_EXECUTABLE"

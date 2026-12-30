@@ -29,6 +29,7 @@ on:
   pull_request:
     paths:
       - "desktop/release/macos/**"
+      - "desktop/app/assets/LICENSE-lucide.txt"
       - "desktop/release/check_schema.sh"
       - "desktop/release/check_acp_dir.sh"
       - "desktop/release/check_acp.sh"

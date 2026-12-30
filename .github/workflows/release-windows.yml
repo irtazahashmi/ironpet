@@ -32,6 +32,7 @@ on:
       - .github/workflows/release-windows.yml
       - desktop/release/check_chat.sh
       - desktop/release/package.sh
+      - desktop/app/assets/LICENSE-lucide.txt
 
 permissions:
   contents: read

@@ -30,10 +30,12 @@ chmod +x objdump
 
 run() { IRONPET_SCHEMA="${IRONPET_SCHEMA-7}" HOST_EXE=IronPetHost.exe DESKTOP_EXE=ironpet.exe FRONT_EXE="${FRONT_EXE-ironpet-front.exe}" SPEECH_EXE="${SPEECH_EXE-ironpet-speech.exe}" PETS_DIR=pets ACP_DIR="${ACP_DIR_FOR_TEST:-acp}" DLL_DIRS="$work/swift:$work/vcpkg" SYSTEM_DIR="$work/sys" OBJDUMP="$work/objdump" bash "$here/package.sh" stage; }
 run 2> log
-want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe README.txt VCRUNTIME140.dll acp/claude.mjs acp/codex.mjs acp/pi.mjs ironpet-front.exe ironpet-speech.exe ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
+want="BlocksRuntime.dll Foundation.dll IronPet.cmd IronPet.ps1 IronPetHost.exe LICENSE-lucide.txt README.txt VCRUNTIME140.dll acp/claude.mjs acp/codex.mjs acp/pi.mjs ironpet-front.exe ironpet-speech.exe ironpet.exe msvcp140.dll pets/ghost.png sqlite3.dll swiftCore.dll"
 got=$(cd stage && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 if [ "$got" != "$want" ]; then echo "FAIL: staged [$got], want [$want]" >&2; exit 1; fi
-echo "ok   stages the executables, their DLL tree, the C++ runtime, the pets and the launcher"
+echo "ok   stages the executables, their DLL tree, the C++ runtime, the pets, the launcher and the Lucide licence"
+head -1 stage/LICENSE-lucide.txt | grep -q '^lucide-static [0-9]' || { echo "FAIL: LICENSE-lucide.txt does not start with the Lucide version" >&2; exit 1; }
+grep -q 'ISC License' stage/LICENSE-lucide.txt || { echo "FAIL: LICENSE-lucide.txt has no licence text" >&2; exit 1; }
 # Windows' own DLLs stay out.
 if ls stage | grep -qi 'kernel32\|ucrtbase\|api-ms'; then echo "FAIL: a system DLL was copied" >&2; exit 1; fi
 echo "ok   leaves Windows' own DLLs out"
