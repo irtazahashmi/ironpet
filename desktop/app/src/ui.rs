@@ -548,6 +548,19 @@ pub fn claims_press<T: gpui::InteractiveElement>(element: T) -> T {
     }
 }
 
+/// A click on a button inside a clickable row. GPUI hands a click to the child and then to every parent with an `on_click`, so a
+/// button in a row would also run the row's handler. `on_own_click` stops the click at the button.
+pub trait OwnClick: gpui::StatefulInteractiveElement + Sized {
+    fn on_own_click(self, listener: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static) -> Self {
+        self.on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            listener(event, window, cx);
+        })
+    }
+}
+
+impl<T: gpui::StatefulInteractiveElement> OwnClick for T {}
+
 /// Which edge of its control an overlay lines up with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {

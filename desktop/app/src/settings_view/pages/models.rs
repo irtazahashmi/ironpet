@@ -122,13 +122,36 @@ impl SettingsView {
         div().flex().flex_col().gap_1().py_2().child(head).child(body)
     }
 
-    fn model_button(&self, action: &RowAction, row_id: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// An icon button with a tooltip for Download, Cancel download, Retry and Delete, and a text button for Use for this. The
+    /// trash is red.
+    fn model_button(&self, action: &RowAction, row_id: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
-        let colour = if *action == RowAction::Delete { p.bad } else { p.text };
         let (kind, action, row_id) = (action.verb(), action.clone(), row_id.to_string());
-        button(id(&format!("models-{kind}"), &row_id), action.label(), colour).on_click(cx.listener(move |this, _, _, cx| {
-            this.models_run(action.clone(), row_id.clone(), cx);
-        }))
+        let key = id(&format!("models-{kind}"), &row_id);
+        let run = cx.listener({
+            let (action, row_id) = (action.clone(), row_id.clone());
+            move |this, _, _, cx| this.models_run(action.clone(), row_id.clone(), cx)
+        });
+        let (Some(icon), Some(tip)) = (action.icon(), action.tooltip()) else {
+            return button(key, action.label(), p.text).on_click(run).into_any_element();
+        };
+        let colour = if action == RowAction::Delete { p.bad } else { p.text };
+        div()
+            .id(key)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(24.0))
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|s| s.bg(ui::field_hover_fill()))
+            .role(gpui::Role::Button)
+            .aria_label(tip.clone())
+            .tooltip(ui::tooltip(tip))
+            .child(gpui::svg().path(icon).size(px(14.0)).flex_none().text_color(rgb(colour)))
+            .on_click(run)
+            .into_any_element()
     }
 
     /// Runs a button of a row.

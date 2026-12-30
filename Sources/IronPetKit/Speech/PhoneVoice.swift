@@ -141,7 +141,7 @@ public enum SpeechModelCatalog {
             license: "CC BY 4.0"),
         SpeechModel(
             id: .whisperTurbo, kind: .transcription, name: "Whisper Large v3 Turbo",
-            detail: "Hears 99 languages, including Serbian. Slower than Parakeet and less accurate in English.",
+            detail: "Hears 99 languages. Slower than Parakeet and less accurate in English.",
             estimatedBytes: 632_000_000,
             languages: whisperLanguages, languageCount: 99,
             // English WER 7.83 % is the Open ASR leaderboard average for openai/whisper-large-v3-turbo, cited in issue #546. Whisper has
@@ -151,7 +151,7 @@ public enum SpeechModelCatalog {
             license: "MIT"),
         SpeechModel(
             id: .whisperLargeV3, kind: .transcription, name: "Whisper Large v3",
-            detail: "Hears 99 languages, including Serbian. The most accurate Whisper, but slower than Turbo and it uses more memory.",
+            detail: "Hears 99 languages. The most accurate Whisper, but slower than Turbo and it uses more memory.",
             // The 626 MB compressed build of the 2024-09-30 weights in argmaxinc/whisperkit-coreml.
             estimatedBytes: 626_000_000,
             languages: whisperLanguages, languageCount: 99,
@@ -173,7 +173,7 @@ public enum SpeechModelCatalog {
             license: "Apache 2.0"),
         SpeechModel(
             id: .supertonic3, kind: .speech, name: "Supertonic-3",
-            detail: "Speaks 31 languages, including German and Croatian.",
+            detail: "Speaks 31 languages.",
             estimatedBytes: 175_000_000,
             languages: supertonicLanguages, languageCount: 31,
             // Size is the measured 174.7 MB on disk (ANE int4 build, voices included). English only: 1.02 % round-trip WER and 81 ms p50 per phrase for the int4 build on an M5 Pro, from FluidAudio
@@ -204,7 +204,7 @@ public enum SpeechModelCatalog {
     /// Mac's Settings, Models page does not list it either.
     public static let hostWhisperSmall = SpeechModel(
         id: .whisperSmall, kind: .transcription, name: "Whisper Small",
-        detail: "Hears 99 languages, including Serbian. Runs on the processor and is much faster than Large v3 Turbo, with more mistakes.",
+        detail: "Hears 99 languages. Runs on the processor and is much faster than Large v3 Turbo, with more mistakes.",
         // ggml-small.bin of whisper.cpp (487,601,967 bytes).
         estimatedBytes: 488_000_000,
         languages: whisperLanguages, languageCount: 99,

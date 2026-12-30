@@ -14,7 +14,7 @@ use ironpet_shell_core::tasks::{is_day, AddForm, DueChoice, TaskEdit};
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
-use crate::ui;
+use crate::ui::{self, OwnClick};
 
 /// The menu that is open under the header.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -493,10 +493,7 @@ impl TasksView {
         element
             .tab_index(0)
             .focus_visible(|s| s.bg(ui::field_hover_fill()))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                press(window, cx)
-            })
+            .on_own_click(move |_, window, cx| press(window, cx))
             .on_key_down(move |event, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     cx.stop_propagation();
@@ -646,8 +643,10 @@ impl TasksView {
         let action = if ticked { RowAction::Reopen } else { RowAction::Tick };
         let press = Self::act(cx, move |this, _, cx| if ticked { this.reopen(&task_id, cx) } else { this.tick(&task_id, cx) });
         let name = action.name(&task.title);
+        let key = task.id.clone();
         let boxed = div()
             .id(id)
+            .debug_selector(move || format!("inbox-check-{key}"))
             .size(px(18.0))
             .flex_none()
             .flex()
@@ -756,7 +755,7 @@ impl TasksView {
                 let panel = menu_open.then(|| self.due_panel(&date_id, cx));
                 let button = Self::pressable(Self::icon_button(("date", ix), "icons/calendar.svg", RowAction::ChangeDue, &task.title), date);
                 row.child(ui::dropdown(("date-overlay", ix), button, ui::Edge::Right, panel, move |window, app| close(window, app)).flex_none())
-                    .child(Self::pressable(Self::icon_button(("remove", ix), "icons/x.svg", RowAction::Remove, &task.title), remove))
+                    .child(Self::pressable(Self::icon_button(("remove", ix), "icons/x.svg", RowAction::Remove, &task.title).debug_selector(move || format!("inbox-remove-{ix}")), remove))
             })
             .when(!active, |row| match due {
                 Some(due) => row.child(
@@ -2096,6 +2095,25 @@ mod view_tests {
         });
         view.update(vcx, |view, cx| view.reopen("t1", cx));
         assert_eq!(sent(&rx), [TaskCommand::Reopen("t1".into())]);
+    }
+
+    /// A button inside a row acts alone: the click does not also open the row's details.
+    #[gpui::test]
+    fn the_remove_and_tick_buttons_of_a_row_do_not_open_its_details(cx: &mut TestAppContext) {
+        let (view, _state, rx, vcx) = view(cx);
+        vcx.simulate_resize(gpui::size(px(900.0), px(700.0)));
+        // The remove button shows while the pointer is over the row.
+        view.update(vcx, |view, cx| {
+            view.hover = Some("t1".into());
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        click(vcx, "inbox-remove-0");
+        assert!(view.update(vcx, |view, _| view.panel.is_none()), "Remove did not open the details");
+        assert!(matches!(sent(&rx).as_slice(), [TaskCommand::Delete(_)]), "Remove deleted the item");
+        click(vcx, "inbox-check-t2");
+        assert!(view.update(vcx, |view, _| view.panel.is_none()), "the tick did not open the details");
+        assert!(matches!(sent(&rx).as_slice(), [TaskCommand::Complete(_)]), "the tick completed the item");
     }
 
     #[gpui::test]

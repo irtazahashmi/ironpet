@@ -2363,13 +2363,13 @@ fn sample_models_page(case: PagesCase) -> ironpet_shell_core::models_page::Model
     parakeet.in_use_text = Some(if server { "In use: wake word, desktop agent" } else { "In use: dictation, voice notes, voice mode, meetings, wake word, desktop agent" }.into());
     parakeet.delete_confirmation = Some("Parakeet Ultra is used for wake word, desktop agent. Deleting it turns these off until you download it again. Delete it?".into());
     let mut turbo = rated(
-        row("whisper", "Whisper Large v3 Turbo", "Hears 99 languages, including Serbian. Slower than Parakeet and less accurate in English.", 632_000_000, "ready", &["use", "delete"]),
+        row("whisper", "Whisper Large v3 Turbo", "Hears 99 languages. Slower than Parakeet and less accurate in English.", 632_000_000, "ready", &["use", "delete"]),
         "not rated",
         None,
         ratings("B", "?", "?"),
     );
     let mut large = rated(
-        row("whisperLargeV3", "Whisper Large v3", "Hears 99 languages, including Serbian. The most accurate Whisper, but slower than Turbo and it uses more memory.", 626_000_000, "notDownloaded", &["download"]),
+        row("whisperLargeV3", "Whisper Large v3", "Hears 99 languages. The most accurate Whisper, but slower than Turbo and it uses more memory.", 626_000_000, "notDownloaded", &["download"]),
         "not rated",
         None,
         ratings("B", "?", "?"),

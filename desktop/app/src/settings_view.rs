@@ -1434,6 +1434,10 @@ impl SettingsView {
                     ui::dialog_card(420.0).child(self.add_rule_card(cx)),
                 )
         });
+        // Removing a pet asks first, in a dialog over the page.
+        let remove_sheet = self.pet_confirm.clone().and_then(|id| self.remove_pet_card(&id, cx)).map(|card| {
+            ui::dialog_scrim().id("remove-pet-sheet").debug_selector(|| "remove-pet-sheet".to_string()).child(ui::dialog_card(340.0).child(card))
+        });
         div()
             .id("settings-root")
             .track_focus(&self.menu_focus)
@@ -1461,6 +1465,7 @@ impl SettingsView {
                     .child(ui::pinned(ui::view_header(self.tab.label()))),
             )
             .children(sheet)
+            .children(remove_sheet)
             .children((self.tab == SettingsTab::Models).then(|| self.delete_model_sheet(cx)).flatten())
     }
 }
@@ -1833,7 +1838,17 @@ mod tests {
                         (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
                     }
                 } else if line.starts_with("GET /v1/agent-records") {
-                    (200, r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"cursor","enabled":true,"instructions":""},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":false,"instructions":""}]}"#.to_string())
+                    (200, r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"cursor","enabled":true,"instructions":""},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":false,"instructions":"","pet":"/pets/bunny.png"}]}"#.to_string())
+                } else if line.starts_with("GET /v1/assets/manifest") {
+                    (200, r#"{"assets":[{"id":"sprite:ghost.png","kind":"spritesheet","name":"ghost.png","sha256":"h-ghost"},{"id":"sprite:bunny.png","kind":"spritesheet","name":"bunny.png","sha256":"h-bunny"}]}"#.to_string())
+                } else if line.starts_with("GET /v1/assets/") {
+                    let png = sample_sheet_png();
+                    log.lock().unwrap().push(format!("{line} {body}"));
+                    let head = format!("HTTP/1.1 200 X\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len());
+                    let mut out = stream;
+                    out.write_all(head.as_bytes()).unwrap();
+                    out.write_all(&png).unwrap();
+                    continue;
                 } else if line.starts_with("PATCH /v1/agent-records/agent-2") {
                     (200, r#"{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":true,"instructions":""}"#.to_string())
                 } else if line.starts_with("DELETE /v1/agent-records/agent-2") {
@@ -1861,6 +1876,18 @@ mod tests {
             }
         });
         (url, seen)
+    }
+
+    /// A sprite sheet in the atlas size, one flat colour, as a PNG.
+    fn sample_sheet_png() -> Vec<u8> {
+        static PNG: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        PNG.get_or_init(|| {
+            let mut bytes = Vec::new();
+            let image = image::RgbaImage::from_pixel(1536, 2288, image::Rgba([200, 120, 40, 255]));
+            image.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+            bytes
+        })
+        .clone()
     }
 
     fn wait_for(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
@@ -1965,6 +1992,131 @@ mod tests {
         window.update(cx, |v, _, cx| v.remove_pet("agent-2".into(), cx)).unwrap();
         wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_none()).unwrap());
         assert!(!window.read_with(cx, |v, _| v.pages.pets.can_remove("agent-1")).unwrap());
+    }
+
+    #[gpui::test]
+    fn each_pet_row_gets_its_idle_image_once_the_sheets_load(cx: &mut TestAppContext) {
+        let (url, _seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.loaded() && v.thumb_of.len() == 2).unwrap());
+        window
+            .read_with(cx, |v, _| {
+                for id in ["agent-1", "agent-2"] {
+                    let hash = v.thumb_of.get(id).unwrap_or_else(|| panic!("{id} has no thumb entry"));
+                    assert!(v.thumbs.contains_key(hash), "{id} has no image under {hash:?}");
+                }
+            })
+            .unwrap();
+    }
+
+    /// A settings view over the sample host with its pets loaded, in a window that shows the Pets list.
+    fn pets_view(
+        cx: &mut TestAppContext,
+    ) -> (gpui::WindowHandle<SettingsView>, gpui::VisualTestContext, Arc<Mutex<Vec<String>>>, tempfile::TempDir) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(600.0)));
+        wait_for(&mut vcx, |cx| window.read_with(cx, |v, _| v.pages.pets.loaded()).unwrap());
+        vcx.run_until_parked();
+        (window, vcx, seen, dir)
+    }
+
+    fn click_selector(vcx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+
+    fn deletes(seen: &Arc<Mutex<Vec<String>>>) -> usize {
+        seen.lock().unwrap().iter().filter(|l| l.starts_with("DELETE /v1/agent-records")).count()
+    }
+
+    #[gpui::test]
+    fn the_trash_button_asks_in_a_dialog_and_does_not_open_the_pet(cx: &mut TestAppContext) {
+        let (window, mut vcx, seen, _dir) = pets_view(cx);
+        click_selector(&mut vcx, "pet-remove-2");
+        window.read_with(&vcx, |v, _| {
+            assert_eq!(v.pet_open, None, "the row did not open");
+            assert_eq!(v.pet_confirm.as_deref(), Some("agent-2"));
+        })
+        .unwrap();
+        assert!(vcx.debug_bounds("remove-pet-sheet").is_some(), "the dialog is drawn");
+        assert!(vcx.debug_bounds("remove-pet-cancel").is_some() && vcx.debug_bounds("remove-pet-confirm").is_some());
+        assert_eq!(super::pages::remove_pet_title("Bunny"), "Remove Bunny?");
+        assert_eq!(deletes(&seen), 0, "asking deletes nothing");
+
+        // Cancel keeps the pet.
+        click_selector(&mut vcx, "remove-pet-cancel");
+        assert!(vcx.debug_bounds("remove-pet-sheet").is_none(), "Cancel closed the dialog");
+        assert_eq!(deletes(&seen), 0);
+        assert!(window.read_with(&vcx, |v, _| v.pages.pets.get("agent-2").is_some()).unwrap());
+
+        // Remove deletes it.
+        click_selector(&mut vcx, "pet-remove-2");
+        click_selector(&mut vcx, "remove-pet-confirm");
+        wait_for(&mut vcx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_none()).unwrap());
+        assert_eq!(deletes(&seen), 1);
+        assert_eq!(window.read_with(&vcx, |v, _| (v.pet_open.clone(), v.pet_confirm.clone())).unwrap(), (None, None));
+    }
+
+    #[gpui::test]
+    fn the_switch_changes_only_enabled_and_a_click_elsewhere_on_the_row_opens_the_page(cx: &mut TestAppContext) {
+        let (window, mut vcx, seen, _dir) = pets_view(cx);
+        click_selector(&mut vcx, "pet-on-2");
+        wait_for(&mut vcx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_some_and(|p| p.enabled)).unwrap());
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/agent-records/agent-2 HTTP/1.1 {"enabled":true}"#));
+        assert_eq!(window.read_with(&vcx, |v, _| v.pet_open.clone()).unwrap(), None, "the switch did not open the page");
+
+        // The row's left edge is the pet's image, and a click there opens the page.
+        let row = vcx.debug_bounds("pet-row-2").expect("the row is drawn");
+        vcx.simulate_click(gpui::point(row.left() + gpui::px(10.0), row.center().y), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(window.read_with(&vcx, |v, _| v.pet_open.clone()).unwrap().as_deref(), Some("agent-2"));
+    }
+
+    #[gpui::test]
+    fn a_pets_page_shows_only_its_own_settings_and_the_shared_groups_stay_on_the_list(cx: &mut TestAppContext) {
+        let (window, mut vcx, seen, _dir) = pets_view(cx);
+        assert!(vcx.debug_bounds("chat-background").is_some(), "the list page shows the background");
+        let on_list = window.update(&mut vcx, |v, _, cx| v.general_page(cx).len()).unwrap();
+        assert!(on_list > 1);
+        click_selector(&mut vcx, "pet-row-2");
+        let on_page = window.update(&mut vcx, |v, _, cx| v.general_page(cx).len()).unwrap();
+        assert_eq!(on_page, 1, "a pet's page is one section list of its own");
+        assert!(vcx.debug_bounds("pet-done").is_some(), "Done is on the page");
+        assert!(vcx.debug_bounds("chat-background").is_none(), "the background is not on a pet's page");
+        assert!(vcx.debug_bounds("pet-row-2").is_none(), "the list is not on a pet's page");
+
+        // A shared setting is one write of the shared key, whichever pet is open.
+        window.update(&mut vcx, |v, _, cx| v.choose_background("dusk".into(), cx)).unwrap();
+        wait_for(&mut vcx, |_| seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/settings HTTP/1.1 {"chat":{"background":"dusk"}}"#));
+        let patches: Vec<String> = seen.lock().unwrap().iter().filter(|l| l.starts_with("PATCH")).cloned().collect();
+        assert_eq!(patches, [r#"PATCH /v1/settings HTTP/1.1 {"chat":{"background":"dusk"}}"#.to_string()], "no per-pet write");
+        click_selector(&mut vcx, "pet-done");
+        assert!(vcx.debug_bounds("chat-background").is_some(), "the shared groups are back on the list");
     }
 
     #[gpui::test]

@@ -38,7 +38,7 @@ mod updates;
 
 use super::{AddScope, Effect, Field, OpenMemory, OpenScreen, PageInputs, SettingsView, Synced};
 use crate::text_input::{InputEvent, TextInput};
-use crate::ui::{self, button, framed, heading, muted, pill};
+use crate::ui::{self, button, framed, heading, muted, pill, OwnClick};
 use ironpet_shell_core::shortcuts::{self, Shortcut};
 
 /// What the Memory page's source switches do, as the Mac words it.
@@ -102,6 +102,11 @@ fn reply_draft_note(platform: reply_draft_settings::Platform) -> String {
 }
 const BACKGROUND_NOTE: &str = "Shown behind the messages. A custom image is copied into ~/.ironpet/backgrounds on the host and scaled to fill the panel.";
 const USAGE_TABLE_NOTE: &str = "A dash means the harness or provider did not report it. Time is the turn length for pets and the audio length the provider reported for transcription.";
+
+/// The question of the dialog that removes a pet, as the Mac's alert words it.
+pub(super) fn remove_pet_title(name: &str) -> String {
+    format!("Remove {name}?")
+}
 
 /// A section: an optional heading, rows in a card, and a note under it.
 fn group(title: Option<&'static str>, rows: Vec<Div>, note: Option<String>) -> Div {
@@ -2157,13 +2162,15 @@ impl SettingsView {
     }
 
     /// General: the pets, the chat background, the paste limits, the agent the chat uses and the app's own settings.
-    fn general_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    pub(super) fn general_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let p = ui::palette();
         let model = &self.model;
-        let mut sections = match &self.pet_open {
-            Some(id) if self.pages.pets.get(id).is_some() => vec![self.pet_details(id, cx)],
-            _ => vec![self.pets_group(cx)],
-        };
+        // A pet's page shows only that pet's own settings. The background, pasted text, agent and the rest are shared by every pet, so
+        // they stay on the list.
+        if let Some(id) = self.pet_open.as_deref().filter(|id| self.pages.pets.get(id).is_some()) {
+            return vec![self.pet_details(id, cx)];
+        }
+        let mut sections = vec![self.pets_group(cx)];
         sections.push(self.background_group(cx));
         sections.push(group(
             Some("Pasted text"),
@@ -2313,6 +2320,7 @@ impl SettingsView {
             let switch_id = record.id.clone();
             let remove_id = record.id.clone();
             let on = record.enabled;
+            let number = record.number;
             let harness = self
                 .model
                 .agents()
@@ -2326,31 +2334,36 @@ impl SettingsView {
                 record.name.clone()
             };
             let can_remove = pets.can_remove(&record.id);
-            let asked = self.pet_confirm.as_deref() == Some(record.id.as_str());
+            // The trash button asks in a dialog. A pet that cannot be removed still takes the click, so the row does not open.
             let trash = div()
                 .id(("pet-remove", record.number as usize))
+                .debug_selector(move || format!("pet-remove-{number}"))
                 .flex()
                 .items_center()
                 .px_1()
                 .h(px(22.0))
                 .rounded_md()
-                .when(asked, |c| c.bg(crate::ui::field_fill()).text_color(rgb(p.bad)).text_size(crate::ui::tpx(12.0)).child("Remove?"))
-                .when(!asked, |c| c.child(glyph("icons/trash.svg", 14.0, p.muted)))
+                .child(glyph("icons/trash.svg", 14.0, p.muted))
                 .opacity(if can_remove { 1.0 } else { 0.3 })
-                .when(can_remove, |c| {
-                    c.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.remove_pet(remove_id.clone(), cx)))
-                });
+                .when(can_remove, |c| c.cursor_pointer())
+                .on_own_click(cx.listener(move |this, _, _, cx| {
+                    if can_remove {
+                        this.ask_remove_pet(remove_id.clone(), cx);
+                    }
+                }));
             let mut right = div().flex().items_center().gap_3().child(glyph("icons/chevron-right.svg", 11.0, p.muted));
             if !record.is_first() {
                 right = right.child(
                     ui::switch(("pet-on", record.number as usize), on, true)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_pet_field(switch_id.clone(), serde_json::json!({ "enabled": !on }), cx))),
+                        .debug_selector(move || format!("pet-on-{number}"))
+                        .on_own_click(cx.listener(move |this, _, _, cx| this.set_pet_field(switch_id.clone(), serde_json::json!({ "enabled": !on }), cx))),
                 );
             }
             right = right.child(trash);
             rows.push(div().child(
                 div()
                     .id(("pet-row", record.number as usize))
+                    .debug_selector(move || format!("pet-row-{number}"))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -2381,6 +2394,36 @@ impl SettingsView {
         }
         rows.push(div().py_2().child(div().child(button("add-pet", "Add pet", p.text).on_click(cx.listener(|this, _, _, cx| this.add_pet(cx))))));
         group(Some("Pets"), rows, Some(ironpet_shell_core::pet_records::PETS_NOTE.to_string()))
+    }
+
+    /// The dialog that asks before a pet is removed, as the Mac's alert does: the pet's name in the title, Cancel and a red Remove.
+    pub(super) fn remove_pet_card(&self, id: &str, cx: &mut Context<Self>) -> Option<Div> {
+        let p = ui::palette();
+        let record = self.pages.pets.get(id)?;
+        let remove_id = id.to_string();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(remove_pet_title(&record.name)))
+                .child(muted("Its chats and automations stay on disk but are no longer listed."))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(ui::dialog_text_button("remove-pet-cancel", "Cancel", p.text).debug_selector(|| "remove-pet-cancel".to_string()).on_own_click(cx.listener(|this, _, _, cx| {
+                            this.pet_confirm = None;
+                            cx.notify();
+                        })))
+                        .child(
+                            ui::dialog_text_button("remove-pet-confirm", "Remove", p.bad)
+                                .debug_selector(|| "remove-pet-confirm".to_string())
+                                .on_own_click(cx.listener(move |this, _, _, cx| this.remove_pet(remove_id.clone(), cx))),
+                        ),
+                ),
+        )
     }
 
     /// One pet's name, image, harness, model and instructions. The harness and the image apply at once, the rest on Enter, on Done and
@@ -2428,7 +2471,7 @@ impl SettingsView {
                 ],
                 None,
             ))
-            .child(div().flex().justify_end().child(button("pet-done", "Done", p.text).on_click(cx.listener(|this, _, _, cx| this.close_pet(cx)))))
+            .child(div().flex().justify_end().child(button("pet-done", "Done", p.text).debug_selector(|| "pet-done".to_string()).on_click(cx.listener(|this, _, _, cx| this.close_pet(cx)))))
     }
 
     /// The chat background: Default, the built-ins and a picture of the person's own.
@@ -2440,7 +2483,7 @@ impl SettingsView {
         let mut tiles: Vec<(String, String)> = vec![(DEFAULT_ID.into(), "Default".into())];
         tiles.extend(BUILT_INS.iter().map(|b| (b.id.to_string(), b.name.to_string())));
         tiles.push((CUSTOM_ID.into(), "Custom image\u{2026}".into()));
-        let mut grid = div().flex().flex_wrap().gap_3().py_3();
+        let mut grid = div().flex().flex_wrap().gap_3().py_3().debug_selector(|| "chat-background".to_string());
         for (ix, (tile_id, title)) in tiles.into_iter().enumerate() {
             let selected = current == tile_id;
             let picked = tile_id.clone();
@@ -2943,13 +2986,15 @@ impl SettingsView {
         });
     }
 
+    /// Opens the "Remove <name>?" dialog for a pet.
+    pub(super) fn ask_remove_pet(&mut self, id: String, cx: &mut Context<Self>) {
+        self.pet_confirm = Some(id);
+        cx.notify();
+    }
+
     pub(super) fn remove_pet(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.pet_confirm.as_ref() != Some(&id) {
-            self.pet_confirm = Some(id);
-            cx.notify();
-            return;
-        }
         self.pet_confirm = None;
+        cx.notify();
         self.run_pages(cx, move |pages, client| {
             pages.pets.remove(client, &id);
             Effect::None

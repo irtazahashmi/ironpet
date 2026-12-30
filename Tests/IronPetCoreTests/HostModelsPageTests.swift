@@ -22,6 +22,12 @@ final class HostModelsPageTests: XCTestCase {
         }
     }
 
+    func testNoHostModelDescriptionSinglesOutALanguage() {
+        for row in hostGroups().flatMap(\.rows) {
+            XCTAssertFalse(row.detail.contains(", including"), row.detail)
+        }
+    }
+
     func testTheHostFootersDoNotMentionTheWakeWordOrTheMac() {
         for group in hostGroups() {
             XCTAssertFalse(group.footer.localizedCaseInsensitiveContains("wake"), group.footer)

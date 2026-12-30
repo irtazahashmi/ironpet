@@ -94,8 +94,8 @@ impl PageState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowAction {
     Download,
-    /// The percent so far, which the button shows as "Cancel (42%)".
-    Cancel(i64),
+    /// Stops a download. The percent so far is in the row's status text, not on the button.
+    Cancel,
     Retry,
     Use,
     Delete,
@@ -105,18 +105,34 @@ impl RowAction {
     pub fn label(&self) -> String {
         match self {
             Self::Download => "Download".into(),
-            Self::Cancel(percent) => format!("Cancel ({percent}%)"),
+            Self::Cancel => "Cancel download".into(),
             Self::Retry => "Retry".into(),
             Self::Use => "Use for this".into(),
             Self::Delete => "Delete".into(),
         }
     }
 
+    /// The icon of an icon button, or none for the text button "Use for this".
+    pub fn icon(&self) -> Option<&'static str> {
+        match self {
+            Self::Download => Some("icons/download.svg"),
+            Self::Cancel => Some("icons/square.svg"),
+            Self::Retry => Some("icons/refresh.svg"),
+            Self::Use => None,
+            Self::Delete => Some("icons/trash.svg"),
+        }
+    }
+
+    /// What the icon button says when the pointer rests on it. A text button needs none.
+    pub fn tooltip(&self) -> Option<String> {
+        self.icon().map(|_| self.label())
+    }
+
     /// The route the action calls.
     pub fn verb(&self) -> &'static str {
         match self {
             Self::Download | Self::Retry => "download",
-            Self::Cancel(_) => "cancel",
+            Self::Cancel => "cancel",
             Self::Use => "use",
             Self::Delete => "delete",
         }
@@ -133,7 +149,7 @@ pub fn row_actions(row: &PageRow) -> Vec<RowAction> {
         .iter()
         .filter_map(|a| match a.as_str() {
             "download" => Some(RowAction::Download),
-            "cancel" => Some(RowAction::Cancel(percent(row.fraction))),
+            "cancel" => Some(RowAction::Cancel),
             "retry" => Some(RowAction::Retry),
             "use" => Some(RowAction::Use),
             "delete" => Some(RowAction::Delete),
@@ -343,7 +359,7 @@ impl ModelsPageModel {
         if self.legacy {
             let answer = match action {
                 RowAction::Download | RowAction::Retry => host.legacy_download(id),
-                RowAction::Cancel(_) => host.legacy_cancel(),
+                RowAction::Cancel => host.legacy_cancel(),
                 // An older server has no choice to make here.
                 _ => return,
             };
@@ -514,11 +530,33 @@ mod tests {
     fn the_actions_follow_the_state() {
         assert_eq!(row_actions(&row("a", "notDownloaded", &["download"])), [RowAction::Download]);
         let downloading = row_actions(&row("a", "downloading", &["cancel"]));
-        assert_eq!(downloading, [RowAction::Cancel(43)]);
-        assert_eq!(downloading[0].label(), "Cancel (43%)");
+        assert_eq!(downloading, [RowAction::Cancel]);
         assert_eq!(state_text(&row("a", "downloading", &["cancel"])), "Downloading 43%");
         assert_eq!(row_actions(&row("a", "failed", &["retry"])), [RowAction::Retry]);
         assert_eq!(row_actions(&row("a", "ready", &["bogus", "delete"])), [RowAction::Delete], "an unknown action is left out");
+    }
+
+    /// Download, Cancel, Retry and Delete are icon buttons with a tooltip, and Use for this stays a text button. The progress is in the
+    /// status text, so neither the icon's tooltip nor its label has a percent.
+    #[test]
+    fn every_action_but_use_is_an_icon_button_with_a_tooltip_and_no_percent() {
+        let expected = [
+            (RowAction::Download, "icons/download.svg", "Download"),
+            (RowAction::Cancel, "icons/square.svg", "Cancel download"),
+            (RowAction::Retry, "icons/refresh.svg", "Retry"),
+            (RowAction::Delete, "icons/trash.svg", "Delete"),
+        ];
+        for (action, icon, tip) in expected {
+            assert_eq!(action.icon(), Some(icon));
+            assert_eq!(action.tooltip().as_deref(), Some(tip));
+            assert!(!action.label().contains('%') && !tip.contains('%'));
+        }
+        assert_eq!(RowAction::Use.icon(), None);
+        assert_eq!(RowAction::Use.tooltip(), None);
+        assert_eq!(RowAction::Use.label(), "Use for this");
+        let mut downloading = row("a", "downloading", &["cancel"]);
+        downloading.fraction = 0.63;
+        assert_eq!(state_text(&downloading), "Downloading 63%");
     }
 
     #[test]
@@ -565,7 +603,7 @@ mod tests {
         let mut model = ModelsPageModel::default();
         model.run(&fake, &RowAction::Download, "whisperLargeV3");
         assert!(model.downloading());
-        model.run(&fake, &RowAction::Cancel(0), "whisperLargeV3");
+        model.run(&fake, &RowAction::Cancel, "whisperLargeV3");
         model.run(&fake, &RowAction::Use, "whisper");
         assert_eq!(*fake.calls.borrow(), ["download whisperLargeV3", "cancel whisperLargeV3", "use whisper"]);
     }
@@ -631,7 +669,7 @@ mod tests {
         model.load(&fake);
         assert_eq!(model.row("whisper").unwrap().actions, ["cancel"]);
         model.run(&fake, &RowAction::Download, "whisper");
-        model.run(&fake, &RowAction::Cancel(50), "whisper");
+        model.run(&fake, &RowAction::Cancel, "whisper");
         assert_eq!(*fake.calls.borrow(), ["page", "legacy", "legacy download whisper", "legacy cancel"]);
     }
 

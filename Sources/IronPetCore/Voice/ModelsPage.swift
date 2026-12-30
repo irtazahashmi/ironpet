@@ -144,14 +144,14 @@ package enum ModelsPage {
     private static let hostCatalog: [(id: String, model: SpeechModel, group: ModelGroup)] = {
         var turbo = SpeechModelCatalog.model(.whisperTurbo)
         turbo.name = "Whisper Large v3 Turbo"
-        turbo.detail = "Hears 99 languages, including Serbian. The most accurate model this computer offers. A 5-bit build that runs on the processor."
+        turbo.detail = "Hears 99 languages. The most accurate model this computer offers. A 5-bit build that runs on the processor."
         // ggml-large-v3-turbo-q5_0.bin of whisper.cpp (574,041,195 bytes).
         turbo.estimatedBytes = 574_041_195
         // The published error rates are for the Mac's Core ML build, not this 5-bit one, so the row shows none.
         turbo.werByLanguage = [:]
         turbo.speed = nil
         var speech = SpeechModelCatalog.model(.supertonic3)
-        speech.detail = "Speaks 31 languages, including German and Croatian. BigScience OpenRAIL-M license with use restrictions."
+        speech.detail = "Speaks 31 languages. BigScience OpenRAIL-M license with use restrictions."
         // Four ONNX files, two JSON files and ten voices of the original release: 401 MB.
         speech.estimatedBytes = 401_000_000
         speech.speed = nil
