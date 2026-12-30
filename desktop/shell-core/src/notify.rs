@@ -58,7 +58,49 @@ pub struct NotifyButton {
     pub press: Press,
 }
 
+/// The argument of the click on the body of a notification, in the notification spec of Linux.
+pub const DEFAULT_ACTION: &str = "default";
+
+/// What the system's notification service reported about a notification it showed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Response {
+    /// The body was clicked.
+    Default,
+    /// A button was pressed. Holds the id it was given (`NotificationRequest::button_argument`), or `DEFAULT_ACTION`.
+    Action(String),
+    /// The notification went away with no click.
+    Closed,
+}
+
 impl NotificationRequest {
+    /// The same notification with no buttons. When it had buttons, the body ends with `ANSWER_IN_APP`, so the person knows where to
+    /// answer. A request with no buttons is returned as it is.
+    pub fn without_buttons(&self) -> NotificationRequest {
+        if self.buttons.is_empty() {
+            return self.clone();
+        }
+        let mut body = self.body.clone();
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(ANSWER_IN_APP);
+        NotificationRequest { body, buttons: Vec::new(), ..self.clone() }
+    }
+
+    /// The buttons as `(id, label)` pairs, in order. The id is what `click_for` reads back.
+    pub fn actions(&self) -> Vec<(String, String)> {
+        self.buttons.iter().enumerate().map(|(i, b)| (Self::button_argument(i), b.label.clone())).collect()
+    }
+
+    /// The click for what the system reported, or none when the notification only closed.
+    pub fn click_for_response(&self, response: &Response) -> Option<Click> {
+        match response {
+            Response::Default => Some(self.click()),
+            Response::Action(id) => Some(self.click_for(Some(id))),
+            Response::Closed => None,
+        }
+    }
+
     pub fn click(&self) -> Click {
         Click {
             target: self.target,
@@ -162,8 +204,7 @@ pub fn open_chat_shows(bubble: &Bubble, open: Option<&OpenChat>) -> bool {
     }
 }
 
-/// The line a notification of a bubble with buttons ends in where the system's notification has none, so the person knows where to
-/// answer.
+/// The line a notification with buttons ends in where the system's notification shows none, so the person knows where to answer.
 pub const ANSWER_IN_APP: &str = "Answer in IronPet";
 
 /// The text of a bubble: its subtitle, body and lines, one per line, empty parts dropped. Not cut to a toast.
@@ -182,13 +223,14 @@ pub fn bubble_text(bubble: &Bubble) -> String {
     parts.join("\n")
 }
 
-/// A bubble becomes a notification that opens the chat, where the person answers it. Only the Windows toast has buttons, so on the
-/// other systems a bubble with actions says where to answer it.
+/// A bubble becomes a notification that opens the chat. Its actions are buttons on every system. A system whose notification service
+/// shows no buttons (a Linux service without "actions") drops them with `NotificationRequest::without_buttons`, which says where to answer.
 pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
-    request_for_bubble_on(bubble, cfg!(windows))
+    request_for_bubble_on(bubble, true)
 }
 
-/// `request_for_bubble` for a system whose notification has buttons (`toast_buttons`) or has none.
+/// `request_for_bubble` with the buttons chosen by the caller. `request_for_bubble` passes `true` on every system, and `false` is the same request
+/// with the answer-in-the-app hint, which `NotificationRequest::without_buttons` produces for a service that shows no buttons.
 pub fn request_for_bubble_on(bubble: &Bubble, toast_buttons: bool) -> NotificationRequest {
     let target = if bubble.id.starts_with(TELEGRAM_BUBBLE) {
         Target::Integrations
@@ -242,6 +284,21 @@ pub fn request_for_approval(automation: &Automation, on_server_computer: bool) -
         notification: None,
         agent: None,
         buttons,
+    }
+}
+
+/// Escapes the three characters that start markup in a notification body.
+pub fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The body for a notification daemon. Many daemons render `<b>`, `<a href>` and `<img>` in the body, and an agent's text must not get a
+/// link or image that way. The spec says a daemon that does not list "body-markup" shows the body as plain text, so the body is escaped
+/// when the daemon lists it, or when the list is unknown (`None`).
+pub fn body_for_daemon(body: &str, capabilities: Option<&[String]>) -> String {
+    match capabilities {
+        Some(caps) if !caps.iter().any(|c| c == "body-markup") => body.to_string(),
+        _ => escape_markup(body),
     }
 }
 
@@ -421,6 +478,61 @@ mod tests {
     fn with_toast_buttons_the_text_is_unchanged() {
         let pairing = Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow")], ..bubble() };
         assert!(!request_for_bubble_on(&pairing, true).body.contains("Answer in IronPet"));
+    }
+
+    #[test]
+    fn a_bubble_with_actions_has_buttons_on_every_system() {
+        let pairing = Bubble { id: "remote-pairing:p1".into(), actions: vec![action("x1", "Allow"), action("x2", "Deny")], ..bubble() };
+        let request = request_for_bubble(&pairing);
+        assert_eq!(request.buttons.len(), 2);
+        assert!(!request.body.contains("Answer in IronPet"));
+    }
+
+    #[test]
+    fn without_buttons_drops_them_and_says_where_to_answer() {
+        let request = request_for_approval(&waiting(), true);
+        let plain = request.without_buttons();
+        assert!(plain.buttons.is_empty());
+        assert_eq!(plain.body, format!("{}\nAnswer in IronPet", request.body));
+        assert_eq!((plain.title.as_str(), plain.target), (request.title.as_str(), request.target));
+        let bare = NotificationRequest { body: String::new(), ..request.clone() };
+        assert_eq!(bare.without_buttons().body, "Answer in IronPet");
+        let elsewhere = request_for_approval(&waiting(), false);
+        assert_eq!(elsewhere.without_buttons(), elsewhere, "no buttons, nothing to say");
+    }
+
+    #[test]
+    fn actions_list_the_buttons_with_the_ids_click_for_reads() {
+        let request = request_for_approval(&waiting(), true);
+        assert_eq!(request.actions(), [("button:0".to_string(), "Approve".to_string()), ("button:1".to_string(), "Reject".to_string())]);
+        assert!(request_for_approval(&waiting(), false).actions().is_empty());
+    }
+
+    #[test]
+    fn a_response_becomes_the_click_of_the_body_or_of_a_button() {
+        let request = request_for_approval(&waiting(), true);
+        assert_eq!(request.click_for_response(&Response::Default), Some(request.click()));
+        assert_eq!(request.click_for_response(&Response::Action("button:1".into())).and_then(|c| c.press), Some(Press::Reject("a5".into())));
+        assert_eq!(request.click_for_response(&Response::Action(DEFAULT_ACTION.into())), Some(request.click()));
+        assert_eq!(request.click_for_response(&Response::Action("junk".into())), Some(request.click()));
+        assert_eq!(request.click_for_response(&Response::Closed), None);
+        let chat = request_for_bubble(&Bubble { agent_id: Some("bunny".into()), ..bubble() });
+        let click = chat.click_for_response(&Response::Default).unwrap();
+        assert_eq!((click.target, click.agent.as_deref(), click.press), (Target::Chat, Some("bunny"), None));
+    }
+
+    #[test]
+    fn markup_in_a_body_is_escaped() {
+        assert_eq!(escape_markup("<a href=\"x\">a & b</a>"), "&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;");
+    }
+
+    #[test]
+    fn the_body_is_escaped_when_the_daemon_reads_markup_or_is_unknown_and_not_otherwise() {
+        let markup = vec!["actions".to_string(), "body-markup".to_string()];
+        let plain = vec!["actions".to_string()];
+        assert_eq!(body_for_daemon("<b>x</b>", Some(&markup)), "&lt;b&gt;x&lt;/b&gt;");
+        assert_eq!(body_for_daemon("<b>x</b>", None), "&lt;b&gt;x&lt;/b&gt;");
+        assert_eq!(body_for_daemon("<b>x</b>", Some(&plain)), "<b>x</b>");
     }
 
     #[test]

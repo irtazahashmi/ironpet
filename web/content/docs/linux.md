@@ -37,7 +37,7 @@ The package is not signed with an apt key. Check it against the `.sha256` file f
 ## What does not work on Linux yet
 
 - **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has no on-device speech, no screen history, no meeting recording and no voice agent. Each feature page has a Systems line.
-- **No system notifications from the app itself.** The app has no Linux notifier yet, so the notifications it would raise on its own go to the log, which is the terminal output of `ironpet`. The notifications that agents of a server ask for with the switch **Notifications** (below) are shown through the desktop's notification service.
+- **Notifications need a notification service.** The app shows its notifications (bubbles, approvals that wait for you, update notices) through the desktop's notification service on D-Bus. A click opens the matching window. Buttons such as Approve and Reject show when the service lists "actions"; without it the notification ends with "Answer in IronPet" and you answer in the app. The body is shown as plain text. When no service answers, the app writes one line per notification to the log, which is the terminal output of `ironpet`.
 - **Only x86_64.** There is no arm64 package.
 - **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.
 - **Global shortcuts on Wayland.** GNOME on Ubuntu 24.04 does not offer the GlobalShortcuts portal, so the six shortcuts are unavailable in a GNOME Wayland session. In an X11 session the app registers them on the X server and printed no error, but pressing them was not tried. See Global shortcuts below.
@@ -58,7 +58,7 @@ Turn the check off with **Check for updates automatically** in the same place. *
 
 ## Window and pet settings
 
-Settings, General, App has Text size, Auto-hide chat when not in focus and Show pet on screen, as on the other systems. Two rows are missing. Keep pet always on top is not shown, because the window manager decides how windows stack and the app leaves it alone. Show system notifications is not shown, because the app does not show system notifications on Linux yet. See [Window and pet settings](/docs/windows/) for what each row does.
+Settings, General, App has Text size, Auto-hide chat when not in focus and Show pet on screen, as on the other systems. One row is missing. Keep pet always on top is not shown, because the window manager decides how windows stack and the app leaves it alone. Show system notifications is there and switches the notifications of bubbles and approvals. See [Window and pet settings](/docs/windows/) for what each row does.
 
 ## Permissions
 
