@@ -62,6 +62,15 @@ final class DeviceDesktopScreenTests: XCTestCase {
         XCTAssertEqual(device.names, ["desktop_read"])
     }
 
+    func testTheFrontWindowProbeIsAWatchReadSoThePersonsToolLogDoesNotFillWithIt() async throws {
+        device.replies["desktop_front"] = DeviceDesktopReply(text: #"{"app":"Notes","frame":{"x":100,"y":80,"width":600,"height":400}}"#)
+        let probe = await screen.frontWindowProbe()
+        XCTAssertEqual(probe?.name, "Notes")
+        XCTAssertEqual(probe?.frame?.width, 600)
+        let call = try XCTUnwrap(device.calls.first { $0.name == "desktop_front" })
+        XCTAssertEqual(call.arguments["watch"] as? Bool, true)
+    }
+
     func testAPressGoesToTheDeviceByItsRefAndNowhereElse() async throws {
         let tree = await screen.readTree()
         let send = try id(of: "Archive", in: tree)

@@ -243,7 +243,8 @@ enum Request {
     Click { aim: Aim, button: MouseButton, count: u8, modifiers: Vec<String> },
     Scroll { aim: Aim, direction: Direction, amount: u32 },
     Read { app: Option<String>, window: Option<String> },
-    Front,
+    /// `watch` is the voice agent's own once-a-second look at the front window: it leaves no row in the log and carries no title.
+    Front { watch: bool },
     Windows,
     FocusWindow { app: String, window: Option<String> },
     OpenApp { name: String },
@@ -417,7 +418,7 @@ fn parse(name: &str, arguments: &Map<String, Value>) -> Result<Request, String> 
             Request::Scroll { aim, direction, amount }
         }
         DESKTOP_READ => Request::Read { app: args.string("app")?, window: args.string("window")? },
-        DESKTOP_FRONT => Request::Front,
+        DESKTOP_FRONT => Request::Front { watch: args.boolean("watch")? },
         DESKTOP_WINDOWS => Request::Windows,
         DESKTOP_FOCUS_WINDOW => Request::FocusWindow { app: args.required("app")?, window: args.string("window")? },
         DESKTOP_OPEN_APP => Request::OpenApp { name: args.required("name")? },
@@ -702,7 +703,7 @@ impl Engine {
             Request::Click { aim, button, count, modifiers } => self.pointer(&aim, Pointer::Click { button, count, modifiers }),
             Request::Scroll { aim, direction, amount } => self.pointer(&aim, Pointer::Scroll { direction, amount }),
             Request::Read { app, window } => self.read(app.as_deref(), window.as_deref()),
-            Request::Front => self.front(),
+            Request::Front { watch } => self.front(watch),
             Request::Windows => self.list_windows(),
             Request::FocusWindow { app, window } => self.focus_window(&app, window.as_deref()),
             Request::OpenApp { name } => self.open_app(&name),
@@ -822,9 +823,11 @@ impl Engine {
     }
 
     /// `desktop_front`: the app and window in front and the window's frame, so the voice agent can tell that a drawing's window moved.
-    fn front(&self) -> Outcome {
+    fn front(&self, watch: bool) -> Outcome {
         match self.front_window() {
             Ok(window) if self.window_refused(&window) => self.refusal("front window"),
+            // A watch read gives the app and the frame, which is all the ink's life rules use, and no title.
+            Ok(window) if watch => Outcome::done(json!({"app": window.app, "frame": Self::rect_json(&window.frame)}).to_string(), shown(&window.app, 60)),
             Ok(window) => Outcome::done(json!({"app": window.app, "window": window.title, "frame": Self::rect_json(&window.frame)}).to_string(), shown(&window.app, 60)),
             Err(message) => Outcome::failed(message, "front window".into()),
         }
@@ -1636,6 +1639,8 @@ impl DesktopGroup {
     }
 
     fn run(&self, source: &Arc<dyn DesktopSource>, name: &str, request: Request, agent: Option<&str>, target: &str) -> Answer {
+        // A watch read that worked writes no row. One that was refused or failed still does.
+        let quiet = matches!(request, Request::Front { watch: true });
         let deadline = Instant::now() + self.timeout;
         let permit = match self.gate.enter(deadline) {
             Entered::In(permit) => permit,
@@ -1687,7 +1692,9 @@ impl DesktopGroup {
                     let note = if cancel.is_set() { format!("stopped: {}", cancel.reason()) } else { outcome.text.clone() };
                     row = row.refused(&note);
                 }
-                self.log.append(&row);
+                if !(quiet && outcome.ok) {
+                    self.log.append(&row);
+                }
                 match outcome.blocks {
                     Some(content) if outcome.ok => Answer::Blocks { content, is_error: false },
                     _ => Answer::Result { text: outcome.text, is_error: !outcome.ok },
@@ -1908,7 +1915,7 @@ pub fn agent_definitions(platform: Platform, device_name: &str) -> Vec<Value> {
         json!({
             "name": DESKTOP_FRONT,
             "description": format!("The app and window in front on {computer} and the window's frame, as JSON.\n\n{GUIDE}"),
-            "inputSchema": schema(json!({}), &[]),
+            "inputSchema": schema(json!({"watch": json!({"type": "boolean", "description": "The caller's own look at the front window. It leaves no row in the log and gives no title."})}), &[]),
         }),
         json!({
             "name": DESKTOP_WINDOWS,
@@ -3092,6 +3099,28 @@ mod tests {
         let name = read["elements"].as_array().unwrap().iter().find(|e| e["name"] == "Name").unwrap()["ref"].clone();
         let (text, is_error) = call(&group, DESKTOP_SET_VALUE, json!({"ref": name, "text": "Eggs"}));
         assert!(!is_error, "{text}");
+    }
+
+    #[test]
+    fn the_voice_agents_own_look_at_the_front_window_leaves_no_row_and_no_title_but_a_deliberate_one_does() {
+        let (dir, source, group) = setup(true, Fake::new());
+        *source.frontmost.lock().unwrap() = Some(11);
+        let rows = |dir: &tempfile::TempDir| log_text(dir).lines().filter(|l| l.contains(DESKTOP_FRONT)).count();
+        for _ in 0..5 {
+            let (text, is_error) = call(&group, DESKTOP_FRONT, json!({"watch": true}));
+            let read = parsed(&text);
+            assert!(!is_error && read["app"] == "Terminal" && read["frame"]["width"].is_number(), "{text}");
+            assert!(read.get("window").is_none(), "a watch read gives no title: {text}");
+        }
+        assert_eq!(rows(&dir), 0, "{}", log_text(&dir));
+        let (text, is_error) = call(&group, DESKTOP_FRONT, json!({}));
+        assert!(!is_error && parsed(&text).get("window").is_some(), "{text}");
+        assert_eq!(rows(&dir), 1, "{}", log_text(&dir));
+        // A watch read that fails is a row, so a refusal or an error is never hidden.
+        source.fail("front", SourceError::NotInFront);
+        let _ = call(&group, DESKTOP_FRONT, json!({"watch": true}));
+        let _ = call(&group, DESKTOP_FRONT, json!({"watch": "yes"}));
+        assert!(rows(&dir) >= 2, "{}", log_text(&dir));
     }
 
     #[test]
