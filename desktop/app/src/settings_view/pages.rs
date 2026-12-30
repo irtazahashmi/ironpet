@@ -228,14 +228,14 @@ fn id(prefix: &str, key: &str) -> SharedString {
     SharedString::from(format!("{prefix}-{key}"))
 }
 
-/// The notification row's label, or None where the app has no system notifications to switch (Linux, see #1310).
+/// The notification row's label. Every system the app runs on shows system notifications, so every system has the row.
 fn system_notifications_label() -> Option<&'static str> {
     if cfg!(target_os = "macos") {
         Some("Show macOS notifications")
     } else if cfg!(windows) {
         Some("Show Windows notifications")
     } else {
-        None
+        Some("Show system notifications")
     }
 }
 

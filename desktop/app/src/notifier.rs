@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use ironpet_shell_core::device_tools::notify::Notify;
-use ironpet_shell_core::notify::{Click, NotificationRequest};
+use ironpet_shell_core::notify::{body_for_daemon, Click, NotificationRequest, Response, DEFAULT_ACTION};
 
 use crate::signal::Tx;
 
@@ -70,28 +70,155 @@ fn name_the_sender() {
     });
 }
 
-/// The macOS notification centre. It shows the notification but does not report a click, so `clicks` is unused there.
+/// The actions the Mac notification gets: the buttons of the request. The body click needs none on macOS.
 #[cfg(target_os = "macos")]
-pub fn system_notifier(_clicks: Tx<Click>) -> Notifier {
-    Arc::new(|request: NotificationRequest| {
+fn mac_actions(request: &NotificationRequest) -> Vec<(String, String)> {
+    request.actions()
+}
+
+/// The label of the one button the Mac draws for two or more actions. With two or more actions notify-rust shows a dropdown, and the
+/// button of the dropdown itself makes the FIRST action. So the button is named after the first action, and then it names the press it
+/// makes. One action needs no dropdown, and none needs no label.
+#[cfg(target_os = "macos")]
+fn mac_actions_label(actions: &[(String, String)]) -> Option<&str> {
+    (actions.len() >= 2).then(|| actions[0].1.as_str())
+}
+
+/// What the Mac's notification centre reported, as a `Response`. A reply and a close make no click.
+#[cfg(target_os = "macos")]
+fn mac_response(response: &notify_rust::NotificationResponse) -> Option<Response> {
+    use notify_rust::NotificationResponse as Mac;
+    match response {
+        Mac::Default => Some(Response::Default),
+        Mac::Action(id) => Some(Response::Action(id.clone())),
+        Mac::Closed(_) | Mac::Reply(_) => None,
+    }
+}
+
+/// The macOS notification centre. Each notification waits for its response on a thread of its own, because `wait_for_response` blocks
+/// until the person clicks or closes it. The main run loop that GPUI's NSApplication runs delivers the response to that thread.
+/// NSUserNotification draws buttons only in the "Alerts" style.
+#[cfg(target_os = "macos")]
+pub fn system_notifier(clicks: Tx<Click>) -> Notifier {
+    Arc::new(move |request: NotificationRequest| {
         name_the_sender();
-        let shown = notify_rust::Notification::new()
-            .appname("ironpet")
-            .summary(&request.title)
-            .body(&request.body)
-            .show();
-        if let Err(e) = shown {
+        let clicks = clicks.clone();
+        let spawned = std::thread::Builder::new().name("ironpet-notification".into()).spawn(move || {
+            use notify_rust::NsNotificationExt;
+            let actions = mac_actions(&request);
+            let mut notification = notify_rust::Notification::new();
+            notification.appname("ironpet").summary(&request.title).body(&request.body);
+            for (id, label) in &actions {
+                notification.action(id, label);
+            }
+            if let Some(label) = mac_actions_label(&actions) {
+                notification.actions_label(label);
+            }
+            let answered = notification.show().and_then(|handle| {
+                handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+                    if let Some(click) = mac_response(response).and_then(|r| request.click_for_response(&r)) {
+                        let _ = clicks.send(click);
+                    }
+                })
+            });
+            if let Err(e) = answered {
+                eprintln!("ironpet: cannot show the notification: {e}");
+            }
+        });
+        if let Err(e) = spawned {
             eprintln!("ironpet: cannot show the notification: {e}");
         }
     })
 }
 
-/// A platform with no toast API wired in: the notification goes to the log.
-#[cfg(not(any(windows, target_os = "macos")))]
+/// A platform with no notification API wired in: the notification goes to the log.
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn system_notifier(_clicks: Tx<Click>) -> Notifier {
     Arc::new(|request: NotificationRequest| {
         eprintln!("ironpet: notification: {} {}", request.title, request.body);
     })
+}
+
+// MARK: The notification service
+
+/// A system's notification service, as `service_notifier` uses it. Linux talks D-Bus. The tests use a stub.
+pub(crate) trait NotificationService: Send + Sync {
+    /// What the service lists it can do ("actions", "body-markup", ...).
+    fn capabilities(&self) -> Result<Vec<String>, String>;
+    /// Hands the notification over and returns. `on_response` is called later, once, from a thread of the service's own, when the
+    /// person clicks the notification or a button, or closes it.
+    fn show(&self, title: &str, body: &str, actions: &[(String, String)], on_response: Box<dyn FnOnce(Response) + Send>) -> Result<(), String>;
+}
+
+/// A notifier on a notification service. It shows the buttons only when the service lists "actions" (an unknown list counts as none), and
+/// then the request says where to answer instead. The body is escaped as the service needs. A click, or a press of a button, sends the
+/// `Click` of the response into `clicks`. A notification that cannot be shown writes one line through `say` and the app goes on.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn service_notifier(service: Arc<dyn NotificationService>, clicks: Tx<Click>, say: Arc<dyn Fn(String) + Send + Sync>) -> Notifier {
+    Arc::new(move |request: NotificationRequest| {
+        let capabilities = service.capabilities().ok();
+        let has_actions = capabilities.as_ref().is_some_and(|caps| caps.iter().any(|c| c == "actions"));
+        let request = if has_actions { request } else { request.without_buttons() };
+        let body = body_for_daemon(&request.body, capabilities.as_deref());
+        let mut actions = Vec::new();
+        if has_actions {
+            actions.push((DEFAULT_ACTION.to_string(), "Open".to_string()));
+            actions.extend(request.actions());
+        }
+        let tx = clicks.clone();
+        let on_response: Box<dyn FnOnce(Response) + Send> = {
+            let request = request.clone();
+            Box::new(move |response| {
+                if let Some(click) = request.click_for_response(&response) {
+                    let _ = tx.send(click);
+                }
+            })
+        };
+        if let Err(e) = service.show(&request.title, &body, &actions, on_response) {
+            say(format!("ironpet: cannot show the notification: {e}"));
+        }
+    })
+}
+
+/// The session D-Bus notification service of a Linux desktop.
+#[cfg(target_os = "linux")]
+struct DbusService;
+
+#[cfg(target_os = "linux")]
+impl NotificationService for DbusService {
+    fn capabilities(&self) -> Result<Vec<String>, String> {
+        notify_rust::get_capabilities().map_err(|e| e.to_string())
+    }
+
+    fn show(&self, title: &str, body: &str, actions: &[(String, String)], on_response: Box<dyn FnOnce(Response) + Send>) -> Result<(), String> {
+        let mut notification = notify_rust::Notification::new();
+        notification.appname("ironpet").summary(title).body(body);
+        for (id, label) in actions {
+            notification.action(id, label);
+        }
+        let handle = notification.show().map_err(|e| e.to_string())?;
+        // `wait_for_action` blocks until the person clicks or closes the notification, so it runs on a thread of its own, and the
+        // thread lives until then.
+        std::thread::Builder::new()
+            .name("ironpet-notification".into())
+            .spawn(move || {
+                handle.wait_for_action(|id| {
+                    on_response(match id {
+                        "__closed" => Response::Closed,
+                        DEFAULT_ACTION => Response::Default,
+                        other => Response::Action(other.to_string()),
+                    })
+                })
+            })
+            .map(|_| ())
+            .map_err(|e| format!("cannot wait for the answer: {e}"))
+    }
+}
+
+/// The notifier of a Linux desktop: the session D-Bus notification service, with one log line for a notification it cannot show.
+#[cfg(target_os = "linux")]
+pub fn system_notifier(clicks: Tx<Click>) -> Notifier {
+    service_notifier(Arc::new(DbusService), clicks, Arc::new(|line| eprintln!("{line}")))
 }
 
 // MARK: The notification tool
@@ -199,16 +326,10 @@ impl Notify for ToolNotifier {
         use ironpet_shell_core::device_tools::notify::dbus_outcome;
         // Many daemons render `<b>`, `<a href>` and `<img>` in the body, and an agent must not get a link or image that way. The
         // spec says a daemon that does not list "body-markup" shows the body as plain text, so escape only when markup may be read.
-        let markup = notify_rust::get_capabilities().map(|caps| caps.iter().any(|c| c == "body-markup")).unwrap_or(true);
-        let body = if markup { escape_markup(body) } else { body.to_string() };
+        let capabilities = notify_rust::get_capabilities().ok();
+        let body = ironpet_shell_core::notify::body_for_daemon(body, capabilities.as_deref());
         dbus_outcome(notify_rust::Notification::new().appname("ironpet").summary(title).body(&body).show().map(|_| ()).map_err(|e| e.to_string()))
     }
-}
-
-/// Escapes the three characters that start markup in a notification body.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn escape_markup(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 #[cfg(test)]
@@ -248,11 +369,193 @@ mod gate_tests {
     }
 }
 
-#[cfg(all(test, not(any(windows, target_os = "macos"))))]
-mod linux_tests {
+#[cfg(test)]
+mod service_tests {
+    use std::sync::Mutex;
+
+    use ironpet_shell_core::models::{Automation, Bubble};
+    use ironpet_shell_core::notify::{request_for_approval, request_for_bubble, Press, Target};
+
+    use super::*;
+
+    type Shown = (String, String, Vec<(String, String)>);
+
+    /// A notification service that records what it is given and keeps each `on_response` for the test to call.
+    struct StubService {
+        capabilities: Result<Vec<String>, String>,
+        fail_show: bool,
+        shown: Mutex<Vec<Shown>>,
+        responders: Mutex<Vec<Box<dyn FnOnce(Response) + Send>>>,
+    }
+
+    impl StubService {
+        fn with(capabilities: &[&str]) -> Arc<StubService> {
+            Arc::new(StubService {
+                capabilities: Ok(capabilities.iter().map(|c| c.to_string()).collect()),
+                fail_show: false,
+                shown: Mutex::new(Vec::new()),
+                responders: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn broken() -> Arc<StubService> {
+            Arc::new(StubService {
+                capabilities: Err("no service".into()),
+                fail_show: true,
+                shown: Mutex::new(Vec::new()),
+                responders: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn answer(&self, response: Response) {
+            let responder = self.responders.lock().unwrap().remove(0);
+            responder(response);
+        }
+    }
+
+    impl NotificationService for StubService {
+        fn capabilities(&self) -> Result<Vec<String>, String> {
+            self.capabilities.clone()
+        }
+
+        fn show(&self, title: &str, body: &str, actions: &[(String, String)], on_response: Box<dyn FnOnce(Response) + Send>) -> Result<(), String> {
+            if self.fail_show {
+                return Err("no service".into());
+            }
+            self.shown.lock().unwrap().push((title.into(), body.into(), actions.to_vec()));
+            self.responders.lock().unwrap().push(on_response);
+            Ok(())
+        }
+    }
+
+    fn lines() -> (Arc<Mutex<Vec<String>>>, Arc<dyn Fn(String) + Send + Sync>) {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let sink = kept.clone();
+        (kept, Arc::new(move |line| sink.lock().unwrap().push(line)))
+    }
+
+    fn approval() -> NotificationRequest {
+        let automation: Automation = serde_json::from_value(serde_json::json!({"id": "a5", "name": "Nightly tidy"})).unwrap();
+        request_for_approval(&automation, true)
+    }
+
+    fn plain_request(body: &str) -> NotificationRequest {
+        NotificationRequest { title: "Hello".into(), body: body.into(), target: Target::Chat, notification: None, agent: None, buttons: Vec::new() }
+    }
+
     #[test]
-    fn markup_in_a_body_is_escaped() {
-        assert_eq!(super::escape_markup("<a href=\"x\">a & b</a>"), "&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;");
+    fn a_click_on_the_body_opens_the_automations_window() {
+        let stub = StubService::with(&["actions", "body-markup"]);
+        let (tx, rx) = crate::signal::wake_channel();
+        let (_, say) = lines();
+        service_notifier(stub.clone(), tx, say)(approval());
+        stub.answer(Response::Default);
+        let click = rx.try_recv().expect("a click");
+        assert_eq!((click.target, click.press), (Target::Automations, None));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_pressed_button_sends_the_press_of_the_windows_toast() {
+        let stub = StubService::with(&["actions"]);
+        let (tx, rx) = crate::signal::wake_channel();
+        let (_, say) = lines();
+        service_notifier(stub.clone(), tx, say)(approval());
+        let shown = stub.shown.lock().unwrap().clone();
+        assert_eq!(
+            shown[0].2,
+            [("default".to_string(), "Open".to_string()), ("button:0".to_string(), "Approve".to_string()), ("button:1".to_string(), "Reject".to_string())]
+        );
+        stub.answer(Response::Action("button:1".into()));
+        assert_eq!(rx.try_recv().unwrap().press, Some(Press::Reject("a5".into())));
+    }
+
+    #[test]
+    fn the_default_action_and_a_close_make_the_right_click() {
+        let stub = StubService::with(&["actions"]);
+        let (tx, rx) = crate::signal::wake_channel();
+        let (_, say) = lines();
+        let notify = service_notifier(stub.clone(), tx, say);
+        notify(approval());
+        stub.answer(Response::Action("default".into()));
+        assert_eq!(rx.try_recv().unwrap().press, None);
+        notify(approval());
+        stub.answer(Response::Closed);
+        assert!(rx.try_recv().is_err(), "a close is no click");
+    }
+
+    #[test]
+    fn a_service_without_actions_shows_no_buttons_and_says_where_to_answer() {
+        let stub = StubService::with(&["body"]);
+        let (tx, _rx) = crate::signal::wake_channel();
+        let (_, say) = lines();
+        service_notifier(stub.clone(), tx, say)(approval());
+        let shown = stub.shown.lock().unwrap().clone();
+        assert!(shown[0].2.is_empty(), "{:?}", shown[0].2);
+        assert!(shown[0].1.ends_with("\nAnswer in IronPet"), "{}", shown[0].1);
+        // A request with no buttons gets no hint.
+        service_notifier(stub.clone(), crate::signal::wake_channel().0, lines().1)(plain_request("Hi"));
+        assert_eq!(stub.shown.lock().unwrap()[1].1, "Hi");
+    }
+
+    #[test]
+    fn a_bubble_with_actions_shows_the_buttons_when_the_service_lists_actions() {
+        let stub = StubService::with(&["actions"]);
+        let bubble: Bubble = serde_json::from_value(serde_json::json!({
+            "id": "b1", "title": "Ask", "actions": [{"id": "x1", "title": "Allow"}]
+        }))
+        .unwrap();
+        service_notifier(stub.clone(), crate::signal::wake_channel().0, lines().1)(request_for_bubble(&bubble));
+        let shown = stub.shown.lock().unwrap().clone();
+        assert_eq!(shown[0].2.len(), 2);
+        assert!(!shown[0].1.contains("Answer in IronPet"));
+    }
+
+    #[test]
+    fn no_service_writes_one_line_per_notification_and_does_not_panic() {
+        let stub = StubService::broken();
+        let (tx, rx) = crate::signal::wake_channel();
+        let (kept, say) = lines();
+        let notify = service_notifier(stub, tx, say);
+        notify(approval());
+        notify(plain_request("Hi"));
+        let kept = kept.lock().unwrap();
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(kept.iter().all(|l| l == "ironpet: cannot show the notification: no service"), "{kept:?}");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_gate_keeps_a_notification_from_the_service_when_the_switch_is_off() {
+        let stub = StubService::with(&["actions"]);
+        let (tx, _rx) = crate::signal::wake_channel();
+        let off = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let gate = gated(service_notifier(stub.clone(), tx, lines().1), off.clone());
+        gate(approval());
+        assert!(stub.shown.lock().unwrap().is_empty());
+        off.store(false, std::sync::atomic::Ordering::Relaxed);
+        gate(approval());
+        assert_eq!(stub.shown.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn markup_is_escaped_when_the_service_reads_it_or_is_unknown_and_passed_on_otherwise() {
+        let text = "<b>x</b> <a href=\"https://example.com\">y</a>";
+        let escaped = "&lt;b&gt;x&lt;/b&gt; &lt;a href=\"https://example.com\"&gt;y&lt;/a&gt;";
+        let markup = StubService::with(&["body-markup"]);
+        service_notifier(markup.clone(), crate::signal::wake_channel().0, lines().1)(plain_request(text));
+        assert_eq!(markup.shown.lock().unwrap()[0].1, escaped);
+        let plain = StubService::with(&["body"]);
+        service_notifier(plain.clone(), crate::signal::wake_channel().0, lines().1)(plain_request(text));
+        assert_eq!(plain.shown.lock().unwrap()[0].1, text);
+        let unknown = Arc::new(StubService {
+            capabilities: Err("no answer".into()),
+            fail_show: false,
+            shown: Mutex::new(Vec::new()),
+            responders: Mutex::new(Vec::new()),
+        });
+        service_notifier(unknown.clone(), crate::signal::wake_channel().0, lines().1)(plain_request(text));
+        assert_eq!(unknown.shown.lock().unwrap()[0].1, escaped);
     }
 }
 
@@ -286,6 +589,41 @@ mod tests {
 #[cfg(all(test, target_os = "macos"))]
 mod mac_tests {
     use super::*;
+
+    #[test]
+    fn the_mac_notification_gets_the_buttons_and_the_first_label_names_the_dropdown_button() {
+        let request = request_for_approval_for_test();
+        let actions = mac_actions(&request);
+        assert_eq!(actions, [("button:0".to_string(), "Approve".to_string()), ("button:1".to_string(), "Reject".to_string())]);
+        assert_eq!(mac_actions_label(&actions), Some("Approve"));
+        assert_eq!(mac_actions_label(&actions[..1]), None, "one action needs no dropdown");
+        assert_eq!(mac_actions_label(&[]), None);
+    }
+
+    #[test]
+    fn what_the_mac_reports_becomes_a_click_of_the_body_or_a_button_and_a_close_or_reply_none() {
+        use notify_rust::{CloseReason, NotificationResponse as Mac};
+        let request = request_for_approval_for_test();
+        let click = |r: Mac| mac_response(&r).and_then(|r| request.click_for_response(&r));
+        assert_eq!(click(Mac::Default), Some(request.click()));
+        assert_eq!(click(Mac::Action("button:0".into())).and_then(|c| c.press), Some(ironpet_shell_core::notify::Press::Approve("a5".into())));
+        assert_eq!(click(Mac::Closed(CloseReason::Dismissed)), None);
+        assert_eq!(click(Mac::Reply("x".into())), None);
+    }
+
+    #[test]
+    fn a_bubble_click_on_the_mac_opens_the_chat_of_its_pet() {
+        let bubble: ironpet_shell_core::models::Bubble =
+            serde_json::from_value(serde_json::json!({"id": "b1", "title": "Hi", "agent_id": "bunny"})).unwrap();
+        let request = ironpet_shell_core::notify::request_for_bubble(&bubble);
+        let click = request.click_for_response(&Response::Default).unwrap();
+        assert_eq!((click.target, click.agent.as_deref(), click.press), (ironpet_shell_core::notify::Target::Chat, Some("bunny"), None));
+    }
+
+    fn request_for_approval_for_test() -> NotificationRequest {
+        let automation: ironpet_shell_core::models::Automation = serde_json::from_value(serde_json::json!({"id": "a5", "name": "Nightly tidy"})).unwrap();
+        ironpet_shell_core::notify::request_for_approval(&automation, true)
+    }
 
     #[test]
     fn a_bundle_sets_the_application_id_and_a_plain_binary_does_not() {
