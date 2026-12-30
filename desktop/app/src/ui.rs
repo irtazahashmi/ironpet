@@ -358,6 +358,11 @@ pub fn set_content_width(width: f32) {
     CONTENT_WIDTH.with(|w| w.set(width));
 }
 
+/// The width of the area beside the sidebar, as the main window last set it.
+pub fn content_width() -> f32 {
+    CONTENT_WIDTH.with(|w| w.get())
+}
+
 /// The side padding of a scroll area whose content is at most `max` wide and centred, and at least `least`. The scroll area itself
 /// stays as wide as the window.
 pub fn gutter_for(max: f32, least: f32) -> gpui::Pixels {
@@ -529,6 +534,85 @@ pub fn claims_press<T: gpui::InteractiveElement>(element: T) -> T {
     } else {
         element
     }
+}
+
+/// Which edge of its control an overlay lines up with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+}
+
+/// The layer every popover, dropdown menu and picker list draws in. It is a zero-size box that the caller places at the point the
+/// panel hangs from, such as the control's bottom corner. The panel is drawn on top of everything, with `anchor` of the panel on that
+/// point, inside the window with an 8 px margin, and takes no room in the layout. A press outside the panel calls `on_close`, unless
+/// `ignore` says the press belongs to the control. Esc calls `on_close` while the keyboard focus is inside the panel. The owner's own
+/// Esc handler covers the case where the focus is elsewhere.
+pub fn overlay_layer(
+    id: impl Into<gpui::ElementId>,
+    anchor: gpui::Anchor,
+    panel: impl IntoElement,
+    ignore: Option<std::rc::Rc<dyn Fn(&gpui::Point<gpui::Pixels>) -> bool>>,
+    on_close: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let on_close = std::rc::Rc::new(on_close);
+    let esc = on_close.clone();
+    let above = matches!(anchor, gpui::Anchor::BottomLeft | gpui::Anchor::BottomRight | gpui::Anchor::BottomCenter);
+    let panel = div()
+        .id(id)
+        .occlude()
+        .when(!above, |d| d.pt(px(4.0)))
+        .when(above, |d| d.pb(px(4.0)))
+        .on_mouse_down_out(move |event, window, cx| {
+            if ignore.as_ref().is_some_and(|ignore| ignore(&event.position)) {
+                return;
+            }
+            on_close(window, cx);
+        })
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                esc(window, cx);
+            }
+        })
+        .child(panel);
+    div()
+        .absolute()
+        .w(px(0.0))
+        .h(px(0.0))
+        .child(gpui::deferred(gpui::anchored().anchor(anchor).snap_to_window_with_margin(px(8.0)).child(panel)).with_priority(1))
+}
+
+/// A context menu at a point, such as the pointer's: drawn on top of everything and kept inside the window. The caller supplies the
+/// layer that closes it on a press outside.
+pub fn overlay_at(at: gpui::Point<gpui::Pixels>, panel: impl IntoElement) -> impl IntoElement {
+    gpui::deferred(gpui::anchored().position(at).snap_to_window_with_margin(px(8.0)).child(panel)).with_priority(1)
+}
+
+/// A control with a panel under it: a dropdown menu, a picker list or a popover. `panel` is `Some` while it is open. The panel
+/// hangs from the control's bottom `edge` and floats above the content, so nothing behind it moves.
+pub fn dropdown(
+    id: impl Into<gpui::ElementId>,
+    trigger: impl IntoElement,
+    edge: Edge,
+    panel: Option<gpui::AnyElement>,
+    on_close: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> Div {
+    let wrapper = div().relative().child(trigger);
+    let Some(panel) = panel else { return wrapper };
+    let bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> = Default::default();
+    let measure = bounds.clone();
+    let anchor = match edge {
+        Edge::Left => gpui::Anchor::TopLeft,
+        Edge::Right => gpui::Anchor::TopRight,
+    };
+    let inside: std::rc::Rc<dyn Fn(&gpui::Point<gpui::Pixels>) -> bool> = std::rc::Rc::new(move |at| bounds.get().is_some_and(|b| b.contains(at)));
+    let layer = overlay_layer(id, anchor, panel, Some(inside), on_close).top(gpui::relative(1.0));
+    let layer = match edge {
+        Edge::Left => layer.left(px(0.0)),
+        Edge::Right => layer.right(px(0.0)),
+    };
+    wrapper.child(gpui::canvas(move |b, _, _| measure.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full()).child(layer)
 }
 
 /// A rounded button. The caller gives it an id and an `on_click`.

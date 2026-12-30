@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, rgb, App, Context, Entity, FocusHandle, Focusable, SharedString, Window};
+use ironpet_shell_core::calendar_grid;
 use ironpet_shell_core::inbox::{self, GroupBy, InboxFilter, RowAction};
 use ironpet_shell_core::models::{NeedsYouEntry, ResolvedItem, Task};
 use ironpet_shell_core::tasks::{is_day, AddForm, DueChoice, TaskEdit};
@@ -20,6 +21,30 @@ use crate::ui;
 enum Menu {
     Group,
     Labels,
+}
+
+/// What the calendar popup sets when a day is clicked.
+#[derive(Clone, PartialEq, Eq)]
+enum CalendarFor {
+    /// The Add a task form's due day.
+    Add,
+    /// The due day of the item with this id, from its row or its details panel.
+    Due(String),
+}
+
+/// The open calendar popup and the month it shows.
+struct Calendar {
+    target: CalendarFor,
+    year: i32,
+    month: u32,
+}
+
+/// A drag of the details panel's left edge.
+#[derive(Clone, Copy)]
+struct PanelDrag {
+    start_x: f32,
+    start_width: f32,
+    width: f32,
 }
 
 /// What a press does. The mouse and the Enter or Space key both run it.
@@ -43,25 +68,26 @@ pub struct TasksView {
     /// The Add a task form: its fields, and the choices it keeps.
     add_title: Entity<TextInput>,
     add_notes: Entity<TextInput>,
-    add_date: Entity<TextInput>,
     add_label: Entity<TextInput>,
     adding: bool,
     /// The Add a task line's focus, and whether the form just closed and gives the focus back to it.
     add_line: FocusHandle,
     refocus_add: bool,
     form: AddForm,
-    add_picks_date: bool,
     add_label_open: bool,
+    /// The calendar popup under Pick a date, for the form or for an item's due day.
+    calendar: Option<Calendar>,
+    /// The details panel's width, and the drag that changes it.
+    panel_width: f32,
+    panel_drag: Option<PanelDrag>,
     search: Entity<TextInput>,
     focus: FocusHandle,
     filter: InboxFilter,
     menu: Option<Menu>,
     /// The details panel beside the list.
     panel: Option<Panel>,
-    /// The row whose date menu is open, and the field it types a day in.
+    /// The row whose date menu is open.
     due_row: Option<String>,
-    due_picks_date: bool,
-    due_date: Entity<TextInput>,
     /// The row under the pointer.
     hover: Option<String>,
     resolved_open: bool,
@@ -89,6 +115,12 @@ pub struct PreviewCase {
     pub ticked: Option<&'static str>,
     /// The list scrolled down by this many points, so rows sit under the title bar.
     pub scrolled: Option<f32>,
+    /// The Add a task form is open with Pick a date's calendar open, on this chosen day.
+    pub calendar: Option<&'static str>,
+    /// The Labels menu is open.
+    pub labels_menu: bool,
+    /// The open details panel shows this title instead of the item's.
+    pub details_title: Option<&'static str>,
 }
 
 impl TasksView {
@@ -96,7 +128,7 @@ impl TasksView {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         state.read(cx).refresh_lists();
         let group_by = state.read(cx).inbox_grouping();
-        let add_title = cx.new(|cx| TextInput::new("Add a task", cx));
+        let add_title = cx.new(|cx| TextInput::new("Title", cx));
         cx.subscribe(&add_title, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Submit) {
                 this.submit_add(cx);
@@ -104,7 +136,6 @@ impl TasksView {
         })
         .detach();
         let add_notes = cx.new(|cx| TextInput::new("Notes", cx));
-        let add_date = cx.new(|cx| TextInput::new("yyyy-MM-dd", cx));
         let add_label = cx.new(|cx| TextInput::new("Labels, separated by commas", cx));
         cx.subscribe(&add_label, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Submit) {
@@ -115,29 +146,17 @@ impl TasksView {
         })
         .detach();
         // The form's buttons depend on what is typed, so each field redraws the view.
-        for input in [&add_title, &add_notes, &add_date, &add_label] {
+        for input in [&add_title, &add_notes, &add_label] {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
-        let due_date = cx.new(|cx| TextInput::new("yyyy-MM-dd", cx));
-        cx.subscribe(&due_date, |this, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Submit) {
-                let day = input.read(cx).text().trim().to_string();
-                if is_day(&day) {
-                    if let Some(id) = this.due_row.clone() {
-                        this.change_due(&id, Some(DueChoice::Date(day)), cx);
-                    }
-                }
-            }
-        })
-        .detach();
         let search = cx.new(|cx| TextInput::new("Search", cx));
         // The list narrows as the person types, so the field's text is read when the view draws.
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let panel_width = ironpet_shell_core::tasks::saved_panel_width(state.read(cx).inbox_panel_width(), f32::MAX);
         Self {
             state,
             add_title,
             add_notes,
-            add_date,
             add_label,
             adding: false,
             add_line: cx.focus_handle().tab_stop(true),
@@ -145,16 +164,16 @@ impl TasksView {
             scroll_to: None,
             refocus_add: false,
             form: AddForm::default(),
-            add_picks_date: false,
             add_label_open: false,
+            calendar: None,
+            panel_width,
+            panel_drag: None,
             search,
             focus: cx.focus_handle(),
             filter: InboxFilter { group_by, ..Default::default() },
             menu: None,
             panel: None,
             due_row: None,
-            due_picks_date: false,
-            due_date,
             hover: None,
             resolved_open: false,
             row_focus: HashMap::new(),
@@ -181,8 +200,20 @@ impl TasksView {
             view.add_notes.update(cx, |input, cx| input.set_text("", cx));
             view.form.choose_due(DueChoice::Today);
         }
+        if let Some(day) = case.calendar {
+            view.adding = true;
+            view.add_title.update(cx, |input, cx| input.set_text("Book a room for the team day", cx));
+            view.form.due = Some(DueChoice::Date(day.to_string()));
+            view.open_calendar(CalendarFor::Add, cx);
+        }
+        if case.labels_menu {
+            view.menu = Some(Menu::Labels);
+        }
         if let Some(id) = case.details {
             view.open_details(id, cx);
+            if let (Some(title), Some(panel)) = (case.details_title, view.panel.as_ref()) {
+                panel.title.update(cx, |input, cx| input.set_text(title, cx));
+            }
         }
         view.due_row = case.due_menu.map(str::to_string);
         view.scroll_to = case.scrolled;
@@ -207,14 +238,14 @@ impl TasksView {
     }
 
     fn cancel_add(&mut self, cx: &mut Context<Self>) {
-        for input in [&self.add_title, &self.add_notes, &self.add_date, &self.add_label] {
+        for input in [&self.add_title, &self.add_notes, &self.add_label] {
             input.update(cx, |input, cx| {
                 input.take_text(cx);
             });
         }
         self.form = AddForm::default();
         self.adding = false;
-        self.add_picks_date = false;
+        self.calendar = None;
         self.add_label_open = false;
         // The form's controls are gone, so the focus goes back to the line that opened it, and a keyboard user stays where they were.
         self.refocus_add = true;
@@ -226,10 +257,6 @@ impl TasksView {
         let mut form = self.form.clone();
         form.title = self.add_title.read(cx).text().to_string();
         form.notes = self.add_notes.read(cx).text().to_string();
-        if self.add_picks_date {
-            let day = self.add_date.read(cx).text().trim().to_string();
-            form.due = is_day(&day).then_some(DueChoice::Date(day));
-        }
         form
     }
 
@@ -242,9 +269,91 @@ impl TasksView {
     }
 
     fn pick_add_due(&mut self, choice: DueChoice, cx: &mut Context<Self>) {
-        self.add_picks_date = false;
+        self.calendar = None;
         self.form.choose_due(choice);
         cx.notify();
+    }
+
+    // The calendar popup.
+
+    /// The day of local "today", as `yyyy-MM-dd`.
+    fn today(&self) -> String {
+        ironpet_shell_core::timeline::day_key(self.now(), local_offset())
+    }
+
+    /// The day the calendar for `target` starts on: the due day it has now.
+    fn calendar_chosen(&self, target: &CalendarFor, cx: &App) -> Option<String> {
+        match target {
+            CalendarFor::Add => self.form.due.as_ref().map(|choice| choice.day(self.now(), local_offset())),
+            CalendarFor::Due(id) => {
+                self.state.read(cx).tasks.tasks().iter().find(|t| t.id == *id).and_then(|t| t.due.clone()).filter(|d| is_day(d))
+            }
+        }
+    }
+
+    /// Opens the calendar on the month of the chosen day, or on this month.
+    fn open_calendar(&mut self, target: CalendarFor, cx: &mut Context<Self>) {
+        let (year, month) = self
+            .calendar_chosen(&target, cx)
+            .and_then(|day| calendar_grid::year_month(&day))
+            .or_else(|| calendar_grid::year_month(&self.today()))
+            .unwrap_or((1970, 1));
+        self.calendar = Some(Calendar { target, year, month });
+        cx.notify();
+    }
+
+    fn step_calendar(&mut self, delta: i32, cx: &mut Context<Self>) {
+        if let Some(calendar) = self.calendar.as_mut() {
+            (calendar.year, calendar.month) = calendar_grid::shift_month(calendar.year, calendar.month, delta);
+            cx.notify();
+        }
+    }
+
+    /// A click on a day sets the date and closes the popup.
+    fn pick_day(&mut self, day: String, cx: &mut Context<Self>) {
+        let Some(calendar) = self.calendar.take() else { return };
+        match calendar.target {
+            CalendarFor::Add => self.form.due = Some(DueChoice::Date(day)),
+            CalendarFor::Due(id) => self.change_due(&id, Some(DueChoice::Date(day)), cx),
+        }
+        cx.notify();
+    }
+
+    /// The popup's "No date" link: clears the date and closes the popup.
+    fn clear_day(&mut self, cx: &mut Context<Self>) {
+        let Some(calendar) = self.calendar.take() else { return };
+        match calendar.target {
+            CalendarFor::Add => self.form.due = None,
+            CalendarFor::Due(id) => self.change_due(&id, None, cx),
+        }
+        cx.notify();
+    }
+
+    /// Closes the topmost open overlay and says whether there was one. Esc and a click outside call it, so a second Esc closes the
+    /// next one down, and the form closes last.
+    fn close_top_overlay(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = if self.calendar.is_some() {
+            self.calendar = None;
+            true
+        } else if self.menu.is_some() {
+            self.menu = None;
+            true
+        } else if self.due_row.is_some() || self.panel.as_ref().is_some_and(|p| p.due_menu) {
+            self.due_row = None;
+            if let Some(panel) = self.panel.as_mut() {
+                panel.due_menu = false;
+            }
+            true
+        } else if self.add_label_open {
+            self.add_label_open = false;
+            true
+        } else {
+            false
+        };
+        if closed {
+            cx.notify();
+        }
+        closed
     }
 
     // Changes to an item.
@@ -272,7 +381,7 @@ impl TasksView {
         let day = choice.map(|c| c.day(self.now(), local_offset()));
         self.state.read(cx).set_task_due(id, day);
         self.due_row = None;
-        self.due_picks_date = false;
+        self.calendar = None;
         if let Some(panel) = self.panel.as_mut().filter(|p| p.id == id) {
             panel.due_menu = false;
         }
@@ -283,6 +392,9 @@ impl TasksView {
 
     fn open_details(&mut self, id: &str, cx: &mut Context<Self>) {
         self.flush_panel(cx);
+        if self.calendar.as_ref().is_some_and(|c| matches!(c.target, CalendarFor::Due(_))) {
+            self.calendar = None;
+        }
         let Some(task) = self.shown(cx).into_iter().find(|t| t.id == id) else { return };
         let field = |text: &str, placeholder: &'static str, multiline: bool, cx: &mut Context<Self>| {
             let text = text.to_string();
@@ -319,6 +431,9 @@ impl TasksView {
     fn close_details(&mut self, cx: &mut Context<Self>) {
         self.flush_panel(cx);
         self.panel = None;
+        if self.calendar.as_ref().is_some_and(|c| matches!(c.target, CalendarFor::Due(_))) {
+            self.calendar = None;
+        }
         cx.notify();
     }
 
@@ -395,6 +510,7 @@ impl TasksView {
         let p = ui::palette();
         div()
             .id(id)
+            .debug_selector(move || id.to_string())
             .flex()
             .flex_none()
             .items_center()
@@ -444,6 +560,27 @@ impl TasksView {
             .border_1()
             .border_color(if chosen { rgb(p.accent) } else { gpui::rgba(0) })
             .text_size(crate::ui::tpx(12.0))
+            .cursor_pointer()
+            .hover(|s| s.bg(ui::field_hover_fill()))
+            .role(gpui::Role::Button)
+            .child(label.into())
+    }
+
+    /// A choice on the Add a task form: Today, Tomorrow, the date and Label. A blue outline marks the chosen one.
+    fn form_chip(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, chosen: bool) -> gpui::Stateful<gpui::Div> {
+        let p = ui::palette();
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .px(px(10.0))
+            .h(px(28.0))
+            .rounded(px(7.0))
+            .bg(ui::quiet_fill())
+            .border_2()
+            .border_color(if chosen { rgb(p.accent) } else { gpui::rgba(0) })
+            .text_size(crate::ui::tpx(13.0))
             .cursor_pointer()
             .hover(|s| s.bg(ui::field_hover_fill()))
             .role(gpui::Role::Button)
@@ -535,7 +672,8 @@ impl TasksView {
         let second = inbox::second_text(task, self.filter.group_by, now);
         let handle = self.row_focus.get(&task.id).cloned();
         let focused = handle.as_ref().is_some_and(|h| h.contains_focused(window, cx));
-        let active = !ticked && (focused || self.hover.as_deref() == Some(task.id.as_str()));
+        let menu_open = self.due_row.as_deref() == Some(task.id.as_str());
+        let active = !ticked && (focused || menu_open || self.hover.as_deref() == Some(task.id.as_str()));
         let selected = self.panel.as_ref().is_some_and(|panel| panel.id == task.id);
         let (open_id, hover_id, details_id, date_id, remove_id) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         let details = Self::act(cx, move |this, _, cx| this.open_details(&details_id, cx));
@@ -603,13 +741,21 @@ impl TasksView {
                 ))
             })
             .when(active, |row| {
+                let toggle_id = date_id.clone();
                 let date = Self::act(cx, move |this, _, cx| {
-                    this.due_row = if this.due_row.as_deref() == Some(date_id.as_str()) { None } else { Some(date_id.clone()) };
-                    this.due_picks_date = false;
+                    this.due_row = if this.due_row.as_deref() == Some(toggle_id.as_str()) { None } else { Some(toggle_id.clone()) };
+                    this.calendar = None;
                     cx.notify();
                 });
                 let remove = Self::act(cx, move |this, _, cx| this.remove(&remove_id, cx));
-                row.child(Self::pressable(Self::icon_button(("date", ix), "icons/calendar.svg", RowAction::ChangeDue, &task.title), date))
+                let close = Self::act(cx, |this, _, cx| {
+                    this.due_row = None;
+                    this.calendar = None;
+                    cx.notify();
+                });
+                let panel = menu_open.then(|| self.due_panel(&date_id, cx));
+                let button = Self::pressable(Self::icon_button(("date", ix), "icons/calendar.svg", RowAction::ChangeDue, &task.title), date);
+                row.child(ui::dropdown(("date-overlay", ix), button, ui::Edge::Right, panel, move |window, app| close(window, app)).flex_none())
                     .child(Self::pressable(Self::icon_button(("remove", ix), "icons/x.svg", RowAction::Remove, &task.title), remove))
             })
             .when(!active, |row| match due {
@@ -627,26 +773,142 @@ impl TasksView {
             })
     }
 
-    /// The choices under a row's date button or in the panel's Due row. A typed day goes through the field.
-    fn due_choices(&self, id: &str, picking: bool, cx: &mut Context<Self>) -> gpui::Div {
-        let mut choices = div().flex_none().flex().flex_wrap().items_center().gap_2().px_3().py_2();
+    /// The panel under a row's date button or the panel's Due row: Today, Tomorrow, Pick a date and No due date, or the calendar once
+    /// Pick a date was pressed.
+    fn due_panel(&self, id: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.calendar.as_ref().is_some_and(|c| c.target == CalendarFor::Due(id.to_string())) {
+            return self.calendar_panel(cx);
+        }
+        let mut choices = div()
+            .id("due-menu")
+            .w(px(180.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded(px(10.0))
+            .bg(ui::popover_bg())
+            .border_1()
+            .border_color(ui::popover_edge())
+            .shadow_lg();
         let options: [(&'static str, Option<DueChoice>); 3] =
             [("Today", Some(DueChoice::Today)), ("Tomorrow", Some(DueChoice::Tomorrow)), ("No due date", None)];
         for (ix, (label, choice)) in options.into_iter().enumerate() {
             let target = id.to_string();
             let press = Self::act(cx, move |this, _, cx| this.change_due(&target, choice.clone(), cx));
-            choices = choices.child(Self::pressable(Self::small_button(("due-choice", ix), label, false), press));
+            choices = choices.child(Self::pressable(Self::small_button(("due-choice", ix), label, false).w_full(), press));
+            if ix == 1 {
+                let target = id.to_string();
+                let pick = Self::act(cx, move |this, _, cx| this.open_calendar(CalendarFor::Due(target.clone()), cx));
+                choices = choices.child(Self::pressable(Self::small_button("due-pick", "Pick a date", false).debug_selector(|| "due-pick".to_string()).w_full(), pick));
+            }
         }
-        let pick = Self::act(cx, |this, window, cx| {
-            this.due_picks_date = true;
-            window.focus(&this.due_date.read(cx).focus_handle(cx), cx);
-            cx.notify();
-        });
-        choices = choices.child(Self::pressable(Self::small_button("due-pick", "Pick a date", picking), pick));
-        if picking {
-            choices = choices.child(div().w(px(120.0)).child(Self::field(&self.due_date)));
+        choices.into_any_element()
+    }
+
+    /// The month calendar of the Pick a date popup: the month and its arrows, Mo to Su, the weeks with other months dimmed, today in a
+    /// gray circle and the chosen day in a blue one, and a No date link.
+    fn calendar_panel(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = ui::palette();
+        let Some(calendar) = &self.calendar else { return div().into_any_element() };
+        let chosen = self.calendar_chosen(&calendar.target, cx).unwrap_or_default();
+        let grid = calendar_grid::month_grid(calendar.year, calendar.month, &self.today(), &chosen);
+        let arrow = |id: &'static str, icon: &'static str, name: &'static str, delta: i32, cx: &mut Context<Self>| {
+            let press = Self::act(cx, move |this, _, cx| this.step_calendar(delta, cx));
+            Self::pressable(
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.0))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ui::field_hover_fill()))
+                    .role(gpui::Role::Button)
+                    .aria_label(name)
+                    .child(gpui::svg().path(icon).size(px(12.0)).text_color(rgb(p.text))),
+                press,
+            )
+        };
+        let cell = || div().w(px(32.0)).h(px(28.0)).flex().flex_none().items_center().justify_center();
+        let mut panel = div()
+            .id("calendar")
+            .debug_selector(|| "calendar".to_string())
+            .w(px(260.0))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(10.0))
+            .bg(ui::popover_bg())
+            .border_1()
+            .border_color(ui::popover_edge())
+            .shadow_lg()
+            .text_color(rgb(p.text))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div().flex_1().text_size(crate::ui::tpx(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(grid.title.clone())),
+                    )
+                    .child(arrow("cal-prev", "icons/chevron-left.svg", "Previous month", -1, cx))
+                    .child(arrow("cal-next", "icons/chevron-right.svg", "Next month", 1, cx)),
+            )
+            .child(div().flex().justify_center().child(div().flex().children(calendar_grid::WEEKDAY_HEADERS.map(|name| {
+                cell().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child(name)
+            }))));
+        let mut weeks = div().flex().flex_col().items_center();
+        for (row, week) in grid.weeks.iter().enumerate() {
+            let mut line = div().flex();
+            for (col, day) in week.iter().enumerate() {
+                let key = day.day.clone();
+                let press = Self::act(cx, {
+                    let key = key.clone();
+                    move |this, _, cx| this.pick_day(key.clone(), cx)
+                });
+                let circle = div()
+                    .size(px(26.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .text_size(crate::ui::tpx(13.0))
+                    .when(!day.in_month, |d| d.opacity(0.35))
+                    .when(day.today && !day.chosen, |d| d.bg(ui::field_hover_fill()))
+                    .when(day.chosen, |d| d.bg(rgb(p.accent)).text_color(rgb(p.on_accent)))
+                    .child(SharedString::from(day.number.to_string()));
+                line = line.child(Self::pressable(
+                    cell()
+                        .id(("cal-day", row * 7 + col))
+                        .debug_selector(move || format!("cal-day-{key}"))
+                        .cursor_pointer()
+                        .role(gpui::Role::Button)
+                        .aria_label(SharedString::from(day.day.clone()))
+                        .child(circle),
+                    press,
+                ));
+            }
+            weeks = weeks.child(line);
         }
-        choices
+        panel = panel.child(weeks);
+        let clear = Self::act(cx, |this, _, cx| this.clear_day(cx));
+        panel
+            .child(Self::pressable(
+                div()
+                    .id("cal-clear")
+                    .debug_selector(|| "cal-clear".to_string())
+                    .text_size(crate::ui::tpx(13.0))
+                    .text_color(rgb(p.accent))
+                    .cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .aria_label("No date")
+                    .child("No date"),
+                clear,
+            ))
+            .into_any_element()
     }
 
     fn needs_row(&self, ix: usize, entry: &NeedsYouEntry, on_server_computer: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -803,22 +1065,27 @@ impl TasksView {
         let can_add = form.can_add();
         let due_now = form.due.clone();
         let chip = |ix: usize, label: &'static str, choice: DueChoice, cx: &mut Context<Self>| {
-            let chosen = due_now.as_ref() == Some(&choice) && !self.add_picks_date;
+            let chosen = due_now.as_ref() == Some(&choice);
             let target = choice.clone();
             let press = Self::act(cx, move |this, _, cx| this.pick_add_due(target.clone(), cx));
-            Self::pressable(Self::small_button(("add-due", ix), label, chosen), press)
+            Self::pressable(Self::form_chip(("add-due", ix), label, chosen), press)
         };
-        let picked_date = matches!(due_now, Some(DueChoice::Date(_)));
-        let pick_label = match &due_now {
-            Some(DueChoice::Date(day)) if self.add_picks_date => format!("Pick a date: {day}"),
-            _ => "Pick a date".to_string(),
+        let picked = match &due_now {
+            Some(DueChoice::Date(day)) => Some(day.clone()),
+            _ => None,
         };
-        let pick = Self::act(cx, |this, window, cx| {
-            this.add_picks_date = !this.add_picks_date;
-            if this.add_picks_date {
-                this.form.due = None;
-                window.focus(&this.add_date.read(cx).focus_handle(cx), cx);
+        let pick_label = picked.as_deref().map_or_else(|| "Pick a date".to_string(), calendar_grid::short_day);
+        let calendar_open = self.calendar.as_ref().is_some_and(|c| c.target == CalendarFor::Add);
+        let pick = Self::act(cx, |this, _, cx| {
+            if this.calendar.as_ref().is_some_and(|c| c.target == CalendarFor::Add) {
+                this.calendar = None;
+                cx.notify();
+            } else {
+                this.open_calendar(CalendarFor::Add, cx);
             }
+        });
+        let close_calendar = Self::act(cx, |this, _, cx| {
+            this.calendar = None;
             cx.notify();
         });
         let label_toggle = Self::act(cx, |this, window, cx| {
@@ -828,18 +1095,73 @@ impl TasksView {
             }
             cx.notify();
         });
+        let close_label = Self::act(cx, |this, _, cx| {
+            this.add_label_open = false;
+            cx.notify();
+        });
         let cancel = Self::act(cx, |this, _, cx| this.cancel_add(cx));
         let add = Self::act(cx, |this, _, cx| this.submit_add(cx));
         let used: Vec<String> = inbox::all_labels(&self.state.read(cx).tasks.shown());
+        let calendar = calendar_open.then(|| self.calendar_panel(cx));
+        let label_panel = self.add_label_open.then(|| {
+            let mut picker = div()
+                .id("add-label-picker")
+                .w(px(240.0))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(px(10.0))
+                .bg(ui::popover_bg())
+                .border_1()
+                .border_color(ui::popover_edge())
+                .shadow_lg()
+                .child(Self::field(&self.add_label));
+            let mut suggestions = div().flex().flex_wrap().gap_1p5();
+            let mut any = false;
+            for (ix, label) in used.into_iter().filter(|l| !self.form.labels.iter().any(|f| f.eq_ignore_ascii_case(l))).take(8).enumerate() {
+                let name = label.clone();
+                let press = Self::act(cx, move |this, _, cx| {
+                    this.form.add_labels(&name);
+                    cx.notify();
+                });
+                any = true;
+                suggestions = suggestions.child(Self::pressable(Self::form_chip(("add-used", ix), label, false).h(px(22.0)).px_2().text_size(crate::ui::tpx(11.5)), press));
+            }
+            if any {
+                picker = picker.child(suggestions);
+            }
+            picker.into_any_element()
+        });
         let mut chips = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_2()
             .child(chip(0, "Today", DueChoice::Today, cx))
             .child(chip(1, "Tomorrow", DueChoice::Tomorrow, cx))
-            .child(Self::pressable(Self::small_button("add-pick", pick_label, self.add_picks_date || picked_date), pick))
-            .child(Self::pressable(Self::small_button("add-label", "Label", self.add_label_open || !self.form.labels.is_empty()), label_toggle));
+            .child(
+                ui::dropdown(
+                    "add-pick-overlay",
+                    Self::pressable(Self::form_chip("add-pick", pick_label, picked.is_some()).debug_selector(|| "add-pick".to_string()), pick),
+                    ui::Edge::Left,
+                    calendar,
+                    move |window, app| close_calendar(window, app),
+                )
+                .flex_none(),
+            )
+            .child(
+                ui::dropdown(
+                    "add-label-overlay",
+                    Self::pressable(Self::form_chip("add-label", "Label", false), label_toggle),
+                    ui::Edge::Left,
+                    label_panel,
+                    move |window, app| close_label(window, app),
+                )
+                .flex_none(),
+            );
         for (ix, label) in self.form.labels.iter().enumerate() {
             let name = label.clone();
             let press = Self::act(cx, move |this, _, cx| {
@@ -847,73 +1169,81 @@ impl TasksView {
                 cx.notify();
             });
             chips = chips.child(Self::pressable(
-                Self::small_button(("add-labeled", ix), format!("{label} \u{d7}"), true).aria_label(format!("Remove the label {label}")),
+                div()
+                    .id(("add-labeled", ix))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .px_2p5()
+                    .h(px(26.0))
+                    .rounded_full()
+                    .bg(gpui::rgba((p.accent << 8) | 0x2e))
+                    .text_size(crate::ui::tpx(12.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Remove the label {label}"))
+                    .child(SharedString::from(label.clone()))
+                    .child(gpui::svg().path("icons/x.svg").size(px(9.0)).text_color(rgb(p.text))),
                 press,
             ));
         }
-        let mut card = div()
+        let submit = {
+            let button = div()
+                .id("add-submit")
+                .px_3()
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .rounded(px(6.0))
+                .text_size(crate::ui::tpx(13.0))
+                .role(gpui::Role::Button)
+                .aria_label("Add task")
+                .child("Add task");
+            if can_add {
+                Self::pressable(button.bg(rgb(p.accent)).text_color(rgb(p.on_accent)).cursor_pointer(), add).into_any_element()
+            } else {
+                // Disabled while the title is blank: no press, and it is not a tab stop.
+                button.bg(ui::field_fill()).text_color(rgb(p.muted)).opacity(0.6).into_any_element()
+            }
+        };
+        let buttons = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .h(px(28.0))
+            .child(Self::pressable(
+                div().id("add-cancel").flex().items_center().cursor_pointer().role(gpui::Role::Button).text_size(crate::ui::tpx(13.0)).child("Cancel"),
+                cancel,
+            ))
+            .child(submit);
+        div()
             .id("add-form")
+            .debug_selector(|| "add-form".to_string())
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded(px(8.0))
+            .gap(px(10.0))
+            .px_4()
+            .py_3()
+            .rounded(px(10.0))
             .border_1()
             .border_color(edge)
             .bg(ui::card_fill())
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    this.cancel_add(cx);
+                    if !this.close_top_overlay(cx) {
+                        this.cancel_add(cx);
+                    }
                 }
             }))
-            .child(div().text_size(crate::ui::tpx(13.0)).child(self.add_title.clone()))
-            .child(div().text_size(crate::ui::tpx(12.0)).child(self.add_notes.clone()))
-            .child(chips);
-        if self.add_picks_date {
-            card = card.child(div().w(px(160.0)).child(Self::field(&self.add_date)));
-        }
-        if self.add_label_open {
-            let mut picker = div().flex().flex_wrap().items_center().gap_2().child(div().w(px(220.0)).child(Self::field(&self.add_label)));
-            for (ix, label) in used.into_iter().filter(|l| !self.form.labels.iter().any(|f| f.eq_ignore_ascii_case(l))).enumerate() {
-                let name = label.clone();
-                let press = Self::act(cx, move |this, _, cx| {
-                    this.form.add_labels(&name);
-                    cx.notify();
-                });
-                picker = picker.child(Self::pressable(Self::small_button(("add-used", ix), label, false), press));
-            }
-            card = card.child(picker);
-        }
-        card.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap_2()
-                .child(Self::pressable(div().id("add-cancel").px_3().h(px(26.0)).flex().items_center().rounded_md().cursor_pointer().role(gpui::Role::Button).text_size(crate::ui::tpx(12.0)).child("Cancel"), cancel))
-                .child({
-                    let button = div()
-                        .id("add-submit")
-                        .px_3()
-                        .h(px(26.0))
-                        .flex()
-                        .items_center()
-                        .rounded_md()
-                        .text_size(crate::ui::tpx(12.0))
-                        .role(gpui::Role::Button)
-                        .aria_label("Add task")
-                        .child("Add task");
-                    if can_add {
-                        Self::pressable(button.bg(rgb(p.accent)).text_color(rgb(p.on_accent)).cursor_pointer(), add).into_any_element()
-                    } else {
-                        // Disabled while the title is blank: no press, and it is not a tab stop.
-                        button.bg(ui::field_fill()).text_color(rgb(p.muted)).opacity(0.6).into_any_element()
-                    }
-                }),
-        )
-        .into_any_element()
+            .child(div().text_size(crate::ui::tpx(14.0)).child(self.add_title.clone()))
+            .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child(self.add_notes.clone()))
+            .child(div().flex().items_start().gap_3().child(chips).child(buttons))
+            .into_any_element()
     }
 
     /// The details panel beside the list: where the item came from, its checkbox and title, the description, Due, Labels and Source,
@@ -941,10 +1271,17 @@ impl TasksView {
                 if let Some(panel) = this.panel.as_mut().filter(|panel| panel.id == id) {
                     panel.due_menu = !panel.due_menu;
                 }
-                this.due_picks_date = false;
+                this.calendar = None;
                 cx.notify();
             })
         };
+        let close_due = Self::act(cx, |this, _, cx| {
+            this.calendar = None;
+            if let Some(panel) = this.panel.as_mut() {
+                panel.due_menu = false;
+            }
+            cx.notify();
+        });
         let row = |icon: &'static str, name: &'static str| {
             div()
                 .flex()
@@ -960,7 +1297,7 @@ impl TasksView {
         let due_value = Self::pressable(
             div()
                 .id("panel-due")
-                .flex_1()
+                .debug_selector(|| "panel-due".to_string())
                 .flex()
                 .items_center()
                 .justify_end()
@@ -975,11 +1312,13 @@ impl TasksView {
                 .child(gpui::svg().path("icons/chevron-down.svg").size(px(11.0)).text_color(rgb(p.muted))),
             toggle_due,
         );
+        let due_menu = (due_open && !ticked).then(|| self.due_panel(&task.id, cx));
+        let due_cell = ui::dropdown("panel-due-overlay", due_value, ui::Edge::Right, due_menu, move |window, app| close_due(window, app))
+            .flex_1()
+            .flex()
+            .justify_end();
         let mut card = div().flex_none().flex().flex_col().rounded(px(10.0)).bg(ui::card_fill());
-        card = card.child(row("icons/calendar.svg", "Due").child(if ticked { div().flex_1().into_any_element() } else { due_value.into_any_element() }));
-        if due_open && !ticked {
-            card = card.child(self.due_choices(&task.id, self.due_picks_date, cx));
-        }
+        card = card.child(row("icons/calendar.svg", "Due").child(if ticked { div().flex_1().into_any_element() } else { due_cell.into_any_element() }));
         let mut labels = div().flex_1().flex().flex_wrap().items_center().justify_end().gap_1p5();
         for (ix, label) in task.labels.iter().enumerate() {
             let name = label.clone();
@@ -1048,14 +1387,14 @@ impl TasksView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(crate::ui::tpx(18.0))
+                            .text_size(crate::ui::tpx(15.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .line_through()
                             .text_color(rgb(p.muted))
                             .whitespace_normal()
                             .child(SharedString::from(task.title.clone()))
                     } else {
-                        div().flex_1().min_w_0().overflow_hidden().text_size(crate::ui::tpx(18.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(panel.title.clone())
+                        div().flex_1().min_w_0().overflow_hidden().text_size(crate::ui::tpx(15.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(panel.title.clone())
                     }),
             );
         if ticked {
@@ -1083,10 +1422,29 @@ impl TasksView {
             }
             body = body.child(sources);
         }
-        let _ = window;
+        let width = self.shown_panel_width(window);
+        let handle = div()
+            .id("task-panel-resize")
+            .debug_selector(|| "task-panel-resize".to_string())
+            .absolute()
+            .top_0()
+            .left(px(-4.0))
+            .w(px(9.0))
+            .h_full()
+            .occlude()
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.panel_drag = Some(PanelDrag { start_x: f32::from(event.position.x), start_width: width, width });
+                    cx.notify();
+                }),
+            );
         div()
             .id("task-panel")
-            .w(px(230.0))
+            .debug_selector(|| "task-panel".to_string())
+            .relative()
+            .w(px(width))
             .flex_none()
             .h_full()
             .flex()
@@ -1095,6 +1453,7 @@ impl TasksView {
             .py_4()
             .border_l_1()
             .border_color(ui::divider())
+            .child(handle)
             .child(
                 div()
                     .flex_none()
@@ -1154,19 +1513,50 @@ impl TasksView {
             .into_any_element()
     }
 
+    /// The width the details panel is drawn at: the drag's, or the saved one, kept inside the limits for the room there is.
+    fn shown_panel_width(&self, window: &Window) -> f32 {
+        let total = match ui::content_width() {
+            w if w > 0.0 => w,
+            _ => f32::from(window.viewport_size().width),
+        };
+        ironpet_shell_core::tasks::clamp_panel_width(self.panel_drag.map_or(self.panel_width, |d| d.width), total)
+    }
+
+    /// The pointer moved during a drag of the panel's edge: the panel grows as the pointer goes left.
+    fn drag_panel(&mut self, x: f32, window: &Window, cx: &mut Context<Self>) {
+        let total = match ui::content_width() {
+            w if w > 0.0 => w,
+            _ => f32::from(window.viewport_size().width),
+        };
+        if let Some(drag) = self.panel_drag.as_mut() {
+            drag.width = ironpet_shell_core::tasks::clamp_panel_width(drag.start_width - (x - drag.start_x), total);
+            cx.notify();
+        }
+    }
+
+    /// The pointer let go: the width is kept in this computer's settings.
+    fn end_panel_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.panel_drag.take() {
+            self.panel_width = drag.width;
+            self.state.read(cx).set_inbox_panel_width(drag.width);
+            cx.notify();
+        }
+    }
+
     fn menu_panel(&self, menu: Menu, labels: Vec<String>, cx: &mut Context<Self>) -> gpui::Div {
         let p = ui::palette();
         let mut panel = div()
+            .debug_selector(|| "inbox-menu".to_string())
             .flex()
             .flex_col()
             .gap_1()
-            .mx_3()
             .p_1()
             .w(px(200.0))
             .rounded_md()
             .bg(ui::popover_bg())
             .border_1()
-            .border_color(ui::popover_edge());
+            .border_color(ui::popover_edge())
+            .shadow_md();
         match menu {
             Menu::Group => {
                 for (ix, group) in GroupBy::ALL.into_iter().enumerate() {
@@ -1373,17 +1763,6 @@ impl Render for TasksView {
             for task in &group.tasks {
                 let done = is_ticked(&task.id);
                 list = list.child(self.row(ix, task, done, now, window, cx));
-                if self.due_row.as_deref() == Some(task.id.as_str()) && !done {
-                    list = list.child(
-                        div()
-                            .flex_none()
-                            .rounded(px(8.0))
-                            .bg(ui::popover_bg())
-                            .border_1()
-                            .border_color(ui::popover_edge())
-                            .child(self.due_choices(&task.id, self.due_picks_date, cx)),
-                    );
-                }
                 ix += 1;
             }
         }
@@ -1424,31 +1803,71 @@ impl Render for TasksView {
         let panel_ticked = panel_task.as_ref().is_some_and(|t| is_ticked(&t.id));
         let details = panel_task.as_ref().map(|task| self.details(task, panel_ticked, now, window, cx));
 
+        let close_menu = Self::act(cx, |this, _, cx| {
+            this.menu = None;
+            cx.notify();
+        });
+        let group_panel = (menu == Some(Menu::Group)).then(|| self.menu_panel(Menu::Group, Vec::new(), cx).into_any_element());
+        let labels_panel = (menu == Some(Menu::Labels)).then(|| self.menu_panel(Menu::Labels, labels.clone(), cx).into_any_element());
+        let search_squeezed = details.is_some() && {
+            let total = match ui::content_width() {
+                w if w > 0.0 => w,
+                _ => f32::from(window.viewport_size().width),
+            };
+            total - self.shown_panel_width(window) < 430.0
+        };
         let header = ui::view_header("Inbox")
             .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(format!("{open} open")))
-            .child(Self::pressable(
-                Self::menu_button("group-menu", "icons/calendar.svg", group_label).role(gpui::Role::Button).aria_label("Group the Inbox"),
-                Self::act(cx, move |this, _, cx| {
-                    this.menu = (menu != Some(Menu::Group)).then_some(Menu::Group);
-                    cx.notify();
-                }),
-            ))
+            .child(
+                ui::dropdown(
+                    "group-overlay",
+                    Self::pressable(
+                        Self::menu_button("group-menu", "icons/calendar.svg", group_label).role(gpui::Role::Button).aria_label("Group the Inbox"),
+                        Self::act(cx, move |this, _, cx| {
+                            this.menu = (menu != Some(Menu::Group)).then_some(Menu::Group);
+                            cx.notify();
+                        }),
+                    ),
+                    ui::Edge::Left,
+                    group_panel,
+                    {
+                        let close = close_menu.clone();
+                        move |window, app| close(window, app)
+                    },
+                )
+                .flex_none(),
+            )
             .child(div().flex_1())
-            .child(Self::pressable(
-                Self::menu_button("labels-menu", "icons/tag.svg", if details.is_some() { SharedString::default() } else { label_text.clone().into() })
-                    .role(gpui::Role::Button)
-                    .aria_label("Filter by label"),
-                Self::act(cx, move |this, _, cx| {
-                    this.menu = (menu != Some(Menu::Labels)).then_some(Menu::Labels);
-                    cx.notify();
-                }),
-            ))
-            .child(ui::search_box(self.search.clone()).when(details.is_some(), |b| b.w(px(92.0)).min_w(px(88.0))));
+            .child(
+                ui::dropdown(
+                    "labels-overlay",
+                    Self::pressable(
+                        Self::menu_button("labels-menu", "icons/tag.svg", if details.is_some() { SharedString::default() } else { label_text.clone().into() })
+                            .role(gpui::Role::Button)
+                            .aria_label("Filter by label"),
+                        Self::act(cx, move |this, _, cx| {
+                            this.menu = (menu != Some(Menu::Labels)).then_some(Menu::Labels);
+                            cx.notify();
+                        }),
+                    ),
+                    ui::Edge::Left,
+                    labels_panel,
+                    move |window, app| close_menu(window, app),
+                )
+                .flex_none(),
+            )
+            // With the panel open the list can be too narrow for the search box. It leaves the bar then, so no sliver of it shows.
+            .children((!search_squeezed).then(|| {
+                ui::search_box(self.search.clone())
+                    .debug_selector(|| "inbox-search".to_string())
+                    .when(details.is_some(), |b| b.w(px(92.0)).min_w(px(88.0)))
+            }));
 
         div()
             .id("tasks")
             .track_focus(&self.focus)
             .size_full()
+            .relative()
             .flex()
             .text_color(rgb(p.text))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -1456,6 +1875,7 @@ impl Render for TasksView {
                 match (event.keystroke.key.as_str(), event.keystroke.modifiers.shift) {
                     ("tab", false) => window.focus_next(cx),
                     ("tab", true) => window.focus_prev(cx),
+                    ("escape", _) if this.close_top_overlay(cx) => {}
                     ("escape", _) if this.adding => this.cancel_add(cx),
                     _ => return,
                 }
@@ -1472,10 +1892,25 @@ impl Render for TasksView {
                     .gap_2()
                     .child(list)
                     .children(ui::status_line(status))
-                    .child(ui::pinned(header))
-                    .when_some(menu, |col, m| col.child(div().absolute().top(ui::under_header(0.0)).left_0().w_full().child(self.menu_panel(m, labels, cx)))),
+                    .child(ui::pinned(header)),
             )
             .children(details)
+            .when(self.panel_drag.is_some(), |root| {
+                // While the edge is dragged, a layer over the window takes the pointer, so it may leave the edge.
+                root.child(
+                    div()
+                        .id("task-panel-drag")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .occlude()
+                        .cursor(gpui::CursorStyle::ResizeLeftRight)
+                        .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| this.drag_panel(f32::from(event.position.x), window, cx)))
+                        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| this.end_panel_drag(cx)))
+                        .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| this.end_panel_drag(cx))),
+                )
+            })
     }
 }
 
@@ -1671,6 +2106,175 @@ mod view_tests {
             assert!(view.panel.is_none());
         });
         assert_eq!(sent(&rx), [TaskCommand::Delete("t2".into())]);
+    }
+
+    /// Focuses the view's root, so a key press reaches its handlers, and opens the Add a task form.
+    fn open_form(view: &Entity<TasksView>, vcx: &mut gpui::VisualTestContext, width: f32, height: f32) {
+        crate::ui::set_content_width(width);
+        vcx.simulate_resize(gpui::size(px(width), px(height)));
+        view.update_in(vcx, |view, window, cx| {
+            view.adding = true;
+            window.focus(&view.focus, cx);
+        });
+        vcx.run_until_parked();
+    }
+
+    fn click(vcx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_labels_menu_floats_under_its_button_and_the_form_and_list_keep_their_bounds(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        open_form(&view, vcx, 1000.0, 700.0);
+        let (form, list) = (vcx.debug_bounds("add-form").unwrap(), vcx.debug_bounds("task-list").unwrap());
+        click(vcx, "labels-menu");
+        let (button, menu) = (vcx.debug_bounds("labels-menu").unwrap(), vcx.debug_bounds("inbox-menu").expect("the menu is drawn"));
+        assert!(menu.top() >= button.bottom(), "the menu hangs below the button: {menu:?} under {button:?}");
+        assert_eq!(menu.left(), button.left(), "the menu lines up with the button's left edge");
+        assert_eq!(vcx.debug_bounds("add-form"), Some(form), "the form did not move");
+        assert_eq!(vcx.debug_bounds("task-list"), Some(list), "the list did not move");
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn escape_and_a_click_outside_close_the_labels_menu_and_escape_does_not_cancel_the_form(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        open_form(&view, vcx, 1000.0, 700.0);
+        click(vcx, "labels-menu");
+        assert!(vcx.debug_bounds("inbox-menu").is_some());
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("inbox-menu").is_none(), "Esc closed the menu");
+        assert!(view.read_with(vcx, |view, _| view.adding), "and only the menu: the form stays open");
+        click(vcx, "labels-menu");
+        assert!(vcx.debug_bounds("inbox-menu").is_some());
+        vcx.simulate_click(gpui::point(px(500.0), px(600.0)), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("inbox-menu").is_none(), "a click outside closed the menu");
+        // The button closes the menu it opened, and does not open it again.
+        click(vcx, "labels-menu");
+        click(vcx, "labels-menu");
+        assert!(vcx.debug_bounds("inbox-menu").is_none(), "a second press on the button closes the menu");
+        vcx.simulate_keystrokes("escape");
+        assert!(!view.read_with(vcx, |view, _| view.adding), "with no overlay open, Esc cancels the form");
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn an_overlay_stays_inside_a_small_window(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        open_form(&view, vcx, 640.0, 330.0);
+        let window = gpui::Bounds::new(gpui::point(px(0.0), px(0.0)), gpui::size(px(640.0), px(330.0)));
+        click(vcx, "labels-menu");
+        let menu = vcx.debug_bounds("inbox-menu").expect("the menu is drawn");
+        assert!(window.contains(&menu.origin) && window.contains(&menu.bottom_right()), "the menu fits the window: {menu:?}");
+        vcx.simulate_keystrokes("escape");
+        click(vcx, "add-pick");
+        let calendar = vcx.debug_bounds("calendar").expect("the calendar is drawn");
+        assert!(window.contains(&calendar.origin) && window.contains(&calendar.bottom_right()), "the calendar fits the window: {calendar:?}");
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn a_day_in_the_calendar_sets_the_form_date_and_closes_the_popup(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        open_form(&view, vcx, 1000.0, 700.0);
+        click(vcx, "add-pick");
+        let (button, calendar) = (vcx.debug_bounds("add-pick").unwrap(), vcx.debug_bounds("calendar").expect("the calendar opens"));
+        assert!(calendar.top() >= button.bottom(), "the calendar hangs below Pick a date");
+        // The clock is 2026-12-13, so December 2026 shows, and the 24th is in it.
+        click(vcx, "cal-day-2026-12-24");
+        assert!(vcx.debug_bounds("calendar").is_none(), "a click on a day closes the popup");
+        assert_eq!(view.read_with(vcx, |view, _| view.form.due.clone()), Some(DueChoice::Date("2026-12-24".into())));
+        // Opened again, it shows that day, and No date clears it.
+        click(vcx, "add-pick");
+        click(vcx, "cal-clear");
+        assert_eq!(view.read_with(vcx, |view, _| view.form.due.clone()), None);
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn escape_closes_the_calendar_and_leaves_the_date_alone(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        open_form(&view, vcx, 1000.0, 700.0);
+        view.update(vcx, |view, cx| view.pick_add_due(DueChoice::Tomorrow, cx));
+        click(vcx, "add-pick");
+        assert!(vcx.debug_bounds("calendar").is_some());
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("calendar").is_none(), "Esc closed the calendar");
+        assert_eq!(view.read_with(vcx, |view, _| view.form.due.clone()), Some(DueChoice::Tomorrow), "the date did not change");
+        assert!(view.read_with(vcx, |view, _| view.adding), "the form stays open");
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn a_day_picked_in_the_details_panel_sets_the_items_due_day(cx: &mut TestAppContext) {
+        let (view, _state, rx, vcx) = view(cx);
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        view.update(vcx, |view, cx| view.open_details("t2", cx));
+        vcx.run_until_parked();
+        click(vcx, "panel-due");
+        click(vcx, "due-pick");
+        assert!(vcx.debug_bounds("calendar").is_some(), "Pick a date shows the calendar under the Due row");
+        click(vcx, "cal-day-2026-12-20");
+        assert_eq!(sent(&rx), [TaskCommand::SetDue("t2".into(), Some("2026-12-20".into()))]);
+        assert!(vcx.debug_bounds("calendar").is_none());
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn the_search_box_stays_inside_the_list_column_with_the_details_panel_open(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        // A 780 point window with the 160 point sidebar leaves 620 points for the list and the panel.
+        crate::ui::set_content_width(620.0);
+        vcx.simulate_resize(gpui::size(px(620.0), px(700.0)));
+        view.update(vcx, |view, cx| view.open_details("t2", cx));
+        vcx.run_until_parked();
+        let panel = vcx.debug_bounds("task-panel").unwrap();
+        if let Some(search) = vcx.debug_bounds("inbox-search") {
+            assert!(search.right() <= panel.left(), "the search box ends before the panel: {search:?} and {panel:?}");
+        }
+        // In a wide window it stays.
+        crate::ui::set_content_width(1200.0);
+        vcx.simulate_resize(gpui::size(px(1200.0), px(700.0)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("inbox-search").is_some(), "the search box shows when there is room");
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn the_details_panel_opens_340_wide_and_its_edge_resizes_it_within_the_limits_and_keeps_the_width(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        view.update(vcx, |view, cx| view.open_details("t2", cx));
+        vcx.run_until_parked();
+        assert_eq!(vcx.debug_bounds("task-panel").unwrap().size.width, px(340.0), "the default width");
+        view.update_in(vcx, |view, window, cx| {
+            view.panel_drag = Some(PanelDrag { start_x: 660.0, start_width: 340.0, width: 340.0 });
+            view.drag_panel(560.0, window, cx);
+            assert_eq!(view.panel_drag.unwrap().width, 440.0, "the width follows the pointer");
+            view.drag_panel(0.0, window, cx);
+            assert_eq!(view.panel_drag.unwrap().width, 560.0, "and stops at 560");
+            view.drag_panel(1000.0, window, cx);
+            assert_eq!(view.panel_drag.unwrap().width, 260.0, "and at 260");
+            view.drag_panel(300.0, window, cx);
+            view.end_panel_drag(cx);
+            assert_eq!(view.panel_width, 560.0);
+        });
+        vcx.run_until_parked();
+        assert_eq!(vcx.debug_bounds("task-panel").unwrap().size.width, px(560.0));
+        // Closed and opened again, the panel keeps the width.
+        view.update(vcx, |view, cx| {
+            view.close_details(cx);
+            view.open_details("t2", cx);
+        });
+        vcx.run_until_parked();
+        assert_eq!(vcx.debug_bounds("task-panel").unwrap().size.width, px(560.0));
+        crate::ui::set_content_width(0.0);
     }
 
     #[gpui::test]

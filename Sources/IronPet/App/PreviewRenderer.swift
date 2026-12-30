@@ -54,6 +54,7 @@ enum PreviewRenderer {
             ("inbox-task-list", .date, InboxView.Preview(), 780),
             ("inbox-task-list-by-source", .source, InboxView.Preview(), 780),
             ("inbox-add", .date, InboxView.Preview(adding: true), 780),
+            ("inbox-add-typed", .date, InboxView.Preview(adding: true, addTitle: "Book a room for the team day"), 780),
             ("inbox-details", .date, InboxView.Preview(opened: "Reply to Sam about the Q4 budget"), 780),
             ("inbox-details-narrow", .date, InboxView.Preview(opened: "Reply to Sam about the Q4 budget"), 720),
             ("inbox-done", .date, InboxView.Preview(hovered: "Decide whether to install the new build", ticked: ["Reply to Sam about the Q4 budget"]), 780),

@@ -164,6 +164,8 @@ pub struct SettingsView {
     scroll: gpui::ScrollHandle,
     /// The pop-up menu that is open, by the key of its control.
     menu: Option<SharedString>,
+    /// Takes the keyboard focus while a pop-up menu is open, so Esc closes it.
+    menu_focus: FocusHandle,
     /// The pet whose details are open on General, and the pet whose Remove was pressed once.
     pet_open: Option<String>,
     pet_confirm: Option<String>,
@@ -439,6 +441,7 @@ impl SettingsView {
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
             menu: None,
+            menu_focus: cx.focus_handle(),
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
@@ -524,6 +527,7 @@ impl SettingsView {
             confirm: Pending::default(),
             scroll: gpui::ScrollHandle::new(),
             menu: None,
+            menu_focus: cx.focus_handle(),
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
@@ -1383,6 +1387,14 @@ impl Render for SettingsView {
         });
         div()
             .id("settings-root")
+            .track_focus(&self.menu_focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes the open list and nothing else.
+                if event.keystroke.key == "escape" && this.menu.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -1936,6 +1948,48 @@ mod tests {
             seen.lock().unwrap().iter().any(|l| l.contains(r#""reflectAgent":"claude""#) && l.contains(r#""reflectModel":null"#))
         });
         assert!(window.read_with(cx, |v, _| v.menu.is_none()).unwrap());
+    }
+
+    #[gpui::test]
+    fn a_picker_list_floats_inside_the_window_and_esc_or_a_click_outside_closes_it(cx: &mut TestAppContext) {
+        let (url, _seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Memory, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.form.loaded()).unwrap());
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(gpui::px(640.0), gpui::px(480.0)));
+        let key = "select-memory.reflectAgent";
+        let open = |vcx: &mut gpui::VisualTestContext| {
+            window
+                .update(vcx, |v, window, cx| {
+                    v.menu = Some(key.into());
+                    window.focus(&v.menu_focus, cx);
+                    cx.notify();
+                })
+                .unwrap();
+            vcx.run_until_parked();
+        };
+        open(&mut vcx);
+        let list = vcx.debug_bounds("select-memory.reflectAgent-list").expect("the list is drawn");
+        let screen = gpui::Bounds::new(gpui::point(gpui::px(0.0), gpui::px(0.0)), gpui::size(gpui::px(640.0), gpui::px(480.0)));
+        assert!(screen.contains(&list.origin) && screen.contains(&list.bottom_right()), "the list stays inside a 640 x 480 window: {list:?}");
+        vcx.simulate_keystrokes("escape");
+        assert!(window.read_with(&vcx, |v, _| v.menu.is_none()).unwrap(), "Esc closed the list");
+        open(&mut vcx);
+        vcx.simulate_click(gpui::point(gpui::px(300.0), gpui::px(470.0)), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(window.read_with(&vcx, |v, _| v.menu.is_none()).unwrap(), "a click outside closed the list");
     }
 
     #[gpui::test]

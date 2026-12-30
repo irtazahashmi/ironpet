@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, rgb, Bounds, Context, FontWeight, MouseDownEvent, Pixels, Rgba, SharedString, Task, Window};
+use gpui::{div, prelude::*, px, rgb, Bounds, Context, FontWeight, Pixels, Rgba, SharedString, Task};
 use ironpet_shell_core::background_work::{self as work, BackgroundItem, Capsule};
 
 use crate::ui;
@@ -171,16 +171,17 @@ impl super::ChatView {
                 });
             });
         if open {
+            // The list floats above the capsule, centred on it, and stays inside the window. The capsule's own press toggles the list,
+            // so a press there is not a press outside.
+            let capsule = self.background.capsule_bounds;
+            let ignore: std::rc::Rc<dyn Fn(&gpui::Point<gpui::Pixels>) -> bool> = std::rc::Rc::new(move |at| capsule.is_some_and(|b| b.contains(at)));
+            let closer = cx.entity().downgrade();
             column = column.child(
-                div()
-                    .absolute()
-                    .bottom(gpui::relative(1.0))
-                    .left_0()
-                    .w_full()
-                    .pb(px(6.0))
-                    .flex()
-                    .justify_center()
-                    .child(self.background_list(shown, cx)),
+                ui::overlay_layer("background-overlay", gpui::Anchor::BottomCenter, self.background_list(shown, cx), Some(ignore), move |_, app| {
+                    let _ = closer.update(app, |this, cx| this.close_background(cx));
+                })
+                .bottom(gpui::relative(1.0))
+                .left(gpui::relative(0.5)),
             );
         }
         Some(column)
@@ -247,14 +248,6 @@ impl super::ChatView {
             .border_color(ui::popover_edge())
             .shadow_lg()
             .text_color(rgb(p.text))
-            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _: &mut Window, cx| {
-                // The press on the capsule is also a press outside the list. The capsule's own click toggles, so closing here would
-                // let that click open the list again.
-                if this.background.capsule_bounds.is_some_and(|b| b.contains(&event.position)) {
-                    return;
-                }
-                this.close_background(cx);
-            }))
             .child(header)
             .child(div().flex_none().h(px(1.0)).bg(ui::divider()))
             .child(body)

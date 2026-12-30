@@ -2,7 +2,7 @@
 //! sidebar collapses to an icon rail. The first-run screens take the whole window until they are finished.
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, rgb, svg, Context, CursorStyle, Entity, Focusable, MouseButton,
+    div, prelude::*, px, rgb, svg, Context, CursorStyle, Entity, Focusable, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Subscription, Window, WindowAppearance,
 };
 use ironpet_shell_core::browse::Kind;
@@ -757,7 +757,7 @@ impl MainView {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, cx.listener(close))
                 .on_mouse_down(MouseButton::Right, cx.listener(close))
-                .child(deferred(anchored().position(at).snap_to_window().child(panel))),
+                .child(ui::overlay_at(at, panel)),
         )
     }
 

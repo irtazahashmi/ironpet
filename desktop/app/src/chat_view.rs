@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    actions, anchored, App, canvas, deferred, div, prelude::*, px, rgb, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    actions, App, canvas, div, prelude::*, px, rgb, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
     ScrollHandle, SharedString, StyledText, Window, Bounds, point, size,
 };
@@ -762,6 +762,14 @@ impl ChatView {
         );
     }
 
+    /// Closes the topmost layer of the settings popover, a picker's list first and then the popover. False when none was open.
+    fn close_popover_layer(&mut self) -> bool {
+        if self.open_section.take().is_some() {
+            return true;
+        }
+        self.popover.take().is_some()
+    }
+
     fn choose_option(&mut self, change: ironpet_shell_core::chat_options::Change, cx: &mut Context<Self>) {
         self.open_section = None;
         let Some(mut model) = self.popover.clone() else { return };
@@ -1015,7 +1023,7 @@ impl ChatView {
         }
         if keys.key == "escape" {
             // Escape closes the menu, then clears the selection. The turn stops only when neither was there.
-            let closed = self.menu.take().is_some();
+            let closed = self.menu.take().is_some() || self.close_popover_layer();
             let cleared = self.select.borrow_mut().clear();
             if closed || cleared {
                 cx.stop_propagation();
@@ -1356,7 +1364,7 @@ impl ChatView {
             .occlude()
             .on_mouse_down(MouseButton::Left, cx.listener(close))
             .on_mouse_down(MouseButton::Right, cx.listener(close))
-            .child(deferred(anchored().position(menu.at).snap_to_window().child(panel)))
+            .child(ui::overlay_at(menu.at, panel))
     }
 
     /// The pet's icon in a circle, as the Mac draws it in the header and beside each reply.
@@ -1557,10 +1565,8 @@ impl ChatView {
         let p = ui::palette();
         let mut panel = div()
             .id("chat-popover")
+            .debug_selector(|| "chat-popover".to_string())
             .occlude()
-            .absolute()
-            .top(px(46.0))
-            .right(crate::ui::gutter(12.0))
             .w(px(360.0))
             .max_h(px(560.0))
             .overflow_y_scroll()
@@ -1596,15 +1602,9 @@ impl ChatView {
                     let detail = chosen.map(|c| c.detail.clone()).filter(|d| !d.is_empty() && !open);
                     let current = chosen.map(|c| c.label.clone()).unwrap_or_else(|| "Choose\u{2026}".into());
                     ix += 1;
-                    let mut chips = div()
-                        .flex()
-                        .flex_col()
-                        .rounded(px(7.0))
-                        // The Mac groups the pickers on a slightly lighter block, with no fill or frame of their own.
-                        .bg(crate::ui::popover_picker())
-                        .child(
-                            div()
+                    let row = div()
                                 .id(("section", ix))
+                                .debug_selector(move || format!("chat-section-{label}"))
                                 .flex()
                                 .items_center()
                                 .gap_2()
@@ -1619,16 +1619,22 @@ impl ChatView {
                                     }))
                                 })
                                 .child(div().flex_1().min_w_0().truncate().child(SharedString::from(current)))
-                                .child(gpui::svg().path("icons/chevron-updown.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted))),
-                        );
+                                .child(gpui::svg().path("icons/chevron-updown.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted)));
+                    // The choices float under the row, over the popover, so the rows below keep their places.
+                    let mut choices_panel = None;
                     if open {
                         let mut choices = div()
                             .id(("choices", ix))
+                            .debug_selector(|| "chat-choices".to_string())
+                            .w(px(336.0))
                             .max_h(px(220.0))
                             .overflow_y_scroll()
                             .p_1()
-                            .border_t_1()
+                            .rounded(px(8.0))
+                            .bg(crate::ui::popover_bg())
+                            .border_1()
                             .border_color(crate::ui::popover_edge())
+                            .shadow_md()
                             .flex()
                             .flex_col();
                         // The folders are the server's. On another computer they are not folders here.
@@ -1671,8 +1677,21 @@ impl ChatView {
                                     .on_click(cx.listener(move |this, _, _, cx| this.choose_option(change.clone(), cx))),
                             );
                         }
-                        chips = chips.child(choices);
+                        choices_panel = Some(choices.into_any_element());
                     }
+                    let close_section = cx.entity().downgrade();
+                    let chips = div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(7.0))
+                        // The Mac groups the pickers on a slightly lighter block, with no fill or frame of their own.
+                        .bg(crate::ui::popover_picker())
+                        .child(ui::dropdown(("choices-overlay", ix), row, ui::Edge::Left, choices_panel, move |_, app| {
+                            let _ = close_section.update(app, |this, cx| {
+                                this.open_section = None;
+                                cx.notify();
+                            });
+                        }));
                     panel = panel.child(
                         div()
                             .flex()
@@ -1725,8 +1744,8 @@ impl ChatView {
                         cx.notify();
                     })),
             )
-            .child(
-                panel.child(
+            .child({
+                let panel = panel.child(
                     div().flex().child(
                         ui::button("popover-settings", "Open Settings", p.text).bg(crate::ui::popover_button()).on_click(cx.listener(|this, _, _, cx| {
                             this.popover = None;
@@ -1734,8 +1753,21 @@ impl ChatView {
                             cx.notify();
                         })),
                     ),
-                ),
-            )
+                );
+                // The panel hangs from the header button's corner, floats over the chat and stays inside the window.
+                let view = cx.entity().downgrade();
+                ui::overlay_layer("chat-popover-overlay", gpui::Anchor::TopRight, panel, None, move |_, app| {
+                    let _ = view.update(app, |this, cx| {
+                        // A press on a picker's list is outside the panel's own box. The picker closes first.
+                        if this.open_section.is_none() {
+                            this.popover = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .top(px(46.0))
+                .right(crate::ui::gutter(12.0))
+            })
     }
 }
 
@@ -2289,6 +2321,56 @@ mod tests {
         // A click outside the panel closes it.
         vcx.simulate_click(point(px(60.0), px(300.0)), Modifiers::none());
         assert!(!open(&mut vcx), "a click outside closes it");
+    }
+
+    fn sample_options() -> ironpet_shell_core::chat_options::ChatOptions {
+        use ironpet_shell_core::chat_options::{ChatOptions, Choice};
+        let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into(), detail: String::new() };
+        ChatOptions {
+            agents: vec![choice("claude", "Claude Code"), choice("cursor", "Cursor")],
+            models: vec![choice("sonnet", "Sonnet"), choice("opus", "Opus")],
+            folders: vec![choice("/a/ironpet", "ironpet"), choice("/a/web", "web"), choice("/a/infra", "infra")],
+            modes: vec![choice("default", "Ask before edits"), choice("plan", "Plan")],
+            agent: Some("claude".into()),
+            model: Some("sonnet".into()),
+            mode: Some("plan".into()),
+            folder: Some("/a/ironpet".into()),
+            folder_label: "ironpet".into(),
+            running: false,
+        }
+    }
+
+    #[gpui::test]
+    fn the_project_picker_floats_over_the_popover_and_the_rows_below_keep_their_bounds(cx: &mut TestAppContext) {
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        window.update(&mut vcx, |v, _, cx| {
+            v.popover = Some(OptionsModel::with_options(sample_options()));
+            cx.notify();
+        })
+        .unwrap();
+        vcx.run_until_parked();
+        let agent = vcx.debug_bounds("chat-section-Agent").expect("the Agent row is drawn");
+        let (model, mode) = (vcx.debug_bounds("chat-section-Model").unwrap(), vcx.debug_bounds("chat-section-Mode").unwrap());
+        let popover = vcx.debug_bounds("chat-popover").unwrap();
+        let project = vcx.debug_bounds("chat-section-Project").unwrap();
+        vcx.simulate_click(project.center(), Modifiers::none());
+        vcx.run_until_parked();
+        let list = vcx.debug_bounds("chat-choices").expect("the Project list opens");
+        assert!(list.top() >= project.bottom(), "the list hangs under the Project row");
+        assert!(list.top() < agent.top(), "and covers the rows below it");
+        assert_eq!(vcx.debug_bounds("chat-section-Agent"), Some(agent), "the Agent row did not move");
+        assert_eq!(vcx.debug_bounds("chat-section-Model"), Some(model));
+        assert_eq!(vcx.debug_bounds("chat-section-Mode"), Some(mode));
+        assert_eq!(vcx.debug_bounds("chat-popover"), Some(popover), "the popover kept its size");
+        // Esc closes only the list. A second Esc closes the popover.
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("chat-choices").is_none(), "Esc closed the list");
+        assert!(vcx.debug_bounds("chat-popover").is_some(), "the popover stays");
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("chat-popover").is_none(), "a second Esc closed the popover");
     }
 
     fn snapshot_with_background(body: serde_json::Value) -> ironpet_shell_core::models::ChatSnapshot {

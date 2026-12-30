@@ -526,6 +526,15 @@ impl AppState {
         self.save_setting(|s| s.inbox_grouping = Some(group.key().to_string()));
     }
 
+    /// The Inbox details panel's width in pixels once the person dragged its edge, kept in this computer's settings.
+    pub fn inbox_panel_width(&self) -> Option<u16> {
+        self.setup.as_ref().and_then(|s| s.settings.load().inbox_panel_width)
+    }
+
+    pub fn set_inbox_panel_width(&self, width: f32) {
+        self.save_setting(|s| s.inbox_panel_width = Some(width.round() as u16));
+    }
+
     pub fn delete_task(&self, id: &str) {
         let _ = self
             .commands

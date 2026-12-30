@@ -272,7 +272,7 @@ impl AutomationsView {
             let name_id = id.clone();
             let menu_id = id.clone();
             let (approve_id, reject_id) = (id.clone(), id.clone());
-            let mut menu_cell = div().relative().flex_none().child(
+            let trigger = 
                 div()
                     .id(("more", ix))
                     .flex()
@@ -284,11 +284,12 @@ impl AutomationsView {
                     .hover(|s| s.bg(crate::ui::hover_fill()))
                     .child(icon("icons/ellipsis-circle.svg", 16.0, p.text))
                     .child(icon("icons/chevron-down.svg", 10.0, p.muted))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.menu = if this.menu.as_deref() == Some(menu_id.as_str()) { None } else { Some(menu_id.clone()) };
+                        window.focus(&this.focus, cx);
                         cx.notify();
-                    })),
-            );
+                    }));
+            let mut panel = None;
             if menu_open {
                 let run_id = id.clone();
                 let edit_id = id.clone();
@@ -310,9 +311,7 @@ impl AutomationsView {
                         .child(label)
                 };
                 let mut dropdown = div()
-                    .absolute()
-                    .top(px(26.0))
-                    .right_0()
+                    .debug_selector(|| "automation-menu".to_string())
                     .w(px(170.0))
                     .p_1()
                     .flex()
@@ -321,8 +320,7 @@ impl AutomationsView {
                     .border_1()
                     .border_color(ui::popover_edge())
                     .bg(ui::popover_bg())
-                    .shadow_md()
-                    .occlude();
+                    .shadow_md();
                 if row.action.is_some() {
                     dropdown = dropdown.child(item("run", "Run now", p.text).on_click(cx.listener(move |this, _, _, cx| {
                         this.state.read(cx).run_automation_now(&run_id);
@@ -338,8 +336,16 @@ impl AutomationsView {
                         item("delete", if confirming { "Press again to delete" } else { "Delete" }, p.bad)
                             .on_click(cx.listener(move |this, _, _, cx| this.delete(delete_id.clone(), cx))),
                     );
-                menu_cell = menu_cell.child(dropdown);
+                panel = Some(dropdown.into_any_element());
             }
+            let view = cx.entity().downgrade();
+            let menu_cell = ui::dropdown(("automation-overlay", ix), trigger, ui::Edge::Right, panel, move |_, app| {
+                let _ = view.update(app, |this, cx| {
+                    this.menu = None;
+                    cx.notify();
+                });
+            })
+            .flex_none();
             list = list.child(
                 div()
                     .flex_none()
@@ -805,6 +811,13 @@ impl Render for AutomationsView {
         div()
             .id("automations")
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes an open actions menu and nothing else.
+                if event.keystroke.key == "escape" && this.menu.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .relative()
             .size_full()
             .flex()

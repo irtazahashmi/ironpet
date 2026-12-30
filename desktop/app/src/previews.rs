@@ -2947,7 +2947,7 @@ const AGENTS_SCROLL: f32 = 820.0;
 const SESSIONS_SCROLL: f32 = 1400.0;
 
 /// The Inbox preview with nothing special open: By date, as the Mac shows it first.
-const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None, scrolled: None };
+const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None, scrolled: None, calendar: None, labels_menu: false, details_title: None };
 
 const SHOTS: &[Shot] = &[
     Shot {
@@ -3373,6 +3373,45 @@ const SHOTS: &[Shot] = &[
         onboarding_step: None,
         chat: None,
         inbox: Some(crate::tasks_view::PreviewCase { details: Some("t2"), ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-calendar",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { calendar: Some("2026-12-15"), ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-labels-menu",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { labels_menu: true, ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-details-long",
+        item: NavItem::Tasks,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { details: Some("t2"), details_title: Some("Remove the LaunchDarkly flags left over from the cleanup"), ..PC }),
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,

@@ -438,19 +438,20 @@ impl OnboardingView {
             .text_size(crate::ui::tpx(12.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.menu = if this.menu == Some(key) { None } else { Some(key) };
+                window.focus(&this.menu_focus, cx);
                 cx.notify();
             }))
             .child(div().min_w(px(0.0)).overflow_hidden().child(label))
             .child(svg().path("icons/chevron-updown.svg").size(px(11.0)).text_color(rgb(p.muted)));
-        let mut wrapper = div().relative().child(trigger);
-        if open {
+        let panel = open.then(|| {
             let mut menu = div()
                 .id(SharedString::from(format!("model-menu-{key}")))
-                .absolute()
-                .top(px(28.0))
-                .right(px(0.0))
+                .debug_selector({
+                    let id = format!("model-menu-{key}");
+                    move || id.clone()
+                })
                 .w(px(260.0))
                 .p_1()
                 .rounded(px(8.0))
@@ -459,11 +460,7 @@ impl OnboardingView {
                 .border_color(ui::popover_edge())
                 .shadow_md()
                 .flex()
-                .flex_col()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    cx.notify();
-                }));
+                .flex_col();
             for (ix, (value, text)) in options.into_iter().enumerate() {
                 let picked = value == chosen;
                 menu = menu.child(
@@ -492,9 +489,15 @@ impl OnboardingView {
                         })),
                 );
             }
-            wrapper = wrapper.child(gpui::deferred(menu).with_priority(1));
-        }
-        wrapper
+            menu.into_any_element()
+        });
+        let view = cx.entity().downgrade();
+        ui::dropdown(SharedString::from(format!("model-overlay-{key}")), trigger, ui::Edge::Right, panel, move |_, app| {
+            let _ = view.update(app, |this, cx| {
+                this.menu = None;
+                cx.notify();
+            });
+        })
     }
 
     /// Open at login: the switch, and the system's refusal with a button for its list of startup apps.

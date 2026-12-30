@@ -196,10 +196,7 @@ impl TimelineView {
         let p = ui::palette();
         let today = self.today();
         let cards = self.model.cards(&today);
-        div()
-            .relative()
-            .child(
-                div()
+        let trigger = div()
                     .id("jump")
                     .flex()
                     .items_center()
@@ -213,18 +210,15 @@ impl TimelineView {
                     .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
                     .child(gpui::svg().path("icons/calendar.svg").size(px(12.0)).text_color(rgb(p.muted)))
                     .child("Jump to a day")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.jump = !this.jump;
                         this.menu = false;
+                        window.focus(&this.focus, cx);
                         cx.notify();
-                    })),
-            )
-            .when(self.jump, |anchor| {
-                anchor.child(
+                    }));
+        let panel = self.jump.then(|| {
                     div()
-                        .absolute()
-                        .top(px(30.0))
-                        .right(px(0.0))
+                        .debug_selector(|| "timeline-jump".to_string())
                         .w(px(190.0))
                         .max_h(px(280.0))
                         .overflow_hidden()
@@ -248,9 +242,16 @@ impl TimelineView {
                                 .hover(|s| s.bg(crate::ui::field_hover_fill()))
                                 .child(SharedString::from(format!("{}, {}", card.weekday, card.date)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
-                        })),
-                )
-            })
+                        }))
+                        .into_any_element()
+        });
+        let view = cx.entity().downgrade();
+        ui::dropdown("jump-overlay", trigger, ui::Edge::Right, panel, move |_, app| {
+            let _ = view.update(app, |this, cx| {
+                this.jump = false;
+                cx.notify();
+            });
+        })
     }
 
     fn summarise(&mut self, range: Range, cx: &mut Context<Self>) {
@@ -289,10 +290,7 @@ impl TimelineView {
         let mut ranges: Vec<Range> = day.map(|d| Range::Day(d.to_string())).into_iter().collect();
         ranges.extend(Range::LIST);
         let busy = self.model.summarising;
-        div()
-            .relative()
-            .child(
-                div()
+        let trigger = div()
                     .id("summarise")
                     .flex()
                     .items_center()
@@ -308,19 +306,16 @@ impl TimelineView {
                     .child(gpui::svg().path("icons/summarise.svg").size(px(12.0)).text_color(rgb(p.muted)))
                     .child(if busy { "Summarising" } else { "Summarise" })
                     .child(gpui::svg().path("icons/chevron-down.svg").size(px(9.0)).text_color(rgb(p.muted)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if !this.model.summarising {
+                            window.focus(&this.focus, cx);
                             this.menu = !this.menu;
                             cx.notify();
                         }
-                    })),
-            )
-            .when(self.menu, |anchor| {
-                anchor.child(
+                    }));
+        let panel = self.menu.then(|| {
                     div()
-                        .absolute()
-                        .top(px(36.0))
-                        .right(px(0.0))
+                        .debug_selector(|| "timeline-summarise".to_string())
                         .w(px(150.0))
                         .p_1()
                         .rounded_md()
@@ -342,9 +337,16 @@ impl TimelineView {
                                 .hover(|s| s.bg(crate::ui::field_hover_fill()))
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| this.summarise(range.clone(), cx)))
-                        })),
-                )
-            })
+                        }))
+                        .into_any_element()
+        });
+        let view = cx.entity().downgrade();
+        ui::dropdown("summarise-overlay", trigger, ui::Edge::Right, panel, move |_, app| {
+            let _ = view.update(app, |this, cx| {
+                this.menu = false;
+                cx.notify();
+            });
+        })
     }
 
     fn card_view(&self, ix: usize, card: Card, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -662,6 +664,14 @@ impl Render for TimelineView {
 
         div()
             .id("timeline")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes an open menu and nothing else.
+                if event.keystroke.key == "escape" && (std::mem::take(&mut this.jump) || std::mem::take(&mut this.menu)) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()

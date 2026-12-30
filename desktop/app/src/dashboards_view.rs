@@ -817,8 +817,9 @@ impl DashboardsView {
             .child(self.header_button(
                 "dashboard-menu",
                 "icons/ellipsis.svg",
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     this.menu = !this.menu;
+                    window.focus(&this.focus, cx);
                     cx.notify();
                 }),
             ));
@@ -993,9 +994,7 @@ impl DashboardsView {
     /// The dropdown under the "..." button.
     fn menu_popover(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .absolute()
-            .top(px(42.0))
-            .right(px(12.0))
+            .debug_selector(|| "dashboard-menu-panel".to_string())
             .w(px(190.0))
             .p_1()
             .rounded(px(8.0))
@@ -1078,9 +1077,7 @@ impl DashboardsView {
             );
         }
         div()
-            .absolute()
-            .top(px(42.0))
-            .right(px(12.0))
+            .debug_selector(|| "dashboard-editor-panel".to_string())
             .w(px(340.0))
             .p_3()
             .rounded(px(10.0))
@@ -1310,24 +1307,44 @@ impl Render for DashboardsView {
                             cx.notify();
                         }
                     }))
-                    .child(
-                        div()
-                            .id("popover-content")
-                            .on_click(|_, _, cx| cx.stop_propagation())
-                            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                                if event.keystroke.key == "escape" && this.editor.is_some() {
+                    .child({
+                        let view = cx.entity().downgrade();
+                        // The panel hangs from the header's right edge, under the "..." button, and stays inside the window.
+                        ui::overlay_layer("dashboards-popover", gpui::Anchor::TopRight, content, None, move |_, app| {
+                            let _ = view.update(app, |this, cx| {
+                                if this.editor.is_some() {
                                     this.cancel_editor(cx);
-                                    cx.stop_propagation();
+                                } else {
+                                    this.menu = false;
+                                    cx.notify();
                                 }
-                            }))
-                            .child(content),
-                    ),
+                            });
+                        })
+                        .top(px(42.0))
+                        .right(px(12.0))
+                    }),
             )
         } else {
             None
         };
         div()
             .id("dashboards")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes the edit popup, or else the "..." menu.
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if this.editor.is_some() {
+                    this.cancel_editor(cx);
+                } else if this.menu {
+                    this.menu = false;
+                    cx.notify();
+                } else {
+                    return;
+                }
+                cx.stop_propagation();
+            }))
             .relative()
             .size_full()
             .flex()

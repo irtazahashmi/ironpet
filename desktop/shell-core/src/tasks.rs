@@ -130,6 +130,25 @@ impl AddForm {
     }
 }
 
+/// The Inbox details panel's width when the person has not dragged it.
+pub const PANEL_WIDTH: f32 = 340.0;
+pub const PANEL_MIN: f32 = 260.0;
+pub const PANEL_MAX: f32 = 560.0;
+/// The list beside the panel never gets narrower than this.
+pub const LIST_MIN: f32 = 320.0;
+
+/// The panel width for a drag or a saved value: 260 to 560 px, and never so wide that the list in the `total` px beside it drops under
+/// 320 px. A window too narrow for both keeps the panel at its least.
+pub fn clamp_panel_width(width: f32, total: f32) -> f32 {
+    let most = PANEL_MAX.min(total - LIST_MIN).max(PANEL_MIN);
+    width.clamp(PANEL_MIN, most)
+}
+
+/// The width a saved value gives the panel: the default when nothing is saved.
+pub fn saved_panel_width(saved: Option<u16>, total: f32) -> f32 {
+    clamp_panel_width(saved.map_or(PANEL_WIDTH, f32::from), total)
+}
+
 /// What the host said about a part the app reads on the side. An older host answers 404, and the screen hides the part.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Feed<T> {
@@ -447,6 +466,31 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
+
+    #[test]
+    fn add_task_is_disabled_for_a_blank_title_and_enabled_once_it_has_text() {
+        let mut form = AddForm::default();
+        assert!(!form.can_add());
+        form.title = "   ".into();
+        assert!(!form.can_add(), "spaces are blank");
+        assert_eq!(form.to_new_task(0, 0), None);
+        form.title = "Book a room".into();
+        assert!(form.can_add());
+        assert!(form.to_new_task(0, 0).is_some());
+    }
+
+    #[test]
+    fn the_panel_width_stays_within_260_and_560_and_leaves_the_list_320() {
+        assert_eq!(clamp_panel_width(100.0, 1400.0), PANEL_MIN);
+        assert_eq!(clamp_panel_width(900.0, 1400.0), PANEL_MAX);
+        assert_eq!(clamp_panel_width(400.0, 1400.0), 400.0);
+        // In a 700 px column the panel can take at most 380 px.
+        assert_eq!(clamp_panel_width(560.0, 700.0), 380.0);
+        // A column too narrow for both keeps the panel at its least.
+        assert_eq!(clamp_panel_width(560.0, 500.0), PANEL_MIN);
+        assert_eq!(saved_panel_width(Some(9_999), 1400.0), PANEL_MAX);
+        assert_eq!(saved_panel_width(Some(10), 1400.0), PANEL_MIN);
+    }
 
     /// An inbox in memory that records every call in order.
     struct FakeApi {

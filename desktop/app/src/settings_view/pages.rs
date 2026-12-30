@@ -2603,8 +2603,10 @@ impl SettingsView {
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .opacity(if enabled { 1.0 } else { 0.4 })
             .when(enabled, |t| {
-                t.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                t.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                     this.menu = if this.menu.as_ref() == Some(&toggle_key) { None } else { Some(toggle_key.clone()) };
+                    // The keyboard focus goes into the page, so Esc reaches it and closes the list.
+                    window.focus(&this.menu_focus, cx);
                     cx.notify();
                 }))
             })
@@ -2637,13 +2639,14 @@ impl SettingsView {
         let p = ui::palette();
         let open = self.menu.as_ref() == Some(&key);
         let pick = std::rc::Rc::new(pick);
-        let mut wrapper = div().relative().flex().justify_end().child(trigger);
-        if open {
+        let panel = open.then(|| {
+            let list_id = SharedString::from(format!("{key}-list"));
             let mut list = div()
-                .id(SharedString::from(format!("{key}-list")))
-                .absolute()
-                .top(px(26.0))
-                .right(px(0.0))
+                .id(list_id.clone())
+                .debug_selector({
+                    let list_id = list_id.to_string();
+                    move || list_id.clone()
+                })
                 .min_w(px(200.0))
                 .p_1()
                 .rounded(px(8.0))
@@ -2652,11 +2655,7 @@ impl SettingsView {
                 .border_color(ui::popover_edge())
                 .shadow_md()
                 .flex()
-                .flex_col()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    cx.notify();
-                }));
+                .flex_col();
             for (ix, (value, text)) in options.into_iter().enumerate() {
                 let picked = value == chosen;
                 let pick = pick.clone();
@@ -2681,9 +2680,17 @@ impl SettingsView {
                         })),
                 );
             }
-            wrapper = wrapper.child(gpui::deferred(list).with_priority(1));
-        }
-        wrapper
+            list.into_any_element()
+        });
+        let view = cx.entity().downgrade();
+        ui::dropdown(SharedString::from(format!("{key}-overlay")), trigger, ui::Edge::Right, panel, move |_, app| {
+            let _ = view.update(app, |this, cx| {
+                this.menu = None;
+                cx.notify();
+            });
+        })
+        .flex()
+        .justify_end()
     }
 
     // Changes
