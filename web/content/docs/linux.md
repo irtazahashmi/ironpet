@@ -36,7 +36,7 @@ The package is not signed with an apt key. Check it against the `.sha256` file f
 
 ## What does not work on Linux yet
 
-- **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has no on-device speech, no screen history, no meeting recording and no voice agent. Each feature page has a Systems line.
+- **Less than the Mac server does.** The server in the package runs your agents, chats, automations, memory, inbox and journal. It has no on-device speech, no meeting recording and no voice agent, and it does not read its own screen. It does keep the screen history that desktop apps send it, when you turn on Screen capture in the server's Settings (off by default), and the journal, the weekly review and the writing style learning use that history. Each feature page has a Systems line.
 - **Notifications need a notification service.** The app shows its notifications (bubbles, approvals that wait for you, update notices) through the desktop's notification service on D-Bus. A click opens the matching window. Buttons such as Approve and Reject show when the service lists "actions"; without it the notification ends with "Answer in IronPet" and you answer in the app. The body is shown as plain text. When no service answers, the app writes one line per notification to the log, which is the terminal output of `ironpet`.
 - **Only x86_64.** There is no arm64 package.
 - **A CPU with AVX2.** The speech model needs it. On an older CPU the app stops with an illegal instruction.

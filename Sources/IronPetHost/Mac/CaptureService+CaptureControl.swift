@@ -62,19 +62,14 @@ extension CaptureService: CaptureControl {
     /// Captures another client took and redacted. They pass the same privacy gate as a capture taken here, then the store, which
     /// redacts again and keeps the tree and what is new.
     package func ingest(_ captures: [ClientCapture], device: String? = nil) throws -> ScreenIngestResult {
-        var result = ScreenIngestResult(stored: 0, unchanged: 0, skipped: 0)
-        for capture in captures {
-            let app = CaptureApp(bundleId: capture.app, name: capture.appName)
-            let at = capture.at ?? Date()
-            guard privacy.checkClient(capture, now: at) == nil, let trigger = CaptureTrigger(rawValue: capture.trigger) else { result.skipped += 1; continue }
-            switch try store.ingest(app: app, title: capture.title, url: capture.url, trigger: trigger, lines: capture.lines,
-                                    inputLines: capture.inputLines ?? [], device: device, now: at) {
-            case .stored: result.stored += 1
-            case .unchanged: result.unchanged += 1
-            case .empty: result.skipped += 1
-            }
-        }
+        let result = try ClientIngest.captures(captures, device: device, store: store, privacy: privacy)
         refreshModel()
         return result
+    }
+
+    /// Active time another computer measured. Nothing is kept with capture off, as the ledger of this Mac is empty then.
+    package func ingest(spans: [ClientSpan], device: String?) throws -> Int {
+        guard live().enabled else { return 0 }
+        return ClientIngest.spans(spans, device: device, privacy: privacy, ledger: ledger).stored
     }
 }

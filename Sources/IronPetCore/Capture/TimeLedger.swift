@@ -12,10 +12,12 @@ package struct ActiveSpan: Equatable, Sendable {
     package var title: String
     /// The page address with secrets stripped, as capture stores it.
     package var url: String?
+    /// The computer the time was spent on, by the name the server has for it. Nil is the server's own computer.
+    package var device: String?
 
     package var seconds: TimeInterval { max(0, end.timeIntervalSince(start)) }
 
-    package init(id: String, start: Date, end: Date, app: String, appName: String, title: String, url: String? = nil) {
+    package init(id: String, start: Date, end: Date, app: String, appName: String, title: String, url: String? = nil, device: String? = nil) {
         self.id = id
         self.start = start
         self.end = end
@@ -23,6 +25,7 @@ package struct ActiveSpan: Equatable, Sendable {
         self.appName = appName
         self.title = title
         self.url = url
+        self.device = device?.isEmpty == true ? nil : device
     }
 }
 
@@ -163,6 +166,9 @@ package final class TimeLedger: @unchecked Sendable {
                                    title TEXT NOT NULL, url TEXT) WITHOUT ROWID;
             CREATE INDEX time_span_by_start ON time_span(start);
             """),
+        .init(663, "time ledger: the computer a span was spent on; empty means this computer", sql: """
+            ALTER TABLE time_span ADD COLUMN device TEXT;
+            """),
     ]
 
     package let database: Database
@@ -173,16 +179,17 @@ package final class TimeLedger: @unchecked Sendable {
     package func record(_ span: ActiveSpan) {
         guard span.seconds >= 1 || (try? database.read({ try $0.rows("SELECT 1 FROM time_span WHERE id = ?", [span.id]).isEmpty == false })) == true else { return }
         try? database.write { db in
-            try db.execute("INSERT INTO time_span(id, start, end, app, app_name, title, url) VALUES(?, ?, ?, ?, ?, ?, ?) "
+            try db.execute("INSERT INTO time_span(id, start, end, app, app_name, title, url, device) VALUES(?, ?, ?, ?, ?, ?, ?, ?) "
                            + "ON CONFLICT(id) DO UPDATE SET end = excluded.end, title = excluded.title, url = excluded.url",
-                           [span.id, span.start.timeIntervalSince1970, span.end.timeIntervalSince1970, span.app, span.appName, span.title, span.url])
+                           [span.id, span.start.timeIntervalSince1970, span.end.timeIntervalSince1970, span.app, span.appName, span.title, span.url,
+                            span.device])
         }
     }
 
     /// Spans that overlap the range, oldest first, cut to the range.
     package func spans(since: Date, until: Date) -> [ActiveSpan] {
         let rows = (try? database.read {
-            try $0.rows("SELECT id, start, end, app, app_name, title, url FROM time_span WHERE end > ? AND start < ? ORDER BY start",
+            try $0.rows("SELECT id, start, end, app, app_name, title, url, device FROM time_span WHERE end > ? AND start < ? ORDER BY start",
                         [since.timeIntervalSince1970, until.timeIntervalSince1970])
         }) ?? []
         return rows.compactMap { row -> ActiveSpan? in
@@ -191,7 +198,7 @@ package final class TimeLedger: @unchecked Sendable {
             let from = max(start, since.timeIntervalSince1970), to = min(end, until.timeIntervalSince1970)
             guard to > from else { return nil }
             return ActiveSpan(id: id, start: Date(timeIntervalSince1970: from), end: Date(timeIntervalSince1970: to), app: app, appName: appName,
-                              title: title, url: row[6] as? String)
+                              title: title, url: row[6] as? String, device: row[7] as? String)
         }
     }
 

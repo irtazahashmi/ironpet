@@ -7,7 +7,7 @@ order: 8.7
 
 Once a week, by default on Friday at 16:00, your pet reads where your active working time went and posts one report to the chat. It names the routines that cost the most, shows what it saw with dates, and proposes one concrete change for each: an automation, a skill, a dashboard or a change in habit. Each suggestion also lands in the [Inbox](/docs/inbox/) with an **Automate this** button.
 
-**Systems.** macOS only. The review reads the time ledger that screen capture keeps, and Linux and Windows have no screen capture, so the review does not run there.
+**Systems.** macOS, Linux and Windows. The review reads the time ledger that screen capture keeps. A Mac server fills it from its own screen and from desktop apps on other computers. A Linux or Windows server does not read its own screen, so its ledger holds only the active time that desktop apps send it, and the review does not run there until Screen capture is on in the server's Settings and an app has sent time.
 
 The review needs [screen capture](/docs/screen/#screen-capture). Without it there is no record of your time, so the review does not run and Settings says so.
 
@@ -15,7 +15,7 @@ The review needs [screen capture](/docs/screen/#screen-capture). Without it ther
 
 ironpet counts time per app, window and page address while you work, using the signals screen capture already uses. Counting stops after 5 minutes without keyboard or mouse input, while the screen is locked and while capture is paused. A call, a recording or a playing video that keeps the display awake keeps counting. Apps on your never-capture list, password managers and private browser windows are never counted. Page addresses are stored without secrets, as screen capture stores them.
 
-The ledger stays on your Mac, in `~/.ironpet/ironpet.db`, for as long as screen captures are kept (30 days by default). Delete all captures in Settings → Screen deletes it too.
+Time that a desktop app on another computer measures counts too. The server stores it with that computer's name, and the report adds it to the time it reads. The ledger stays on the server's computer, in `ironpet.db` in its data folder (`~/.ironpet` on a Mac), for as long as screen captures are kept (30 days by default). Delete all captures in Settings → Screen deletes it too.
 
 ## The report
 

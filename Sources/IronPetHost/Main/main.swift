@@ -72,6 +72,9 @@ struct IronPetHostMain {
             let host = try HostApp(settings: settings)
             #if os(macOS)
             MacHostExtras.install(on: host)
+            #else
+            // A server that does not read its own screen keeps what desktop apps send.
+            host.add(ClientHostCapture.hostExtension())
             #endif
             // A quit from the desktop app and SIGTERM end the host the same way: stop the agents, then exit 0.
             host.onQuit = { Task { @MainActor in await host.stop(); exit(0) } }

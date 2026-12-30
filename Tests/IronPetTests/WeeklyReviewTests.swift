@@ -266,6 +266,13 @@ final class WeeklyReviewTests: AutomationTestCase {
         XCTAssertNil(job.unavailableReason)
     }
 
+    func testTimeFromAnotherComputerCountsForTheReview() {
+        XCTAssertNotNil(job.unavailableReason)
+        ledger.record(ActiveSpan(id: "dev1:s1", start: day(1, 10), end: day(1, 12), app: "com.example.editor", appName: "Editor", title: "", device: "Work laptop"))
+        XCTAssertNil(job.unavailableReason, "a server that only receives time from a desktop app can run the review")
+        XCTAssertEqual(ledger.spans(since: day(1, 0), until: day(2, 0)).first?.device, "Work laptop")
+    }
+
     // MARK: S7
 
     func testADismissedRoutineIsNotSuggestedAgainUnlessTheTimeOnItGrew() throws {
