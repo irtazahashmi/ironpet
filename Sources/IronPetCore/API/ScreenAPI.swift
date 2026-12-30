@@ -186,3 +186,38 @@ extension ScreenAPI {
         return try await Task.detached(priority: .userInitiated) { try control.ingest(captures, device: device) }.value
     }
 }
+
+/// What a batch of captures and spans did.
+package struct ScreenIngestBatch: Equatable {
+    package init(result: ScreenIngestResult, spansStored: Int, enabled: Bool) {
+        self.result = result
+        self.spansStored = spansStored
+        self.enabled = enabled
+    }
+
+    package var result: ScreenIngestResult
+    /// Spans the ledger kept. The rest were skipped by the privacy checks or had times that cannot be.
+    package var spansStored: Int
+    /// False when the host has screen capture off: nothing was stored.
+    package var enabled: Bool
+}
+
+extension ScreenAPI {
+    /// The most spans one call takes.
+    package static let maxIngestSpans = 50
+
+    /// Stores captures and spans together, as one call from a desktop app carries both. Either list may be empty, not both. With capture
+    /// off on the host nothing is stored and `enabled` is false, so the client can stop without an error.
+    package func ingest(captures: [ClientCapture], spans: [ClientSpan], device: String?) async throws -> ScreenIngestBatch {
+        guard !(captures.isEmpty && spans.isEmpty) else { throw APIError.invalid("captures is empty") }
+        guard spans.count <= Self.maxIngestSpans else { throw APIError.invalid("a call takes at most \(Self.maxIngestSpans) spans") }
+        guard control.takesClientCaptures else {
+            return ScreenIngestBatch(result: ScreenIngestResult(stored: 0, unchanged: 0, skipped: captures.count), spansStored: 0, enabled: false)
+        }
+        let result = captures.isEmpty ? ScreenIngestResult(stored: 0, unchanged: 0, skipped: 0)
+            : try await ingest(ScreenIngestRequest(captures: captures), device: device)
+        let control = control
+        let stored = spans.isEmpty ? 0 : try await Task.detached(priority: .userInitiated) { try control.ingest(spans: spans, device: device) }.value
+        return ScreenIngestBatch(result: result, spansStored: stored, enabled: true)
+    }
+}

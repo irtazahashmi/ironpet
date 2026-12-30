@@ -9,7 +9,7 @@ order: 30
 
 The desktop app for macOS, Linux and Windows carries the server in its download and starts it for you, so you rarely start it by hand. This page is for the times you do, for a server without a display, and for finding what the server keeps on disk. The URL of this page is still `/docs/windows-host/`.
 
-Which features each system has is on the page of each feature, in its Systems line. The server runs the same code on all three systems. What differs is the part that needs the system itself: on a Mac the server also holds the engines for on-device speech, screen history, meeting recording, desktop control and the voice agent. [Switch from the Mac app](/docs/switch-from-the-mac-app/) covers moving an existing Mac setup over.
+Which features each system has is on the page of each feature, in its Systems line. The server runs the same code on all three systems. What differs is the part that needs the system itself: on a Mac the server also holds the engines for on-device speech, reading its own screen, meeting recording, desktop control and the voice agent. A Linux or Windows server does not read its own screen. It keeps the screen text and active time that desktop apps send it (`POST /v1/screen/captures`), and search, the journal, the time ledger, the weekly review and the writing style learning use them, when Screen capture is on in the server's Settings. It is off by default, and with it off the server stores nothing that an app sends. [Switch from the Mac app](/docs/switch-from-the-mac-app/) covers moving an existing Mac setup over.
 
 ## Where it keeps data
 

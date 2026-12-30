@@ -149,6 +149,20 @@ extension CaptureStore {
         }
     }
 
+    /// The draft settling for a client that sends lines, not a tree: a draft whose field emptied is sent when a new line holds its text,
+    /// and discarded when nothing did within `sentWindow` seconds. The sent text is the field's last copy.
+    package func settleTypedDrafts(_ db: Database.Connection, windowId: Int64, at: Double, fresh: [String]) throws {
+        let pending = try db.rows("SELECT key, text, cleared FROM capture_draft WHERE window_id = ? AND status = 'draft' AND cleared IS NOT NULL", [windowId])
+        for row in pending {
+            let key = row[0] as? String ?? "", draft = CaptureBlocks.normalize(row[1] as? String ?? ""), cleared = row[2] as? Double ?? at
+            if draft.count >= 3, fresh.contains(where: { CaptureBlocks.normalize($0).contains(draft) }) {
+                try markSent(db, windowId: windowId, key: key, at: at)
+            } else if cleared < at - Self.sentWindow {
+                try db.execute("UPDATE capture_draft SET status = 'discarded' WHERE window_id = ? AND key = ?", [windowId, key])
+            }
+        }
+    }
+
     /// Marks a draft sent and pairs it with the reply draft IronPet wrote in that window, if one is waiting. `message` is the text of
     /// the block that matched, when there is one: the field's copy is from the last capture, and the user may have typed after it.
     /// With `pair` false the send still ends the wait, but no pair is kept: an empty sent text shares no word with the draft.

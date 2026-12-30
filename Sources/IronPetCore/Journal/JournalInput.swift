@@ -88,6 +88,8 @@ package struct JournalWindow: Equatable {
     package var last: Date
     package var captures: Int
     package var text: String
+    /// The computer the window was on, when it is not the server's own. The prompt says "on <computer>" for it.
+    package var device: String?
 }
 
 /// Everything one day's entry is written from, already screened.
@@ -180,7 +182,7 @@ package enum JournalBuilder {
     static func windows(from captures: [StoredCapture]) -> [JournalWindow] {
         var order: [String] = [], byKey: [String: JournalWindow] = [:]
         for capture in captures {
-            let key = CaptureStore.windowKey(app: capture.app, title: capture.window, url: capture.url)
+            let key = CaptureStore.windowKey(app: capture.app, title: capture.window, url: capture.url, device: capture.device)
             if var window = byKey[key] {
                 window.last = capture.at
                 window.captures += 1
@@ -189,7 +191,8 @@ package enum JournalBuilder {
             } else {
                 order.append(key)
                 byKey[key] = JournalWindow(app: capture.appName, bundleId: capture.app, title: capture.window, url: capture.url,
-                                           first: capture.at, last: capture.at, captures: 1, text: capture.text)
+                                           first: capture.at, last: capture.at, captures: 1, text: capture.text,
+                                           device: capture.device.flatMap { $0.isEmpty ? nil : $0 })
             }
         }
         var budget = totalTextLimit

@@ -38,6 +38,12 @@ package protocol CaptureControl: AnyObject, Sendable {
     /// Stores captures a client took on its own screen and already redacted. `device` is the name of that computer as the server knows it,
     /// nil for a client with no device. Applies pause and the app deny lists, as for a capture taken here. Throws `CapabilityError.unsupported` where nothing stores captures.
     func ingest(_ captures: [ClientCapture], device: String?) throws -> ScreenIngestResult
+    /// Records active time a client measured on its own computer, under `device`, and returns how many spans it kept. Pause and the deny
+    /// lists apply as for a capture. Throws `CapabilityError.unsupported` where nothing counts time.
+    func ingest(spans: [ClientSpan], device: String?) throws -> Int
+    /// Whether the host takes captures and spans from other computers now. False with `screenCapture.enabled` off: a batch is then
+    /// answered and nothing is stored.
+    var takesClientCaptures: Bool { get }
 }
 
 extension CaptureControl {
@@ -48,6 +54,13 @@ extension CaptureControl {
     }
 
     package var isSupported: Bool { true }
+
+    package var takesClientCaptures: Bool { true }
+
+    /// An adapter that does not count time says so.
+    package func ingest(spans: [ClientSpan], device: String?) throws -> Int {
+        throw CapabilityError.unsupported(capability: "CaptureControl.ingest(spans:)", platform: PlatformName.current)
+    }
 
     /// The active-time ledger. Nil where nothing counts time.
     package var timeLedger: TimeLedger? { nil }
@@ -87,4 +100,5 @@ package final class UnsupportedCaptureControl: CaptureControl, @unchecked Sendab
         .failure(ScreenMCP.Failure(message: error.localizedDescription))
     }
     package func ingest(_ captures: [ClientCapture], device: String?) throws -> ScreenIngestResult { throw error }
+    package func ingest(spans: [ClientSpan], device: String?) throws -> Int { throw error }
 }

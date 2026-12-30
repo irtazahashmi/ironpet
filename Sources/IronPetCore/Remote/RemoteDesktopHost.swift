@@ -1172,15 +1172,20 @@ package struct RemoteDesktopHost {
         return out
     }
 
-    /// `POST /v1/screen/captures`: text a desktop app on another computer read on its own screen. `{captures: [{at, app_id, app_name, title?,
-    /// url?, trigger, lines, input_lines?}]}`, at most `ScreenAPI.maxIngestCaptures` of them. They pass the pause, the app deny lists, the
-    /// private window and address checks again, and the store redacts them again. `device` is the paired device's name from this server's
-    /// own record, never a name in the body. Answers `{stored, unchanged, skipped}`.
-    package func ingestScreenCaptures(_ body: [String: Any], device: String) async throws -> [String: Any] {
+    /// `POST /v1/screen/captures`: text a desktop app on another computer read on its own screen, and the active time it measured.
+    /// `{captures: [{at, app_id, app_name, title?, url?, trigger, lines, input_lines?}], spans?: [{id, start, end, app_id, app_name, title?,
+    /// url?}]}`, at most `ScreenAPI.maxIngestCaptures` captures and `ScreenAPI.maxIngestSpans` spans. A call may carry spans and no captures.
+    /// They pass the pause, the app deny lists, the private window and address checks again, and the store redacts them again. `device`
+    /// is the paired device's name from this server's own record, never a name in the body, and `deviceID` is its id, which goes in front of
+    /// each span id. Answers `{stored, unchanged, skipped, spans_stored}`, with `enabled: false` when screen capture is off on this host.
+    package func ingestScreenCaptures(_ body: [String: Any], device: String, deviceID: String? = nil) async throws -> [String: Any] {
         try requireDesktop()
         guard let screen = api.screen else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "screen capture is not available on this host") }
-        guard let items = body["captures"] as? [[String: Any]] else { throw RemoteFailure.invalid("captures is required") }
+        let spanItems = body["spans"] as? [[String: Any]] ?? []
+        if body["spans"] != nil, !(body["spans"] is [[String: Any]]) { throw RemoteFailure.invalid("spans must be a list") }
+        guard let items = body["captures"] as? [[String: Any]] ?? (spanItems.isEmpty ? nil : []) else { throw RemoteFailure.invalid("captures is required") }
         guard items.count <= ScreenAPI.maxIngestCaptures else { throw RemoteFailure.invalid("a call takes at most \(ScreenAPI.maxIngestCaptures) captures") }
+        guard spanItems.count <= ScreenAPI.maxIngestSpans else { throw RemoteFailure.invalid("a call takes at most \(ScreenAPI.maxIngestSpans) spans") }
         var captures: [ClientCapture] = []
         for (index, item) in items.enumerated() {
             guard let app = item["app_id"] as? String, !app.isEmpty else { throw RemoteFailure.invalid("captures[\(index)].app_id is required") }
@@ -1197,9 +1202,22 @@ package struct RemoteDesktopHost {
         // An empty name, or the words that mean the server's own computer in a search, would label these as the server's own.
         let trimmed = device.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = trimmed.isEmpty || trimmed.caseInsensitiveCompare(CaptureStore.thisComputer) == .orderedSame ? "Another computer" : trimmed
-        let result: ScreenIngestResult
-        do { result = try await screen.ingest(ScreenIngestRequest(captures: captures), device: label) } catch { throw RemoteFailure(error) }
-        return ["stored": result.stored, "unchanged": result.unchanged, "skipped": result.skipped]
+        // Two computers may send the same span id, and one computer can be paired twice. The paired device's id keeps them apart.
+        let prefix = (deviceID?.isEmpty == false ? deviceID! : label) + ":"
+        var spans: [ClientSpan] = []
+        for (index, item) in spanItems.enumerated() {
+            guard let id = item["id"] as? String, !id.isEmpty else { throw RemoteFailure.invalid("spans[\(index)].id is required") }
+            guard let app = item["app_id"] as? String, !app.isEmpty else { throw RemoteFailure.invalid("spans[\(index)].app_id is required") }
+            guard let start = (item["start"] as? String).flatMap({ Self.parseISO($0) }) else { throw RemoteFailure.invalid("spans[\(index)].start is required, in ISO 8601") }
+            guard let end = (item["end"] as? String).flatMap({ Self.parseISO($0) }) else { throw RemoteFailure.invalid("spans[\(index)].end is required, in ISO 8601") }
+            spans.append(ClientSpan(id: prefix + id, start: start, end: end, app: app, appName: (item["app_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? app,
+                                    title: item["title"] as? String ?? "", url: item["url"] as? String))
+        }
+        let batch: ScreenIngestBatch
+        do { batch = try await screen.ingest(captures: captures, spans: spans, device: label) } catch { throw RemoteFailure(error) }
+        var out: [String: Any] = ["stored": batch.result.stored, "unchanged": batch.result.unchanged, "skipped": batch.result.skipped, "spans_stored": batch.spansStored]
+        if !batch.enabled { out["enabled"] = false }
+        return out
     }
 
     private static func parseISO(_ text: String) -> Date? {

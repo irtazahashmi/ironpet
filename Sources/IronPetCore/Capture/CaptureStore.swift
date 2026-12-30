@@ -156,9 +156,12 @@ package final class CaptureStore: @unchecked Sendable {
     ///
     /// A window without an address is keyed by its title. When the title changes between captures (a counter, a clock, the text being
     /// typed), the app's window seen in the last 30 s that shares at least half of these lines is reused instead of starting a new one.
+    ///
+    /// A client that reads text but no tree (a desktop app on another computer) sends the text of its input fields as `inputLines`. With
+    /// `typedLinesAreFields` they become drafts, and a draft whose field emptied while a new line holding its text appeared counts as sent.
     @discardableResult
     package func ingest(app: CaptureApp, title: String?, url: String?, trigger: CaptureTrigger, lines: [String], inputLines: [String] = [],
-                tree: AXNode? = nil, device: String? = nil, now: Date = Date()) throws -> IngestResult {
+                tree: AXNode? = nil, device: String? = nil, typedLinesAreFields: Bool = false, now: Date = Date()) throws -> IngestResult {
         let device = device?.isEmpty == true ? nil : device
         let windowTitle = CaptureRedactor.redact(title ?? "").text
         let pageURL = url.map(CaptureURL.redact)
@@ -199,6 +202,12 @@ package final class CaptureStore: @unchecked Sendable {
                     return .unchanged
                 }
                 try db.execute("UPDATE capture_window SET last_content = ? WHERE id = ?", [prepared.contentRoot, windowId])
+            }
+            if typedLinesAreFields, prepared == nil {
+                let fields = inputLines.map { clean($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                    .enumerated().map { InputField(key: "c:\($0.offset)", text: $0.element) }
+                try updateDrafts(db, windowId: windowId, at: at, fields: fields)
+                try settleTypedDrafts(db, windowId: windowId, at: at, fresh: current.filter { !previous.contains(Self.digest($0)) })
             }
             if !current.isEmpty { try db.execute("UPDATE capture_window SET last_lines = ? WHERE id = ?", [digests.joined(separator: "\n"), windowId]) }
             if let prepared, !blocks.isEmpty { return try ingestBlocks(db, context, prepared, blocks) }

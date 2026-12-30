@@ -62,7 +62,8 @@ package enum JournalPrompt {
             if !input.windows.isEmpty {
                 out.append("Screen (windows the user worked in, with new text seen in them):")
                 for window in input.windows {
-                    var head = "- \(time(window.first)) to \(time(window.last)) \(window.app): \(line(window.title, limit: 160))"
+                    let computer = window.device.map { " on \(line($0, limit: 60))" } ?? ""
+                    var head = "- \(time(window.first)) to \(time(window.last)) \(window.app)\(computer): \(line(window.title, limit: 160))"
                     if let url = window.url, !url.isEmpty { head += " <\(url)>" }
                     out.append(head)
                     let text = line(window.text, limit: JournalBuilder.windowTextLimit)

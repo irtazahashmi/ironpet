@@ -1333,7 +1333,7 @@ package final class RemoteServer {
             case .forbidden: return Self.error(403, "forbidden", "forbidden")
             case .allowed: break
             }
-            return await self.desktopHost(context) { try await $0.ingestScreenCaptures(body, device: device.name) }
+            return await self.desktopHost(context) { try await $0.ingestScreenCaptures(body, device: device.name, deviceID: device.id) }
         }
         router.post("/v1/inbox/review") { [self] _, context in
             await self.desktopHost(context) { host in
