@@ -255,14 +255,28 @@ final class RemoteAgentSignInRelayTests: XCTestCase {
     }
 
     /// A login that prints an address returning to `localhost:<port>/callback`, waits for the one request there, and signs in.
+    /// It answers only after `request.txt` holds the request (for at most five seconds), so the answer, the marker and the state
+    /// `signed_in` all come after the request is on disk.
     private func listeningLogin(port: UInt16) -> String {
         """
         echo "Opening browser to sign in..."
         echo "If the browser did not open, visit: https://claude.example.test/oauth/authorize?code=true&client_id=c1&redirect_uri=http%3A%2F%2Flocalhost%3A\(port)%2Fcallback&state=st1"
-        printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok' | /usr/bin/nc -l 127.0.0.1 \(port) > "\(requestFile.path)"
+        { i=0; while [ ! -s "\(requestFile.path)" ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done
+          printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nok'; } | /usr/bin/nc -l 127.0.0.1 \(port) > "\(requestFile.path)"
         touch "\(dir.path)/signed-in"
         exit 0
         """
+    }
+
+    /// What Claude Code's fake listener wrote to `request.txt`, read every 10 ms for at most five seconds until it starts with `prefix`.
+    /// Returns the last content read, so a request that never came shows what the file held.
+    private func requestSeen(startingWith prefix: String) async -> String {
+        var seen = (try? String(contentsOf: requestFile, encoding: .utf8)) ?? ""
+        for _ in 0..<500 where !seen.hasPrefix(prefix) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            seen = (try? String(contentsOf: requestFile, encoding: .utf8)) ?? ""
+        }
+        return seen
     }
 
     private var loginPID: Int32? { (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
@@ -303,8 +317,9 @@ final class RemoteAgentSignInRelayTests: XCTestCase {
         let done = try await until("signed in") { self.claude($0)["auth"] as? String == "signed_in" }
         XCTAssertEqual(claude(done)["account"] as? String, "Claude Pro (ada@example.test)")
         XCTAssertFalse(text(done).contains("the-code"))
-        let seen = try String(contentsOf: requestFile, encoding: .utf8)
-        XCTAssertTrue(seen.hasPrefix("GET /callback?code=the-code&state=st1 HTTP/1.1"), "got: \(seen)")
+        let line = "GET /callback?code=the-code&state=st1 HTTP/1.1"
+        let seen = await requestSeen(startingWith: line)
+        XCTAssertTrue(seen.hasPrefix(line), "\(requestFile.path) held: \(seen)")
         let again = try await call("POST", "/v1/redirects/\(relay)", as: far, ["url": "http://localhost:\(port)/callback?code=the-code&state=st1"])
         XCTAssertEqual(again.status, 409)
     }
