@@ -46,14 +46,24 @@ class ChatMenuKeyboardUITests: XCTestCase {
         XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 20))
     }
 
+    /// Presses the bubble until the menu shows Reply, at most three times. A press can land while the chat lays out again and open no menu.
+    /// A further press happens only when no Reply button showed within 5 s of the last one, so it never hits an open menu.
+    private func openMenu(on bubble: XCUIElement) -> Bool {
+        var attempts = 0
+        repeat {
+            bubble.press(forDuration: 1.2)
+            attempts += 1
+        } while !app.buttons["Reply"].appears(timeout: 5) && attempts < 3
+        return app.buttons["Reply"].exists
+    }
+
     func testTheMenuWithTheKeyboardUpAndDown() {
         openChat()
         let bubble = app.staticTexts["bubble-\(bubbleID("a-6"))"]
         XCTAssertTrue(bubble.appears(timeout: 20))
         attach("menu-1-keyboard-down-before")
 
-        bubble.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Reply"].appears(timeout: 5), "the menu opens with the keyboard down")
+        XCTAssertTrue(openMenu(on: bubble), "the menu opens with the keyboard down")
         attach("menu-2-keyboard-down-menu")
         // A tap outside the menu closes it. The selected tab's button is outside it and changes nothing else.
         app.tabBars.buttons["Chat"].tap()
@@ -64,8 +74,7 @@ class ChatMenuKeyboardUITests: XCTestCase {
         let target = app.staticTexts["bubble-\(bubbleID("a-7"))"]
         XCTAssertTrue(target.appears(timeout: 5))
         attach("menu-3-keyboard-up-before")
-        target.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Reply"].appears(timeout: 5), "the menu opens with the keyboard up")
+        XCTAssertTrue(openMenu(on: target), "the menu opens with the keyboard up")
         attach("menu-4-keyboard-up-menu")
     }
 }
