@@ -1,0 +1,51 @@
+=== window 0 title=Meeting frame=(819.0, 51.0, 1803.0, 1127.0) ===
+Role=AXWindow | Subrole=AXStandardWindow | Title=Meeting with Mara Lindqvist | Position=(819,51) | Size=1803x1127
+  Role=AXGroup | DOMClassList=fui-Flex | Title=Meeting with Mara Lindqvist - Web content | Position=(819,51) | Size=1803x1127
+    Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+      Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+        Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+          Role=AXScrollArea | Position=(819,51) | Size=1803x1127
+            Role=AXWebArea | Title=Meeting with Mara Lindqvist | Position=(819,51) | Size=1803x1127
+              Role=AXGroup | Subrole=AXWebApplication | Position=(819,51) | Size=1803x1127
+                Role=AXGroup | Position=(819,51) | Size=1803x1127
+                  Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+                    Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+                      Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                        Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                          Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                            Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                              Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                                Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXLandmarkMain | Title=Shared content view | Position=(822,182) | Size=1317x993
+                                  Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1317x993
+                                    Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1317x993
+                                      Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1317x993
+                                        Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1317x993
+                                          Role=AXGroup | DOMClassList=fui-Flex | Position=(822,308) | Size=659x371
+                                            Role=AXMenuItem | DOMClassList=fui-Flex | Title=Myself video, Mara Lindqvist, Unmuted, Has context menu | Position=(824,310) | Size=655x367
+                                              Role=AXGroup | DOMClassList=fui-Flex | Position=(824,310) | Size=655x367
+                                                Role=AXGroup | DOMClassList=fui-Flex | Position=(825,311) | Size=653x365
+                                                  Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(1060,402) | Size=183x183
+                                              Role=AXGroup | DOMClassList=fui-Flex | Position=(832,644) | Size=147x25
+                                                Role=AXGroup | DOMClassList=fui-Flex | Position=(832,644) | Size=147x25
+                                                  Role=AXGroup | DOMClassList=fui-Flex | Position=(832,644) | Size=147x25
+                                                    Role=AXGroup | DOMClassList=fui-Flex | Position=(838,644) | Size=18x24
+                                                    Role=AXGroup | DOMClassList=fui-Flex | Position=(859,648) | Size=114x16
+                                                      Role=AXStaticText | Position=(859,648) | Size=114x16 | Value=Mara Lindqvist
+                                              Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(824,310) | Size=655x367
+                                          Role=AXMenuItem | DOMClassList=fui-Flex | Title=Ines Duarte (Guest), video is on, Context menu is available | Position=(1480,308) | Size=659x371
+                                            Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(2138,320) | Size=1x0
+                                            Role=AXGroup | DOMClassList=fui-Flex | Position=(1490,644) | Size=132x25
+                                              Role=AXGroup | DOMClassList=fui-Flex | Position=(1490,644) | Size=132x25
+                                                Role=AXGroup | DOMClassList=fui-Flex | Position=(1490,644) | Size=132x25
+                                                  Role=AXGroup | DOMClassList=fui-Flex | Position=(1496,648) | Size=120x16
+                                                    Role=AXStaticText | Position=(1496,648) | Size=120x16 | Value=Ines Duarte (Guest)
+                                            Role=AXGroup | DOMClassList=fui-Flex vdi-frame-occlusion | Subrole=AXEmptyGroup | Position=(1482,310) | Size=655x367
+                                          Role=AXMenuItem | DOMClassList=fui-Flex | Title=Tomas Berg (Guest), Context menu is available | Position=(1151,678) | Size=659x371
+                                            Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(1153,680) | Size=655x367
+                                            Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(1163,1047) | Size=0x2
+                                            Role=AXGroup | DOMClassList=fui-Flex | Position=(1161,1014) | Size=94x25
+                                              Role=AXGroup | DOMClassList=fui-Flex | Position=(1161,1014) | Size=94x25
+                                                Role=AXGroup | DOMClassList=fui-Flex | Position=(1161,1014) | Size=94x25
+                                                  Role=AXGroup | DOMClassList=fui-Flex | Position=(1167,1018) | Size=82x16
+                                                    Role=AXStaticText | Position=(1167,1018) | Size=82x16 | Value=Tomas Berg (Guest)
+                                            Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(1153,680) | Size=655x367

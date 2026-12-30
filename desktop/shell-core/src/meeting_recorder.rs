@@ -71,9 +71,11 @@ pub enum Route {
 pub struct RouteInputs {
     /// `Pairing::is_same_computer`.
     pub same_computer: bool,
-    /// Only macOS records for a server elsewhere. On Windows and Linux nothing changes.
-    pub supported_platform: bool,
-    /// The switch of this pairing (`device-meetings.json`).
+    /// The server on this computer has its own recorder, which only the Mac's has. A Windows or Linux server never records itself: the
+    /// desktop app records and sends the audio, as it does for a server on another computer.
+    pub server_records_itself: bool,
+    /// The switch of this pairing (`device-meetings.json`). A server on this computer needs no such switch: Settings, Meetings turns
+    /// meetings on for it, and the Start buttons are not there while that is off.
     pub switch_on: bool,
     /// `GET /v1/meetings/state` was read, so `server_takes_tracks` means something.
     pub server_state_known: bool,
@@ -82,10 +84,10 @@ pub struct RouteInputs {
 }
 
 pub fn route(i: RouteInputs) -> Route {
-    if i.same_computer || !i.supported_platform {
+    if i.same_computer && i.server_records_itself {
         return Route::ServerRecords;
     }
-    if !i.switch_on {
+    if !i.same_computer && !i.switch_on {
         return Route::Off;
     }
     if i.server_state_known && !i.server_takes_tracks {
@@ -237,6 +239,10 @@ pub struct RecordingState {
     pub server: String,
     /// Why the server refused something for good. The folder stays until the user deals with it.
     pub failed: Option<String>,
+    /// Who the call window showed as speaking, as `(seconds from the start, name)`. Names and times only. It goes with `complete`, so
+    /// the server can name the voices of the Them track. Empty when the window was not read.
+    #[serde(default)]
+    pub speaker_timeline: Vec<(f64, String)>,
 }
 
 impl RecordingState {
@@ -290,6 +296,7 @@ impl Spool {
             stopped: false,
             server: server.to_string(),
             failed: None,
+            speaker_timeline: Vec::new(),
         };
         self.save(&state)?;
         Ok(state)
@@ -337,6 +344,16 @@ impl Spool {
                 state.stopped = true;
                 self.save(&state)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Keeps the speaker timeline of a recording, to go with `complete`. Call it before `stop`, so a recording that ended is never sent without it.
+    pub fn set_timeline(&self, id: &str, timeline: Vec<(f64, String)>) -> io::Result<()> {
+        let _guard = state_guard();
+        if let Some(mut state) = self.load(id) {
+            state.speaker_timeline = timeline;
+            self.save(&state)?;
         }
         Ok(())
     }
@@ -454,6 +471,11 @@ impl Recorder {
         self
     }
 
+    /// Keeps the speaker timeline for `complete`. Call it before `finish`.
+    pub fn set_timeline(&self, timeline: Vec<(f64, String)>) {
+        let _ = self.spool.set_timeline(&self.id, timeline);
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -518,8 +540,8 @@ impl UploadHost for crate::client::Client {
         self.put_meeting_chunk(id, track.name(), index, wav).map_err(upload_error)
     }
 
-    fn complete(&self, id: &str, counts: &BTreeMap<String, u32>, started_at: i64, app: Option<&str>) -> Result<(), UploadError> {
-        self.complete_meeting_recording(id, counts, started_at, app).map_err(upload_error)
+    fn complete(&self, id: &str, counts: &BTreeMap<String, u32>, started_at: i64, app: Option<&str>, timeline: &[(f64, String)]) -> Result<(), UploadError> {
+        self.complete_meeting_recording(id, counts, started_at, app, timeline).map_err(upload_error)
     }
 }
 
@@ -549,7 +571,7 @@ pub trait UploadHost {
     /// `PUT /v1/meeting-recordings/:id/chunks/:index?track=`. Ok means the server answered 200.
     fn put_chunk(&self, id: &str, track: Track, index: u32, wav: &[u8]) -> Result<(), UploadError>;
     /// `POST /v1/meeting-recordings/:id/complete`. Ok means the server answered `accepted`.
-    fn complete(&self, id: &str, counts: &BTreeMap<String, u32>, started_at: i64, app: Option<&str>) -> Result<(), UploadError>;
+    fn complete(&self, id: &str, counts: &BTreeMap<String, u32>, started_at: i64, app: Option<&str>, timeline: &[(f64, String)]) -> Result<(), UploadError>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -647,7 +669,7 @@ impl Outbox {
             if !self.spool.pending(&state.id).is_empty() {
                 continue;
             }
-            match host.complete(&state.id, &state.counts, state.started_at, state.app.as_deref()) {
+            match host.complete(&state.id, &state.counts, state.started_at, state.app.as_deref(), &state.speaker_timeline) {
                 Ok(()) => {
                     self.spool.delete(&state.id);
                     self.attempts = 0;
@@ -682,6 +704,7 @@ mod tests {
         held: RefCell<BTreeMap<(String, Track, u32), Vec<u8>>>,
         puts: RefCell<u32>,
         completes: RefCell<Vec<(String, BTreeMap<String, u32>, i64, Option<String>)>>,
+        timelines: RefCell<Vec<Vec<(f64, String)>>>,
         /// Fail this many calls with Offline before answering.
         offline: RefCell<u32>,
         /// Fail this many `complete` calls with Offline.
@@ -699,7 +722,8 @@ mod tests {
             self.held.borrow_mut().entry((id.to_string(), track, index)).or_insert_with(|| wav.to_vec());
             Ok(())
         }
-        fn complete(&self, id: &str, counts: &BTreeMap<String, u32>, started_at: i64, app: Option<&str>) -> Result<(), UploadError> {
+        fn complete(&self, id: &str, counts: &BTreeMap<String, u32>, started_at: i64, app: Option<&str>, timeline: &[(f64, String)]) -> Result<(), UploadError> {
+            self.timelines.borrow_mut().push(timeline.to_vec());
             if *self.offline.borrow() > 0 {
                 *self.offline.borrow_mut() -= 1;
                 return Err(UploadError::Offline("connection refused".into()));
@@ -717,7 +741,7 @@ mod tests {
     }
 
     fn inputs() -> RouteInputs {
-        RouteInputs { same_computer: false, supported_platform: true, switch_on: true, server_state_known: true, server_takes_tracks: true }
+        RouteInputs { same_computer: false, server_records_itself: true, switch_on: true, server_state_known: true, server_takes_tracks: true }
     }
 
     // S4, S5
@@ -727,7 +751,8 @@ mod tests {
         assert_eq!(route(RouteInputs { switch_on: false, ..inputs() }), Route::Off, "off is the default");
         assert_eq!(route(RouteInputs { same_computer: true, ..inputs() }), Route::ServerRecords);
         assert_eq!(route(RouteInputs { same_computer: true, switch_on: false, ..inputs() }), Route::ServerRecords);
-        assert_eq!(route(RouteInputs { supported_platform: false, switch_on: false, ..inputs() }), Route::ServerRecords, "Windows and Linux are unchanged");
+        assert_eq!(route(RouteInputs { same_computer: true, server_records_itself: false, switch_on: false, ..inputs() }), Route::ThisComputerRecords, "a Windows or Linux server on this computer is recorded for by the app, with no switch of its own");
+        assert_eq!(route(RouteInputs { same_computer: true, server_records_itself: false, server_takes_tracks: false, ..inputs() }), Route::ServerTooOld);
         assert_eq!(route(RouteInputs { server_takes_tracks: false, ..inputs() }), Route::ServerTooOld);
         assert_eq!(route(RouteInputs { server_state_known: false, server_takes_tracks: false, ..inputs() }), Route::ThisComputerRecords);
         assert_eq!(route(RouteInputs { switch_on: false, server_takes_tracks: false, ..inputs() }), Route::Off, "the switch is asked first");
@@ -869,6 +894,36 @@ mod tests {
         assert_eq!(completes[0].2, 1_795_000_000);
         assert_eq!(completes[0].3.as_deref(), Some("Zoom"));
         assert_eq!(host.held.borrow().len(), 4, "every chunk once");
+    }
+
+    // S3: the names the call window showed go with `complete`, also after a restart
+    #[test]
+    fn the_speaker_timeline_goes_with_complete_and_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = Spool::new(dir.path());
+        let host = Fake::default();
+        let mut rec = Recorder::start(spool.clone(), ID, 1_795_000_000, Some("Microsoft Teams"), &[Track::Me, Track::Them], SERVER).unwrap().with_chunk_samples(1000);
+        rec.push(Track::Them, &tone(1000, 6000)).unwrap();
+        spool.set_timeline(ID, vec![(1.0, "Mira".to_string()), (4.5, "Jonas".to_string())]).unwrap();
+        rec.finish().unwrap();
+        // The app restarts: a new `Spool` reads the folder again.
+        let spool = Spool::new(dir.path());
+        let mut outbox = Outbox::new(spool, SERVER);
+        assert_eq!(outbox.pump(&host), Pump::Idle);
+        assert_eq!(host.timelines.borrow().as_slice(), &[vec![(1.0, "Mira".to_string()), (4.5, "Jonas".to_string())]]);
+    }
+
+    // A state.json an earlier build wrote has no timeline.
+    #[test]
+    fn a_state_file_without_a_timeline_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = Spool::new(dir.path());
+        spool.create(ID, 1, Some("Zoom"), &[Track::Me, Track::Them], SERVER).unwrap();
+        let path = dir.path().join(ID).join("state.json");
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value.as_object_mut().unwrap().remove("speaker_timeline");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(spool.load(ID).unwrap().speaker_timeline.is_empty());
     }
 
     // S2

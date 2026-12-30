@@ -33,7 +33,7 @@ if [ "${1:-}" = "--inside" ]; then
   dpkg-deb --contents "$deb"
 
   note "files"
-  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front /usr/lib/ironpet/install-update \
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/IronPetHost.version /usr/lib/ironpet/ironpet-front /usr/lib/ironpet/ironpet-speech /usr/lib/ironpet/install-update \
     /usr/lib/ironpet/acp/claude.mjs /usr/lib/ironpet/acp/codex.mjs /usr/lib/ironpet/acp/pi.mjs /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png /usr/share/applications/ai.ironpet.desktop.desktop /usr/share/doc/ironpet/copyright \
     /usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/ai.ironpet.desktop.png; do
     if [ -f "$f" ]; then echo "ok $f"; else bad "$f is missing"; fi
@@ -74,7 +74,7 @@ if [ "${1:-}" = "--inside" ]; then
   installed_kib="$(dpkg-query -W -f='${Installed-Size}' ironpet)"
   echo "package: $deb_bytes bytes"
   echo "Installed-Size: $installed_kib KiB"
-  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do echo "$f: $(stat -c %s "$f") bytes"; done
+  for f in /usr/bin/ironpet /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front /usr/lib/ironpet/ironpet-speech; do echo "$f: $(stat -c %s "$f") bytes"; done
   echo "the six pet sheets: $(cat /usr/lib/ironpet/pets/{ghost,mochi,hamster,panda,bunny,cat}.png | wc -c) bytes"
 
   if [ "$deb_bytes" -gt 83886080 ]; then bad "the package is over 80 MB"; fi
@@ -86,7 +86,7 @@ if [ "${1:-}" = "--inside" ]; then
   # Depends and what those packages need in turn (libcurl4t64 brings libnghttp2, libssl and more). apt installs all of them.
   declared="$(dpkg-query -W -f='${Depends}' ironpet | sed 's/([^)]*)//g; s/|/,/g' | tr ',' '\n' | awk 'NF {print $1}')"
   depends="$( { echo "$declared"; apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $declared 2>/dev/null | grep -E '^[a-z0-9]' ; } | sort -u | tr '\n' ',' | sed 's/,/, /g')"
-  for exe in /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front; do
+  for exe in /usr/lib/ironpet/IronPetHost /usr/lib/ironpet/ironpet-front /usr/lib/ironpet/ironpet-speech; do
     echo "-- $exe"
     ldd "$exe"
     if grep -q "not found" <<< "$(ldd "$exe")"; then bad "$exe: ldd reports a library that is not found"; fi
@@ -109,6 +109,12 @@ if [ "${1:-}" = "--inside" ]; then
     echo "$exe --help: exit $code"; head -3 /tmp/help.out
     if [ "$code" -ge 126 ] || ! grep -qi usage /tmp/help.out; then bad "$exe --help did not print its usage"; fi
   done
+
+  # The speech helper answers one request with no network and no model. It exits when its stdin closes.
+  note "the speech helper starts"
+  helper_answer="$(echo '{"id":1,"op":"status"}' | IRONPET_ROOT=/tmp/speech-check /usr/lib/ironpet/ironpet-speech)" || bad "ironpet-speech did not answer"
+  echo "$helper_answer"
+  if ! grep -q '"supported":true' <<< "$helper_answer" || ! grep -q '"id":"whisper-small"' <<< "$helper_answer"; then bad "ironpet-speech did not list its models"; fi
 
   # The tools come after the package install and the ldd check. They are installed without recommended packages.
   apt-get install -y -qq --no-install-recommends desktop-file-utils binutils xvfb xauth x11-utils weston psmisc procps curl ca-certificates >/dev/null
@@ -133,6 +139,18 @@ if [ "${1:-}" = "--inside" ]; then
         n = 0; for (k in bad) { if (n++ < 20) printf "  %d %s\n", bad[k], substr(k, 1, 160) }
         exit (other > 0)
       }' | tee /tmp/zmm.out || bad "the binary uses zmm registers (AVX-512) outside the functions that check the CPU first"
+    # The speech helper links whisper.cpp (ggml), which GGML_NATIVE=OFF keeps off AVX-512, and ONNX Runtime, which picks its AVX-512
+    # kernels at run time from the CPU's own report. A zmm register in a ggml function is a build for the build machine and fails.
+    # The count elsewhere is printed and not judged, because ONNX Runtime's gated kernels are not named after a rule this script knows.
+    objdump -d /usr/lib/ironpet/ironpet-speech | awk '
+      /^[0-9a-f]+ <.*>:$/ { sym = $2 }
+      /zmm/ { if (tolower(sym) ~ /ggml/) { ggml++; bad[sym]++ } else other++ }
+      END {
+        printf "ironpet-speech zmm lines in ggml functions: %d\n", ggml
+        printf "ironpet-speech zmm lines elsewhere (not judged): %d\n", other
+        n = 0; for (k in bad) { if (n++ < 20) printf "  %d %s\n", bad[k], substr(k, 1, 160) }
+        exit (ggml > 0)
+      }' | tee /tmp/zmm-speech.out || bad "ironpet-speech uses zmm registers (AVX-512) in whisper.cpp, which a CPU without AVX-512 cannot run"
   else
     echo "skipped: $(uname -m) has no zmm registers"
   fi

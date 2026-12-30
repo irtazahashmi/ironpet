@@ -1,0 +1,40 @@
+=== window 0 ===
+Role=AXWebArea | Title=Meet - abc-defg-hij | Position=(0,118) | Size=3440x1322
+  Role=AXGroup | DOMClassList=tQj5Y ghyPEc IqBfM ecJEib EWZcud P9KVBf EIlDfe cjGgHb d8Etdd LcUz9d J0p3ve | Position=(0,118) | Size=3440x1322
+    Role=AXGroup | DOMClassList=SSPGKf YHkHFb | Position=(0,118) | Size=3440x1322
+      Role=AXGroup | DOMClassList=T4LgNb | Position=(0,118) | Size=3440x1322
+        Role=AXGroup | DOMClassList=kFwPee | Position=(0,118) | Size=3440x1322
+          Role=AXGroup | DOMClassList=cNfpK | Position=(0,118) | Size=3440x1322
+            Role=AXGroup | DOMClassList=TQ3aBb | Position=(0,118) | Size=3440x1322
+              Role=AXGroup | Subrole=AXLandmarkMain | DOMClassList=axUSnc P9KVBf | Position=(16,182) | Size=3032x1170
+                Role=AXGroup | DOMClassList=dkjMxf i8wGAe iPFm3e MVbbRb tSl2vc | Position=(1203,182) | Size=659x1170
+                  Role=AXGroup | DOMClassList=oZRSLe | Position=(1203,182) | Size=659x1170
+                    Role=AXGroup | Position=(1203,182) | Size=659x1171
+                      Role=AXGroup | DOMClassList=ZY8hPc iPFm3e | Position=(1203,1308) | Size=659x45
+                        Role=AXGroup | DOMClassList=OFfHfd urlhDe iPFm3e | Position=(1211,1308) | Size=63x37
+                          Role=AXGroup | DOMClassList=XEazBc adnwBd | Position=(1219,1314) | Size=47x25
+                            Role=AXGroup | Position=(1219,1314) | Size=47x25
+                              Role=AXStaticText | Position=(1219,1316) | Size=47x21 | Value=Tomas Berg
+                Role=AXGroup | DOMClassList=aGWPv picrje | Position=(2798,1204) | Size=234x132
+                  Role=AXGroup | DOMClassList=Gt2yUd xAAdmc anRTjc eQJ1qd | Position=(2798,1204) | Size=234x132
+                    Role=AXGroup | DOMClassList=oZRSLe | Position=(2798,1204) | Size=234x132
+                      Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=koV58 Zi94Db S7urwe | Position=(2798,1204) | Size=234x132
+                        Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=LBDzPb | Position=(2798,1204) | Size=234x132
+                          Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=p2hjYe TPpRNe | Position=(2798,1204) | Size=234x132
+                            Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=Gv1mTb-aTv5jf Gv1mTb-PVLJEc | Position=(2798,1204) | Size=234x132
+                      Role=AXGroup | Position=(2798,1204) | Size=234x132
+                        Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=tC2Wod ACcyyc eQJ1qd t9yCsb kssMZb | Position=(2798,1204) | Size=234x132
+                        Role=AXGroup | DOMClassList=tTdl5d MSqqjf | Position=(2798,1204) | Size=234x132
+                          Role=AXGroup | Position=(2849,1248) | Size=44x44
+                            Role=AXButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme EXoIMe | Title=Reframe | Position=(2849,1248) | Size=44x44
+                          Role=AXGroup | Position=(2893,1248) | Size=44x44
+                            Role=AXButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme EXoIMe | Title=Backgrounds and effects | Position=(2893,1248) | Size=44x44
+                          Role=AXGroup | DOMClassList=tB5Jxf-xl07Ob-XxIAqe-OWXEXe-oYxtQd | Position=(2937,1248) | Size=44x44
+                            Role=AXGroup | Position=(2937,1248) | Size=44x44
+                              Role=AXPopUpButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme S5GDme EXoIMe | Title=More options for Mara Lindqvist | Position=(2937,1248) | Size=44x44
+                        Role=AXGroup | DOMClassList=ZY8hPc eQJ1qd | Position=(2798,1307) | Size=234x29
+                          Role=AXGroup | DOMClassList=OFfHfd urlhDe eQJ1qd | Position=(2802,1307) | Size=126x27
+                            Role=AXGroup | DOMClassList=XEazBc adnwBd | Position=(2808,1312) | Size=114x17
+                              Role=AXGroup | Position=(2808,1312) | Size=114x17
+                                Role=AXStaticText | Position=(2808,1312) | Size=114x16 | Value=Mara Lindqvist
+                        Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=lH9pqf atLQQ eQJ1qd kssMZb | Position=(3000,1212) | Size=24x24

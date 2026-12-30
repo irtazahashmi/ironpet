@@ -7,9 +7,9 @@ order: 13
 
 Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes). On this Mac, **Settings → Meetings** shows the same **Speech to text model** picker as Voice, because dictation, voice notes, voice mode and meetings share one model. Speaker labels have a status line with a **Manage models** link. Downloads and Delete are on **Settings → Models**.
 
-**Systems.** Recording works on macOS only. The server on a Mac records the microphone and one app's audio, reads who is speaking in Zoom, Meet and Teams through Accessibility, recognises speakers with an on-device model, and offers to record when an app holds the microphone. Linux and Windows servers cannot record for themselves, and the desktop app shows no Start or recording pill for them. A Mac with the desktop app can still record for such a server, and for a Mac server on another computer, as described in "A server on another computer" below. They list meetings, play their audio, show transcripts and speakers, and take an imported audio file, which the server transcribes and summarises with a voice key.
+**Systems.** Recording works on macOS, Windows and Linux. The server on a Mac records the microphone and one app's audio, reads who is speaking in Zoom, Meet and Teams through Accessibility, recognises speakers with an on-device model, and offers to record when an app holds the microphone. A Windows or Linux server does not record itself. The desktop app on Windows or Linux records the microphone and one app's audio on its own computer and sends them to the server, whether the server runs on the same computer or on another one, as described in "Recording on Windows and Linux" below. A Mac with the desktop app can also record for a Windows or Linux server, and for a Mac server on another computer, as described in "A server on another computer". A Windows or Linux server transcribes, summarises and recognises speakers with the models on its own computer (see [Voice](/docs/voice/#on-a-windows-or-linux-server)) or with a voice server, and takes an imported audio file the same way.
 
-Turn them on under **Settings → Meetings**. The switch turns on only after the voice server passes the same test as **Test connection**.
+Turn them on under **Settings → Meetings**. On a Mac the switch turns on only after the voice server passes the same test as **Test connection**. A Windows or Linux server with its speech models downloaded needs no voice server.
 
 With the feature off there is no menu item, no shortcut and no panel, and macOS is never asked for microphone or screen access.
 
@@ -35,6 +35,28 @@ Room recording only starts when you start it.
 
 With **Offer to record calls** on (the default), when another app holds the microphone for about 10 seconds, your pet asks whether to record it. Nothing records until you click **Record**.
 
+## Recording on Windows and Linux
+
+The desktop app records the microphone and the audio of one app, and offers to record when a call starts. This section lists what each system needs. The recording is sent to the server and processed there, as on the Mac.
+
+**When the app offers to record.** Windows reports which app holds the microphone through the privacy settings of the system (`CapabilityAccessManager`). Linux reads `pw-dump` every 3 seconds, only while meetings are on, and looks for an app from its list (Zoom, Teams, Webex, Slack, WhatsApp, Chrome, Edge, Firefox, Chromium, Brave) that has a stream recording from the microphone. After the call has held the microphone for 10 seconds, a card beside the pet says "Looks like a call in Zoom. Record it?" with Record and Not now. The card disappears after 60 seconds, and Not now silences that app until its call ends. When the pet is hidden, the offer is a system notification. Recording never starts without a press on Record.
+
+**The other side of the call.**
+- Windows records one app's audio through process loopback, with the app and the programs it starts. That needs Windows 10 build 20348 or later, or Windows 11. On an older build the card says so in one line and offers All system audio or Microphone only. It starts neither until you choose.
+- Linux records one app's playback with `pw-record --target <serial>`, which needs PipeWire 0.3.44 or later. Without PipeWire, or when the app plays no sound yet, the card says so in one line. It offers All system audio when PipeWire or a PulseAudio server is there (read through `pw-record` or `parec`), and Microphone only in every case.
+
+**Names from the call window.** The app reads the window of Teams and of Meet in Chrome, Edge or Brave once a second, and keeps only the display names and who is marked as speaking. It never keeps chat text. Zoom's window is not read on Windows or Linux, so Zoom speakers get names from their voice only, through the voiceprints under Recognising speakers.
+- Windows uses UI Automation.
+- Linux uses AT-SPI and needs a running accessibility bus. Chromium and Chrome publish the page only when started with accessibility on, for example `--force-renderer-accessibility`. Without it, the names come from voices.
+
+**Where it goes.** With a server on the same computer, the switch Meeting transcripts in Settings, Meetings turns recording on, and the Start buttons are there while it is on. With a server on another computer, the switch "Record meetings on this computer" turns it on as well. Both send the audio through the same two routes the Mac uses for a server on another computer, so the first-time notice, the 30 second chunks, the wait while the server is away and the restart behaviour are the ones described under "A server on another computer".
+
+**Which app.** Start meeting transcript records the first running meeting app of Zoom, Microsoft Teams, Webex, Slack and WhatsApp, then the app you recorded last if it still runs, then a running browser, and all system audio when none runs. A press on Record in the offer records that app. Record meeting in the room records the microphone alone.
+
+**When one app's audio cannot be recorded.** Nothing starts and nothing is sent. A card says why in one line ("This version of Windows cannot record Zoom on its own. It needs Windows 11 or Windows 10 build 20348.", "Recording Zoom on its own needs PipeWire, and this computer does not run it.", or "Zoom is not playing any sound, so there is nothing to record from it.") and offers All system audio and Microphone only. The recording starts when you press one of them.
+
+**Speaker names.** The names the call window showed (see "Names from the call window" above) go to the server with the recording as a list of times and names, `speaker_timeline`, and nothing else from the window. The server names a voice after the participant shown while it spoke, as the Mac does, and keeps the list as `call-timeline.json` in the meeting folder so a rebuild names the voices again.
+
 ## The notice before the first recording
 
 The desktop app shows a notice the first time you start a recording, titled "Tell the people on the call". It says that ironpet records your microphone and the audio of the app you pick, sends it to the transcription server from **Settings → Voice**, and writes the transcript to `~/.ironpet/meetings` on the server's computer. It also says that recording other people without their consent is illegal in many places, and asks you to tell everyone first. Choose **I will tell them** to start. The server records with no prompt of its own, so the notice comes from the app. The recording panel stays on screen for as long as ironpet records.
@@ -53,7 +75,7 @@ The recording panel says "Recording on this computer, sent to <server name>". St
 
 The app cuts each track into 30 second chunks and keeps them in its own folder until the server has answered 200 for each. If the connection drops, recording goes on and the chunks go out when the server is back, one after the other, with a longer wait after each failure up to one minute. If the app quits or restarts with chunks left, it sends them the next time it starts. The app deletes the last copy after the server accepted the finished recording. A recording is sent only to the server it was made for, never to another one you pair with later. Settings, Meetings says how many recordings wait to be sent.
 
-A server that is too old to take the two tracks makes Start say "The server on <server name> is too old to take recordings from this computer. Update it." Nothing is recorded then. Automatic call detection and the question "Record this call?" still run on the server's computer only, and the speaker names from the Zoom, Teams or Meet window are read there too.
+A server that is too old to take the two tracks makes Start say "The server on <server name> is too old to take recordings from this computer. Update it." Nothing is recorded then. A Mac server records on its own computer for a Mac desktop app, and automatic call detection and the question "Record this call?" run on a Mac server's computer, and the speaker names from the Zoom, Teams or Meet window are read there. On Windows and Linux the desktop app asks and reads the window on its own computer.
 
 ## Files
 

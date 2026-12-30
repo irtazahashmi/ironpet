@@ -1,50 +1,7 @@
-//! whisper.cpp in this process, for "Hey <pet name>". The model file is the one `wake_model` downloaded and checked. The audio goes
-//! from the microphone to this code and nowhere else: no connection is opened here.
+//! The wake phrase's whisper is the helper crate's wrapper: the same type, the same English model file that `wake_model` downloaded and
+//! checked. The audio goes from the microphone to this code and nowhere else: no connection is opened here.
 
-use std::path::Path;
-
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
-
-pub struct Whisper {
-    // The state borrows nothing from the context in whisper-rs 0.16, but the context must outlive it.
-    _context: WhisperContext,
-    state: WhisperState,
-}
-
-impl Whisper {
-    /// Loads the model. Takes a second or two, so the app calls it on the listening thread.
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let path = path.to_str().ok_or("The model path is not valid text.")?;
-        let context = WhisperContext::new_with_params(path, WhisperContextParameters::default())
-            .map_err(|e| format!("Cannot load the speech model: {e}"))?;
-        let state = context.create_state().map_err(|e| format!("Cannot start the speech model: {e}"))?;
-        Ok(Self { _context: context, state })
-    }
-
-    /// The text of one utterance, 16 kHz mono. English only: the model is the English one.
-    pub fn transcribe(&mut self, samples: &[i16]) -> Result<String, String> {
-        let audio: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_language(Some("en"));
-        params.set_n_threads(std::thread::available_parallelism().map(|n| n.get().min(4) as i32).unwrap_or(2));
-        params.set_print_special(false);
-        params.set_print_progress(false);
-        params.set_print_realtime(false);
-        params.set_print_timestamps(false);
-        params.set_no_context(true);
-        params.set_single_segment(true);
-        params.set_suppress_blank(true);
-        params.set_suppress_nst(true);
-        self.state.full(params, &audio).map_err(|e| format!("The speech model failed: {e}"))?;
-        let mut text = String::new();
-        for i in 0..self.state.full_n_segments() {
-            if let Some(segment) = self.state.get_segment(i) {
-                text.push_str(&segment.to_str_lossy().map_err(|e| e.to_string())?);
-            }
-        }
-        Ok(text.trim().to_string())
-    }
-}
+pub use ironpet_speech::whisper::Whisper;
 
 #[cfg(test)]
 mod measure {
@@ -53,6 +10,7 @@ mod measure {
     //! `IRONPET_WAKE_FIXTURES=<dir> IRONPET_WAKE_MODELS=<dir of ggml files> cargo test -p ironpet-desktop measure -- --ignored --nocapture`.
 
     use super::*;
+    use std::path::Path;
     use ironpet_shell_core::wake_phrase;
     use std::path::PathBuf;
     use std::time::Instant;

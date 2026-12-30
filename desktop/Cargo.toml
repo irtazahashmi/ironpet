@@ -1,8 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["shell-core", "front", "app"]
+members = ["shell-core", "front", "app", "speech"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+
+[workspace.dependencies]
+# whisper.cpp, CPU only. The app uses it for "Hey <pet name>" and `ironpet-speech` for dictation and meetings on a Windows or Linux server.
+whisper-rs = { version = "0.16", default-features = false }

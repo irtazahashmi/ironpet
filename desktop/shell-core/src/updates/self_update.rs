@@ -28,7 +28,10 @@ pub fn public_key() -> Option<&'static str> {
 pub const RELEASES_URL: &str = "https://api.github.com/repos/irtazahashmi/ironpet/releases?per_page=20";
 
 /// The largest file the updater downloads. Ed25519 is not streaming, so the whole file is read into memory to check it.
-pub const MAX_ASSET_BYTES: u64 = 80 * 1024 * 1024;
+/// The Windows zip of a release is 99,036,190 bytes (release-windows.yml, Compress-Archive) and the one the update test builds is
+/// 93,982,043 bytes (it holds ironpet-speech.exe, 26.7 MB unpacked). 128 MiB leaves 35 % room for the next feature and still bounds
+/// the memory of the check.
+pub const MAX_ASSET_BYTES: u64 = 128 * 1024 * 1024;
 /// The largest `.sig` file. A signature is 88 characters.
 pub const MAX_SIG_BYTES: u64 = 4096;
 /// After a failed check or download the next automatic try comes after this, not after a whole day.

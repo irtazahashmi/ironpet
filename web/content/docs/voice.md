@@ -7,7 +7,7 @@ order: 7
 
 You can talk to your pet instead of typing, and it can answer out loud. Wispr Flow works with no setup. Voice notes, dictation in other apps and talking to the chat are off until you turn on voice notes. They run on models that ironpet downloads to your Mac, or on a transcription server you choose. The choice is made in **Settings → Voice**, and the on-device models are downloaded in **Settings → Models**. Replies are read aloud only while voice mode is on, so no reply text goes to a speech server until you start voice mode or press a reply's speaker button.
 
-**Systems.** macOS has all of it. The server on a Mac runs the on-device models for voice notes, dictation, spoken messages and spoken replies, and reads Wispr Flow's history. On Linux and Windows the wake word, the dictation shortcut, the voice pill and the spoken conversation work in the desktop app, but the server has no on-device models, so transcription goes to a voice key from Settings, API keys and the server cannot read a reply aloud. Esc from another app ends a spoken conversation on macOS and Windows, and not on Linux.
+**Systems.** macOS has all of it. The server on a Mac runs the on-device models for voice notes, dictation, spoken messages and spoken replies, and reads Wispr Flow's history. On Linux and Windows the wake word, the dictation shortcut, the voice pill and the spoken conversation work in the desktop app. The server there runs speech to text, spoken replies and speaker recognition on its own computer with models you download (see [On a Windows or Linux server](#on-a-windows-or-linux-server)), or sends transcription to a voice key from Settings, API keys. Wispr Flow's history is Mac only. Esc from another app ends a spoken conversation on macOS and Windows, and not on Linux.
 
 ## Wispr Flow
 
@@ -21,7 +21,7 @@ The **Speech models** section of **Settings → Voice** has a switch between **T
 
 A row that is in use says so, for example "In use: dictation, voice notes, voice mode, meetings". Parakeet also lists the wake word, and the desktop agent when its speech to text runs on this Mac. **Delete** on a model that is in use asks first and lists each use. Deleting a model that nothing uses needs no confirmation. Deleting the model you chose keeps your choice: the pickers say "No speech-to-text model set. Download one or pick another in Models.", and dictation fails as "not set up" until you download it again or pick another. ironpet never switches to Parakeet for you.
 
-**In the desktop app.** **Settings → Models** in the desktop app lists the same groups and models as the Mac, with the same buttons and the same confirmation before a model in use is deleted. The models run on the computer the server runs on, so the page begins with a line that names that computer, such as "Models run on studio, the computer this app is connected to. A download is stored there.", and **Download** stores the files there, not on the computer you are sitting at. The page reads the server's disk and starts no download until you press **Download**. While a download runs, the page updates every two seconds, and **Cancel** stops only that model. **Use for this** changes the choice in **Settings → Voice** too. **Settings → Voice** keeps the **Voice runs on** switch, the engine picker and a **Manage models** link. A server with no on-device models, such as the Windows and Linux server, makes the page say "On-device models are not available on <computer>" and link to **Settings → Voice**. A server that is older than the app has no per-model routes, so the page lists the models it has, can download and cancel them, and deletes only Whisper Large v3 Turbo.
+**In the desktop app.** **Settings → Models** in the desktop app lists the same groups and models as the Mac, with the same buttons and the same confirmation before a model in use is deleted. The models run on the computer the server runs on, so the page begins with a line that names that computer, such as "Models run on studio, the computer this app is connected to. A download is stored there.", and **Download** stores the files there, not on the computer you are sitting at. The page reads the server's disk and starts no download until you press **Download**. While a download runs, the page updates every two seconds, and **Cancel** stops only that model. **Use for this** changes the choice in **Settings → Voice** too. **Settings → Voice** keeps the **Voice runs on** switch, the engine picker and a **Manage models** link. A server that cannot run the models, such as a Windows or Linux server without its speech helper, makes the page say "On-device models are not available on <computer>" and link to **Settings → Voice**. A server that is older than the app has no per-model routes, so the page lists the models it has, can download and cancel them, and deletes only Whisper Large v3 Turbo.
 
 | Model | Used for | Download |
 | --- | --- | --- |
@@ -49,6 +49,34 @@ Choosing **A speech server** keeps everything below as it was. Existing configs 
 | --- | --- | --- |
 | Voice runs on | `voice.provider` | `server` (default) or `onDevice`. With `onDevice`, the base URL, models and API key are ignored |
 | Speech to text engine | `voice.transcriptionModel` | `parakeet-ultra` (default), `whisper-turbo` or `whisper-large-v3`, which count only once downloaded. Used with `onDevice` |
+
+## On a Windows or Linux server
+
+A Windows or Linux server runs speech on its own computer with a helper program, `ironpet-speech`, that sits beside the server. It uses the processor only. It needs a 64-bit Intel or AMD processor with AVX2 (or a 64-bit Arm processor on Linux) and about 1.5 GB of free disk for all four models. **Settings → Models** in the desktop app lists them, with the same buttons as for a Mac:
+
+| Model | Used for | Download | License |
+| --- | --- | --- | --- |
+| Whisper Small | Speech to text. The default | About 488 MB | MIT |
+| Whisper Large v3 Turbo | Speech to text, the most accurate one. A 5-bit build | About 574 MB | MIT |
+| Supertonic-3 | Spoken replies, 31 languages, ten voices (Female 1 to 5, Male 1 to 5) | About 401 MB | BigScience OpenRAIL-M, with use restrictions |
+| WeSpeaker ResNet34 | Telling voices apart in meetings | About 27 MB | CC BY 4.0 |
+
+Nothing downloads until you press **Download**. The files go to `speech-models/<model>/` in the server's data folder, each from a fixed revision and checked against a SHA-256 value, so a changed or damaged file is deleted and the download fails with the reason. A download that stops continues where it ended. Supertonic-3's license has use restrictions. Read them at `huggingface.co/Supertone/supertonic-3` before you download it.
+
+A server whose config names no voice provider and that has no voice key starts on these models: `voice.provider` is `onDevice`, `voice.transcriptionModel` is `whisper-small` and `speech.onDeviceModel` is `supertonic-3`. Until you download a model, dictation and spoken replies fail with "not set up" and say where to download it. A server with a voice key, or a config that names a provider, keeps what it had. The online service stays a choice: pick **A speech server** under **Settings → Voice**, and the helper is not started. While voice runs on this computer, audio and text never leave the server's computer. The helper opens a network connection only to download a model, from the addresses above.
+
+The helper starts with the first request, unloads its models after ten idle minutes and ends when the server stops. The wake word and the desktop agent run in the desktop app, so the Models page on a server does not mention them. Parakeet and Whisper Large v3 are Mac models. A config that names one of them uses the Whisper model that is downloaded on a server, Small first.
+
+**How well it hears.** The numbers below come from `desktop/speech/tests/wer.rs`, an ignored test that speaks five fixed sentences per language with Supertonic-3 (a female and a male voice in turn) and lets each Whisper model hear them again. The voices are synthetic and the audio is clean, so these are best cases, not what a phone call gives. Serbian is spoken with the Croatian voice, and its words are compared without diacritics.
+
+| Model | English | German | Serbian |
+| --- | --- | --- | --- |
+| Whisper Small | 0 % (0 of 56 words) | 2 % (1 of 50) | 16.7 % (8 of 48) |
+| Whisper Large v3 Turbo | 0 % (0 of 56) | 2 % (1 of 50) | 0 % (0 of 48) |
+
+Whisper Small mishears Serbian more often than the Large model, so pick Large for Serbian and Croatian. Serbian text always comes back in Latin script. Speed depends on the processor and was not measured on an Intel or AMD one. On a Mac with Apple silicon, the Large model took several times as long as Small for the same sentences, and the first request after a start also loads the model.
+
+**Speaker names.** With **Recognise speakers in meetings** on, the helper transcribes a call's chunk, embeds each stretch of speech of one second or more and joins stretches whose voices are at least 0.70 alike (cosine similarity) into one speaker. On six made-up voices, one voice scored 0.75 to 0.89 against itself and two voices at most 0.62 against each other. Voiceprints a Windows or Linux server stores are tagged with its own model, so a Mac that shares the same database neither reads nor deletes them.
 
 ## Voice notes
 

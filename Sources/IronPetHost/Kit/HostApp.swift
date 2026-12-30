@@ -31,6 +31,8 @@ package struct HostSettings: Sendable {
     package var hookLocations: HookInstaller.Locations?
     /// The folder the skills are installed under, as a user's home. Nil uses `RemoteSkills.home()`.
     package var skillsHome: URL?
+    /// The speech helper to use instead of `ironpet-speech`, for tests. Nil finds the helper beside the host on Windows and Linux.
+    package var speechHelper: SpeechHelperTransport?
     /// How long `HostApp.start` keeps trying to bind a port that another process still holds, such as the app that is closing.
     /// Seconds between ticks of the automation clock. `IRONPET_AUTOMATION_TICK` sets it, for tests.
     package var automationTick: TimeInterval = ProcessInfo.processInfo.environment["IRONPET_AUTOMATION_TICK"].flatMap(TimeInterval.init).flatMap { $0 >= 0.2 ? $0 : nil } ?? 30
@@ -140,6 +142,8 @@ package final class HostApp {
     #endif
     /// The loopback listener behind `ironpet mcp`, running while the host does.
     private var agentListener: AgentListener?
+    /// The speech helper once `start` has wired it. Nil on a host that has none, such as the Mac's.
+    package internal(set) var speechHelper: SpeechHelperTransport?
     /// The coding agents' hooks and sessions.
     let hooks = HostHooks()
     /// The port this host wrote to `Paths.portFile`, nil when it left a running app's file alone.
@@ -271,9 +275,9 @@ package final class HostApp {
         self.replyComposer = replyComposer
         server.replyComposer = replyComposer
         api.apiKeys = apiKeys
-        APIKeys.live = apiKeys
-        // Transcription and Settings read the key the list selected for Voice, from the host's own store.
+        // The voice server's key. Without it a host sends transcription and speech requests to the online service with no key.
         api.voice.voiceKey = VoiceKey(store: secrets, keys: apiKeys)
+        APIKeys.live = apiKeys
         server.secrets = secrets
         server.permissionProbe = HostServerPermissionProbe.make()
         server.skills = SkillManager(home: settings.skillsHome ?? RemoteSkills.home())
@@ -399,6 +403,7 @@ package final class HostApp {
         }
         service.identity.ensure()
         try writeIdentity()
+        wireSpeech()
         wireMeetings()
         try await bind(port: port)
         startAutomationClock()
@@ -570,6 +575,8 @@ package final class HostApp {
         automationClock = nil
         automationService.stop()
         await server.stop()
+        stopSpeech()
+        if OnDeviceSpeech.shared.engine is HelperSpeechEngine { OnDeviceSpeech.shared.engine = nil }
         let groups = groups
         await Task.detached { groups.stopAll() }.value
         if ThreadStore.database === database { ThreadStore.database = nil }

@@ -76,7 +76,7 @@ package final class MeetingImporter {
     /// microphone) and `.them` (the app's audio), and is laid out as `MeetingController` lays out a call: `mic-NNN.wav` and
     /// `them-NNN.wav`, so the transcript, the speakers and the summary run as for a call. `appName` is what the transcript header says.
     @discardableResult
-    package func importRecording(tracks: [MeetingTrack: [URL]], date: Date, appName: String) async throws -> MeetingRecord {
+    package func importRecording(tracks: [MeetingTrack: [URL]], date: Date, appName: String, speakerTimeline: SpeakerTimeline? = nil) async throws -> MeetingRecord {
         let longest = await Task.detached { tracks.values.map { MeetingChunkLengths.seconds(of: $0) }.max() ?? 0 }.value
         return try await build(label: "The recording", date: { date }, appName: appName, check: {
             guard longest <= Self.maxSeconds else { throw self.fail(MeetingUploadLimits.tooLong("The recording")) }
@@ -86,6 +86,10 @@ package final class MeetingImporter {
                 let count = try await Self.split(chunks: chunks, track: track, into: folder, chunker: self.makeChunker())
                 // A track with no sound at all (the app was silent) writes nothing. Only a recording with no audio on any track fails.
                 written += count
+            }
+            // Who the call window showed as speaking, names and times only. The rebuild names the voices from it.
+            if let speakerTimeline, !speakerTimeline.samples.isEmpty, written > 0 {
+                await Task.detached { speakerTimeline.write(in: folder) }.value
             }
             return written
         }

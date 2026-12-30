@@ -430,7 +430,8 @@ package struct RemoteDesktopHost {
         "automations.autoApprove": .bool, "automations.autoApproveBubbles": .bool, "automations.autoFix": .bool,
         "automations.logRetentionDays": .int(1...365),
         "remote.machineName": .optionalText(max: 80), "integrations.shareMCPSignIns": .bool, "telegram.enabled": .bool,
-        "voice.transcriptionModel": .choice(SpeechModelID.allCases.map(\.rawValue)),
+        // Whisper Small is for a Windows or Linux server. `checkDesktopPatch` accepts it only from a host whose models control lists it.
+        "voice.transcriptionModel": .choice(SpeechModelID.allCases.filter { $0 != .whisperSmall }.map(\.rawValue)),
         "chat.builtinOpenAIAuth": .choice(["apiKey", "chatgpt"]),
         "replyDraft.agent": .optionalText(max: 64), "replyDraft.model": .optionalText(max: 128), "replyDraft.myNames": .textList(max: 50),
     ].merging(desktopAgentKeys) { a, _ in a }
@@ -504,6 +505,7 @@ package struct RemoteDesktopHost {
                 continue
             }
             guard let rule = Self.desktopKeys[path] else { throw RemoteFailure.forbidden("\"\(path)\" cannot be changed from the desktop app") }
+            if path == "voice.transcriptionModel", value as? String == SpeechModelID.whisperSmall.rawValue, api.speechModels?.catalog == .windowsLinux { continue }
             try Self.check(value, rule, key: path)
         }
     }
@@ -888,7 +890,8 @@ package struct RemoteDesktopHost {
     private func modelGroups(_ models: any SpeechModelsControl) -> [ModelsPageGroup] {
         let config = api.settings.config
         return ModelsPage.groups(states: models.modelStates(), bytes: models.modelBytes(), config: config,
-                                 desktopOnDevice: DesktopSTT.engine(for: config.desktopControl) == .device, supported: models.supported)
+                                 desktopOnDevice: DesktopSTT.engine(for: config.desktopControl) == .device, supported: models.supported,
+                                 catalog: models.catalog)
     }
 
     private static func modelRow(_ row: ModelsPageRow) -> [String: Any] {
@@ -916,10 +919,15 @@ package struct RemoteDesktopHost {
     package func modelsState() throws -> [String: Any] {
         try requireDesktop()
         let models = try speechModels()
-        return [
-            "supported": models.supported, "message": models.supported ? NSNull() : models.unsupportedMessage as Any, "preparing": models.preparing,
-            "groups": modelGroups(models).map { group -> [String: Any] in
-                ["id": group.id, "title": group.title, "in_use_text": group.inUseText ?? NSNull(), "footer": group.group.footer,
+        return Self.modelsJSON(groups: modelGroups(models), supported: models.supported, message: models.unsupportedMessage, preparing: models.preparing)
+    }
+
+    /// The body of `GET /v1/settings/models` for these groups.
+    package static func modelsJSON(groups: [ModelsPageGroup], supported: Bool, message: String, preparing: Bool) -> [String: Any] {
+        [
+            "supported": supported, "message": supported ? NSNull() : message as Any, "preparing": preparing,
+            "groups": groups.map { group -> [String: Any] in
+                ["id": group.id, "title": group.title, "in_use_text": group.inUseText ?? NSNull(), "footer": group.footer,
                  "rows": group.rows.map(Self.modelRow)]
             },
         ]

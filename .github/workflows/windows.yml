@@ -50,7 +50,9 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 60
+    # Measured on run 52689757165 (cold cache, 60 minutes, cancelled): build the core 5.5 min, core tests 14.7, build the desktop shell
+    # 4.0, test the desktop shell 33+ (2.4 on the batch before it), then the helper build, smoke test, pairing and cache saves (not reached, estimated at 15 more).
+    timeout-minutes: 100
     env:
       # SQLite for CSQLite comes from vcpkg, which the runner image has at C:\vcpkg. See CONTRIBUTING.md, Windows.
       VCPKG_SQLITE: C:\vcpkg\installed\x64-windows
@@ -127,6 +129,20 @@ jobs:
       - name: Test the desktop shell
         working-directory: desktop
         run: cargo test --workspace --locked
+
+      # The speech helper the server runs for speech on its own computer. It builds whisper.cpp (CMake and libclang are on the runner)
+      # and links ONNX Runtime. The test above runs its protocol tests. This starts the program, sends one request and reads the answer.
+      - name: Build and start the speech helper
+        shell: bash
+        working-directory: desktop
+        env:
+          IRONPET_ROOT: ${{ runner.temp }}/speech-data
+        run: |
+          cargo build -p ironpet-speech --locked
+          answer="$(echo '{"id":1,"op":"status"}' | ./target/debug/ironpet-speech.exe)"
+          echo "$answer"
+          echo "$answer" | grep -q '"supported":true'
+          echo "$answer" | grep -q '"id":"whisper-small"'
 
       # Starts the host in the test process, pairs a client, sends a chat message to the stub agent and reads the reply from the event
       # socket. Also the HTTP behaviour tests (keep-alive, size caps, WebSocket close codes). Both ran in the step above, and run again

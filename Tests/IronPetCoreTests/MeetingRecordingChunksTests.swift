@@ -157,6 +157,34 @@ final class MeetingRecordingChunksTests: XCTestCase {
         XCTAssertThrowsError(try restarted.recordings.files(id: id, count: 1, track: .me), "the chunk was not written again")
     }
 
+    // Desktop B2: the names the call window showed go to the server with `complete` and name the voice of the Them track
+    func testASpeakerTimelineNamesTheVoiceOfTheOtherSide() async throws {
+        try api.storeChunk(id: id, index: 0, data: chunk(), track: .me)
+        try api.storeChunk(id: id, index: 0, data: chunk(), track: .them)
+        let timeline = SpeakerTimeline(wire: [["t": 1.0, "name": "Mira"], ["t": 0.0, "name": "Mira"], ["t": 0.5, "name": "  "], ["t": -3.0, "name": "Nobody"]])
+        XCTAssertEqual(timeline.samples.map(\.time), [0.0, 1.0], "sorted, and a blank name or a negative time is dropped")
+        let task = try api.completeRecording(id: id, counts: [.me: 1, .them: 1], startedAt: Date(), app: "Teams", speakerTimeline: timeline)
+        await task.value
+        await library.reloaded()
+        let meeting = try XCTUnwrap(library.meetings.first)
+        let transcript = try XCTUnwrap(MeetingStore.readTranscript(meeting.folder))
+        XCTAssertTrue(transcript.contains("Mira"), transcript)
+        XCTAssertEqual(SpeakerTimeline.read(in: meeting.folder)?.samples.count, 2, "the folder keeps names and times, nothing else")
+        let file = try String(contentsOf: meeting.folder.appendingPathComponent(SpeakerTimeline.fileName), encoding: .utf8)
+        XCTAssertFalse(file.contains("Nobody"))
+    }
+
+    func testARecordingWithoutATimelineLeavesTheVoiceUnnamed() async throws {
+        try api.storeChunk(id: id, index: 0, data: chunk(), track: .me)
+        try api.storeChunk(id: id, index: 0, data: chunk(), track: .them)
+        let task = try api.completeRecording(id: id, counts: [.me: 1, .them: 1], startedAt: Date(), app: "Teams")
+        await task.value
+        await library.reloaded()
+        let meeting = try XCTUnwrap(library.meetings.first)
+        XCTAssertNil(SpeakerTimeline.read(in: meeting.folder))
+        XCTAssertFalse(try XCTUnwrap(MeetingStore.readTranscript(meeting.folder)).contains("Mira"))
+    }
+
     func testTheAcceptedMarkerOutlivesTheChunksUntilItIsOld() throws {
         let store = api.recordings
         store.markAccepted(id: id, .init(startedAt: Date(), counts: ["mic": 1], app: nil))

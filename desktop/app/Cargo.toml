@@ -47,7 +47,9 @@ cpal = "=0.15.3"
 # Decodes a meeting's m4a audio (AAC in an MP4 container) for the player on a transcript page. Pure Rust.
 symphonia = { version = "=0.5.4", default-features = false, features = ["aac", "isomp4"] }
 # whisper.cpp for "Hey <pet name>": the room audio is transcribed in this process and never leaves the computer.
-whisper-rs = { version = "0.16", default-features = false }
+whisper-rs = { workspace = true }
+# The wake phrase uses the same whisper wrapper as the helper. No ONNX Runtime: that is the `onnx` feature, which only the helper turns on.
+ironpet-speech = { path = "../speech", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "webp", "jpeg", "gif", "tiff", "bmp"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
@@ -90,8 +92,13 @@ windows-sys = { version = "0.61", features = [
     # Reply drafts: the clipboard, for a paste and for the copy a field that takes no text falls back to.
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    # Meetings: the microphone key of the privacy settings, and the process list that process loopback needs.
+    "Win32_System_Registry",
+    "Win32_System_Diagnostics_ToolHelp",
 ] }
 tauri-winrt-notification = "=0.8.1"
+# The `implement` macro of the `windows` crate names this crate in the code it writes, for the completion handler of WASAPI loopback.
+windows-core = "0.62"
 # Reads `ToastNotifier.Setting`, which says whether Windows lets the toast show. The version tauri-winrt-notification uses.
 windows = { version = "0.62", default-features = false, features = [
     "UI_Notifications",
@@ -101,6 +108,9 @@ windows = { version = "0.62", default-features = false, features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_UI_Accessibility",
+    # Meetings: WASAPI loopback of one app or of the default output.
+    "Win32_Media_Audio",
+    "Win32_System_Com_StructuredStorage",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

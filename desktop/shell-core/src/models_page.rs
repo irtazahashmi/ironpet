@@ -415,6 +415,25 @@ mod tests {
         }
     }
 
+    /// What a Windows or Linux server answers, from `HostModelsJSONTests` in the Swift tests: the helper's four models.
+    #[test]
+    fn reads_the_models_of_a_windows_or_linux_server() {
+        let state: PageState = serde_json::from_str(include_str!("../tests/fixtures/models_host.json")).unwrap();
+        assert!(state.supported);
+        let titles: Vec<&str> = state.groups.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["Speech to text", "Text to speech", "Speaker labels"]);
+        let rows: Vec<&PageRow> = state.groups.iter().flat_map(|g| &g.rows).collect();
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["whisperSmall", "whisper", "supertonic", "speakers"]);
+        assert_eq!(rows[0].name, "Whisper Small");
+        assert!(rows[0].chosen && rows[0].state == "ready");
+        assert_eq!(rows[1].state, "downloading");
+        assert_eq!(rows[1].actions, ["cancel"]);
+        assert_eq!(rows[3].actions, ["download"]);
+        assert!(state.downloading(), "a running download makes the page read again");
+        assert!(state.groups.iter().all(|g| !g.footer.contains("wake")), "the host footers do not name the wake word");
+    }
+
     fn page(rows: Vec<PageRow>) -> PageState {
         PageState { supported: true, groups: vec![PageGroup { id: "speechToText".into(), title: "Speech to text".into(), in_use_text: None, footer: String::new(), rows }], ..Default::default() }
     }

@@ -886,10 +886,14 @@ impl Client {
         counts: &std::collections::BTreeMap<String, u32>,
         started_at: i64,
         app: Option<&str>,
+        timeline: &[(f64, String)],
     ) -> Result<(), ClientError> {
         let mut body = json!({ "counts": counts, "startedAt": started_at });
         if let Some(app) = app {
             body["app"] = json!(app);
+        }
+        if !timeline.is_empty() {
+            body["speaker_timeline"] = json!(timeline.iter().map(|(t, name)| json!({ "t": t, "name": name })).collect::<Vec<_>>());
         }
         let answer: serde_json::Value = self.post(&format!("/v1/meeting-recordings/{id}/complete"), body)?;
         match answer.get("accepted").and_then(|a| a.as_str()) {

@@ -1226,14 +1226,41 @@ package struct Config: Codable, Equatable {
     package static let optionalKeys: Set<String> = ["pet.sprite", "pet.origin", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model", "desktopControl.speech"]
 
     /// Reads the file, laying it over the defaults. An unreadable or invalid file gives the defaults plus an error.
-    package static func load(from file: URL = Config.file) -> (config: Config, error: String?) {
-        guard let data = try? Data(contentsOf: file) else { return (Config(), nil) }
+    /// What a Windows or Linux host starts with when its config does not name a voice provider. A host with a voice key keeps the voice
+    /// server, as every config file did before the on-device models existed. A host with no voice key runs speech on its own computer
+    /// with Whisper Small and Supertonic-3, and nothing is downloaded until the person asks for it. A file that names a provider, or a
+    /// model, keeps what it names. The Mac and the iPhone never pass this, so their defaults stay as they are.
+    package static func hostVoiceDefaults(_ user: [String: Any], voiceKeyIsSet: () -> Bool) -> [String: Any] {
+        var user = user
+        var voice = user["voice"] as? [String: Any] ?? [:]
+        guard voice["provider"] == nil, !voiceKeyIsSet() else { return user }
+        voice["provider"] = VoiceProvider.onDevice.rawValue
+        if voice["transcriptionModel"] == nil { voice["transcriptionModel"] = SpeechModelID.whisperSmall.rawValue }
+        user["voice"] = voice
+        var speech = user["speech"] as? [String: Any] ?? [:]
+        if speech["onDeviceModel"] == nil { speech["onDeviceModel"] = SpeechModelID.supertonic3.rawValue }
+        user["speech"] = speech
+        return user
+    }
+
+    package static func load(from file: URL = Config.file, hostVoiceKeyIsSet: (() -> Bool)? = nil) -> (config: Config, error: String?) {
+        func withHostDefaults(_ user: [String: Any]) -> [String: Any] {
+            guard let hostVoiceKeyIsSet else { return user }
+            return hostVoiceDefaults(user, voiceKeyIsSet: hostVoiceKeyIsSet)
+        }
         do {
-            guard let user = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return (Config(), "config.json must contain a JSON object")
+            // A missing file is an empty one on a host, so its defaults apply. The Mac has none and keeps the plain defaults.
+            var user: [String: Any] = [:]
+            if let data = try? Data(contentsOf: file) {
+                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    return (Config(), "config.json must contain a JSON object")
+                }
+                user = object
+            } else if hostVoiceKeyIsSet == nil {
+                return (Config(), nil)
             }
             let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as! [String: Any]
-            let merged = try JSONSerialization.data(withJSONObject: merge(migrated(user), over: defaults))
+            let merged = try JSONSerialization.data(withJSONObject: merge(withHostDefaults(migrated(user)), over: defaults))
             return (try JSONDecoder().decode(Config.self, from: merged).sanitized(), nil)
         } catch {
             NSLog("ironpet: ignoring invalid \(file.path): \(error)")
@@ -1435,6 +1462,12 @@ package final class ConfigStore {
     /// survives. Off for the Mac app, which writes the file as it always did.
     package var keepsUnknownKeys: Bool
 
+    /// Set by a Windows or Linux host: whether the voice key is stored, which decides the voice provider of a config that names none.
+    /// Setting it loads the file again with that rule.
+    package var hostVoiceKeyIsSet: (() -> Bool)? {
+        didSet { reload() }
+    }
+
     private convenience init() { self.init(file: Config.file) }
 
     /// A store over `file`, for the shared one and for tests.
@@ -1513,7 +1546,7 @@ package final class ConfigStore {
     package func reload() {
         guard persists else { return }
         stamp = Self.modificationDate(file)
-        let (loaded, loadError) = Config.load(from: file)
+        let (loaded, loadError) = Config.load(from: file, hostVoiceKeyIsSet: hostVoiceKeyIsSet)
         error = loadError
         if loaded != config { config = loaded }
     }

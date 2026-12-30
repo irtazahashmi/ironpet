@@ -56,4 +56,10 @@ package protocol SpeechModelsControl: AnyObject {
     func removeModel(_ id: String) async
     /// Tells the host that spoken replies now use the text-to-speech model `engine`, so it frees the other one.
     func speechModelChosen(engine: String) async
+    /// Which models Settings, Models lists. The Mac's list is the default.
+    var catalog: ModelsCatalog { get }
+}
+
+extension SpeechModelsControl {
+    package var catalog: ModelsCatalog { .mac }
 }

@@ -124,6 +124,7 @@ jobs:
           PETS_DIR: e2e/pets
           HOST_BINARY: IronPetHost.linux
           FRONT_BINARY: desktop/target/release/ironpet-front
+          SPEECH_BINARY: desktop/target/release/ironpet-speech
           ALLOW_E2E_HOOKS: '1'
         run: |
           set -euo pipefail
@@ -246,10 +247,12 @@ jobs:
           export DLL_DIRS="${dirs#:}"
           SYSTEM_DIR="$(cygpath -u "$SYSTEMROOT")/System32"
           export SYSTEM_DIR
-          export FRONT_EXE=desktop/target/release/ironpet-front.exe PETS_DIR=e2e/pets ACP_DIR=e2e/acp OBJDUMP=llvm-objdump
+          export FRONT_EXE=desktop/target/release/ironpet-front.exe SPEECH_EXE=desktop/target/release/ironpet-speech.exe PETS_DIR=e2e/pets ACP_DIR=e2e/acp OBJDUMP=llvm-objdump
           mkdir -p e2e/dist
           for version in "$OLD_VERSION" "$NEW_VERSION"; do
             (cd desktop && IRONPET_VERSION="$version" cargo build --release -p ironpet-desktop -p ironpet-front --locked --features ironpet-desktop/e2e-hooks)
+            # A separate call keeps ONNX Runtime out of ironpet.exe, which the updater's size limit counts.
+            (cd desktop && cargo build --release -p ironpet-speech --locked)
             cp desktop/target/release/ironpet.exe "e2e/ironpet-$version.exe"
             IRONPET_VERSION="$version" DESKTOP_EXE="e2e/ironpet-$version.exe" ./desktop/release/package.sh "e2e/stage-$version/IronPet"
           done

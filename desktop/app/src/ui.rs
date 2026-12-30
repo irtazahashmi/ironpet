@@ -547,8 +547,9 @@ mod tests {
     /// Connect window and the server windows. Previews draw those too.
     #[test]
     fn a_main_window_file_sizes_text_with_tpx_and_not_with_a_plain_px() {
-        const FIXED_SIZE_FILES: [&str; 10] = [
+        const FIXED_SIZE_FILES: [&str; 11] = [
             "pet_view.rs",
+            "call_offer_view.rs",
             "pill.rs",
             "reply_overlay.rs",
             "meeting_panel.rs",

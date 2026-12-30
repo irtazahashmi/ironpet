@@ -21,6 +21,39 @@ package struct SpeakerTimeline: Equatable {
         samples.append((time, name))
     }
 
+    /// The timeline a desktop app sent: `[{"t": seconds, "name": "..."}]`. A name is one line of at most 80 characters, the entries are
+    /// sorted by time, and at most `maxEntries` are read.
+    package static let maxEntries = 100_000
+
+    package init(wire entries: [[String: Any]]) {
+        let parsed: [(TimeInterval, String)] = entries.prefix(Self.maxEntries).compactMap { entry in
+            guard let time = (entry["t"] as? NSNumber)?.doubleValue, time.isFinite, time >= 0,
+                  let raw = entry["name"] as? String else { return nil }
+            let name = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !CharacterSet.newlines.contains($0) })).trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : (time, String(name.prefix(80)))
+        }
+        for (time, name) in parsed.sorted(by: { $0.0 < $1.0 }) { record(at: time, speaker: name) }
+    }
+
+    /// The file in a meeting folder that keeps a timeline a desktop app sent. It holds names and times only.
+    package static let fileName = "call-timeline.json"
+
+    /// The timeline kept in `folder`, or nil when it has none.
+    package static func read(in folder: URL) -> SpeakerTimeline? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(fileName)),
+              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
+        let timeline = SpeakerTimeline(wire: entries)
+        return timeline.samples.isEmpty ? nil : timeline
+    }
+
+    /// Writes the timeline into `folder`. Call it off the main thread.
+    package func write(in folder: URL) {
+        try? JSONSerialization.data(withJSONObject: wire).write(to: folder.appendingPathComponent(Self.fileName), options: .atomic)
+    }
+
+    /// The timeline as the file in a meeting folder keeps it.
+    package var wire: [[String: Any]] { samples.compactMap { sample in sample.name.map { ["t": sample.time, "name": $0] } } }
+
     /// Seconds each name was shown during `range`.
     package func seconds(in range: ClosedRange<TimeInterval>) -> [String: TimeInterval] {
         var result: [String: TimeInterval] = [:]

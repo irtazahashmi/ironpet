@@ -178,6 +178,8 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .speakerLabels: return Self.diarizerFilesPresent()
         case .whisperTurbo, .whisperLargeV3: return WhisperModelStore.store(for: id)!.isDownloaded()
         case .supertonic3: return SupertonicModelStore.isDownloaded()
+        // Whisper Small runs only on a Windows or Linux server, through `ironpet-speech`. A Mac never has it.
+        case .whisperSmall: return false
         }
     }
 
@@ -206,6 +208,8 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
             try await WhisperModelStore.store(for: id)!.download(progress: progress)
         case .supertonic3:
             try await SupertonicModelStore.download(progress: progress)
+        case .whisperSmall:
+            throw OnDeviceSpeechError.failed("Whisper Small is for a Windows or Linux server.")
         }
     }
 
@@ -225,6 +229,7 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .speakerLabels: return [diarizerDirectory]
         case .whisperTurbo, .whisperLargeV3: return [WhisperModelStore.store(for: id)!.root]
         case .supertonic3: return [SupertonicModelStore.folder]
+        case .whisperSmall: return []
         }
     }
 

@@ -1,0 +1,67 @@
+=== window 0 ===
+Role=AXWebArea | Title=Meet - abc-defg-hij | Position=(0,118) | Size=3440x1322
+  Role=AXGroup | DOMClassList=tQj5Y ghyPEc IqBfM ecJEib EWZcud P9KVBf EIlDfe cjGgHb d8Etdd LcUz9d J0p3ve | Position=(0,118) | Size=3440x1322
+    Role=AXGroup | DOMClassList=SSPGKf YHkHFb | Position=(0,118) | Size=3440x1322
+      Role=AXGroup | DOMClassList=T4LgNb | Position=(0,118) | Size=3440x1322
+        Role=AXGroup | DOMClassList=kFwPee | Position=(0,118) | Size=3440x1322
+          Role=AXGroup | DOMClassList=cNfpK | Position=(0,118) | Size=3440x1322
+            Role=AXGroup | DOMClassList=TQ3aBb | Position=(0,118) | Size=3440x1322
+              Role=AXGroup | Subrole=AXLandmarkMain | DOMClassList=axUSnc P9KVBf | Position=(16,182) | Size=3032x1170
+                Role=AXGroup | DOMClassList=dkjMxf i8wGAe iPFm3e MVbbRb tSl2vc | Position=(17,249) | Size=583x1036
+                  Role=AXGroup | DOMClassList=oZRSLe | Position=(17,249) | Size=583x1036
+                    Role=AXGroup | Position=(17,249) | Size=583x1037
+                      Role=AXGroup | DOMClassList=tTdl5d MSqqjf | Position=(17,249) | Size=583x1036
+                        Role=AXGroup | DOMClassList=tB5Jxf-xl07Ob-XxIAqe-OWXEXe-oYxtQd | Position=(242,745) | Size=45x44
+                          Role=AXGroup | Position=(242,745) | Size=45x44
+                            Role=AXPopUpButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme S5GDme EXoIMe | Title=Pin Ines Duarte to your main screen | Position=(242,745) | Size=45x44
+                        Role=AXGroup | DOMClassList=T7uFbc pfTHwd | Position=(286,745) | Size=45x44
+                          Role=AXButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme lNa2Nc EXoIMe | Title=Mute Ines Duarte's microphone | Position=(286,745) | Size=45x44
+                        Role=AXGroup | DOMClassList=tB5Jxf-xl07Ob-XxIAqe-OWXEXe-oYxtQd | Position=(330,745) | Size=45x44
+                          Role=AXGroup | Position=(330,745) | Size=45x44
+                            Role=AXPopUpButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme S5GDme EXoIMe | Title=More options for Ines Duarte | Position=(330,745) | Size=45x44
+                      Role=AXGroup | DOMClassList=ZY8hPc iPFm3e | Position=(17,1241) | Size=583x45
+                        Role=AXGroup | DOMClassList=OFfHfd urlhDe iPFm3e | Position=(25,1241) | Size=131x37
+                          Role=AXGroup | DOMClassList=XEazBc adnwBd | Position=(33,1247) | Size=115x25
+                            Role=AXGroup | Position=(33,1247) | Size=115x25
+                              Role=AXStaticText | Position=(33,1249) | Size=115x21 | Value=Ines Duarte
+                Role=AXGroup | DOMClassList=dkjMxf iPFm3e MVbbRb tSl2vc | Position=(612,249) | Size=582x1036
+                  Role=AXGroup | DOMClassList=oZRSLe | Position=(612,249) | Size=582x1036
+                    Role=AXGroup | Position=(612,249) | Size=582x1037
+                      Role=AXGroup | DOMClassList=tTdl5d MSqqjf | Position=(612,249) | Size=582x1036
+                        Role=AXGroup | DOMClassList=tB5Jxf-xl07Ob-XxIAqe-OWXEXe-oYxtQd | Position=(837,745) | Size=44x44
+                          Role=AXGroup | Position=(837,745) | Size=44x44
+                            Role=AXPopUpButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme S5GDme EXoIMe | Title=Pin Tomas Berg to your main screen | Position=(837,745) | Size=44x44
+                        Role=AXGroup | DOMClassList=T7uFbc pfTHwd | Position=(881,745) | Size=44x44
+                          Role=AXButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme lNa2Nc EXoIMe | Title=Mute Tomas Berg's microphone | Position=(881,745) | Size=44x44
+                        Role=AXGroup | DOMClassList=tB5Jxf-xl07Ob-XxIAqe-OWXEXe-oYxtQd | Position=(925,745) | Size=44x44
+                          Role=AXGroup | Position=(925,745) | Size=44x44
+                            Role=AXPopUpButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme S5GDme EXoIMe | Title=More options for Tomas Berg | Position=(925,745) | Size=44x44
+                      Role=AXGroup | DOMClassList=ZY8hPc iPFm3e | Position=(612,1241) | Size=582x45
+                        Role=AXGroup | DOMClassList=OFfHfd urlhDe iPFm3e | Position=(620,1241) | Size=63x37
+                          Role=AXGroup | DOMClassList=XEazBc adnwBd | Position=(628,1247) | Size=47x25
+                            Role=AXGroup | Position=(628,1247) | Size=47x25
+                              Role=AXStaticText | Position=(628,1249) | Size=47x21 | Value=Tomas Berg
+                Role=AXGroup | DOMClassList=dkjMxf kssMZb iPFm3e MVbbRb tSl2vc | Position=(1206,249) | Size=1842x1036
+                  Role=AXGroup | DOMClassList=oZRSLe | Position=(1206,249) | Size=1842x1036
+                    Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=koV58 Zi94Db S7urwe | Position=(1206,249) | Size=1842x1036
+                      Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=LBDzPb | Position=(1206,249) | Size=1842x1036
+                        Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=p2hjYe TPpRNe | Position=(1206,249) | Size=1842x1036
+                          Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=Gv1mTb-aTv5jf Gv1mTb-PVLJEc | Position=(1206,249) | Size=1842x1036
+                    Role=AXGroup | Position=(1206,249) | Size=1842x1037
+                      Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=tC2Wod ACcyyc iPFm3e fdKMD kssMZb v5h6Xc | Position=(1206,249) | Size=1842x1036
+                      Role=AXGroup | DOMClassList=tTdl5d MSqqjf | Position=(1206,249) | Size=1842x1036
+                        Role=AXGroup | Position=(2061,745) | Size=44x44
+                          Role=AXButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme EXoIMe | Title=Reframe | Position=(2061,745) | Size=44x44
+                        Role=AXGroup | Position=(2105,745) | Size=44x44
+                          Role=AXButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme EXoIMe | Title=Backgrounds and effects | Position=(2105,745) | Size=44x44
+                        Role=AXGroup | DOMClassList=tB5Jxf-xl07Ob-XxIAqe-OWXEXe-oYxtQd | Position=(2149,745) | Size=44x44
+                          Role=AXGroup | Position=(2149,745) | Size=44x44
+                            Role=AXPopUpButton | DOMClassList=VYBDae-Bz112c-LgbsSe VYBDae-Bz112c-LgbsSe-OWXEXe-SfQLQb-suEOdc hk9qKe N62YNe S5GDme S5GDme EXoIMe | Title=More options for Mara Lindqvist | Position=(2149,745) | Size=44x44
+                      Role=AXGroup | DOMClassList=ZY8hPc iPFm3e | Position=(1206,1241) | Size=1842x45
+                        Role=AXGroup | DOMClassList=OFfHfd urlhDe iPFm3e | Position=(1214,1241) | Size=166x37
+                          Role=AXGroup | DOMClassList=XEazBc adnwBd | Position=(1222,1247) | Size=150x25
+                            Role=AXGroup | Position=(1222,1247) | Size=150x25
+                              Role=AXStaticText | Position=(1222,1249) | Size=150x21 | Value=Mara Lindqvist
+                        Role=AXButton | DOMClassList=VfPpkd-Bz112c-LgbsSe yHy1rc eT1oJ tWDL4c LffUNe | Title=Shrink this tile | Position=(3008,1245) | Size=28x29
+                      Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=lH9pqf atLQQ iPFm3e kssMZb | Position=(3010,259) | Size=28x28
+                Role=AXGroup | Subrole=AXEmptyGroup | DOMClassList=aGWPv picrje | Position=(3032,1336) | Size=16x0

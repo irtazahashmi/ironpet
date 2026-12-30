@@ -1,0 +1,39 @@
+[package]
+name = "ironpet-speech"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ironpet-speech: the helper program that IronPetHost starts on Windows and Linux to transcribe, speak and recognise voices on the server's computer. Models are downloaded by the person and checked against pinned hashes."
+
+[lib]
+name = "ironpet_speech"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ironpet-speech"
+path = "src/main.rs"
+required-features = ["onnx"]
+
+[features]
+# Supertonic-3 and the speaker model, through ONNX Runtime (statically linked where `ort` offers it). The app turns it off: it needs
+# only whisper for the wake phrase.
+default = ["onnx"]
+onnx = ["dep:ort", "dep:ndarray", "dep:rustfft", "dep:unicode-normalization", "dep:regex", "dep:rand", "dep:rand_distr"]
+
+[dependencies]
+whisper-rs = { workspace = true }
+ironpet-shell-core = { path = "../shell-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+const_format = "0.2"
+ort = { version = "=2.0.0-rc.10", optional = true, default-features = false, features = ["std", "ndarray", "download-binaries"] }
+ndarray = { version = "0.17", optional = true }
+rustfft = { version = "6", optional = true }
+unicode-normalization = { version = "0.1", optional = true }
+regex = { version = "1", optional = true }
+rand = { version = "0.8", optional = true }
+rand_distr = { version = "0.4", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

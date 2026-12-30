@@ -1,0 +1,33 @@
+=== window 0 title=Meeting frame=(819.0, 51.0, 1803.0, 1127.0) ===
+Role=AXWindow | Subrole=AXStandardWindow | Title=Meeting with Mara Lindqvist | Position=(819,51) | Size=1803x1127
+  Role=AXGroup | DOMClassList=fui-Flex | Title=Meeting with Mara Lindqvist - Web content | Position=(819,51) | Size=1803x1127
+    Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+      Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+        Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+          Role=AXScrollArea | Position=(819,51) | Size=1803x1127
+            Role=AXWebArea | Title=Meeting with Mara Lindqvist | Position=(819,51) | Size=1803x1127
+              Role=AXGroup | Subrole=AXWebApplication | Position=(819,51) | Size=1803x1127
+                Role=AXGroup | Position=(819,51) | Size=1803x1127
+                  Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+                    Role=AXGroup | DOMClassList=fui-Flex | Position=(819,51) | Size=1803x1127
+                      Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                        Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                          Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                            Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                              Role=AXGroup | DOMClassList=fui-Flex | Position=(819,179) | Size=1323x999
+                                Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXLandmarkMain | Title=Shared content view | Position=(822,182) | Size=1317x993
+                                  Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1077x993
+                                    Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1077x993
+                                      Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1077x993
+                                        Role=AXGroup | DOMClassList=fui-Flex | Position=(822,182) | Size=1077x993
+                                          Role=AXMenuItem | DOMClassList=fui-Flex | Title=Ines Duarte (Guest), video is on, Context menu is available | Position=(822,375) | Size=1077x607
+                                            Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(834,387) | Size=1065x595
+                                            Role=AXGroup | DOMClassList=fui-Flex | Position=(832,947) | Size=132x25
+                                              Role=AXGroup | DOMClassList=fui-Flex | Position=(832,947) | Size=132x25
+                                                Role=AXGroup | DOMClassList=fui-Flex | Position=(832,947) | Size=132x25
+                                                  Role=AXGroup | DOMClassList=fui-Flex | Position=(838,951) | Size=120x16
+                                                    Role=AXStaticText | Position=(838,951) | Size=120x16 | Value=Ines Duarte (Guest)
+                                            Role=AXGroup | DOMClassList=fui-Flex | Subrole=AXEmptyGroup | Position=(824,377) | Size=1073x603
+                                  Role=AXGroup | DOMClassList=fui-Flex | Position=(1899,182) | Size=240x993
+                                    Role=AXGroup | DOMClassList=fui-Flex | Position=(1899,678) | Size=240x136
+                                      Role=AXImage | DOMClassList=fui-Flex | Title=Myself video, Mara Lindqvist, Unmuted, Has context menu | Position=(1901,680) | Size=236x132
