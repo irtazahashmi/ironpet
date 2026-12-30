@@ -236,6 +236,13 @@ def phase_script(kind, flag_ready, flag_go, flag_done):
     return "\n".join(["dump-updates", "wait 8", "dump", f"wait-file {flag_done}", "quit-and-stop", ""])
 
 
+def loopback_pairing_code(host_log):
+    """The code of the newest "pairing loopback ironpet://pair?u=...&c=CODE" line in host.log, or None. The server prints one at every
+    start. The code works once for 300 seconds, and a code makes a phone token with no Allow click (docs/protocol.md, POST /v1/pair)."""
+    codes = re.findall(r"pairing loopback \S*[?&]c=([\w-]+)", host_log)
+    return codes[-1] if codes else None
+
+
 def hypervisor_present(sysctl_output):
     """True when `sysctl -n kern.hv_vmm_present` printed 1."""
     return sysctl_output.strip() == "1"
@@ -455,7 +462,20 @@ class Signed:
         run_cmd(["defaults", "write", self.real_id, "SUFeedURL", f"http://127.0.0.1:{self.port}/appcast-desktop.xml"])
 
     def first_run(self):
+        # A new account asks "where does IronPet run" before it starts the server. The answer is written first, as the made-up config
+        # of `local` does.
+        settings = os.path.expanduser("~/Library/Application Support/ai.ironpet.desktop/desktop-settings.json")
+        if not os.path.exists(settings):
+            os.makedirs(os.path.dirname(settings), exist_ok=True)
+            json.dump(settings_seed(), open(settings, "w"))
+        host_log = os.path.expanduser("~/.ironpet/host.log")
+        old_size = os.path.getsize(host_log) if os.path.exists(host_log) else 0  # host.log is appended to: only this start's code counts
         run_cmd(["open", "-a", self.bundle])
+
+        def new_code():
+            return os.path.exists(host_log) and loopback_pairing_code(open(host_log).read()[old_size:])
+        sc.expect(sc.wait(new_code, 120), "the server printed no pairing code")
+        self.token = self.pair_made_up_device(new_code())
         log = os.path.join(self.tmp, "access.log")
         sc.expect(sc.wait(lambda: "/appcast-desktop.xml" in open(log).read(), 120), "Sparkle did not read the feed")
         sc.expect(sc.wait(lambda: any(p.endswith(".zip") for p in access_log_paths(open(log).read())), 300), "Sparkle did not download the archive")
@@ -467,9 +487,9 @@ class Signed:
     def second_run(self):
         run_cmd(["open", "-a", self.bundle])
         sc.expect(plist_value(self.bundle, "CFBundleVersion") != self.old_version, "the build number did not change")
-        # The server answers with the token from before the update (the VM's own ~/.ironpet/token, read only).
-        token = open(os.path.expanduser("~/.ironpet/token")).read().strip()
-        req = urllib.request.Request("http://127.0.0.1:47380/v1/suggestions", headers={"Authorization": f"Bearer {token}"})
+        # The server answers with the token the made-up device got before the update. (~/.ironpet/token is the token of the agent
+        # listener, not of the remote API, so it gets 401 from /v1/suggestions.)
+        req = urllib.request.Request("http://127.0.0.1:47380/v1/suggestions", headers={"Authorization": f"Bearer {self.token}"})
 
         def answers():
             try:
@@ -477,6 +497,19 @@ class Signed:
             except OSError:
                 return False
         sc.expect(sc.wait(answers, 120), "the server does not answer the token from before the update")
+
+    def pair_made_up_device(self, code):
+        base = "http://127.0.0.1:47380"
+        status, ask = sc.http("POST", base, "/v1/pair", {"code": code, "device_name": "Update check device"})
+        sc.expect(status == 202, f"the pairing request answered {status}: {ask}")
+        poll = {}
+        for _ in range(30):
+            _, poll = sc.http("GET", base, f"/v1/pair/{ask['pairing_id']}", headers={"X-Pairing-Secret": ask["secret"]})
+            if poll.get("status") != "pending":
+                break
+            time.sleep(1)
+        sc.expect(poll.get("status") == "allowed" and poll.get("token"), f"the made-up device was not allowed: {poll.get('status')}")
+        return poll["token"]
 
     def requirements(self):
         rows, ok = compare_builds(self.old_copy, programs_of(self.bundle), run_cmd)

@@ -1,0 +1,14 @@
+## macOS VM made from Apple's restore image (tart create --from-ipsw latest), 2026-12-30
+ProductName:		macOS
+ProductVersion:		27.3.1
+BuildVersion:		26C91
+System Integrity Protection status: enabled.
+arm64
+assessments enabled
+/Applications/IronPet.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: IRTAZA HASHMI (HQWC8SCC63)
+Identifier=dev.ironpet.app
+TeamIdentifier=HQWC8SCC63
+Runtime Version=15.5.0
+0.1.15

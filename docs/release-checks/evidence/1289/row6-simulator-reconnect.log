@@ -1,10 +1,49 @@
-## row 6 support (simulator, a macOS VM): phone paired with the Swift app 0.1.15 on port 47380
-before the restart (test.2 running, front on 47380): launching the simulator app moved last_seen of its device row from 1798539351 to 1798540247 (it reconnected)
-after the VM restart: front log lines:
-front listening addr=192.168.64.2:47380 fingerprint=62ab3c4d7e5d095b062d43a641d8
-front listening addr=192.168.64.2:47380 fingerprint=62ab3c4d7e5d095b062d43a641d8
-front listening addr=192.168.64.2:47380 fingerprint=62ab3c4d7e5d095b062d43a641d8
-front listening addr=192.168.64.2:47382 fingerprint=62ab3c4d7e5d095b062d43a641d8
-ironpet-front --listen 192.168.64.2:47382 --upstream 47381
-port 47380 on the VM address: closed; 47382: open
-launching the simulator app again at 11:38: last_seen of its device row stayed at 1798540247 (no reconnect in 30 s)
+## after the take-over (build 0.1.15-test.4): the simulator paired with the Swift app reconnected with no new pairing
+device row of the simulator: last_seen 1798654817 before, 1798655136 after (epoch seconds), same device id, no new device row, front on 192.168.64.5:47380
+
+## before the VM restart, desktop app test.4
+Wed Dec 30 19:29:16 CET 2026
+  958 Wed Dec 30 10:21:24 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet
+  975 Wed Dec 30 10:21:47 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380 --auto-allow
+  998 Wed Dec 30 10:22:24 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls /Users/admin/.ironpet/tls --listen 192.168.64.5:47380 --upst
+IronPetHo 127.0.0.1:47380
+IronPetHo 127.0.0.1:47381
+IronPetHo 127.0.0.1:49160
+ironpet-f 192.168.64.5:47380
+iPhone 17|
+iPhone 17|2026-12-30 18:25:36
+## kill -9 of IronPetHost (exact pid 975, checked with ps above), then wait
+  PID COMMAND
+  975 /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380 --auto-allow
+  998 Wed Dec 30 10:22:24 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls /Users/admin/.ironpet/tls --listen 192.168.64.5:47380 --upst
+ 1191 Wed Dec 30 10:29:26 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+ironpet-f 192.168.64.5:47380
+IronPetHo 127.0.0.1:47380
+IronPetHo 127.0.0.1:47381
+IronPetHo 127.0.0.1:49778
+## simulator app launched after the server restart; last_seen of its device row
+before: 2026-12-30 18:25:36
+dev.ironpet.app: 44888
+after:  2026-12-30 18:30:01
+## after a real restart of the VM (guest shutdown and start): Open at login is off in this run, so the app was opened by hand
+admin            console      Dec 30 10:31 
+{ sec = 1798655470, usec = 902983 } Wed Dec 30 10:31:10 2026
+389 /Applications/IronPet Desktop.app/Contents/MacOS/ironpet
+494 /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+621 /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls /Users/admin/.ironpet/tls --listen 192.168.64.5:47380 --upstream 47381 --name VM A --node-id node_5863a88ed422fb6b
+  494 Wed Dec 30 10:31:28 2026     /Applications/IronPet Desktop.app/Contents/MacOS/IronPetHost --port 47380
+  621 Wed Dec 30 10:31:37 2026     /Applications/IronPet Desktop.app/Contents/MacOS/ironpet-front serve --tls /Users/admin/.ironpet/tls --listen 192.168.64.5:47380 --upst
+IronPetHo 127.0.0.1:47380
+IronPetHo 127.0.0.1:47381
+IronPetHo 127.0.0.1:49183
+ironpet-f 192.168.64.5:47380
+## simulator app launched after the VM restart (no new pairing)
+before: 2026-12-30 18:30:01
+dev.ironpet.app: 47872
+after:  2026-12-30 18:32:58
+device rows after the restart (no row was created by the restart):
+iPhone 17|2026-12-30 18:18:35||phone
+iPhone 17|2026-12-30 18:19:18|2026-12-30 18:32:58|phone
+seed phone|2026-12-30 18:08:11|2026-12-30 18:26:56|phone
+Desktop|2026-12-30 18:22:24|2026-12-30 18:33:08|windows
+(the first iPhone 17 row is a pairing attempt that timed out before the phone collected its token; Desktop is the desktop app itself)

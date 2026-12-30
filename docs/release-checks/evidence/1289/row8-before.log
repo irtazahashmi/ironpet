@@ -1,0 +1,6 @@
+## before the update (test.5 from /Applications, grants given, made-up data)
+0.1.15-test.5
+automations: [('time-review', False), ('folders', True)]
+saved keys: ['Made-up key']
+server version: None
+devices: made-up seed phone|windows;Desktop|windows;
