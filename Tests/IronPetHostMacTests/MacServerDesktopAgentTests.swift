@@ -142,6 +142,107 @@ final class MacServerDesktopAgentTests: XCTestCase {
         XCTAssertEqual(app.api.desktopAgent?.runner.modeOn, false)
     }
 
+    // MARK: Start phrase, speech to text and triggers (feat 1326)
+
+    /// A speech server that answers every upload and remembers the address it was asked at.
+    private final class FakeSpeechServer: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var urls: [URL] = []
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "speech.example.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            Self.urls.append(request.url!)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"text":"open my calendar"}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        override func stopLoading() {}
+    }
+
+    func testTheSettingsSectionCarriesTheSpeechChoiceAndTheVoiceSettingsFlagAndAPatchChangesOnlyTheAgentsChoice() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let before = try await call(app, desktop, "GET", "/v1/settings")
+        var section = try XCTUnwrap(before.json["desktopControl"] as? [String: Any])
+        XCTAssertEqual(section["voiceSettings"] as? Bool, true)
+        XCTAssertEqual((section["speech"] as? [String: Any])?["provider"] as? String, "onDevice")
+        let voiceBefore = ConfigStore.shared.config.voice
+        let patch = try JSONSerialization.data(withJSONObject: ["desktopControl": ["wakeWord": true,
+            "speech": ["provider": "server", "baseUrl": "https://speech.example.test/v1", "model": "made-up-model"]]])
+        let reply = try await call(app, desktop, "PATCH", "/v1/settings", body: patch, type: "application/json")
+        XCTAssertEqual(reply.status, 200, "\(reply.json)")
+        section = try XCTUnwrap(reply.json["desktopControl"] as? [String: Any])
+        XCTAssertEqual(section["wakeWord"] as? Bool, true)
+        let speech = try XCTUnwrap(section["speech"] as? [String: Any])
+        XCTAssertEqual(speech["provider"] as? String, "server")
+        XCTAssertEqual(speech["baseUrl"] as? String, "https://speech.example.test/v1")
+        XCTAssertEqual(speech["model"] as? String, "made-up-model")
+        XCTAssertEqual(ConfigStore.shared.config.voice, voiceBefore, "Voice keeps its own choice")
+        let bad = try JSONSerialization.data(withJSONObject: ["desktopControl": ["speech": ["provider": "cloud"]]])
+        let refused = try await call(app, desktop, "PATCH", "/v1/settings", body: bad, type: "application/json")
+        XCTAssertEqual(refused.status, 400)
+        ConfigStore.shared.update { $0.desktopControl.wakeWord = false }
+    }
+
+    func testTheAgentsSpeechGoesToItsOwnServerAndAWrongAddressFailsWithoutAnotherEngine() async throws {
+        URLProtocol.registerClass(FakeSpeechServer.self)
+        defer { URLProtocol.unregisterClass(FakeSpeechServer.self) }
+        FakeSpeechServer.urls = []
+        let voice = VoiceKey(store: InMemorySecretStore())
+        var control = Config.DesktopControl(enabled: true)
+        control.speech = DesktopSpeechChoice(provider: .server, baseUrl: "https://speech.example.test/v1", model: "made-up-model")
+        let text = try await MacServerDesktopAgent.transcribe(Data(count: 64), config: control, voiceKey: voice)
+        XCTAssertEqual(text, "open my calendar")
+        XCTAssertEqual(FakeSpeechServer.urls.map(\.absoluteString), ["https://speech.example.test/v1/audio/transcriptions"])
+
+        FakeSpeechServer.urls = []
+        control.speech?.baseUrl = "speech.example.test/v1"
+        do {
+            _ = try await MacServerDesktopAgent.transcribe(Data(count: 64), config: control, voiceKey: voice)
+            XCTFail("a server address with no scheme must fail")
+        } catch let error as DesktopAgentRunnerError {
+            XCTAssertEqual(error, .failed("The speech server address needs http:// or https:// at the start: speech.example.test/v1"))
+        }
+        XCTAssertTrue(FakeSpeechServer.urls.isEmpty, "no request, and the on-device engine is never used for a server choice")
+    }
+
+    func testTheTriggerRoutesListSwitchAndRemoveTriggersForTheDesktopAppOnly() async throws {
+        let app = try await start()
+        let desktop = try await token(app)
+        let phone = try await token(app, kind: .phone)
+        let store = DesktopTriggerRules(file: nil)
+        app.api.desktop?.triggerStore = store
+        let none = try await call(app, nil, "GET", "/v1/desktop-agent/triggers")
+        XCTAssertEqual(none.status, 401)
+        let refused = try await call(app, phone, "GET", "/v1/desktop-agent/triggers")
+        XCTAssertEqual(refused.status, 403)
+        let empty = try await call(app, desktop, "GET", "/v1/desktop-agent/triggers")
+        XCTAssertEqual(empty.status, 200)
+        XCTAssertEqual((empty.json["triggers"] as? [Any])?.count, 0)
+
+        store.save(DesktopTriggerRule(trigger: .phrase("ship it"), action: .press("Send"), app: "com.example.mail", appName: "Mail", lasts: .always, sends: true))
+        let listed = try await call(app, desktop, "GET", "/v1/desktop-agent/triggers")
+        let row = try XCTUnwrap((listed.json["triggers"] as? [[String: Any]])?.first)
+        let id = try XCTUnwrap(row["id"] as? String)
+        XCTAssertEqual(row["line"] as? String, "Say \"ship it\" in Mail: press Send. Kept until you remove it.")
+        XCTAssertEqual(row["enabled"] as? Bool, true)
+
+        let off = try await call(app, desktop, "POST", "/v1/desktop-agent/triggers/\(id)", body: Data(#"{"enabled":false}"#.utf8), type: "application/json")
+        XCTAssertEqual(off.status, 200, "\(off.json)")
+        XCTAssertFalse(store.rules[0].enabled)
+        XCTAssertNil(store.match(DesktopTriggerEvent(.phrase("ship it"), at: Date()), app: "com.example.mail"), "switched off, it does not run")
+
+        let unknown = UUID().uuidString
+        let missing = try await call(app, desktop, "POST", "/v1/desktop-agent/triggers/\(unknown)", body: Data(#"{"enabled":true}"#.utf8), type: "application/json")
+        XCTAssertEqual(missing.status, 404)
+        let missingDelete = try await call(app, desktop, "DELETE", "/v1/desktop-agent/triggers/\(unknown)")
+        XCTAssertEqual(missingDelete.status, 404)
+
+        let removed = try await call(app, desktop, "DELETE", "/v1/desktop-agent/triggers/\(id)")
+        XCTAssertEqual(removed.status, 200)
+        XCTAssertTrue(store.rules.isEmpty)
+    }
+
     // MARK: The Helper log route (feat 1325, S7)
 
     func testTheHelperLogListsTheRequestsOfTheLastHourForTheDesktopAppOnly() async throws {

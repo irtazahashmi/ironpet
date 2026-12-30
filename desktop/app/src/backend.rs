@@ -94,8 +94,6 @@ pub enum Command {
     DesktopAgentStopTask,
     /// The flame was dropped at a new spot, or the spot was reset (`None`).
     DesktopAgentFlameHome(Option<ironpet_shell_core::desktop_agent::FlameHome>),
-    /// "Hey <companion>" with a first request: the server decides whether the agent takes it.
-    DesktopAgentWake(String),
     /// Read what waits for the person (`waiting::read`).
     RefreshWaiting,
 }
@@ -621,10 +619,6 @@ fn run_worker(
                 }
                 Command::DesktopAgentFlameHome(home) => {
                     let _ = client.desktop_agent_set_flame_home(home.as_ref());
-                }
-                Command::DesktopAgentWake(text) => {
-                    // False keeps nothing for the chat: the phrase is listened for again, as on the Mac.
-                    let _ = client.desktop_agent_wake(&text);
                 }
                 Command::DesktopAgentAct(action) => {
                     let _ = client.desktop_agent_act(action);

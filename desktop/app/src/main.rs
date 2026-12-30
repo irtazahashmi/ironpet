@@ -380,7 +380,8 @@ fn main() {
                         wake_controller.set_pet_name(&name);
                         wake_controller.set_desktop_name(poll_state.read(cx).desktop_agent.wake_name());
                         if let Some(text) = wake::take_desktop_wake() {
-                            poll_state.update(cx, |s, _| s.desktop_agent_wake(text));
+                            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                            desktop_agent.update(cx, |a, cx| a.wake(&text, cx));
                         }
                         wake_controller.tick();
                         if wake::wake_pending() {

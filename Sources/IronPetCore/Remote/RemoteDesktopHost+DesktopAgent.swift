@@ -3,6 +3,7 @@ import Foundation
 extension RemoteDesktopHost {
     /// `settings.desktopControl` for the desktop app's Desktop agent page: every field the Mac's page shows. `flameHome` is read only here; the flame moves through `POST /v1/desktop-agent/flame-home`.
     func desktopControlSection(_ d: Config.DesktopControl) -> [String: Any] {
+        let speech = d.speech ?? DesktopSpeechChoice()
         let home: Any
         if let spot = d.flameHome { home = ["displayId": spot.displayID, "x": spot.x, "y": spot.y] } else { home = NSNull() }
         return [
@@ -26,6 +27,9 @@ extension RemoteDesktopHost {
             "defaultModel": d.agentProvider.modelPlaceholder,
             // This server takes sentences heard while a task runs and speaks the helper's lines, and takes the three keys above.
             "talkDuringTask": true,
+            // The agent's own speech to text choice and the start phrase page: older servers lack this flag, so the page shows a short line.
+            "voiceSettings": true,
+            "speech": ["provider": speech.provider.rawValue, "baseUrl": speech.baseUrl, "model": speech.model],
         ]
     }
 

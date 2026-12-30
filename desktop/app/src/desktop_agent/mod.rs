@@ -51,6 +51,8 @@ enum Post {
     Clip(Vec<i16>),
     /// A sentence said while a task runs. The server stops or pauses the task by its first words.
     Heard(Vec<i16>),
+    /// The words after "Hey <companion>", as the first request.
+    Text(String),
     StopByEsc,
     ClearInk,
     Resume,
@@ -234,6 +236,15 @@ impl Agent {
         }
     }
 
+    /// "Hey <companion>" was heard: the mode turns on as for the shortcut, and the words after the phrase become the first request.
+    pub fn wake(&mut self, rest: &str, cx: &mut Context<Self>) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let actions = self.mode.wake(self.clock(), rest);
+        self.run_actions(actions, cx);
+    }
+
     /// Seconds on the clock the mode's events carry.
     fn clock(&self) -> f64 {
         self.began.elapsed().as_secs_f64()
@@ -327,6 +338,7 @@ impl Agent {
                 ModeAction::TurnOff(reason) => self.post(Post::Mode(false, Some(reason.tag()))),
                 ModeAction::Send(samples) => self.post(Post::Clip(samples)),
                 ModeAction::SendHeard(samples) => self.post(Post::Heard(samples)),
+                ModeAction::SendText(text) => self.post(Post::Text(text)),
                 ModeAction::Play(id) => self.play_line(id, cx),
                 ModeAction::StopByEsc => self.post(Post::StopByEsc),
                 ModeAction::ClearInk => self.post(Post::ClearInk),
@@ -376,6 +388,13 @@ impl Agent {
                         }
                     }
                     Post::Heard(_) => {}
+                    Post::Text(text) => {
+                        if let Err(e) = client.desktop_agent_start_text(&text) {
+                            if !matches!(e, ClientError::Api { status: 409, .. }) {
+                                let _ = done_tx.send(Posted::Failed(Self::failure_text(&e)));
+                            }
+                        }
+                    }
                     Post::StopByEsc => {
                         let _ = client.desktop_agent_stop_by_esc();
                     }

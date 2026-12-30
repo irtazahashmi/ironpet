@@ -227,7 +227,7 @@ package final class MacServerDesktopAgent {
     // MARK: Speech and pictures
 
     /// The words of a recorded request: Parakeet on this Mac, or the speech server the Desktop agent settings name.
-    private static func transcribe(_ clip: Data, config: Config.DesktopControl, voiceKey: VoiceKey) async throws -> String {
+    package static func transcribe(_ clip: Data, config: Config.DesktopControl, voiceKey: VoiceKey) async throws -> String {
         switch DesktopSTT.engine(for: config) {
         case .device:
             return try await Transcriber(baseURL: "", model: "", apiKey: nil, timeout: 30, onDevice: OnDeviceSpeech.shared, onDeviceModel: .parakeetUltra).transcribe(wav: clip)

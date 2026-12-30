@@ -609,13 +609,6 @@ impl Client {
         self.post::<serde_json::Value>("/v1/desktop-agent/flame-home", body).map(|_| ())
     }
 
-    /// `POST /v1/desktop-agent/start` with the wake word's first request. The server decides as the Mac's `DesktopWake` does: true when
-    /// the agent took it (or the mode is on already), false when the chat keeps it, for example with Desktop control off.
-    pub fn desktop_agent_wake(&self, text: &str) -> Result<bool, ClientError> {
-        let reply: serde_json::Value = self.post("/v1/desktop-agent/start", json!({ "text": text }))?;
-        Ok(reply.get("handled").and_then(|h| h.as_bool()).unwrap_or(false))
-    }
-
     /// `POST /v1/desktop-agent/start` with words instead of a recording.
     pub fn desktop_agent_start_text(&self, transcript: &str) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/desktop-agent/start", json!({ "transcript": transcript })).map(|_| ())
@@ -872,8 +865,6 @@ mod tests {
             (200, r#"{"stopped":true}"#),
             (200, r#"{"saved":true}"#),
             (200, r#"{"saved":true}"#),
-            (200, r#"{"handled":true}"#),
-            (200, r#"{"handled":false}"#),
             (200, r#"{"revision":3,"ink":null}"#),
         ]);
         let client = Client::new(&fake.url, Some("t".into()));
@@ -882,8 +873,6 @@ mod tests {
         client.desktop_agent_stop_task().unwrap();
         client.desktop_agent_set_flame_home(Some(&FlameHome { display_id: "AB".into(), x: 0.5, y: 0.25 })).unwrap();
         client.desktop_agent_set_flame_home(None).unwrap();
-        assert!(client.desktop_agent_wake("open my calendar").unwrap());
-        assert!(!client.desktop_agent_wake("open my calendar").unwrap(), "the chat keeps it when the server says so");
         client.desktop_agent_part("ink").unwrap();
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/desktop-agent/ink/clear HTTP/1.1");
@@ -893,10 +882,7 @@ mod tests {
         assert_eq!(seen[3].line, "POST /v1/desktop-agent/flame-home HTTP/1.1");
         assert!(seen[3].body.contains(r#""display_id":"AB""#));
         assert!(seen[4].body.contains(r#""clear":true"#));
-        assert_eq!(seen[5].line, "POST /v1/desktop-agent/start HTTP/1.1");
-        assert_eq!(seen[5].header("content-type"), Some("application/json"));
-        assert!(seen[5].body.contains(r#""text":"open my calendar""#));
-        assert_eq!(seen[7].line, "GET /v1/desktop-agent?part=ink HTTP/1.1");
+        assert_eq!(seen[5].line, "GET /v1/desktop-agent?part=ink HTTP/1.1");
     }
 
     #[test]

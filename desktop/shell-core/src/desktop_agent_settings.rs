@@ -875,6 +875,8 @@ pub struct DesktopAgentModel {
     place: Place,
     log: LogState,
     log_open: bool,
+    /// The start phrase's, speech's and triggers' own state (`desktop_agent_voice`).
+    voice: crate::desktop_agent_voice::DesktopVoice,
 }
 
 impl Default for DesktopAgentModel {
@@ -884,6 +886,7 @@ impl Default for DesktopAgentModel {
             place: Place::Loading,
             log: LogState::Loading,
             log_open: false,
+            voice: Default::default(),
         }
     }
 }
@@ -896,6 +899,7 @@ impl DesktopAgentModel {
             place: Place::Ready,
             log: LogState::Rows(rows),
             log_open: false,
+            voice: Default::default(),
         }
     }
 
@@ -905,7 +909,27 @@ impl DesktopAgentModel {
             place,
             log: LogState::Loading,
             log_open: false,
+            voice: Default::default(),
         }
+    }
+
+    pub fn voice(&self) -> &crate::desktop_agent_voice::DesktopVoice {
+        &self.voice
+    }
+
+    pub fn voice_mut(&mut self) -> &mut crate::desktop_agent_voice::DesktopVoice {
+        &mut self.voice
+    }
+
+    /// The server's name as the page words it ("this computer" or its name).
+    pub fn place_name(&self) -> &str {
+        &self.place_name
+    }
+
+    /// The start phrase's, speech's and triggers' state, for previews.
+    pub fn with_voice(mut self, voice: crate::desktop_agent_voice::DesktopVoice) -> Self {
+        self.voice = voice;
+        self
     }
 
     pub fn with_log(mut self, log: LogState) -> Self {

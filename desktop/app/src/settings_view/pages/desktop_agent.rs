@@ -6,6 +6,7 @@ use gpui::{div, prelude::*, px, rgb, Context, Div, SharedString};
 use ironpet_shell_core::desktop_agent_settings::{
     self as da, DesktopAgentModel, LogRow, LogState, Notice, Row,
 };
+use ironpet_shell_core::desktop_agent_voice as voice;
 use ironpet_shell_core::shortcuts::Shortcut;
 
 use super::{button, framed, group, group_with, id, line, muted, text_line};
@@ -20,6 +21,8 @@ pub(in crate::settings_view) struct DesktopAgentInputs {
     dollars: Synced,
     stop_words: Synced,
     wait_words: Synced,
+    speech_url: Synced,
+    speech_model: Synced,
     /// What the last commit of the two word fields refused or moved, shown under them.
     word_notes: Vec<String>,
 }
@@ -34,6 +37,11 @@ impl DesktopAgentInputs {
         let dollars = plain("10.00", cx);
         let stop_words = plain(STOP_PLACEHOLDER.as_str(), cx);
         let wait_words = plain(WAIT_PLACEHOLDER.as_str(), cx);
+        let speech_url = plain(voice::SERVER_ADDRESS_PLACEHOLDER, cx);
+        let speech_model = plain(voice::SERVER_MODEL_PLACEHOLDER, cx);
+        for field in [&speech_url, &speech_model] {
+            cx.subscribe(field, |this, _, _: &InputEvent, cx| this.commit_speech_fields(cx)).detach();
+        }
         for field in [&stop_words, &wait_words] {
             cx.subscribe(field, |this, _, _: &InputEvent, cx| this.commit_agent_words(cx)).detach();
         }
@@ -55,6 +63,8 @@ impl DesktopAgentInputs {
             dollars: Synced::new(dollars),
             stop_words: Synced::new(stop_words),
             wait_words: Synced::new(wait_words),
+            speech_url: Synced::new(speech_url),
+            speech_model: Synced::new(speech_model),
             word_notes: Vec::new(),
         }
     }
@@ -93,6 +103,9 @@ impl SettingsView {
         inputs.dollars.sync(&dollars, force, cx);
         inputs.stop_words.sync(&stop, force, cx);
         inputs.wait_words.sync(&wait, force, cx);
+        let speech = voice::speech(form);
+        inputs.speech_url.sync(&speech.base_url, force, cx);
+        inputs.speech_model.sync(&speech.model, force, cx);
         inputs
             .model
             .input
@@ -290,16 +303,21 @@ impl SettingsView {
                 log_row = Some(self.helper_log_row(row, model, cx));
             } else if let Some(rendered) = self.desktop_row(row, cx) {
                 agent_rows.push(rendered);
+                if matches!(row, Row::Shortcut) {
+                    agent_rows.extend(self.start_phrase_rows(cx));
+                }
             }
         }
         sections.push(group_with(
             Some(SharedString::from(da::TITLE)),
             agent_rows,
-            Some(da::FOOTER.to_string()),
+            Some(voice::FOOTER.to_string()),
         ));
         if let Some(row) = log_row {
             sections.push(group(None, vec![row], Some(da::LOG_HELP.to_string())));
         }
+        sections.push(self.triggers_group(model, cx));
+        sections.push(self.agent_speech_group(model, cx));
         sections
     }
 
@@ -694,5 +712,155 @@ impl SettingsView {
             vec![div().py_2().flex().child(open)],
             Some(da::LINK_FOOTER.to_string()),
         ))
+    }
+}
+
+// MARK: Start phrase, triggers and speech to text
+
+impl SettingsView {
+    /// What the page needs from the listener, which lives in the app.
+    fn wake_info(&self, cx: &mut Context<Self>) -> voice::WakeInfo {
+        let pet_phrase_on = self.state.read(cx).setup.as_ref().is_some_and(|s| s.settings.load().wake_word);
+        let status = crate::wake::snapshot().status;
+        #[cfg(feature = "previews")]
+        if let Some(info) = &self.preview_wake {
+            return info.clone();
+        }
+        voice::WakeInfo { status, pet_name: self.pet_name(), pet_phrase_on }
+    }
+
+    /// "Start by saying Hey <companion>", its status with Try again, and the warning of a name that sounds like the pet's.
+    fn start_phrase_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let form = &self.pages.form;
+        let place = self.pages.desktop_agent.place_name().to_string();
+        if !voice::supported(form) {
+            return vec![self.voice_too_old_row("Start by saying \"Hey\" and the companion's name", &place)];
+        }
+        let phrase = voice::start_phrase(form, &self.wake_info(cx));
+        let on = phrase.on;
+        let mut switch = ui::switch("switch-agent-wake", on, phrase.enabled);
+        if phrase.enabled {
+            switch = switch.on_click(cx.listener(move |this, _, _, cx| this.set_start_phrase(!on, cx)));
+        }
+        let mut rows = vec![line(phrase.label, None, switch)];
+        if let Some(status) = phrase.status {
+            let colour = if status.unavailable { ui::palette().warn } else { ui::palette().muted };
+            let mut body = div().flex().items_center().gap_2().pb_2().child(
+                div().flex_1().min_w_0().text_size(ui::tpx(11.0)).text_color(rgb(colour)).child(status.text),
+            );
+            if status.unavailable {
+                body = body.child(
+                    button("agent-wake-retry", voice::TRY_AGAIN, ui::palette().text)
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_start_phrase(cx))),
+                );
+            }
+            rows.push(body);
+        }
+        if let Some(warning) = phrase.warning {
+            rows.push(div().pb_2().text_size(ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(warning));
+        }
+        rows
+    }
+
+    fn voice_too_old_row(&self, label: &'static str, place: &str) -> Div {
+        div().flex().flex_col().pb_2().child(line(label, None, div())).child(muted(voice::too_old_line(place)))
+    }
+
+    fn set_start_phrase(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.run_pages(cx, move |pages, client| {
+            voice::set_start_phrase(&mut pages.form, client, on);
+            Effect::None
+        });
+        self.watch_wake(cx);
+    }
+
+    fn retry_start_phrase(&mut self, cx: &mut Context<Self>) {
+        crate::wake::request(crate::wake::Command::Retry);
+        self.watch_wake(cx);
+        cx.notify();
+    }
+
+    /// The Triggers group: each rule's line with its switch and Remove, or "No triggers yet." There is no way to make one here.
+    fn triggers_group(&self, model: &DesktopAgentModel, cx: &mut Context<Self>) -> Div {
+        use voice::Triggers;
+        let place = model.place_name().to_string();
+        let rows = if !voice::supported(&self.pages.form) {
+            vec![text_line(voice::too_old_line(&place))]
+        } else {
+            match model.voice().triggers() {
+                Triggers::Loading => vec![muted("Loading\u{2026}")],
+                Triggers::Unavailable(text) => vec![text_line(text.clone())],
+                Triggers::Rows(rows) if rows.is_empty() => vec![text_line(voice::TRIGGERS_EMPTY)],
+                Triggers::Rows(rows) => rows.iter().map(|row| self.trigger_row(row, &place, cx)).collect(),
+            }
+        };
+        group_with(Some(SharedString::from(voice::TRIGGERS_TITLE)), rows, Some(voice::TRIGGERS_FOOTER.to_string()))
+    }
+
+    fn trigger_row(&self, row: &voice::TriggerRow, place: &str, cx: &mut Context<Self>) -> Div {
+        let (switch_id, remove_id) = (row.id.clone(), row.id.clone());
+        let (on, switch_place, remove_place) = (row.enabled, place.to_string(), place.to_string());
+        let switch = ui::switch(id("switch-agent-trigger", &row.id), on, true).on_click(cx.listener(move |this, _, _, cx| {
+            let (trigger, place) = (switch_id.clone(), switch_place.clone());
+            this.run_pages(cx, move |pages, client| {
+                pages.desktop_agent.voice_mut().set_enabled(client, &trigger, !on, &place);
+                Effect::None
+            });
+        }));
+        let remove = button(id("agent-trigger-remove", &row.id), voice::TRIGGER_REMOVE, ui::palette().bad).on_click(cx.listener(move |this, _, _, cx| {
+            let (trigger, place) = (remove_id.clone(), remove_place.clone());
+            this.run_pages(cx, move |pages, client| {
+                pages.desktop_agent.voice_mut().remove(client, &trigger, &place);
+                Effect::None
+            });
+        }));
+        div().flex().items_center().gap_2().py_1().child(div().flex_1().min_w_0().text_size(ui::tpx(12.0)).child(row.line.clone())).child(switch).child(remove)
+    }
+
+    /// The Speech to text group: where the agent's own speech is read, the server's address, model and key, and what is wrong.
+    fn agent_speech_group(&self, model: &DesktopAgentModel, cx: &mut Context<Self>) -> Div {
+        let place = model.place_name().to_string();
+        let title = Some(SharedString::from(voice::SPEECH_TITLE));
+        if !voice::supported(&self.pages.form) {
+            return group_with(title, vec![text_line(voice::too_old_line(&place))], None);
+        }
+        let speech = voice::speech(&self.pages.form);
+        let choices = [("onDevice", voice::device_label(&place)), ("server", voice::SPEECH_SERVER.to_string())];
+        let items = choices
+            .into_iter()
+            .map(|(value, name)| {
+                let chosen = speech.provider == value;
+                super::segment(id("agent-speech", value), name, chosen, true).on_click(cx.listener(move |this, _, _, cx| {
+                    this.run_pages(cx, move |pages, client| {
+                        voice::choose_speech_provider(&mut pages.form, client, value);
+                        Effect::None
+                    });
+                }))
+            })
+            .collect();
+        let mut rows = vec![line(voice::SPEECH_ROW, None, super::segmented(items)), muted(speech.privacy_note(&place)).pb_2()];
+        if speech.is_server() {
+            let inputs = &self.inputs.desktop_agent;
+            rows.push(line(voice::SERVER_ADDRESS, None, div().w(px(220.0)).child(framed(inputs.speech_url.input.clone()))));
+            rows.push(line(voice::SERVER_MODEL, None, div().w(px(220.0)).child(framed(inputs.speech_model.input.clone()))));
+            if let Some(picker) = self.api_key_picker("desktopSpeech", "API key", cx) {
+                rows.push(picker);
+                rows.push(muted(voice::KEY_HELP).pb_2());
+            }
+            if let Some(problem) = speech.problem() {
+                rows.push(div().pb_2().text_size(ui::tpx(11.0)).text_color(rgb(ui::palette().warn)).child(problem));
+            }
+        }
+        group_with(title, rows, Some(voice::SPEECH_FOOTER.to_string()))
+    }
+
+    /// Saves the address and the model on Return or when a field loses focus, as one change of the whole choice.
+    fn commit_speech_fields(&mut self, cx: &mut Context<Self>) {
+        let inputs = &self.inputs.desktop_agent;
+        let (url, model) = (inputs.speech_url.input.read(cx).text().to_string(), inputs.speech_model.input.read(cx).text().to_string());
+        self.run_pages(cx, move |pages, client| {
+            voice::commit_speech_fields(&mut pages.form, client, &url, &model);
+            Effect::None
+        });
     }
 }
