@@ -1,0 +1,36 @@
+# Ubuntu 24.04 amd64 container, IronPet-0.1.15-linux-amd64.deb from run 52775555793
+# uname: Linux 6.8.0-117-generic x86_64
+  38292 Z    ironpet
+  38374 Zs   IronPetHost
+  38481 Ssl  IronPetHost
+  38882 Sl   ironpet
+--- host.log
+ironpet host listening port=47380 secure=none kind=cli front=47381
+pairing loopback ironpet://pair?u=http://127.0.0.1:47380&c=<code>
+tls folder /root/.ironpet/tls
+ironpet host listening port=47380 secure=none kind=cli front=47381
+pairing loopback ironpet://pair?u=http://127.0.0.1:47380&c=<code>
+tls folder /root/.ironpet/tls
+--- front.log
+ironpet: 2026-12-30 15:42:17 front stopped: nothing to listen on; remote access is off on the server
+ironpet: 2026-12-30 15:44:32 front stopped: nothing to listen on; remote access is off on the server
+--- files
+/root/home/.config/IronPet:
+desktop-pairing.json
+desktop-settings.json
+front.log
+server.pid
+
+/root/home/.ironpet:
+host.err.log
+host.log
+--- app stderr
+ironpet: no tray icon (D-Bus connection error: Failed to connect to address `unix:path=/run/user/0/bus`: No such file or directory (os error 2)). The app keeps running without one.
+libEGL warning: DRI3 error: Could not get DRI3 device
+libEGL warning: Ensure your X server supports DRI3 to get accelerated rendering
+ironpet: cannot show the notification: failed to connect to `unix:path=/run/user/0/bus`: No such file or directory (os error 2)
+--- install tail
+Processing triggers for libc-bin (2.39-0ubuntu8.14) ...
+Processing triggers for dbus (1.14.10-4ubuntu4.2) ...
+Processing triggers for rygel (0.42.5-1ubuntu3) ...
+Processing triggers for sgml-base (1.31) ...

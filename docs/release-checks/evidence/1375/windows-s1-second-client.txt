@@ -1,0 +1,3 @@
+pair request answered: expires_in,pairing_id,secret
+second client paired, token received (not printed)
+GET /v1/chat/current with it: HTTP 200

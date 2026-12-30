@@ -1,0 +1,4 @@
+host 39099 on port 35017
+agent: claude
+chat after notice: {"agent":{"id":"claude","name":"Claude Code"},"approvals":[],"epoch":"D4145CFA-CEC7-497E-A951-C9EC84940606","folder_label":"No project","forms":[],"has_more":false,"items":[{"date":"2026-12-30T15:45:19Z","id":"3F578B02-3F74-421F-BC0B-6F4F2B6D029F","kind":"user","order":1798645519391024,"origin":"mac","sender":{"device_id":"<id>","kind":"mac","name":"release-check"},"text":"Reply with OK"}],"notice":"Claude Code needs a runtime. Install it on this computer.","options":{"agents":[{"id":"claude","name":"Claude Code"}],"folders":[],"models":[]},"q
+ok   chat with /usr/lib/ironpet/IronPetHost (stub): notice item, no missing adapter

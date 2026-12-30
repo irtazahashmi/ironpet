@@ -1,0 +1,7 @@
+host pid 4064 on port 20531
+pairing: accepted, token received (not printed)
+agent: claude
+message sent
+chat after notice: {"agent":{"id":"claude","name":"Claude Code"},"approvals":[],"epoch":"DA7F5CD7-4872-4782-A09A-559EE394F7A3","folder_label":"No project","forms":[],"has_more":false,"items":[{"date":"2026-12-30T15:56:12Z","id":"BF2978A3-8116-452B-94E0-C511AE99C9D1","kind":"user","order":1798646172123378,"origin":"mac","sender":{"device_id":"<id>","kind":"mac","name":"release-check"},"text":"Reply with OK"}],"notice":"Claude Code needs a runtime. Install it on this PC.","options":{"agents":[{"id":"claude","name":"Claude Code"}],"folders":[],"models":[]},"queue":[],"running":false,"runtime":{"agent":"Claude Code","installing":false,"name":"Node.js","reason":"No Node 22 or newer was found: there is no node on th
+ok   chat with <dir>\app\IronPet\IronPetHost.exe (stub): notice item, no missing adapter
+stopped host pid 4064

@@ -1,0 +1,57 @@
+== processes
+10620 ironpet <dir>\app\IronPet\ironpet.exe
+1376 IronPetHost <dir>\app\IronPet\IronPetHost.exe
+== listening ports of those processes
+127.0.0.1:20511 pid 1376
+127.0.0.1:20512 pid 1376
+127.0.0.1:49357 pid 1376
+== host.log
+ironpet host listening port=20511 secure=none kind=windows front=20512
+pairing loopback ironpet://pair?u=http://127.0.0.1:20511&c=<code>
+tls folder <dir>/data/tls
+ironpet host listening port=20511 secure=none kind=windows front=20512
+pairing loopback ironpet://pair?u=http://127.0.0.1:20511&c=<code>
+tls folder <dir>/data/tls
+pairing request <id> from second-client (mac). Type: allow <id>  or  deny <id>
+ironpet host listening port=20511 secure=none kind=windows front=20512
+pairing loopback ironpet://pair?u=http://127.0.0.1:20511&c=<code>
+tls folder <dir>/data/tls
+pairing request <id> from second-client (mac). Type: allow <id>  or  deny <id>
+ironpet host listening port=20511 secure=none kind=windows front=20512
+pairing loopback ironpet://pair?u=http://127.0.0.1:20511&c=<code>
+tls folder <dir>/data/tls
+== front.log (config folder)
+ironpet: 2026-12-30 16:50:51 front stopped: nothing to listen on; remote access is off on the server
+ironpet: 2026-12-30 16:57:11 front stopped: nothing to listen on; remote access is off on the server
+ironpet: 2026-12-30 17:00:17 front stopped: nothing to listen on; remote access is off on the server
+ironpet: 2026-12-30 17:02:22 front stopped: nothing to listen on; remote access is off on the server
+ironpet: 2026-12-30 17:03:16 front stopped: nothing to listen on; remote access is off on the server
+== launcher.log
+2026-12-30T16:46:27.1946968+01:00 started ironpet.exe, process 2420
+2026-12-30T16:57:07.8312891+01:00 started ironpet.exe, process 5700
+2026-12-30T17:00:13.9183379+01:00 started ironpet.exe, process 7744
+2026-12-30T17:02:21.8072768+01:00 started ironpet.exe, process 11156
+2026-12-30T17:03:12.8128447+01:00 started ironpet.exe, process 10620
+== files
+config\desktop-pairing.json: present, 787 bytes
+config\desktop-settings.json: present, 280 bytes
+data\token: present, 64 bytes
+data\ironpet.db: present, 761856 bytes
+data\port: present, 5 bytes
+== desktop-settings.json
+{
+  "server_choice": "local",
+  "sidebar_collapsed": false,
+  "last_pet_name": "Ghost",
+  "last_background": "default",
+  "onboarding_done": true,
+  "theme": "system",
+  "remote_enabled": false,
+  "wake_word": false,
+  "wake_heard_shown": false,
+  "old_app_uninstall_ran": false
+}
+== IronPetHost.version
+0.1.15
+== OS
+Microsoft Windows 11 Enterprise Evaluation 10.0.26200

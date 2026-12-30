@@ -28,7 +28,7 @@ The pet's sprite sheet comes from the host, so the pet you chose on your Mac or 
 
 A release that changes the Windows app has a file named `IronPet-<version>-windows-x64-unsigned.zip` on its GitHub Releases page. Unzip it anywhere and double-click `IronPet.cmd`. The launcher only starts the app. If you choose to run IronPet on this PC, the app starts `IronPetHost.exe`, which is in the zip, and pairs with it, so you do not start the server yourself. A new install first asks where IronPet runs (see below). The server's output goes to `%LOCALAPPDATA%\IronPet\host.log`. The server keeps running when you close the app, and the app starts it again if it stops.
 
-The zip holds everything the two programs need, so it runs on a PC with no Swift or Visual C++ install. It is not signed, so Windows SmartScreen warns about it. Choose More info, then Run anyway. A release that changes only the Mac app has no Windows file, so the newest Windows download can be older than the newest Mac one.
+The zip holds everything the two programs need, so it runs on a PC with no Swift or Visual C++ install. It is not signed, so Windows SmartScreen warns about it. Choose More info, then Run anyway. The first start can also show a Windows Defender Firewall prompt for `ironpet.exe`. The app works if you cancel it: the app and its own server talk over the loopback address, and the app still lists servers it finds on the network. A release that changes only the Mac app has no Windows file, so the newest Windows download can be older than the newest Mac one.
 
 To stop ironpet, choose Quit and stop the server in the tray menu. Quit closes the app and leaves the server running, so agents and automations keep going.
 
