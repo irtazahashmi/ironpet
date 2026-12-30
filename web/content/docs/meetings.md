@@ -119,7 +119,7 @@ You can edit the notes afterwards, on the meeting's page on the Mac or the iPhon
 
 ## Summary
 
-When the transcript is final, ironpet runs the summary agent and model from Settings and writes its answer to `summary.md`: a short summary, decisions, and open action items as a checklist. A "Meeting summary ready" bubble opens it. **Open in chat** starts a new chat with `transcript.md` and `summary.md` attached.
+When the transcript is final, ironpet runs the summary agent and model from Settings and writes its answer to `summary.md`: a short summary, decisions, and open action items as a checklist. A "Meeting summary ready" bubble opens it. **Open in chat** starts a new chat with `transcript.md` and `summary.md` attached. Open transcript and Open summary open a copy of the saved text, and changes you make in that copy are not saved.
 
 The summary agent only gets the meeting folder and can't change anything: ironpet refuses every permission request from it, and writes `summary.md` itself.
 

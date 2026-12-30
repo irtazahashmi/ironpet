@@ -96,6 +96,8 @@ package final class MeetingController: ObservableObject {
     package var keyCache = KeyCache(voiceKey: .unsupported)
     /// Where meeting folders go. Tests point it at a temporary directory.
     package var meetingsRoot: URL = Paths.meetings
+    /// Where Open transcript, Open summary and Open in chat put the copies of a meeting text that lives in the database.
+    package var meetingTextDirectory: URL = Paths.attachments
     package lazy var makeTranscriber: () -> Transcriber = { [weak self] in
         let voice = ConfigStore.shared.config.voice
         return Transcriber.configured(voice, apiKey: self?.keyCache.key(), usageFeature: .meetingTranscription).withVocabulary()
@@ -769,7 +771,7 @@ package final class MeetingController: ObservableObject {
     /// Names already enrolled in this meeting, so a person split into two voices counts the meeting once.
     private var enrolledNames = Set<String>()
 
-    /// The user named a voice. Every line of it shows the name, transcript.md is written again, and the voice goes into the
+    /// The user named a voice. Every line of it shows the name, the saved transcript is written again, and the voice goes into the
     /// store when it has enough speech and the feature is on.
     package func nameSpeaker(_ id: Int, as name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -785,12 +787,9 @@ package final class MeetingController: ObservableObject {
         }
         refreshSpeakerNames()
         writeTranscript()
-        if let folder, oldLabel != name {
-            let summaryURL = folder.appendingPathComponent("summary.md")
-            if let text = try? String(contentsOf: summaryURL, encoding: .utf8) {
-                let rewritten = SpeakerRename.renameNames(in: text, from: oldLabel, to: name)
-                if rewritten != text { try? rewritten.write(to: summaryURL, atomically: true, encoding: .utf8) }
-            }
+        if let folder, oldLabel != name, let text = MeetingStore.readSummary(folder) {
+            let rewritten = SpeakerRename.renameNames(in: text, from: oldLabel, to: name)
+            if rewritten != text { try? MeetingStore.writeSummary(rewritten, in: folder, date: startedAt) }
         }
         namesChangedSinceSummary = true
         objectWillChange.send()
@@ -945,20 +944,25 @@ package final class MeetingController: ObservableObject {
 
     // MARK: After the meeting
 
-    package func openTranscript() {
-        if let url = transcriptURL { openFile(url) }
-    }
+    package func openTranscript() { openCopies([.transcript]) { files in files.first.map { self.openFile($0) } } }
 
-    package func openSummary() {
-        if let url = summaryURL, FileManager.default.fileExists(atPath: url.path) { openFile(url) }
-    }
+    package func openSummary() { openCopies([.summary]) { files in files.first.map { self.openFile($0) } } }
 
     /// Attaches the transcript (and the summary, if there is one) to the current chat.
     package func openInChat() {
-        guard let transcript = transcriptURL else { return }
-        var files = [transcript]
-        if let summary = summaryURL, FileManager.default.fileExists(atPath: summary.path) { files.append(summary) }
-        onOpenInChat?(files)
+        openCopies([.transcript, .summary]) { files in
+            if !files.isEmpty { self.onOpenInChat?(files) }
+        }
+    }
+
+    /// Finds or writes the files off the main thread, then hands them to `done` on it.
+    private func openCopies(_ kinds: [MeetingTextFiles.Kind], done: @escaping @MainActor ([URL]) -> Void) {
+        guard let folder else { return }
+        let directory = meetingTextDirectory
+        Task.detached {
+            let files = MeetingTextFiles.files(for: folder, kinds: kinds, into: directory)
+            await MainActor.run { done(files) }
+        }
     }
 
     // MARK: Plumbing
