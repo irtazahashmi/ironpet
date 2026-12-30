@@ -276,7 +276,9 @@ package final class DeviceDesktopScreen: DesktopScreen {
     }
 
     package func frontWindowProbe() async -> DesktopFrontProbe? {
-        let reply = await send("desktop_front", [:])
+        // The ink's life rules look at the front window about once a second. `watch` keeps those looks out of the person's tool log and
+        // leaves out the window title, which they do not use.
+        let reply = await send("desktop_front", ["watch": true])
         guard !reply.isError, let object = DeviceDesktopJSON.object(reply.text), let app = object["app"] as? String, !app.isEmpty else { return nil }
         var frame: DesktopRect?
         if let item = object["frame"] as? [String: Any], let x = DesktopToolCall.number(item["x"]), let y = DesktopToolCall.number(item["y"]),
