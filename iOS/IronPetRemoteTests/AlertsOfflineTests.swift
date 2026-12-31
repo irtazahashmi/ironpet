@@ -44,7 +44,7 @@ final class AlertsOfflineTests: XCTestCase {
         let name = "alerts-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         try agent.database.apply(changes("al-ci", title: "Build 42") + changes("al-pr", title: "Review waits", mood: "needsInput", canAsk: false)
                                  + changes("al-other", title: "Elsewhere", node: "node_00000000000000bb"))
         return agent
@@ -73,7 +73,7 @@ final class AlertsOfflineTests: XCTestCase {
         XCTAssertEqual(model.alerts.first { $0.id == "al-ci" }?.title, "Build 42")
         XCTAssertNil(model.lastError, "the list never asked the Mac")
 
-        let relaunched = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: UserDefaults(suiteName: "alerts-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "alerts-offline-\(UUID().uuidString)")!), directory: directory)
         let again = self.model(relaunched, node: mac, actions: unreachable)
         await again.reload()
         XCTAssertEqual(Set(again.alerts.map(\.id)), ["al-ci", "al-pr"])

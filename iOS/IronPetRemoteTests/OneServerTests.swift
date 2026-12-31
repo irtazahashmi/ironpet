@@ -40,7 +40,7 @@ final class OneServerTests: XCTestCase {
     }
 
     private func agent() -> StandaloneAgentModel {
-        StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
     }
 
     private func waitUntil(_ timeout: Double = 20, _ condition: @MainActor () -> Bool) async throws {
@@ -91,7 +91,7 @@ final class OneServerTests: XCTestCase {
     /// pairing, row and loop are gone and B is asked to forget the phone. A is untouched.
     func testALeavingComputerGetsTheChangesThenIsRemoved() async throws {
         let agent = agent()
-        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
+        try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
         let node = agent.database.nodeID
         let store = try storeWithBoth()
         let forgotten = Forgotten()
@@ -131,7 +131,7 @@ final class OneServerTests: XCTestCase {
         XCTAssertEqual(sync.loops.deviceIDs, ["b", "a"])
         sync.stop()
 
-        guard case .delivered = await agent.inbox.add(title: "Written while B was away") else { return XCTFail("the local inbox takes the item") }
+        try await agent.inbox.deliver(QueuedInboxItem(id: UUID().uuidString, title: "Written while B was away"))
         let relaunched = AppModel(store: store, resumeDefaults: defaults) { _, _ in }
         let again = StandaloneSync(model: relaunched, database: agent.database, waitingScopes: { _ in [] })
         XCTAssertEqual(relaunched.leaving.map(\.deviceID), ["b"], "B is still leaving after a relaunch")

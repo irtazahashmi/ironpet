@@ -29,18 +29,7 @@ private struct BrokenMeetingTranscriber: SpeechTranscribing {
     func transcribe(samples: [Float]) async throws -> [TimedSegment] { throw AgentError("The speech model failed.") }
 }
 
-private let summaryReply = """
-    data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Ship Friday. Notes by the second speaker."},"finish_reason":"stop"}]}
-
-    data: [DONE]
-
-    """
-
-private struct Keys: AgentKeyProviding {
-    func apiKey(for provider: AgentProvider) -> String? { "key" }
-}
-
-/// S7 and S8: a meeting recorded on the phone gets speaker labels and a summary, and a voice the phone knows keeps its name.
+/// S7 and S8: a meeting recorded on the phone gets speaker labels, and a voice the phone knows keeps its name.
 final class StandaloneMeetingTests: XCTestCase {
     private var directory: URL!
     private let voiceA: [Float] = [1, 0, 0, 0]
@@ -61,8 +50,7 @@ final class StandaloneMeetingTests: XCTestCase {
         return (queue, recording.id)
     }
 
-    private func processor(transport: ScriptedTransport? = nil, routing: ModelRouting = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model")),
-                           diarizer: (any SpeakerDiarizing)? = nil, voices: Bool = false,
+    private func processor(diarizer: (any SpeakerDiarizing)? = nil, voices: Bool = false,
                            transcriber: any SpeechTranscribing = TwoSentenceTranscriber(),
                            keepingAudio: Bool = false,
                            place: MeetingProcessingSetting.Choice = .thisPhone,
@@ -78,10 +66,6 @@ final class StandaloneMeetingTests: XCTestCase {
         let processor = LocalMeetingProcessor(
             directory: work, meetings: store, transcriber: transcriber,
             diarizer: useDiarizer,
-            makeSummarizer: { () -> MeetingSummarizer? in
-                guard let transport else { return nil }
-                return MeetingSummarizer(transport: transport, keys: Keys(), routing: routing)
-            },
             voicesURL: voicesURL, voiceKey: voiceKey,
             audio: keepingAudio ? PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: database) : nil,
             audioEncoder: keepingAudio ? AACMeetingAudio() : nil, place: live ?? { place })
@@ -112,7 +96,7 @@ final class StandaloneMeetingTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let store = LocalMeetingStore(database: StandaloneDatabase(directory: folder))
             let processor = LocalMeetingProcessor(directory: folder.appendingPathComponent("work"), meetings: store, transcriber: Filler(), diarizer: nil,
-                                                  makeSummarizer: { nil }, removeFillerWords: { removing })
+                                                  removeFillerWords: { removing })
             let queue = MeetingRecordingQueue(folder: folder.appendingPathComponent("queue"))
             let recording = try queue.begin()
             _ = try queue.append(recording.id, wav: AudioFixture.wav(seconds: 30))
@@ -135,7 +119,7 @@ final class StandaloneMeetingTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let store = LocalMeetingStore(database: StandaloneDatabase(directory: folder))
             let processor = LocalMeetingProcessor(directory: folder.appendingPathComponent("work"), meetings: store, transcriber: Invented(), diarizer: nil,
-                                                  makeSummarizer: { nil })
+                                                  )
             let queue = MeetingRecordingQueue(folder: folder.appendingPathComponent("queue"))
             let recording = try queue.begin()
             _ = try queue.append(recording.id, wav: wav)
@@ -145,11 +129,8 @@ final class StandaloneMeetingTests: XCTestCase {
         }
     }
 
-    func testAStoppedRecordingBecomesATranscriptWithSpeakerLabelsAndASummary() async throws {
-        let transport = ScriptedTransport([summaryReply])
-        let routing = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model"),
-                                   summary: AgentConfig(provider: .compatible, model: "summary-model", baseURL: URL(string: "https://llm.example.com/v1")))
-        let (processor, store) = processor(transport: transport, routing: routing)
+    func testAStoppedRecordingBecomesATranscriptWithSpeakerLabelsAndLeavesTheSummaryToTheServer() async throws {
+        let (processor, store) = processor()
         let (queue, _) = try recording(chunks: 2)
         let completed = await queue.drain(using: processor)
         XCTAssertEqual(completed, 1)
@@ -158,19 +139,15 @@ final class StandaloneMeetingTests: XCTestCase {
         XCTAssertEqual(meeting.lines.map(\.speaker), ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 2"], "the two voices are told apart across both chunks")
         XCTAssertEqual(meeting.lines.map(\.start), [1, 16, 31, 46], "the second chunk starts 30 seconds in")
         XCTAssertEqual(meeting.speakers.count, 2)
-        XCTAssertEqual(meeting.summary, "Ship Friday. Notes by the second speaker.")
+        XCTAssertNil(meeting.summary, "the phone writes no summary")
+        XCTAssertEqual(meeting.summaryError, "The summary is written by your server.")
         XCTAssertTrue(meeting.transcript.contains("Speaker 1: We should ship on Friday."))
         XCTAssertTrue(queue.pending.isEmpty, "a finished recording leaves the queue")
-
-        XCTAssertEqual(transport.requests.count, 1)
-        XCTAssertEqual(try transport.body(0)["model"] as? String, "summary-model", "the summary goes to the configured summary model")
-        let sent = String(decoding: transport.requests[0].body, as: UTF8.self)
-        XCTAssertTrue(sent.contains("Speaker 2: I will write the notes."), "the model reads the labelled transcript")
     }
 
     /// S2 on the phone (#764): the chunks go once the meeting is transcribed, so the phone keeps one compressed file of the recording.
     func testARecordingKeepsACompressedCopyAndNoWAVChunks() async throws {
-        let (processor, store) = processor(transport: nil, keepingAudio: true)
+        let (processor, store) = processor(keepingAudio: true)
         let (queue, _) = try recording(chunks: 2)
         _ = await queue.drain(using: processor)
         let meeting = try XCTUnwrap(store.meetings().first)
@@ -223,14 +200,12 @@ final class StandaloneMeetingTests: XCTestCase {
 
     /// Step 7e: a phone set to the job host runs no model. The meeting is saved waiting, with its audio kept for the host to fetch.
     func testARecordingLeftToTheJobHostIsSavedWaitingWithItsAudioAndRunsNoModel() async throws {
-        let transport = ScriptedTransport([summaryReply])
-        let (processor, store) = processor(transport: transport, keepingAudio: true, place: .jobHost)
+        let (processor, store) = processor(keepingAudio: true, place: .jobHost)
         let (queue, _) = try recording(chunks: 2)
         _ = await queue.drain(using: processor)
         let meeting = try XCTUnwrap(store.meetings().first)
         XCTAssertTrue(meeting.isWaiting)
         XCTAssertTrue(meeting.lines.isEmpty)
-        XCTAssertEqual(transport.requests.count, 0, "no summary request")
         let ref = try XCTUnwrap(meeting.ref)
         XCTAssertTrue(PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: StandaloneDatabase(directory: directory)).hasAudio(ref: ref))
         XCTAssertTrue(queue.pending.isEmpty)
@@ -245,7 +220,7 @@ final class StandaloneMeetingTests: XCTestCase {
         }
         let calls = Calls()
         // Two chunks arrive with the Mac chosen, and the recording ends with the phone chosen.
-        let (processor, store) = processor(transport: nil, keepingAudio: true, live: { calls.next() <= 2 ? .jobHost : .thisPhone })
+        let (processor, store) = processor(keepingAudio: true, live: { calls.next() <= 2 ? .jobHost : .thisPhone })
         let (queue, _) = try recording(chunks: 2)
         _ = await queue.drain(using: processor)
         let meeting = try XCTUnwrap(store.meetings().first)
@@ -261,7 +236,7 @@ final class StandaloneMeetingTests: XCTestCase {
             func next() -> Int { lock.lock(); defer { lock.unlock() }; count += 1; return count }
         }
         let calls = Calls()
-        let (processor, store) = processor(transport: nil, keepingAudio: true, live: { calls.next() <= 2 ? .thisPhone : .jobHost })
+        let (processor, store) = processor(keepingAudio: true, live: { calls.next() <= 2 ? .thisPhone : .jobHost })
         let (queue, _) = try recording(chunks: 2)
         _ = await queue.drain(using: processor)
         XCTAssertTrue(try XCTUnwrap(store.meetings().first).isWaiting)
@@ -269,14 +244,14 @@ final class StandaloneMeetingTests: XCTestCase {
 
     /// Without a copy of the audio nothing can be handed over, so the phone processes the meeting itself.
     func testARecordingIsProcessedOnThePhoneWhenItCannotKeepTheAudio() async throws {
-        let (processor, store) = processor(transport: nil, keepingAudio: false, place: .jobHost)
+        let (processor, store) = processor(keepingAudio: false, place: .jobHost)
         let (queue, _) = try recording(chunks: 1)
         _ = await queue.drain(using: processor)
         XCTAssertFalse(try XCTUnwrap(store.meetings().first).lines.isEmpty)
     }
 
     func testAMeetingWithoutAModelKeepsItsTranscriptAndSaysWhyThereIsNoSummary() async throws {
-        let (processor, store) = processor(transport: nil)
+        let (processor, store) = processor()
         let (queue, _) = try recording(chunks: 1)
         _ = await queue.drain(using: processor)
         let meeting = try XCTUnwrap(store.meetings().first)
@@ -288,7 +263,7 @@ final class StandaloneMeetingTests: XCTestCase {
     /// A database that could not be opened runs on memory, so the meeting would be gone at the next launch: the recording stays queued.
     func testARecordingStaysQueuedWhenTheDatabaseCannotBeOpened() async throws {
         try FileManager.default.createDirectory(at: directory.appendingPathComponent(StandaloneDatabase.fileName), withIntermediateDirectories: true)
-        let (processor, store) = processor(transport: nil)
+        let (processor, store) = processor()
         let (queue, id) = try recording(chunks: 1)
         let completed = await queue.drain(using: processor)
         XCTAssertEqual(completed, 0)
@@ -351,12 +326,10 @@ final class StandaloneMeetingTests: XCTestCase {
         let (sender, senderStore) = try otherDevice()
         senderStore.save(LocalMeeting(id: "rec-9", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 90,
                                       lines: [.init(start: 0, speakerID: nil, speaker: "Room", text: "Ship on Friday.")], speakers: [], summary: "Ship Friday."))
-        let transport = ScriptedTransport([summaryReply])
         let transcriber = CountingTranscriber()
         let database = StandaloneDatabase(directory: directory)
         let store = LocalMeetingStore(database: database)
-        let processor = LocalMeetingProcessor(directory: directory.appendingPathComponent("work"), meetings: store, transcriber: transcriber, diarizer: nil,
-                                              makeSummarizer: { MeetingSummarizer(transport: transport, keys: Keys(), routing: ModelRouting(chat: AgentConfig(provider: .anthropic, model: "m"))) })
+        let processor = LocalMeetingProcessor(directory: directory.appendingPathComponent("work"), meetings: store, transcriber: transcriber, diarizer: nil)
         let queue = MeetingRecordingQueue(folder: directory.appendingPathComponent("queue"))
 
         XCTAssertGreaterThan(try database.apply(try sender.changes()), 0)
@@ -369,7 +342,6 @@ final class StandaloneMeetingTests: XCTestCase {
         XCTAssertTrue(meeting.lines.isEmpty && meeting.speakers.isEmpty, "stored as text, with no lines to label")
         XCTAssertEqual(queue.pending.count, 0, "nothing waits to be processed")
         XCTAssertEqual(transcriber.calls, 0, "no transcription ran")
-        XCTAssertEqual(transport.requests.count, 0, "no summary was requested")
     }
 
     /// Meetings sync both ways without echo: the phone's own meeting keeps its lines when another device renames it, and a delete on
@@ -421,7 +393,6 @@ final class LocalChatStoreTests: XCTestCase {
         let reopened = try XCTUnwrap(LocalChatStore(database: StandaloneDatabase(directory: url)).current())
         XCTAssertEqual(reopened.messages, conversation.messages)
         XCTAssertEqual(reopened.title, "What is on today?")
-        XCTAssertEqual(reopened.turns, [.user("What is on today?"), .assistant(text: "A dentist visit at nine.", calls: [])], "the model sees both sides, not the tool rows")
     }
 
     func testANewConversationKeepsTheOldOneAndAnEmptyOneIsNotSaved() {

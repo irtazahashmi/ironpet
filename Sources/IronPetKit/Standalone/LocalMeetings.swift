@@ -270,7 +270,6 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     private let meetings: LocalMeetingStore
     private let transcriber: any SpeechTranscribing
     private let diarizer: (any SpeakerDiarizing)?
-    private let makeSummarizer: @Sendable () -> MeetingSummarizer?
     private let voices: VoiceStore?
     private let voiceSync: SyncVoices?
     private let removeFillerWords: @Sendable () -> Bool
@@ -291,7 +290,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     /// `voiceKey` returns the 32 bytes that encrypt the stored voices, or nil when the Keychain refuses. Without a key no voice is
     /// stored or matched, and the meeting still gets its labels.
     public init(directory: URL, meetings: LocalMeetingStore, transcriber: any SpeechTranscribing, diarizer: (any SpeakerDiarizing)?,
-                makeSummarizer: @escaping @Sendable () -> MeetingSummarizer?, voicesURL: URL? = nil,
+                voicesURL: URL? = nil,
                 voiceKey: (@Sendable () -> Data?)? = nil, voices sharedVoices: StandaloneVoices? = nil,
                 removeFillerWords: @escaping @Sendable () -> Bool = { true }, vocabulary: SpokenVocabulary = .none,
                 notes: @escaping @Sendable (String) -> String = { _ in "" },
@@ -304,7 +303,6 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         self.meetings = meetings
         self.transcriber = transcriber
         self.diarizer = diarizer
-        self.makeSummarizer = makeSummarizer
         self.removeFillerWords = removeFillerWords
         self.vocabulary = vocabulary
         self.notes = notes
@@ -406,10 +404,9 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
             speakers: table.speakers.map { .init(id: $0.id, name: $0.name, seconds: $0.seconds, centroid: $0.centroid) }, notes: typed)
         if finished.isEmpty {
             meeting.summaryError = "Nobody was heard in this recording."
-        } else if let summarizer = makeSummarizer() {
-            do { meeting.summary = try await summarizer.summarize(transcript: meeting.transcript, notes: typed) } catch { meeting.summaryError = Self.reason(error) }
         } else {
-            meeting.summaryError = "Connect a model in Settings to get a summary."
+            // The phone writes no summaries. Your server does, once it has the meeting through sync.
+            meeting.summaryError = "The summary is written by your server."
         }
         // The chunks' text goes only once the meeting is on disk. A database that could not be opened (or a failed write) throws, so the
         // queue keeps the recording and completes it again later, as it does when the Mac is unreachable.
@@ -449,5 +446,4 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         return updated
     }
 
-    private static func reason(_ error: Error) -> String { (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
 }

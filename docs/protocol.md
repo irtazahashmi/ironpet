@@ -1366,10 +1366,12 @@ After a deliberate API change, run `UPDATE_GOLDENS=1 swift test --filter Contrac
 
 ## Phone agent routes
 
-The iPhone app runs its own agent loop and calls the Anthropic or OpenAI API from the phone. Two routes tie it to the Mac. Both need the
-device token. They are not RPC methods, because their meaning depends on the calling device.
+Phones before the one-server release ran their own agent loop on the phone and called the Anthropic or OpenAI API from there. Current
+phones have no agent and do not call these routes. The server keeps them so an old phone still works.
+`POST /v1/suggestions` and `PUT /v1/devices/me/agent` are legacy routes for those phones. Both need the device token. They are not RPC
+methods, because their meaning depends on the calling device.
 
-`POST /v1/suggestions` adds one inbox item that the phone's agent queued while the Mac was out of reach. The body is
+`POST /v1/suggestions` adds one inbox item that an old phone's agent queued while the Mac was out of reach. The body is
 `{id, title, notes?, due?, url?}`. `id` is made on the phone when the agent adds the item (`phone-` and a UUID) and is sent with every
 delivery. It is the item's key, so the Mac adds an id it has not seen and ignores one it has, also after the user removed the item. The
 answer is `{added, id?}`. `added` is false for an id or a title the inbox already has, and `id` is the inbox item's own id when it was
@@ -1383,7 +1385,7 @@ can take it over.
 
 `GET /v1/needs-you` answers `{"entries": [{id, kind, title, detail, url?}]}` and `POST /v1/needs-you/:id/focus` answers `{"focused": id}`, or `404` for an id the list does not have. Both need only a paired device's token, as `accept` does. An older server answers `404`.
 
-`PUT /v1/devices/me/agent` registers the phone's agent as an agent of the Mac, or updates the one this device registered. The body is
+`PUT /v1/devices/me/agent` registers an old phone's agent as an agent of the Mac, or updates the one this device registered. The body is
 `{name, provider, model?}` with `provider` `anthropic` or `openai`. The answer is the agent record, with `deviceId` set to the calling
 device. `GET /v1/agent-records` lists it and `agents_list` returns it. The Mac starts no process for it, shows no pet for it, offers no
 chat with it and does not let it become the active agent. The record goes when the device is unpaired or revoked.

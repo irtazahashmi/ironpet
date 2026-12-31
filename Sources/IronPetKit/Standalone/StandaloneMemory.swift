@@ -20,7 +20,7 @@ public struct LocalMemoryPage: Codable, Equatable, Sendable {
 /// A page made before migration 616 keeps its old `page-…` id as a second name in `standalone_memory_ids`, so a chat that named it
 /// still reads it.
 // @unchecked Sendable: the only state is the `Database`, which runs every write on its own serial queue.
-public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
+public final class LocalMemory: @unchecked Sendable {
     private let database: Database
     private let now: @Sendable () -> Date
 
@@ -476,23 +476,5 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
-    }
-}
-
-/// `memory_write`: only a standalone phone has it, because only there the phone owns the memory.
-public struct MemoryWriteTool: AgentTool {
-    let memory: LocalMemory
-    public init(_ memory: LocalMemory) { self.memory = memory }
-    public var name: String { "memory_write" }
-    public var detail: String { "Save a fact worth keeping about the user, a person or a project as a memory page. A page with the same title is replaced." }
-    public var schema: [String: AgentJSON] {
-        Self.objectSchema(["title": Self.property("string", "A short page title"), "body": Self.property("string", "The text to keep")], required: ["title", "body"])
-    }
-    public func run(_ arguments: [String: Any]) async throws -> String {
-        let title = try AgentArguments.required(arguments, "title")
-        let body = try AgentArguments.required(arguments, "body")
-        let id = memory.write(title: title, body: body)
-        guard !id.isEmpty else { throw AgentError("The page could not be saved on the phone.") }
-        return "Saved as \(id)."
     }
 }

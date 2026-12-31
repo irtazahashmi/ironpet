@@ -64,22 +64,6 @@ final class BackgroundUITests: XCTestCase {
         XCTAssertTrue(any("chat-background-paws").appears(timeout: 10), "the push is enough, the chat stays open")
     }
 
-    // #943: the phone's own chat draws the chosen background too, in light and dark, behind the composer.
-    func testThePhoneSessionChatShowsTheBackground() {
-        for scheme in ["light", "dark"] {
-            let phone = XCUIApplication()
-            phone.launchArguments = ["--preview-sessions", "--preview-mac-unreachable", "--preview-background", "paws"] + (scheme == "dark" ? ["--force-dark"] : [])
-            phone.launch()
-            XCTAssertTrue(phone.textViews["chat-input"].appears(timeout: 20))
-            XCTAssertTrue(phone.descendants(matching: .any)["chat-background-paws"].appears(timeout: 10), "the phone's chat draws the background")
-            let shot = XCTAttachment(screenshot: phone.screenshot())
-            shot.name = "phone-chat-paws-\(scheme)"
-            shot.lifetime = .keepAlways
-            add(shot)
-            phone.terminate()
-        }
-    }
-
     // #943: the Mac session's composer area with its pills (Jump to latest, the running capsule) shows the background, light and dark.
     func testTheComposerPillsSitOverTheBackgroundInLightAndDark() {
         server.pet = RemotePet(name: "Ghost", mood: "idle", badge: 0, tricks: [], background: "paws")

@@ -17,16 +17,8 @@ class ChatSendStatesUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
-    /// The chat the steps run on. A subclass sets `.phone`, whose agent and chat server the launch arguments script.
-    var surface: ChatSurface { .mac }
-
     /// How a send behaves: the first `failSends` sends fail, and the others are answered at once.
     private func launch(dark: Bool = false, failSends: Int = 0) {
-        if surface == .phone {
-            let extra = ["--preview-phone-reply", "Done.", "--preview-phone-send-delay", "0", "--preview-phone-fail-sends", "\(failSends)"]
-            app.launchPhoneSession(items: server.chat.items, extra: extra + (dark ? ["--force-dark"] : []))
-            return
-        }
         if failSends > 0 { server.brokenRoutes = ["/v1/chat/current/messages": 500] }
         app.launchArguments = ["--reset-credentials", "--network-strip-delay", "3", "--network-retry-ms", "100"] + (dark ? ["--force-dark"] : [])
         app.launch()
@@ -98,7 +90,7 @@ class ChatSendStatesUITests: XCTestCase {
             XCTAssertLessThanOrEqual(retry.frame.maxX, failed.frame.minX + 8, "the button sits beside the bubble, clear of the source label and the time under it")
             attach("message-failed", dark: dark)
             let before = failed.frame
-            if surface == .mac { server.brokenRoutes = [:] }
+            server.brokenRoutes = [:]
             retry.tap()
             XCTAssertTrue(retry.vanishes(timeout: 20))
             XCTAssertFalse(app.staticTexts["Delivered"].exists, "no Delivered mark")
@@ -110,7 +102,6 @@ class ChatSendStatesUITests: XCTestCase {
     // S8
     func testAnUnreachableMacShowsOneStripAndNoErrorRowInChat() throws {
         // Needs the Mac: it stops the mock Mac and reads the network strip. A phone session has no Mac to lose.
-        if surface == .phone { throw XCTSkip("the unreachable-Mac strip needs a Mac") }
         try inLightAndDark { dark in
             launch(dark: dark)
             server.stop()

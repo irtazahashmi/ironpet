@@ -80,7 +80,7 @@ final class WordListModelTests: XCTestCase {
         let name = "word-list-agent-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory,
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory,
                                          speech: SpeechModelsModel(provider: FixtureSpeechModels(present: [], steps: 2, delay: .milliseconds(1))))
         XCTAssertNil(agent.vocabulary.prompt())
         XCTAssertTrue(agent.wordListModel.add(term: "Langfuse", misheard: "length fuse"))

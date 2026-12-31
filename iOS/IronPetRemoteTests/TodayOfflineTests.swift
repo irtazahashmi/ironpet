@@ -44,7 +44,7 @@ final class TodayOfflineTests: XCTestCase {
         let name = "today-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         try agent.database.apply(changes(brief()) + changes(recap()))
         return agent
     }
@@ -73,7 +73,7 @@ final class TodayOfflineTests: XCTestCase {
         await model.reload()
         XCTAssertEqual(model.today, recap())
 
-        let relaunched = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: UserDefaults(suiteName: "today-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "today-offline-\(UUID().uuidString)")!), directory: directory)
         let again = self.model(relaunched, node: mac)
         await again.reload()
         XCTAssertEqual(again.today, brief())
@@ -136,7 +136,7 @@ final class TodayOfflineTests: XCTestCase {
 
     /// S3: a Mac that sent no Today leaves the list empty, without an error.
     func testAMacThatSendsNoTodayLeavesTheListEmpty() async throws {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: UserDefaults(suiteName: "today-offline-\(UUID().uuidString)")!), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "today-offline-\(UUID().uuidString)")!), directory: directory)
         let model = model(agent, node: mac)
         await model.reload()
         XCTAssertNil(model.today)

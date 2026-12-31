@@ -2,8 +2,8 @@
 import IronPetKit
 import SwiftUI
 
-/// The standalone phone with sessions of three devices, for UI tests and screenshots of sync step 4d (`--preview-sessions`): the
-/// phone's own chat, Mac A's open chat and an older one, and a session of Mac B, which is not paired with the phone. Mac A answers at
+/// The paired phone with sessions of two devices, for UI tests and screenshots of sync step 4d (`--preview-sessions`): Mac A's open chat
+/// and an older one, and a session of Mac B, which is not paired with the phone. Mac A answers at
 /// `--preview-mac-url` with `--preview-mac-token` (a UI test's mock Mac), and is reachable unless `--preview-mac-unreachable` is given.
 /// Everything lives in a temporary folder made fresh at each launch. No sync loop runs.
 struct SessionsPreview: View {
@@ -17,8 +17,8 @@ struct SessionsPreview: View {
     @MainActor private final class Seeded {
         let agent: StandaloneAgentModel
         let sync: StandaloneSync
-        let voice: VoiceModel
         let app: AppModel
+        let mac: PairedDevice
 
         init() {
             let arguments = ProcessInfo.processInfo.arguments
@@ -32,20 +32,8 @@ struct SessionsPreview: View {
             let mac = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: value("--preview-mac-url") ?? "https://192.168.1.20:7443")!),
                                    token: value("--preview-mac-token") ?? "ipt_preview", deviceID: "dev-a", nodeID: SessionsPreview.macA, name: "MacBook Pro")
             try? app.addPairing(mac)
-            let keys = MemoryAgentKeyStore()
-            if let reply = value("--preview-phone-reply") {
-                // A phone that can answer: a key, a model, and a transport that replies with this text to every message.
-                try? keys.setKey("preview", for: .anthropic)
-                func milliseconds(_ flag: String) -> Duration { .milliseconds(value(flag).flatMap(Int.init) ?? 0) }
-                let transport = PreviewReplyTransport(text: reply, hold: milliseconds("--preview-phone-hold"), wordDelay: milliseconds("--preview-phone-word-delay"))
-                agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory, transport: transport)
-                agent.setRouting(ModelRouting(chat: AgentConfig(provider: .anthropic, model: "preview")))
-                _ = agent.phoneChat // makes the chat and its server, which the next two lines set up
-                agent.chatServer?.sendDelay = milliseconds("--preview-phone-send-delay")
-                agent.chatServer?.failSends = value("--preview-phone-fail-sends").flatMap(Int.init) ?? 0
-            } else {
-                agent = StandaloneAgentModel(keys: keys, settings: StandaloneSettings(defaults: defaults), directory: directory)
-            }
+            self.mac = mac
+            agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
             sync = StandaloneSync(model: app, database: agent.database)
             agent.macDevices = { [app] in app.server.map { [$0] } ?? [] }
             // The computer's pet, as a sync brought it (`--preview-mac-pet bunny:Bunny`).
@@ -58,66 +46,9 @@ struct SessionsPreview: View {
             try? agent.database.peers.recordSuccess(SyncPeerRecord(nodeID: SessionsPreview.macA, name: "MacBook Pro", kind: .mac, direction: .outbound,
                                                                    deviceID: "dev-a"), at: seen)
             if arguments.contains("--preview-pairing-summary") { SessionsPreview.seedPairingSummary(in: agent) }
-            agent.chats.save(StoredConversation(id: "phone-1", updated: now.addingTimeInterval(-5400),
-                                                messages: [.init(role: .user, text: "Plan the coupon campaign"), .init(role: .assistant, text: "Here is a plan.")]))
-            // A chat to open on, as a UI test lays it out: lines as `{"id", "kind", "text"}`, where an id is a UUID.
-            if let json = value("--preview-phone-items"), let data = json.data(using: .utf8),
-               let lines = (try? JSONSerialization.jsonObject(with: data)) as? [[String: String]] {
-                let roles: [String: StoredChatMessage.Role] = ["user": .user, "assistant": .assistant, "tool": .tool, "error": .error]
-                let messages = lines.compactMap { line -> StoredChatMessage? in
-                    guard let id = line["id"], let role = line["kind"].flatMap({ roles[$0] }), let text = line["text"] else { return nil }
-                    return StoredChatMessage(id: id, role: role, text: text)
-                }
-                agent.chats.save(StoredConversation(id: "phone-open", updated: now, messages: messages))
-                agent.open(sessionID: "phone-open")
-            }
             if arguments.contains("--preview-meetings") { SessionsPreview.seedMeetings(in: agent, now: now) }
             _ = try? agent.database.apply(SessionsPreview.changes(now: now))
             sync.follow(app.syncDevices)
-            voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: {
-                LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
-            }, makeMic: { EngineMicSource(voiceProcessing: true) })
-        }
-    }
-
-    /// Answers every request of the phone's agent with one Anthropic text stream. It can wait first (`hold`), and send the text a
-    /// word at a time with a pause between the words (`wordDelay`), so a UI test sees the reply grow or a turn that is still working.
-    private struct PreviewReplyTransport: AgentTransport {
-        let text: String
-        var hold: Duration = .zero
-        var wordDelay: Duration = .zero
-
-        private func line(_ text: String) -> String {
-            let escaped = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n")
-            return #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"\#(escaped)"}}"#
-        }
-
-        func lines(for request: AgentHTTPRequest) -> AsyncThrowingStream<String, Error> {
-            let head = [
-                #"data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","content":[],"model":"preview","stop_reason":null}}"#, "",
-                #"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#, "",
-            ]
-            let tail = [
-                #"data: {"type":"content_block_stop","index":0}"#, "",
-                #"data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}"#, "",
-                #"data: {"type":"message_stop"}"#, "",
-            ]
-            let pieces = wordDelay > .zero ? text.split(separator: " ", omittingEmptySubsequences: false).map { String($0) + " " } : [text]
-            let hold = hold, wordDelay = wordDelay
-            return AsyncThrowingStream { continuation in
-                let task = Task {
-                    if hold > .zero { try? await Task.sleep(for: hold) }
-                    for line in head { continuation.yield(line) }
-                    for piece in pieces {
-                        if Task.isCancelled { continuation.finish(throwing: CancellationError()); return }
-                        continuation.yield(line(piece)); continuation.yield("")
-                        if wordDelay > .zero { try? await Task.sleep(for: wordDelay) }
-                    }
-                    for line in tail { continuation.yield(line) }
-                    continuation.finish()
-                }
-                continuation.onTermination = { _ in task.cancel() }
-            }
         }
     }
 
@@ -125,7 +56,7 @@ struct SessionsPreview: View {
         let seeded = Self.seeded
         if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
             // Settings of a phone paired with a computer.
-            NavigationStack { PhoneOwnSettingsView(app: seeded.app, agent: seeded.agent, sync: seeded.sync) }
+            NavigationStack { Form { PhoneSettingsSections(app: seeded.app, agent: seeded.agent, sync: seeded.sync) }.themedScreen() }
         } else if ProcessInfo.processInfo.arguments.contains("--preview-meeting-detail") {
             // The page of "Release planning", with its notes. Needs `--preview-meetings` for the sample meetings.
             NavigationStack { StandaloneMeetingDetail(model: seeded.agent.meetingsModel, meetingID: "synced-1") }
@@ -139,9 +70,9 @@ struct SessionsPreview: View {
                 }
         } else if ProcessInfo.processInfo.arguments.contains("--preview-pairing-summary") {
             // The sheet after a first sync with the MacBook Pro, with sample counts.
-            StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync).pairingSummarySheet(seeded.sync)
+            StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac).pairingSummarySheet(seeded.sync)
         } else {
-            StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync)
+            StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac)
                 .environment(\.macBackground, MacBackground(id: Self.argument("--preview-background") ?? ChatBackgrounds.defaultID))
         }
     }

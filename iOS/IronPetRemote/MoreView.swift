@@ -14,7 +14,7 @@ struct MoreView: View {
     let memory: MemoryModel
     let screen: ScreenModel
     let settings: PhoneSettingsModel
-    /// The phone's own agent and sync, for the key, the model and the pairings in Settings. Nil in the demo.
+    /// The phone's data and sync, for the pairings in Settings. Nil in the demo.
     var phone: (app: AppModel, core: PhoneCore)?
     @Binding var path: [MoreDestination]
 

@@ -2,8 +2,8 @@ import IronPetKit
 import XCTest
 @testable import IronPetRemote
 
-/// #927: the app has one mode. A paired phone and an unpaired one show the same tabs, which read the phone's data, and only the demo keeps
-/// the live-read tabs of a sample Mac.
+/// #927: the app has one mode. A paired phone shows tabs that read the phone's data, an unpaired one shows only the pairing screen, and
+/// only the demo keeps the live-read tabs of a sample Mac.
 @MainActor
 final class OneAppModeTests: XCTestCase {
     private var server: MockIronPetServer!
@@ -37,10 +37,10 @@ final class OneAppModeTests: XCTestCase {
         }
     }
 
-    /// The root view builds `AppTabs` for an unpaired and for a paired phone, and `DemoTabs` for the demo only. `RootView.body` switches on
-    /// this function, so a phase that picked the live-read tabs would fail here first.
-    func testOnlyTheDemoGetsTheLiveReadTabs() {
-        XCTAssertEqual(RootView.tabs(for: .unpaired), .app)
+    /// S5: the root view builds the pairing screen for an unpaired phone, `AppTabs` for a paired one, and `DemoTabs` for the demo only.
+    /// `RootView.body` switches on this function, so a phase that picked the wrong screen would fail here first.
+    func testAnUnpairedPhoneShowsOnlyThePairingScreen() {
+        XCTAssertEqual(RootView.tabs(for: .unpaired), .pairing)
         XCTAssertEqual(RootView.tabs(for: .paired(pairing)), .app)
         XCTAssertEqual(RootView.tabs(for: .demo), .demo)
     }
@@ -80,13 +80,13 @@ final class OneAppModeTests: XCTestCase {
     /// phone's copy and never ask a Mac, so no read fails and the tabs show no full-page error. The strip is the sync's.
     func testThePairedPhoneReadsItsCopyWithTheMacAway() async throws {
         server.stop()
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")
-        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
+        try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
 
         let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
-        inbox.local = LocalInboxSource(inbox: agent.inbox, database: agent.database)
+        inbox.local = LocalInboxSource(database: agent.database)
         inbox.localOnly = true
         await inbox.reload()
         XCTAssertEqual(inbox.items.map(\.title), ["Call Anna"])
@@ -116,23 +116,18 @@ final class OneAppModeTests: XCTestCase {
         XCTAssertTrue(server.requests.isEmpty, "nothing reached the Mac")
     }
 
-    /// A phone paired with a Mac has the Mac's own chat open when it launches, and a phone with no Mac does not.
+    /// A phone paired with a Mac has the Mac's own chat open when it launches.
     func testTheMacsOwnChatIsTheDefaultChatOfAPairedPhone() {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
         let phone = PhoneCore(model: model, agent: agent)
         AppTabs.openDefaultMacChat(phone: phone, pairing: pairing)
         XCTAssertEqual(phone.sync.macChats.open, MacChatTarget(pairing: pairing, agentID: nil))
-
-        let bare = PhoneCore(model: AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults),
-                             agent: StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory.appendingPathComponent("bare")))
-        AppTabs.openDefaultMacChat(phone: bare, pairing: nil)
-        XCTAssertNil(bare.sync.macChats.open)
     }
 
     /// Voice from the Pet tab or the Action button before the Chat tab has appeared lands in the Mac's chat: `prepareMacChat` wires it at launch.
     func testTheVoiceModelIsWiredToTheMacChatBeforeTheChatTabAppears() {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
         let phone = PhoneCore(model: model, agent: agent)
         let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, node: { nil })
@@ -176,7 +171,7 @@ final class OneAppModeTests: XCTestCase {
 
 extension OneAppModeTests {
     private func agentModel() -> StandaloneAgentModel {
-        StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
     }
 
     /// S1 and S2: forgetting and pinning a fact on a phone that shows its own copy writes to the phone's database and sends nothing.

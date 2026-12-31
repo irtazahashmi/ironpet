@@ -18,14 +18,14 @@ struct IronPetRemoteApp: App {
             FileOutboxStore.removeAll()
             // Older builds kept the voice button mode between launches. Drop the saved value.
             UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
-            // The phone's own setup, data and keys start empty too.
-            for key in [StandaloneSettings.routingKey, StandaloneSettings.progressKey, StandaloneSettings.answersKey, StandaloneSettings.petKey, StandaloneSettings.petNameKey] { UserDefaults.standard.removeObject(forKey: key) }
-            for provider in AgentProvider.allCases { KeychainAgentKeyStore().removeKey(for: provider) }
+            // The phone's own data starts empty too, and a build that still holds an old agent's keys loses them.
+            for key in [StandaloneSettings.petKey, StandaloneSettings.petNameKey, LegacyAgentCleanup.doneKey] { UserDefaults.standard.removeObject(forKey: key) }
             UserDefaults.standard.removeObject(forKey: PhoneVoiceSettingsStore.key)
             StandaloneAgentModel.removeFiles()
-            for key in [PhoneAgentSettings.providerKey, PhoneAgentSettings.modelKey, StandaloneSettings.phoneAgentKey] { UserDefaults.standard.removeObject(forKey: key) }
         }
         #endif
+        // Keys and choices of the agent that used to run on the phone go once, whatever the pairing is.
+        LegacyAgentCleanup.run()
         let model = AppModel(store: store)
         let phone = PhoneCore(model: model)
         _model = State(initialValue: model)
@@ -69,7 +69,7 @@ struct IronPetRemoteApp: App {
 
 struct RootView: View {
     let model: AppModel
-    /// The agent on the phone, its sync and its voice. One for the app, so the phone's sessions and data are the same behind every tab.
+    /// The phone's data, its sync and its voice. One for the app, so the phone's sessions and data are the same behind every tab.
     let phone: PhoneCore
     @Environment(\.scenePhase) private var scenePhase
 
@@ -78,12 +78,13 @@ struct RootView: View {
         self.phone = phone
     }
 
-    /// The tabs a phase shows. Only the demo gets the sample Mac's live-read tabs: a paired or an unpaired phone shows `AppTabs`.
-    enum Tabs: Equatable { case app, demo }
+    /// What a phase shows. A phone with no server shows the pairing screen and nothing else. Only the demo gets the sample Mac's live-read tabs.
+    enum Tabs: Equatable { case pairing, app, demo }
 
     static func tabs(for phase: AppModel.Phase) -> Tabs {
         switch phase {
-        case .unpaired, .paired: .app
+        case .unpaired: .pairing
+        case .paired: .app
         case .demo: .demo
         }
     }
@@ -91,15 +92,18 @@ struct RootView: View {
     var body: some View {
         Group {
             switch Self.tabs(for: model.phase) {
-            case .app:
-                // The same tabs paired or not. The Mac's live screens join them while a Mac is paired. A new token means a new Mac
-                // connection, so the identity follows the token. A Mac found at a new address (`MacRediscoverer`) also gets a new
-                // connection, because the live screens hold the client they were built with.
-                AppTabs(model: model, phone: phone, pairing: model.device)
-                    .id("\(model.device?.token ?? "")|\(model.device?.endpoint.baseURL.absoluteString ?? "")")
+            case .pairing:
+                UnpairedView(app: model)
                     .sheet(item: Binding(get: { model.problem }, set: { model.problem = $0 })) { problem in
                         ProblemSheet(problem: problem) { model.problem = nil }
                     }
+            case .app:
+                // A new token means a new Mac connection, so the identity follows the token. A Mac found at a new address
+                // (`MacRediscoverer`) also gets a new connection, because the live screens hold the client they were built with.
+                if let device = model.device {
+                    AppTabs(model: model, phone: phone, pairing: device)
+                        .id("\(device.token)|\(device.endpoint.baseURL.absoluteString)")
+                }
             case .demo:
                 if let demo = model.demo { DemoTabs(model: model, demo: demo).id(demo.host) }
             }

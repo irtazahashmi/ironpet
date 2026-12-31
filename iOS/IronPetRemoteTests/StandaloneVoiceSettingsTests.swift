@@ -2,15 +2,6 @@ import IronPetKit
 import XCTest
 @testable import IronPetRemote
 
-/// Keeps a Composio credential in memory, so a test can open a second model over the same account.
-private final class MemoryComposioStore: ComposioCredentialStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var credential: ComposioCredential?
-    func load() -> ComposioCredential? { lock.withLock { credential } }
-    func save(_ credential: ComposioCredential) -> Bool { lock.withLock { self.credential = credential }; return true }
-    func delete() { lock.withLock { credential = nil } }
-}
-
 @MainActor
 final class StandaloneVoiceSettingsTests: XCTestCase {
     private var defaults: UserDefaults!
@@ -25,45 +16,26 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
-    private func agent(store: MemoryComposioStore = MemoryComposioStore(), models: Set<SpeechModelID> = []) -> StandaloneAgentModel {
-        StandaloneAgentModel(keys: MemoryAgentKeyStore(), composio: PhoneComposioModel(store: store, transport: { _ in throw URLError(.notConnectedToInternet) }),
-                             settings: StandaloneSettings(defaults: defaults), directory: directory,
+    private func agent(models: Set<SpeechModelID> = []) -> StandaloneAgentModel {
+        StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory,
                              speech: SpeechModelsModel(provider: FixtureSpeechModels(present: models, steps: 2, delay: .milliseconds(1))))
     }
 
-    /// S10: chats, meeting transcripts, app connections, inbox and memory are all still there after standalone, paired and back.
-    func testAllFiveStoresSurviveTheUpdateToOneApp() async throws {
-        let model = AppModel(store: MemoryCredentialStore(nil), resumeDefaults: defaults)
-        let store = MemoryComposioStore()
-        let first = agent(store: store)
-        first.chats.save(StoredConversation(messages: [.init(role: .user, text: "Plan my week"), .init(role: .assistant, text: "Here is a plan.")]))
+    /// S10: meeting transcripts, inbox and memory are all still there after a relaunch.
+    func testTheStoresSurviveARelaunch() async throws {
+        let first = agent()
         first.meetings.save(LocalMeeting(id: "m1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 60,
                                         lines: [.init(start: 1, speakerID: 1, speaker: "Anna", text: "Ship it.")], speakers: [], summary: "Ship it."))
-        first.composio.saveAPIKey("ck_test")
         _ = first.memory.write(title: "Anna", body: "Leads the Oslo team.")
-        guard case .delivered = await first.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
-        XCTAssertEqual(model.phase, .unpaired, "no computer is paired, so the tabs run on the phone")
+        try await first.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
 
-        let again = agent(store: store)
-        XCTAssertEqual(again.messages.map(\.text), ["Plan my week", "Here is a plan."], "the conversation opens again")
+        let again = agent()
         XCTAssertEqual(again.meetings.meetings().map(\.id), ["m1"])
         XCTAssertEqual(again.meetings.meetings().first?.summary, "Ship it.")
-        XCTAssertTrue(again.composio.isSignedIn, "the app connection is still signed in")
         let found = try await again.memory.search("anna")
         XCTAssertTrue(found.contains("Anna"))
         let items = try await again.inbox.items()
         XCTAssertEqual(items.map(\.title), ["Call Anna"])
-    }
-
-    func testTheConversationInTheChatIsSavedAsItGoesAndANewOneKeepsTheOld() throws {
-        let first = agent()
-        first.chats.save(StoredConversation(id: "old", messages: [.init(role: .user, text: "one")]))
-        let second = agent()
-        XCTAssertEqual(second.conversationID, "old", "the last conversation opens")
-        second.newConversation()
-        XCTAssertNotEqual(second.conversationID, "old")
-        XCTAssertTrue(second.messages.isEmpty)
-        XCTAssertEqual(second.chats.conversations().map(\.id), ["old"], "the old conversation stays in the history")
     }
 
     /// The JSON files of an earlier version open in the screens as they were, from the phone's database, and a reopened conversation
@@ -79,7 +51,7 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
                                                summary: "Ship it.")]).write(to: directory.appendingPathComponent("standalone-meetings.json"))
 
         let model = agent()
-        XCTAssertEqual(model.messages.map(\.text), ["Plan my week", "Here is a plan."])
+        XCTAssertEqual(model.chats.conversations().first?.messages.map(\.text), ["Plan my week", "Here is a plan."])
         XCTAssertEqual(model.meetingsModel.meetings.map(\.summary), ["Ship it."])
         let items = try await model.inbox.items()
         XCTAssertEqual(items.map(\.title), ["Call Anna"])
@@ -87,9 +59,7 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertTrue(page.contains("Oslo"))
         XCTAssertNotNil(model.database.nodeID)
 
-        let logged = try model.database.changes().count
-        model.saveConversation()
-        XCTAssertEqual(try agent().database.changes().count, logged, "the lines keep their ids, so saving again logs nothing")
+        XCTAssertEqual(try agent().database.changes().count, try model.database.changes().count, "opening again logs no line twice")
     }
 
     // S9, S10 (#929)
@@ -138,18 +108,6 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertEqual(first.voiceSettings.keepVoiceReady, .tenMinutes, "Keep voice ready defaults to 10 minutes")
         first.voiceSettings.keepVoiceReady = .oneHour
         XCTAssertEqual(agent().voiceSettings.keepVoiceReady, .oneHour)
-    }
-
-    func testChangingAppConnectionsTakesEffect() {
-        let store = MemoryComposioStore()
-        let first = agent(store: store)
-        XCTAssertFalse(first.composio.isSignedIn)
-        first.composio.saveAPIKey("ck_test")
-        XCTAssertTrue(first.composio.isSignedIn)
-        XCTAssertNotNil(store.load(), "the connection is stored")
-        first.composio.signOut()
-        XCTAssertFalse(first.composio.isSignedIn)
-        XCTAssertNil(store.load())
     }
 
     func testTheSpeechModelDownloadsWithProgressAndCanBeRemoved() async throws {

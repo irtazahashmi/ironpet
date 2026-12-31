@@ -1,7 +1,7 @@
 import XCTest
 @testable import IronPetKit
 
-/// The phone agent's word list tools, its prompt and the spoken marker (#980).
+/// The word list tools and the spoken marker (#980).
 final class WordListToolsTests: XCTestCase {
     private var directories: [URL] = []
 
@@ -76,14 +76,5 @@ final class WordListToolsTests: XCTestCase {
     func testASpokenMessageCarriesTheMarkerAndATypedOneDoesNot() {
         XCTAssertEqual(WordListAgent.marked("hello", spoken: false), "hello")
         XCTAssertEqual(WordListAgent.marked("hello", spoken: true), "hello\n\n[spoken message]")
-    }
-
-    // S6
-    func testThePhoneAgentPromptCarriesTheWordListText() {
-        let text = "When a spoken message contains a word that was clearly transcribed wrong, and you understood what was meant (for example 'iron pad' for 'IronPet', 'length views' for 'Langfuse'), call `word_list_add` with the right term and the misheard form. Only for names and specific terms, not for ordinary words or grammar. Don't mention it unless asked."
-        for standalone in [true, false] {
-            XCTAssertTrue(PhoneAgentPrompt.system(skills: PhoneAgentSkills.bundled, standalone: standalone).contains(text), "standalone: \(standalone)")
-        }
-        XCTAssertTrue(WordListAgent.instructions.hasPrefix(text))
     }
 }

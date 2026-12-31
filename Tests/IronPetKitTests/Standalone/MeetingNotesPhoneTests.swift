@@ -8,17 +8,6 @@ private struct OneSentence: SpeechTranscribing {
     func transcribe(samples: [Float]) async throws -> [TimedSegment] { [TimedSegment(start: 1, end: 5, text: "We ship on Friday.")] }
 }
 
-private struct Keys: AgentKeyProviding {
-    func apiKey(for provider: AgentProvider) -> String? { "key" }
-}
-
-private let reply = """
-    data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Ship Friday."},"finish_reason":"stop"}]}
-
-    data: [DONE]
-
-    """
-
 /// #919: the notes of a recording on the phone.
 final class MeetingNotesPhoneTests: XCTestCase {
     private var directory: URL!
@@ -34,22 +23,14 @@ final class MeetingNotesPhoneTests: XCTestCase {
     private var queue: MeetingRecordingQueue { MeetingRecordingQueue(folder: directory.appendingPathComponent("queue")) }
     private var store: LocalMeetingStore { LocalMeetingStore(database: StandaloneDatabase(directory: directory)) }
 
-    private func processor(_ store: LocalMeetingStore, transport: ScriptedTransport?) -> LocalMeetingProcessor {
+    private func processor(_ store: LocalMeetingStore) -> LocalMeetingProcessor {
         let queue = queue
-        let routing = ModelRouting(chat: AgentConfig(provider: .compatible, model: "m", baseURL: URL(string: "https://llm.example.com/v1")))
         return LocalMeetingProcessor(directory: directory.appendingPathComponent("work"), meetings: store, transcriber: OneSentence(),
-                                     diarizer: nil,
-                                     makeSummarizer: { transport.map { MeetingSummarizer(transport: $0, keys: Keys(), routing: routing) } },
-                                     notes: { queue.notes($0) })
+                                     diarizer: nil, notes: { queue.notes($0) })
     }
 
-    private func lastMessage(_ transport: ScriptedTransport) throws -> String {
-        let messages = try XCTUnwrap(transport.body(0)["messages"] as? [[String: Any]])
-        return try XCTUnwrap(messages.last?["content"] as? String)
-    }
-
-    /// S2 and S8: the app dies while it records. A new queue closes the recording, and the meeting and its summary request have the notes.
-    func testNotesSurviveTheAppBeingKilledAndAreInTheSummaryRequest() async throws {
+    /// S2 and S8: the app dies while it records. A new queue closes the recording, and the meeting has the notes.
+    func testNotesSurviveTheAppBeingKilled() async throws {
         let first = queue
         let id = try first.begin().id
         _ = try first.append(id, wav: AudioFixture.wav(seconds: 30))
@@ -59,25 +40,9 @@ final class MeetingNotesPhoneTests: XCTestCase {
         relaunched.closeInterrupted()
         XCTAssertEqual(relaunched.notes(id), notes)
         let store = store
-        let transport = ScriptedTransport([reply])
-        let completed = await relaunched.drain(using: processor(store, transport: transport))
+        let completed = await relaunched.drain(using: processor(store))
         XCTAssertEqual(completed, 1)
         XCTAssertEqual(store.meetings().first?.notes, notes)
-        let message = try lastMessage(transport)
-        XCTAssertTrue(message.hasSuffix("Notes:\n\n" + notes))
-        XCTAssertTrue(message.contains("cover the point of every note"))
-    }
-
-    /// S5: blank notes leave the request byte for byte as it was.
-    func testBlankNotesLeaveTheRequestAsItWas() async throws {
-        let before = ScriptedTransport([reply]), blank = ScriptedTransport([reply])
-        let routing = ModelRouting(chat: AgentConfig(provider: .compatible, model: "m", baseURL: URL(string: "https://llm.example.com/v1")))
-        _ = try await MeetingSummarizer(transport: before, keys: Keys(), routing: routing).summarize(transcript: "Anna: ship it.")
-        _ = try await MeetingSummarizer(transport: blank, keys: Keys(), routing: routing).summarize(transcript: "Anna: ship it.", notes: " \n")
-        XCTAssertEqual(try lastMessage(blank), "Transcript:\n\nAnna: ship it.")
-        XCTAssertEqual(try lastMessage(before), try lastMessage(blank))
-        let systems = try [before, blank].map { try XCTUnwrap(($0.body(0)["messages"] as? [[String: Any]])?.first?["content"] as? String) }
-        XCTAssertEqual(systems[0], systems[1])
     }
 
     func testARecordingWithNotesAndNoAudioIsStillSaved() async throws {
@@ -86,7 +51,7 @@ final class MeetingNotesPhoneTests: XCTestCase {
         queue.setNotes(id, notes)
         queue.stop(id)
         let store = store
-        _ = await queue.drain(using: processor(store, transport: nil))
+        _ = await queue.drain(using: processor(store))
         XCTAssertEqual(store.meetings().first?.notes, notes)
         XCTAssertEqual(store.meetings().first?.summaryError, "No audio was recorded.")
         XCTAssertTrue(queue.pending.isEmpty)

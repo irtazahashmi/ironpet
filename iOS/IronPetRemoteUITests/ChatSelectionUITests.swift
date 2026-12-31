@@ -16,9 +16,6 @@ class ChatSelectionUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
-    /// The chat the steps run on. A subclass sets `.phone`.
-    var surface: ChatSurface { .mac }
-    func bubbleID(_ id: String) -> String { surface == .phone ? PhoneChatFixture.uuid(id) : id }
 
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -42,7 +39,6 @@ class ChatSelectionUITests: XCTestCase {
             RemoteChatItem(id: "m-2", kind: "assistant", date: Date(), text: Self.reply),
         ]
         server.chat.state = "done"
-        if surface == .phone { app.launchPhoneSession(items: server.chat.items); return }
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -62,7 +58,7 @@ class ChatSelectionUITests: XCTestCase {
 
     /// The reply's element, a static text that holds all its blocks.
     private func replyText() -> XCUIElement {
-        let view = app.staticTexts["bubble-\(bubbleID("m-2"))"]
+        let view = app.staticTexts["bubble-\("m-2")"]
         XCTAssertTrue(view.appears(timeout: 20))
         return view
     }
@@ -136,7 +132,6 @@ class ChatSelectionUITests: XCTestCase {
     func testASelectionStaysWhileAnotherReplyStreams() throws {
         // Needs the Mac: a Mac pushes a second reply unprompted while the reader holds a selection. A phone's agent only answers a
         // message the reader sends from the composer, and sending ends the selection. Streaming itself is `PhoneChatStreamingUITests`.
-        if surface == .phone { throw XCTSkip("a phone's agent never streams a reply the reader did not ask for") }
         openChat()
         selectText()
         XCTAssertTrue(entry("Ask about this").appears(timeout: 5))

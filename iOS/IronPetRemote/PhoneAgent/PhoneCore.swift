@@ -1,9 +1,8 @@
 import IronPetKit
 import Observation
 
-/// What the phone itself runs, whether or not a computer is paired: the agent on the phone with its database, the sync loops with each
-/// paired computer, and the voice model for a phone session. One of it lives as long as the app, so the phone's sessions, inbox and
-/// memory are the same behind every tab.
+/// What the paired phone runs itself: its database, the sync loops with each paired computer, the tool channel the server calls, and the
+/// voice model. One of it lives as long as the app, so the phone's sessions, inbox and memory are the same behind every tab.
 @MainActor
 final class PhoneCore {
     let agent: StandaloneAgentModel
@@ -14,14 +13,9 @@ final class PhoneCore {
 
     init(model: AppModel, agent: StandaloneAgentModel? = nil) {
         _ = SpeechModelsModel.launchedAt
-        if agent == nil {
-            StandaloneAgentModel.adoptPhoneAgentConfig()
-            // A phone that already has chats of its own ran on its own before this version.
-            StandaloneSettings.adoptPhoneAgentSwitch(hadStandaloneData: StandaloneDatabase.existingNodeID(in: StandaloneAgentModel.defaultDirectory) != nil)
-        }
         let agent = agent ?? StandaloneAgentModel()
         self.agent = agent
-        // The computer tools, the tool channel and the phone agent's targets reach the server only. A leaving computer syncs and goes.
+        // The tool channel reaches the server only. A leaving computer syncs and goes.
         agent.macDevices = { [weak model] in model?.server.map { [$0] } ?? [] }
         let audio = MeetingAudioSync(storage: agent.meetingAudio)
         // Read at each pass, so a limit another device set reaches the next fetch.
@@ -29,7 +23,6 @@ final class PhoneCore {
         audio.onFetched = { [weak agent] in Task { @MainActor in agent?.meetingsModel.reload() } }
         sync = StandaloneSync(model: model, database: agent.database, audio: audio,
                               waitingScopes: { [weak agent] in agent?.sessionChats.waitingScopes($0) ?? [] }, applied: { [weak agent] in
-            agent?.refreshInboxCount()
             agent?.refreshSyncedSession()
             agent?.mergeLegacyPet()
             // A limit another device set applies to this phone's audio.
@@ -45,9 +38,8 @@ final class PhoneCore {
                 agent?.removeExpiredAudio()
             }
         }
-        // The tools are read at each request, so a Composio sign-in or a new calendar permission shows at once. The calls run as the phone's own agent runs them.
         let nodeID = agent.database.nodeID
-        toolLinks = PhoneToolLinks(host: PhoneToolHost(tools: { [weak agent] in await agent?.makeTools() ?? [] })) { device in
+        toolLinks = PhoneToolLinks(host: Self.toolHost(calendar: EventKitCalendar())) { device in
             IronPetClient(endpoint: device.endpoint, token: device.token, node: nodeID).openToolChannel()
         }
         toolLinks.follow(model.server.map { [$0] } ?? [])
@@ -55,12 +47,17 @@ final class PhoneCore {
         voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
         }, makeMic: { EngineMicSource(voiceProcessing: true) }, call: VoiceCall.controller())
-        // Voice mode on the phone's own agent shows the same "IronPet is listening" Live Activity as the Mac's.
+        // Voice mode shows the same "IronPet is listening" Live Activity as the Mac's.
         VoiceLaunch.shared.attachActivity(to: voice)
         voice.warmUp = { [weak agent] in await agent?.warmUpVoice() }
         voice.preparing = { [weak agent] in agent?.speech.whisperPreparing ?? false }
         // After a voice message the app keeps its models loaded for the time the user chose, then lets go of them and of the microphone.
         voice.keepReady = VoiceKeepAlive(engine: MutedAudioEngine(), release: { [weak agent] in await agent?.speech.releaseModels() })
         voice.keepReadySetting = { [weak agent] in agent?.settings.voice.keepVoiceReady ?? .off }
+    }
+
+    /// What the server can call on this phone: the calendar and reminders, and nothing else.
+    static func toolHost(calendar: any DeviceCalendarHost) -> PhoneToolHost {
+        PhoneToolHost(tools: { CalendarTools.all(calendar) })
     }
 }

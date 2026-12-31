@@ -52,7 +52,7 @@ final class PetOfflineTests: XCTestCase {
         let name = "pet-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         try agent.database.apply(synced ?? changes(pet()))
         return agent
     }
@@ -85,7 +85,7 @@ final class PetOfflineTests: XCTestCase {
         XCTAssertNotNil(model.atlas, "the sheet comes from the cache, not from the Mac")
         XCTAssertNil(model.lastError, "the screen never asked the Mac")
 
-        let relaunched = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!), directory: directory)
         let again = self.model(relaunched, node: mac)
         await again.reload()
         XCTAssertEqual(again.mood, "needsInput")

@@ -114,7 +114,7 @@ final class SyncNudgeTests: XCTestCase {
     func testSyncNowIgnoresAMacWithNoLoop() {
         let name = "nudge-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults),
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults),
                                          directory: FileManager.default.temporaryDirectory.appendingPathComponent(name))
         let sync = StandaloneSync(model: AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults), database: agent.database)
         sync.syncNow(deviceID: "nobody")

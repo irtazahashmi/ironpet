@@ -16,9 +16,6 @@ class ChatFindUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
-    /// The chat the steps run on. A subclass sets `.phone`.
-    var surface: ChatSurface { .mac }
-    func bubbleID(_ id: String) -> String { surface == .phone ? PhoneChatFixture.uuid(id) : id }
 
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -28,7 +25,6 @@ class ChatFindUITests: XCTestCase {
     }
 
     private func openChat() {
-        if surface == .phone { app.launchPhoneSession(items: server.chat.items); return }
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -55,7 +51,7 @@ class ChatFindUITests: XCTestCase {
     func testSearchingAWordInSeveralMessagesShowsTheCountAndStepsThroughThem() {
         fixture()
         openChat()
-        XCTAssertTrue(app.staticTexts["bubble-\(bubbleID("m-28"))"].appears(timeout: 20) || app.otherElements["bubble-\(bubbleID("m-28"))"].appears(timeout: 5))
+        XCTAssertTrue(app.staticTexts["bubble-\("m-28")"].appears(timeout: 20) || app.otherElements["bubble-\("m-28")"].appears(timeout: 5))
         attach("find-1-chat")
 
         XCTAssertTrue(app.buttons["chat-more-button"].appears(timeout: 20))
@@ -81,7 +77,7 @@ class ChatFindUITests: XCTestCase {
         // Stepping back past the first wraps to the last, which sits at the end of the chat.
         for _ in 0..<2 { app.buttons["find-previous"].tap() }
         expectLabel(label, "5 of 5")
-        XCTAssertTrue(app.otherElements["bubble-\(bubbleID("m-28"))"].appears(timeout: 5) || app.staticTexts["bubble-\(bubbleID("m-28"))"].exists, "the last match is on screen")
+        XCTAssertTrue(app.otherElements["bubble-\("m-28")"].appears(timeout: 5) || app.staticTexts["bubble-\("m-28")"].exists, "the last match is on screen")
         attach("find-4-wrapped-to-last")
 
         field.clearAndType("zzzz")
@@ -102,9 +98,9 @@ class ChatFindUITests: XCTestCase {
         }
         server.chat.state = "done"
         openChat()
-        XCTAssertTrue(app.descendants(matching: .any)["bubble-\(bubbleID("m-120"))"].appears(timeout: 20))
+        XCTAssertTrue(app.descendants(matching: .any)["bubble-\("m-120")"].appears(timeout: 20))
         // Read the older page: drag down until its last message shows.
-        let last = app.descendants(matching: .any)["bubble-\(bubbleID("m-70"))"]
+        let last = app.descendants(matching: .any)["bubble-\("m-70")"]
         var drags = 0
         while !last.exists, drags < 40 {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)), withVelocity: .slow, thenHoldForDuration: 0.4)
@@ -112,7 +108,7 @@ class ChatFindUITests: XCTestCase {
         }
         XCTAssertTrue(last.appears(timeout: 10), "the older page is loaded")
         // The table lists the rows it has not built to the accessibility tree too, with an empty frame. A row that is built has a frame.
-        let unbuilt = app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"]
+        let unbuilt = app.descendants(matching: .any)["bubble-\("m-30")"]
         XCTAssertTrue(!unbuilt.exists || unbuilt.frame.isEmpty || !unbuilt.isHittable, "the row of m-30 is not built yet, at \(unbuilt.frame)")
 
         app.buttons["chat-more-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -121,7 +117,7 @@ class ChatFindUITests: XCTestCase {
         XCTAssertTrue(field.appears(timeout: 10))
         field.typeText("zebra")
         expectLabel(app.staticTexts["find-label"], "1 of 1")
-        let match = app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"]
+        let match = app.descendants(matching: .any)["bubble-\("m-30")"]
         XCTAssertTrue(match.becomesHittable(timeout: 10), "the list scrolled to the row of the match")
         XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: match.frame.midX, y: match.frame.midY)), "the match is on screen, at \(match.frame)")
         attach("find-far-match")
@@ -139,8 +135,8 @@ class ChatFindUITests: XCTestCase {
         }
         server.chat.state = "done"
         openChat()
-        XCTAssertTrue(app.descendants(matching: .any)["bubble-\(bubbleID("m-120"))"].appears(timeout: 20))
-        XCTAssertFalse(app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"].exists, "the phone holds only the newest page")
+        XCTAssertTrue(app.descendants(matching: .any)["bubble-\("m-120")"].appears(timeout: 20))
+        XCTAssertFalse(app.descendants(matching: .any)["bubble-\("m-30")"].exists, "the phone holds only the newest page")
 
         app.buttons["chat-more-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["chat-find-button"].tap()
@@ -151,7 +147,7 @@ class ChatFindUITests: XCTestCase {
         expectLabel(app.staticTexts["find-label"], "1 of 1")
         XCTAssertGreaterThanOrEqual(server.findReads, 1, "the Mac was asked to count")
         XCTAssertTrue(server.requests.contains { $0.path == "/v1/chat/around" }, "the page around the match was read")
-        let match = app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"]
+        let match = app.descendants(matching: .any)["bubble-\("m-30")"]
         XCTAssertTrue(match.appears(timeout: 15), "the list scrolled to the row of the match")
         XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: match.frame.midX, y: match.frame.midY)), "the match is on screen, at \(match.frame)")
         attach("find-unloaded-match")

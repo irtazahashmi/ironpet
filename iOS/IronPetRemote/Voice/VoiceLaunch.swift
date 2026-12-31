@@ -53,7 +53,7 @@ final class VoiceLaunch {
 
     private var current: (token: String?, model: VoiceModel)?
     private var stopObserver: NSObjectProtocol?
-    /// The voice model of the phone's own agent, which the tabs build themselves. The Stop button of the activity stops it too.
+    /// The voice model of the phone, which the tabs build themselves. The Stop button of the activity stops it too.
     private weak var phone: VoiceModel?
 
     init() {

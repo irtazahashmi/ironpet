@@ -10,16 +10,14 @@ final class LocalStoresTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
-    func testAnItemTheAgentAddsLandsInTheLocalInboxAndIsListedUntilDone() async throws {
-        let inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(database: StandaloneDatabase(directory: directory)))
-        guard case .delivered(let item) = await inbox.add(title: "Call Anna", due: "2026-12-03") else { return XCTFail("a local inbox takes the item at once") }
-        let v1 = try await inbox.items().map(\.title)
-        XCTAssertEqual(v1, ["Call Anna"])
-        try await inbox.done(item.id)
-        let v2 = try await inbox.items().count
-        XCTAssertEqual(v2, 0)
-        let pending = await inbox.pending
-        XCTAssertTrue(pending.isEmpty, "nothing waits for a Mac")
+    func testAnItemDeliveredToTheLocalInboxIsListedUntilDone() async throws {
+        let remote = LocalInboxRemote(database: StandaloneDatabase(directory: directory))
+        try await remote.deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna", due: "2026-12-03"))
+        let listed = try await remote.items().map(\.title)
+        XCTAssertEqual(listed, ["Call Anna"])
+        try await remote.markDone(id: "phone-1")
+        let left = try await remote.items().count
+        XCTAssertEqual(left, 0)
     }
 
     func testDeliveringTheSameIdTwiceAddsOneItem() async throws {
@@ -39,16 +37,12 @@ final class LocalStoresTests: XCTestCase {
 
     func testMemoryIsWrittenSearchedAndReadOnThePhone() async throws {
         let memory = LocalMemory(database: StandaloneDatabase(directory: directory))
-        let tools = MemoryTools.all(memory) + [MemoryWriteTool(memory)]
-        let write = try XCTUnwrap(tools.first { $0.name == "memory_write" })
-        let saved = try await write.run(["title": "Anna", "body": "Anna Berg leads the Oslo team."])
-        let id = try XCTUnwrap(saved.split(separator: " ").last.map { String($0.dropLast()) })
+        let id = memory.write(title: "Anna", body: "Anna Berg leads the Oslo team.")
         let found = try await memory.search("who is anna")
         XCTAssertTrue(found.contains(id))
         let v5 = try await memory.page(id).contains("Oslo")
         XCTAssertTrue(v5)
-        let again = try await write.run(["title": "anna", "body": "Anna now leads Bergen."])
-        XCTAssertTrue(again.contains(id), "the same title updates the page")
+        XCTAssertEqual(memory.write(title: "anna", body: "Anna now leads Bergen."), id, "the same title updates the page")
         let v6 = try await memory.page(id).contains("Bergen")
         XCTAssertTrue(v6)
     }
@@ -172,5 +166,16 @@ final class LocalStoresTests: XCTestCase {
         try first.edit(claim: added.claim, to: "Plays chess on Fridays.")
         let second = LocalMemory(database: StandaloneDatabase(directory: directory))
         XCTAssertEqual(try second.pages().map(\.facts), [["Plays chess on Fridays."]])
+    }
+
+    func testThePhoneAgentFilesStayFoundationOnly() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/IronPetKit/PhoneAgent")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 3)
+        for file in files {
+            let imports = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").filter { $0.hasPrefix("import ") }
+            XCTAssertTrue(imports.allSatisfy { $0 == "import Foundation" }, "\(file.lastPathComponent) imports \(imports)")
+        }
     }
 }

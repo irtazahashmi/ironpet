@@ -113,7 +113,7 @@ final class PhoneVocabularyTests: XCTestCase {
         let store = LocalMeetingStore(database: StandaloneDatabase(directory: folder))
         let transcriber = PromptRecordingTranscriber("We ship length fuse on Friday.")
         let processor = LocalMeetingProcessor(directory: folder.appendingPathComponent("work"), meetings: store, transcriber: transcriber, diarizer: nil,
-                                              makeSummarizer: { nil }, vocabulary: SpokenVocabulary(wordList: words))
+                                              vocabulary: SpokenVocabulary(wordList: words))
         let queue = MeetingRecordingQueue(folder: folder.appendingPathComponent("queue"))
         let recording = try queue.begin()
         _ = try queue.append(recording.id, wav: AudioFixture.wav(seconds: 30))

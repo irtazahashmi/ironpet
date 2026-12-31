@@ -29,7 +29,6 @@ final class PetNameTextTests: XCTestCase {
         Allowed(fileSuffix: "IronPetCore/Pet/PetLibrary.swift", lineContains: "previous = \"Ghost\"", reason: "the bundled pet is stored under this name"),
         Allowed(fileSuffix: "IronPetCore/Desktop/Agent/DesktopEndNotice.swift", lineContains: ".handedOver(\"Ghost\")", reason: "sample outcome used by previews"),
         Allowed(fileSuffix: "IronPetKit/PhaseFourModels.swift", lineContains: "public init(name: String = \"Ghost\"", reason: "default name of RemoteConfig.Pet, the bundled pet"),
-        Allowed(fileSuffix: "IronPetKit/PhoneAgent/PhoneAgentSkills.swift", lineContains: "name: String = \"Ghost\"", reason: "default name of the bundled pet, tests call it without a name"),
         Allowed(fileSuffix: "IronPetKit/Standalone/SyncedPet.swift", lineContains: "name: \"Ghost\"", reason: "the bundled pet"),
         Allowed(fileSuffix: "IronPetRemote/PhoneAgent/StandaloneAgentModel.swift", lineContains: "?? \"Ghost\"", reason: "a legacy pet saved with an empty name is the bundled Ghost"),
     ]

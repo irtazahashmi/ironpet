@@ -324,15 +324,12 @@ final class StandaloneDatabaseTests: XCTestCase {
         XCTAssertEqual(try database.changes().dropFirst(before).map(\.field), ["transcript"])
     }
 
-    /// A database that could not be opened runs on memory: the agent is told a page or an inbox item was not saved, instead of "Saved".
+    /// A database that could not be opened runs on memory: a page or an inbox item that was not saved says so.
     func testAnUnopenableDatabaseRefusesPagesAndInboxItems() async throws {
         try FileManager.default.createDirectory(at: directory.appendingPathComponent(StandaloneDatabase.fileName), withIntermediateDirectories: true)
         let database = StandaloneDatabase(directory: directory)
         XCTAssertNotNil(database.unavailableReason)
-        do {
-            _ = try await MemoryWriteTool(LocalMemory(database: database)).run(["title": "Anna", "body": "Leads the Oslo team."])
-            XCTFail("the page is not saved")
-        } catch {}
+        XCTAssertEqual(LocalMemory(database: database).write(title: "Anna", body: "Leads the Oslo team."), "", "the page is not saved")
         do {
             try await LocalInboxRemote(database: database).deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna"))
             XCTFail("the item stays queued")

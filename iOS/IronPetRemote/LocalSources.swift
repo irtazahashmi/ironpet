@@ -12,22 +12,20 @@ enum NeedsMac {
 }
 
 /// The phone's own inbox, shaped as the Mac's items so the Inbox screen shows it unchanged. It is what the Inbox shows when no computer
-/// answers: the items the phone's agent added and those synced from a computer.
+/// answers: the items synced from the computer and those added on the phone.
 struct LocalInboxSource {
-    let inbox: PhoneInbox
     /// Where the Add and Edit form saves while the Inbox shows the phone's own copy: the phone's database, as a paired Mac's inbox would.
     let editor: any InboxEditBackend
 
     private let local: LocalInboxRemote
 
-    init(inbox: PhoneInbox, database: StandaloneDatabase) {
-        self.inbox = inbox
+    init(database: StandaloneDatabase) {
         local = LocalInboxRemote(database: database)
         editor = local
     }
 
     func items() async -> [RemoteSuggestion] {
-        let entries = (try? await inbox.entries()) ?? []
+        let entries = (try? await local.entries()) ?? []
         return entries.map { RemoteSuggestion($0) }
     }
 
@@ -37,8 +35,8 @@ struct LocalInboxSource {
     /// The items this phone marked done since local midnight, newest first.
     func resolvedToday() async -> [InboxResolvedEntry] { (try? await local.resolvedToday()) ?? [] }
 
-    func done(_ id: String) async throws { try await inbox.done(id) }
-    func remove(_ id: String) async throws { try await inbox.remove(id, note: nil) }
+    func done(_ id: String) async throws { try await local.markDone(id: id) }
+    func remove(_ id: String) async throws { try await local.remove(id: id, note: nil) }
 }
 
 /// The phone's own memory, shaped as the Mac's pages and facts so the Memory screen shows it unchanged. A fact is one line of a page.
