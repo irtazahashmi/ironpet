@@ -2025,6 +2025,8 @@ impl Render for ChatView {
             .absolute()
             .size_full()
             .overflow_y_scroll()
+            // A sideways swipe over the messages must not scroll them up or down.
+            .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             // The title bar floats over the messages, so the first row starts below it and scrolls up under it.
             .pt(crate::ui::under_header(12.0))
@@ -2549,6 +2551,71 @@ mod tests {
         assert!(composer.size.width < bar.size.width);
         assert_eq!(transcript.top(), bar.top(), "the messages scroll under the bar");
         crate::ui::set_content_width(0.0);
+    }
+
+    /// A chat holding one reply with a table of `columns` columns and a code block with a long line, in a 700 px window.
+    fn with_wide_blocks(cx: &mut TestAppContext, columns: usize) -> (gpui::WindowHandle<ChatView>, VisualTestContext) {
+        let header = (0..columns).map(|c| format!("column number {c}")).collect::<Vec<_>>().join(" | ");
+        let rule = (0..columns).map(|_| "---").collect::<Vec<_>>().join(" | ");
+        let row = (0..columns).map(|c| format!("a longish cell value {c}")).collect::<Vec<_>>().join(" | ");
+        let text = format!("| {header} |\n| {rule} |\n| {row} |\n\n```\n{}\n```\n", "let long_line = call(argument_one, argument_two, argument_three, argument_four, argument_five, argument_six);");
+        let snapshot: ironpet_shell_core::models::ChatSnapshot = serde_json::from_value(
+            serde_json::json!({ "items": [{"id": "m1", "kind": "assistant", "text": text}] }),
+        )
+        .unwrap();
+        let (commands, _received) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        state.update(cx, |state, _| state.pets.apply_snapshot(&None, snapshot));
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(px(700.0), px(200.0)));
+        vcx.run_until_parked();
+        (window, vcx)
+    }
+
+    fn wheel(vcx: &mut VisualTestContext, over: gpui::Point<Pixels>, delta: gpui::Point<Pixels>, shift: bool) {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: over,
+            delta: gpui::ScrollDelta::Pixels(delta),
+            modifiers: Modifiers { shift, ..Modifiers::none() },
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_wide_table_and_code_block_scroll_sideways_and_vertical_scrolls_move_the_chat(cx: &mut TestAppContext) {
+        let (window, mut vcx) = with_wide_blocks(cx, 8);
+        for key in ["chat-m1-b0-table", "chat-m1-b1-code"] {
+            let block = markdown::scroll_handle(key);
+            assert!(block.max_offset().x > px(0.0), "{key} has something to scroll, its range is {:?}", block.max_offset());
+            let over = block.bounds().center();
+            let chat = window.update(&mut vcx, |v, _, _| v.scroll.clone()).unwrap();
+            let (x0, y0) = (block.offset().x, chat.offset().y);
+            wheel(&mut vcx, over, point(px(-40.0), px(0.0)), false);
+            assert!(block.offset().x < x0, "{key} scrolls sideways for a sideways swipe");
+            assert_eq!(chat.offset().y, y0, "{key}: a sideways swipe does not move the chat");
+            let x1 = block.offset().x;
+            // The chat opens at its end, so scrolling up (a positive delta) is what moves it.
+            wheel(&mut vcx, over, point(px(0.0), px(30.0)), false);
+            assert_eq!(block.offset().x, x1, "{key}: a vertical scroll leaves the block");
+            assert!(chat.offset().y > y0, "{key}: a vertical scroll over the block moves the whole chat");
+            let y1 = chat.offset().y;
+            let over = block.bounds().center();
+            wheel(&mut vcx, over, point(px(0.0), px(-30.0)), true);
+            assert!(block.offset().x < x1, "{key}: Shift with a vertical scroll moves the block sideways");
+            assert_eq!(chat.offset().y, y1, "{key}: and the chat stays");
+        }
+    }
+
+    #[gpui::test]
+    fn a_table_that_fits_is_as_wide_as_its_content(cx: &mut TestAppContext) {
+        let (_window, _vcx) = with_wide_blocks(cx, 1);
+        let table = markdown::scroll_handle("chat-m1-b0-table");
+        assert_eq!(table.max_offset().x, px(0.0), "nothing to scroll");
+        // A table that fits fills the reply's column. This is the width it had before the sideways scroll change (470.5 px at 700 px).
+        assert_eq!(table.bounds().size.width, px(470.5));
     }
 
     fn centre(bounds: gpui::Bounds<Pixels>) -> gpui::Point<Pixels> {

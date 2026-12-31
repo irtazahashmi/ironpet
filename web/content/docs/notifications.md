@@ -7,7 +7,7 @@ order: 12
 
 Your pet speaks in bubbles beside it instead of macOS notifications. Every bubble is also stored in the Notifications section of the ironpet window, so a long result doesn't have to fit in the bubble: the bubble shows a title and a short summary, and the stored entry keeps the full text.
 
-**Systems.** The Waiting for you banner and group (pairing requests, approvals, automations waiting for Approve), the Notifications screen and the count on the pet and in the tray work in the desktop app on macOS, Linux and Windows, when the app runs on the server's own computer. System notifications come from the app on macOS, Windows and Linux. A click opens the matching window. On Linux, buttons need a notification service that lists "actions"; without it the notification ends with "Answer in IronPet". On macOS the buttons show only when notifications use the Alerts style in System Settings.
+**Systems.** The card beside the pet and the Waiting for you group (pairing requests, approvals, automations waiting for Approve), the Notifications screen and the count on the pet and in the tray work in the desktop app on macOS, Linux and Windows, when the app runs on the server's own computer. System notifications come from the app on macOS, Windows and Linux. A click opens the matching window. On Linux, buttons need a notification service that lists "actions"; without it the notification ends with "Answer in IronPet". On macOS the buttons show only when notifications use the Alerts style in System Settings.
 
 ## Bubbles
 
@@ -74,7 +74,7 @@ Notification text is data, never instructions. The tools only read; they don't m
 
 ## Waiting for you in the desktop app
 
-In the desktop app, a banner at the top of the main window shows the oldest thing that waits for you, with its buttons, and "N more" when others wait. The Notifications screen has a Waiting group with all of them, and the pet and the tray menu show their count. Four things wait: a phone's pairing request, a chat tool approval, a desktop control approval and an automation that needs Approve. A bubble with no buttons is information, so it stays out of the group. The app lists these only when it runs on the server's own computer, because only that computer may answer them.
+In the desktop app, a card beside the pet shows the newest bubble that waits for you, 300 points wide as on the Mac: the title (2 lines), who made it (1 line), what it runs (4 lines, with Show details for the rest) and its buttons, the main one in the accent colour. "N more" opens Notifications when others wait. The card does not open while the pet is hidden. The Notifications screen has a Waiting group with all of them as the same cards, and the pet, the tray menu and the Notifications row in the sidebar show their count. Four things wait: a phone's pairing request, a chat tool approval, a desktop control approval and an automation that needs Approve. A bubble with no buttons is information, so it stays out of the group. The app lists these only when it runs on the server's own computer, because only that computer may answer them.
 
 ## macOS notifications
 

@@ -167,6 +167,16 @@ pub fn palette_for(mode: Mode) -> Palette {
     }
 }
 
+/// The text caret: the palette's accent, as the macOS insertion point follows the accent colour. In dark mode the accent is one step
+/// lighter, because `0x0a6cf0` reaches only 2.99:1 on the field fill and the caret needs 3:1. The 3:1 clause of the brief wins over
+/// "the accent exactly" (accepted by the orchestrator, 31 Dec).
+pub fn caret_colour_for(mode: Mode) -> u32 {
+    match mode {
+        Mode::Light => palette_for(mode).accent,
+        Mode::Dark => 0x2a7ef3,
+    }
+}
+
 /// The fill of a button or pill: white with a thin border in the light theme, as on the Mac (its Open buttons in the Inbox render).
 pub fn button_fill() -> gpui::Rgba {
     match mode() {
@@ -200,28 +210,23 @@ pub fn quiet_fill_for(mode: Mode) -> gpui::Rgba {
     }
 }
 
-/// The message field and the round buttons beside it. The Mac draws no fill there, only the thin edge, so the chat's background
-/// pattern shows through. GPUI cannot blur what is behind, and the Mac's field does not either in its render.
+/// The message field and the round buttons beside it. They use the sidebar's fill, `backdrop::veil`, so the chat input, the title
+/// bar and the sidebar are one step off the backdrop by the same amount. No blur, no shadow: GPUI cannot blur what is behind.
 pub fn composer_fill() -> gpui::Rgba {
     composer_fill_for(mode())
 }
 
 pub fn composer_fill_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgba(0xffffff08),
-        Mode::Light => gpui::rgba(0x00000008),
-    }
+    gpui::rgba(crate::backdrop::veil(mode))
 }
 
+/// The edge of the message field: the same 1 px edge as `divider()`.
 pub fn composer_edge() -> gpui::Rgba {
     composer_edge_for(mode())
 }
 
 pub fn composer_edge_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgba(0xffffff33),
-        Mode::Light => gpui::rgba(0x0000001a),
-    }
+    divider_for(mode)
 }
 
 /// The thin line around a text field.
@@ -394,12 +399,32 @@ pub fn card_fill() -> gpui::Rgba {
     }
 }
 
+/// The shadow under the card beside the pet: black at 28% (Mac `BubbleView.standard`), 3 px down, 8 px blur.
+pub fn bubble_shadow() -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: gpui::hsla(0.0, 0.0, 0.0, 0.28),
+        offset: gpui::point(px(0.0), px(3.0)),
+        blur_radius: px(8.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
+}
+
 /// The divider colour under a view's header and between panels: a faint line over the backdrop.
 pub fn divider() -> gpui::Rgba {
-    match mode() {
+    divider_for(mode())
+}
+
+pub fn divider_for(mode: Mode) -> gpui::Rgba {
+    match mode {
         Mode::Dark => gpui::rgba(0xffffff2e),
         Mode::Light => gpui::rgba(0x0000002e),
     }
+}
+
+/// The fill of a title bar: the sidebar's fill, `backdrop::veil`.
+pub fn bar_fill_for(mode: Mode) -> gpui::Rgba {
+    gpui::rgba(crate::backdrop::veil(mode))
 }
 
 /// A group heading in a list: small, medium weight and dim, in capitals. Every view uses it.
@@ -418,18 +443,9 @@ pub fn group_title(text: impl Into<SharedString>) -> Div {
 /// The height of a page header. On the Mac it is also the height of the title bar.
 pub const HEADER_HEIGHT: f32 = 52.0;
 
-/// The bar at the top of a view. It is the Mac's title bar: it spans the whole width of the view, keeps the Mac render's hairline below it, and fades from the
-/// window colour at its top edge to nothing at its bottom edge, so the content that scrolls under it shows through. GPUI cannot blur
-/// what is behind a bar, so the fade keeps the title readable instead.
+/// The bar at the top of a view. It is the Mac's title bar: it spans the whole width of the view and has the sidebar's fill
+/// (`backdrop::veil`) with the `divider()` hairline below it. No gradient, blur or shadow.
 pub fn bar() -> Div {
-    let colour: gpui::Hsla = rgb(palette().content_bg).into();
-    let layer = |top: f32, height: f32, from: f32, to: f32| {
-        div().absolute().top(px(top)).left_0().w_full().h(px(height)).bg(gpui::linear_gradient(
-            180.0,
-            gpui::linear_color_stop(colour.opacity(from), 0.0),
-            gpui::linear_color_stop(colour.opacity(to), 1.0),
-        ))
-    };
     div()
         .relative()
         .debug_selector(|| "title-bar".to_string())
@@ -439,12 +455,9 @@ pub fn bar() -> Div {
         .h(px(HEADER_HEIGHT))
         // A fixed side padding. The content under the bar keeps its own column; the bar does not follow it.
         .px(px(HEADER_PAD))
+        .bg(bar_fill_for(mode()))
         .border_b_1()
         .border_color(divider())
-        // Two layers make the fade: the part behind the title hides most of what scrolls under it, and the rest fades to nothing
-        // below the bar, so no hard edge cuts the content.
-        .child(layer(0.0, HEADER_HEIGHT * 0.6, 1.0, 0.9))
-        .child(layer(HEADER_HEIGHT * 0.6, HEADER_HEIGHT * 0.4, 0.9, 0.0))
 }
 
 /// The side padding of the title bar, and the distance of its right-hand buttons from the window's edge.
@@ -659,6 +672,36 @@ pub fn button(
         .child(label.into())
 }
 
+/// A button filled with the accent colour and white text: the Mac's `.borderedProminent`, the primary button of a bubble.
+pub fn primary_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let p = palette();
+    claims_press(div().id(id))
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(p.accent))
+        .text_size(crate::ui::tpx(12.0))
+        .text_color(rgb(p.on_accent))
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.85))
+        .child(label.into())
+}
+
+/// A button of a bubble, by its style: primary is filled with the accent, the others are plain (`.bordered`), a destructive one
+/// with red text.
+pub fn bubble_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    style: ironpet_shell_core::notify::ButtonStyle,
+) -> Stateful<Div> {
+    use ironpet_shell_core::notify::ButtonStyle;
+    match style {
+        ButtonStyle::Primary => primary_button(id, label),
+        ButtonStyle::Destructive => button(id, label, palette().bad),
+        ButtonStyle::Normal => button(id, label, palette().text),
+    }
+}
+
 /// A field with a frame. The input draws itself inside.
 pub fn framed(input: Entity<crate::text_input::TextInput>) -> Div {
     div()
@@ -791,12 +834,28 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_is_the_accent_and_shows_on_every_field_background() {
+        for (mode, p) in [(Mode::Dark, DARK), (Mode::Light, LIGHT)] {
+            if mode == Mode::Light {
+                assert_eq!(caret_colour_for(mode), p.accent, "the caret is the accent");
+            } else {
+                assert_ne!(caret_colour_for(mode), p.accent, "dark lifts the accent one step");
+            }
+            for (name, bg) in [("content", p.content_bg), ("sidebar", p.sidebar_bg), ("field", p.field_bg)] {
+                let ratio = contrast(caret_colour_for(mode), bg);
+                assert!(ratio >= 3.0, "{mode:?} caret on {name} {bg:06x} is {ratio:.2}:1");
+            }
+        }
+    }
+
+    #[test]
     fn quiet_controls_and_the_message_field_have_no_solid_fill() {
         for mode in [Mode::Dark, Mode::Light] {
             assert!(quiet_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} quiet fill");
-            assert!(composer_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} message field");
-            assert!(composer_fill_for(mode).a < 0.1, "{mode:?} the pattern shows through the message field");
-            assert!(composer_edge_for(mode).a > 0.0, "{mode:?} the message field keeps its thin edge");
+            let veil = gpui::rgba(crate::backdrop::veil(mode));
+            assert_eq!(composer_fill_for(mode), veil, "{mode:?} message field fill is the sidebar's");
+            assert_eq!(bar_fill_for(mode), veil, "{mode:?} title bar fill is the sidebar's");
+            assert_eq!(composer_edge_for(mode), divider_for(mode), "{mode:?} message field edge");
         }
     }
 
@@ -844,9 +903,10 @@ mod tests {
     /// Connect window and the server windows. Previews draw those too.
     #[test]
     fn a_main_window_file_sizes_text_with_tpx_and_not_with_a_plain_px() {
-        const FIXED_SIZE_FILES: [&str; 11] = [
+        const FIXED_SIZE_FILES: [&str; 12] = [
             "pet_view.rs",
             "call_offer_view.rs",
+            "pet_bubble.rs",
             "pill.rs",
             "reply_overlay.rs",
             "meeting_panel.rs",

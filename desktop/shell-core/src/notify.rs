@@ -51,11 +51,32 @@ pub enum Press {
     Reject(String),
 }
 
-/// A button on a notification: its label and the press it sends.
+/// How a button looks, from the `style` of a bubble action (`models.rs`): the Mac's `.borderedProminent`, `.bordered` in red text, `.bordered`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Primary,
+    Destructive,
+    #[default]
+    Normal,
+}
+
+impl ButtonStyle {
+    /// `primary` and `destructive`; anything else, or no style, is a normal button.
+    pub fn parse(style: Option<&str>) -> Self {
+        match style {
+            Some("primary") => Self::Primary,
+            Some("destructive") => Self::Destructive,
+            _ => Self::Normal,
+        }
+    }
+}
+
+/// A button on a notification: its label, the press it sends and its style.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotifyButton {
     pub label: String,
     pub press: Press,
+    pub style: ButtonStyle,
 }
 
 /// The argument of the click on the body of a notification, in the notification spec of Linux.
@@ -259,7 +280,11 @@ pub fn request_for_bubble_on(bubble: &Bubble, toast_buttons: bool) -> Notificati
 }
 
 pub(crate) fn bubble_button(bubble: &str, action: &BubbleAction) -> NotifyButton {
-    NotifyButton { label: action.title.clone(), press: Press::Bubble { bubble: bubble.to_string(), action: action.id.clone() } }
+    NotifyButton {
+        label: action.title.clone(),
+        press: Press::Bubble { bubble: bubble.to_string(), action: action.id.clone() },
+        style: ButtonStyle::parse(action.style.as_deref()),
+    }
 }
 
 /// An automation that needs approval becomes a notification that opens the automations screen. `on_server_computer` is true when this
@@ -270,8 +295,8 @@ pub fn request_for_approval(automation: &Automation, on_server_computer: bool) -
         (
             format!("{name} waits for you to approve it."),
             vec![
-                NotifyButton { label: "Approve".into(), press: Press::Approve(automation.id.clone()) },
-                NotifyButton { label: "Reject".into(), press: Press::Reject(automation.id.clone()) },
+                NotifyButton { label: "Approve".into(), press: Press::Approve(automation.id.clone()), style: ButtonStyle::Primary },
+                NotifyButton { label: "Reject".into(), press: Press::Reject(automation.id.clone()), style: ButtonStyle::Destructive },
             ],
         )
     } else {

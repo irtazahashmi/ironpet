@@ -63,6 +63,8 @@ mod updates;
 // The recording pieces of Windows and Linux (#1305).
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod call_offer_view;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod pet_bubble;
 #[cfg(any(windows, target_os = "linux"))]
 mod call_offers;
 #[cfg(not(target_os = "macos"))]
@@ -282,6 +284,8 @@ fn main() {
 
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             meeting_panel::start(cx, &state);
+            #[cfg(any(windows, target_os = "linux"))]
+            pet_bubble::start(cx, &state, windows.clone());
             #[cfg(any(windows, target_os = "linux"))]
             call_offers::start(cx, &state, windows.clone(), call_offer_notifier.clone());
 

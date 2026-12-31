@@ -335,7 +335,7 @@ impl NotificationsView {
                     })),
             )
             .child(ui::search_box(self.search.clone()));
-        let mut waiting = crate::waiting_view::group(&self.state.read(cx).waiting, &self.state);
+        let mut waiting = crate::waiting_view::group(self.state.read(cx), &self.state);
         let body: AnyElement = match &self.list {
             None => div().flex_1().flex().items_center().justify_center().child(ui::muted("Loading")).into_any_element(),
             Some(Err(e)) => div().p_4().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
@@ -413,7 +413,7 @@ impl NotificationsView {
             .relative()
             .flex()
             .flex_col()
-            .children(waiting.map(|group| div().pt(ui::under_header(0.0)).child(group)))
+            .children(waiting.map(|group| div().px(ui::gutter(16.0)).pt(ui::under_header(0.0)).child(group)))
             .child(body)
             .child(ui::pinned(header))
             .into_any_element()

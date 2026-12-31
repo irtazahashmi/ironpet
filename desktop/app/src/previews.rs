@@ -1349,6 +1349,20 @@ impl Render for CallOfferPreview {
     }
 }
 
+/// The card beside the pet, on the desktop colour the pill previews use.
+struct PetBubblePreview {
+    light: bool,
+    state: gpui::Entity<AppState>,
+    windows: std::rc::Rc<std::cell::RefCell<crate::windows::Windows>>,
+}
+
+impl Render for PetBubblePreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).children(crate::pet_bubble::card_for(&self.state, &self.windows, cx))
+    }
+}
+
 /// The tray menu model drawn as a list. The operating system draws the real menu, so this shows what the model offers.
 struct MenuPreview {
     pet_visible: bool,
@@ -2721,8 +2735,8 @@ enum PanelCase {
     Transcript(u8),
     /// The Notifications screen: 0 the list, 1 empty, 2 the open notification, 3 the Type menu, 4 the Source menu.
     Notifications(u8),
-    /// What waits for the person on this computer: 0 one pairing request (the banner), 1 a pairing request, two approvals and an automation
-    /// (the banner with "3 more"), 2 the same on the Notifications screen (the Waiting group).
+    /// What waits for the person on this computer: 0 one pairing request, 1 a pairing request, two approvals and an automation (the main window has no
+    /// band for them now), 2 the same on the Notifications screen (the Waiting group), 3 a long approval from an agent and one more.
     Waiting(u8),
     /// A memory page open: 0 a person, 1 a project, 2 About me.
     MemoryPage(u8),
@@ -3104,6 +3118,20 @@ const SHOTS: &[Shot] = &[
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::Waiting(2),
+    },
+    Shot {
+        name: "main-waiting-group-long",
+        item: NavItem::Notifications,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(3),
     },
     Shot {
         name: "chat-background-idle",
@@ -6188,6 +6216,36 @@ fn sample_waiting(count: usize) -> ironpet_shell_core::waiting::Waiting {
     waiting
 }
 
+/// A long approval that an agent made: a body of seven lines, so the card shows four and "Show details", with one more bubble waiting.
+fn sample_waiting_long() -> ironpet_shell_core::waiting::Waiting {
+    use ironpet_shell_core::models::{Bubble, BubbleAction};
+    let action = |id: &str, title: &str, style: Option<&str>| BubbleAction { id: id.into(), title: title.into(), style: style.map(String::from) };
+    let long = Bubble {
+        id: "automation:a7".into(),
+        title: "Nightly cleanup needs approval".into(),
+        subtitle: Some("Created by an agent (claude)".into()),
+        body: Some(
+            "cd ~/Projects/ironpet && git fetch --all --prune\nfor branch in $(git branch --merged main | grep -v main); do\n  git branch -d \"$branch\"\ndone\nrm -rf build .build/debug/Intermediates\nfind ~/.ironpet/logs -mtime +14 -delete\necho cleanup finished"
+                .into(),
+        ),
+        lines: vec![],
+        notification_id: None,
+        agent_id: None,
+        actions: vec![action("button:0", "Approve", Some("primary")), action("button:1", "Reject", Some("destructive"))],
+    };
+    let older = Bubble {
+        id: "approval:t1".into(),
+        title: "Allow Bash?".into(),
+        subtitle: None,
+        body: Some("swift test".into()),
+        lines: vec![],
+        notification_id: None,
+        agent_id: None,
+        actions: vec![action("allow", "Allow", Some("primary")), action("deny", "Deny", None)],
+    };
+    ironpet_shell_core::waiting::Waiting::from_lists(&[older, long], &[], true)
+}
+
 /// Three pets on, as the host lists them: Ghost, Bunny answering, and a pet with a long name that waits for an approval.
 fn apply_sample_pets(state: &mut AppState, cx: &mut gpui::Context<AppState>) {
     let pets: Vec<ironpet_shell_core::pet_records::PetRecord> = [
@@ -6412,7 +6470,12 @@ fn open_shot(
         state.update(cx, |s, cx| apply_sample_pets(s, cx));
     }
     if let PanelCase::Waiting(case) = shot.panel {
-        state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(if case == 0 { 1 } else { 4 })), cx));
+        let waiting = match case {
+            0 => sample_waiting(1),
+            3 => sample_waiting_long(),
+            _ => sample_waiting(4),
+        };
+        state.update(cx, |s, cx| s.apply(Update::Waiting(waiting), cx));
     }
     let mut opts = if shot.onboarding_step.is_some() {
         options(900.0, 640.0, false)
@@ -7161,6 +7224,24 @@ pub fn run(dir: PathBuf) {
                     (name, cx.open_window(options(crate::call_offer_view::WIDTH + 40.0, crate::call_offer_view::HEIGHT + 60.0, false), move |_, cx| cx.new(|_| CallOfferPreview { light: theme == ThemeChoice::Light, card })))
                 })
                 .collect();
+            let bubble_windows: Vec<_> = [("pet-bubble", false, false), ("pet-bubble-long", true, false), ("pet-bubble-long-details", true, true)]
+                .into_iter()
+                .map(|(name, long, expanded)| {
+                    let bubble_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+                    let waiting = if long { sample_waiting_long() } else { sample_waiting(2) };
+                    let tall = if long { 330.0 } else { 150.0 };
+                    bubble_state.update(cx, |s, cx| {
+                        s.apply(Update::Waiting(waiting), cx);
+                        if expanded {
+                            s.waiting_expanded.insert("automation:a7".into());
+                        }
+                    });
+                    let windows = std::rc::Rc::new(std::cell::RefCell::new(crate::windows::Windows::default()));
+                    (name, cx.open_window(options(crate::pet_bubble::CARD_WIDTH + 60.0, tall + if expanded { 80.0 } else { 0.0 }, false), move |_, cx| {
+                        cx.new(|_| PetBubblePreview { light: theme == ThemeChoice::Light, state: bubble_state, windows })
+                    }))
+                })
+                .collect();
             let prompt_state: ironpet_shell_core::meeting_page::MeetingState = serde_json::from_value(serde_json::json!({
                 "recording_supported": true, "names": ["Sam Lee", "Samira"],
                 "speakers": [
@@ -7312,6 +7393,15 @@ pub fn run(dir: PathBuf) {
                     Err(e) => {
                         eprintln!("ironpet: the speaker prompt window did not open: {e}");
                         std::process::exit(1);
+                    }
+                }
+                for (name, task) in bubble_windows {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 for (name, task) in call_offers {

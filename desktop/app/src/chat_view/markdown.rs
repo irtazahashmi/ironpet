@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, rgb, AnyElement, ClipboardItem, Font, FontWeight, Hsla, InteractiveText, SharedString, StrikethroughStyle, StyledText, TextRun, Window};
+use gpui::{div, IsZero, prelude::*, px, rgb, AnyElement, ClipboardItem, Font, FontWeight, Hsla, InteractiveText, SharedString, StrikethroughStyle, StyledText, TextRun, Window};
 use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
 use ironpet_shell_core::transcript::{Block, ListItem, Marker, Span};
 
@@ -35,6 +35,37 @@ pub(crate) enum ServerImage {
 }
 
 pub(crate) type Images = Rc<std::cell::RefCell<std::collections::HashMap<String, ServerImage>>>;
+
+thread_local! {
+    /// The scroll position of each wide table and code block, by element id. A handle that outlives the frame keeps the position
+    /// between redraws, and a test reads it.
+    static SCROLLS: std::cell::RefCell<std::collections::HashMap<String, gpui::ScrollHandle>> = Default::default();
+}
+
+/// The scroll handle of the table or code block with element id `key`.
+pub(crate) fn scroll_handle(key: &str) -> gpui::ScrollHandle {
+    SCROLLS.with(|all| all.borrow_mut().entry(key.to_string()).or_default().clone())
+}
+
+/// Shift with a vertical wheel over a wide block moves it sideways on every system. macOS swaps the axes for a mouse wheel
+/// itself, but not for a trackpad, and Windows and Linux never do. The chat does not scroll for that event.
+fn shift_scrolls_sideways(handle: gpui::ScrollHandle) -> impl Fn(&gpui::ScrollEvent, &mut Window, &mut gpui::App) + 'static {
+    move |event, window, cx| {
+        let delta = event.delta.pixel_delta(window.line_height());
+        if !event.modifiers.shift || delta.y.is_zero() || !delta.x.is_zero() {
+            return;
+        }
+        let max = handle.max_offset().x;
+        if max.is_zero() {
+            return;
+        }
+        let at = handle.offset();
+        let x = (at.x + delta.y).clamp(-max, px(0.0));
+        handle.set_offset(gpui::point(x, at.y));
+        window.refresh();
+        cx.stop_propagation();
+    }
+}
 
 /// The colour a selection is painted in over the text of a reply.
 pub(crate) fn selection_colour() -> Hsla {
@@ -353,13 +384,17 @@ fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope
         .child(
             div()
                 .id(SharedString::from(format!("{scope}-code")))
+                .track_scroll(&scroll_handle(&format!("{scope}-code")))
+                .on_scroll(shift_scrolls_sideways(scroll_handle(&format!("{scope}-code"))))
+                .restrict_scroll_to_axis()
+                .flex()
                 .overflow_x_scroll()
                 .px(px(10.0))
                 .pt(px(4.0))
                 .pb(px(9.0))
                 .text_size(crate::ui::tpx(12.0))
                 .whitespace_nowrap()
-                .child(match &ctx.select {
+                .child(div().flex_none().child(match &ctx.select {
                     Some((select, message)) => {
                         let (styled, plain, links) = styled_links(&spans, &mono, colour, None);
                         SelectableText::new(
@@ -375,7 +410,7 @@ fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope
                         .into_any_element()
                     }
                     None => styled(&spans, &mono, colour, false).into_any_element(),
-                }),
+                })),
         )
 }
 
@@ -429,6 +464,11 @@ fn table(header: &[Vec<Span>], rows: &[Vec<Vec<Span>>], ctx: &Ctx, colour: Hsla,
     }
     div()
         .id(SharedString::from(format!("{scope}-table")))
+        .track_scroll(&scroll_handle(&format!("{scope}-table")))
+        .on_scroll(shift_scrolls_sideways(scroll_handle(&format!("{scope}-table"))))
+        .restrict_scroll_to_axis()
+        // Flex, not block: a block child stretches to the frame, so the scroll range was 0 and a wide table was cut off.
+        .flex()
         .overflow_x_scroll()
         .min_w_0()
         .max_w_full()

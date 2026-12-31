@@ -115,6 +115,8 @@ pub struct AppState {
     pub desktop_agent: ironpet_shell_core::desktop_agent::AgentModel,
     /// What waits for the person on this computer: bubbles with buttons and automations waiting for Approve.
     pub waiting: Waiting,
+    /// The waiting cards whose full body shows ("Show details"), by item id.
+    pub waiting_expanded: std::collections::HashSet<String>,
     /// Counts the pet images that changed without Settings doing it (a built sheet given to its pet), so Settings draws them again.
     pub images_epoch: u64,
     /// The wait for a sheet that "Build a new pet" asked the chat to draw. A new request replaces it.
@@ -157,6 +159,7 @@ impl AppState {
             counts: Badges::default(),
             desktop_agent: Default::default(),
             waiting: Waiting::default(),
+            waiting_expanded: Default::default(),
             images_epoch: 0,
             pet_build: None,
             commands,
@@ -346,7 +349,7 @@ impl AppState {
         let _ = self.commands.send(Command::ChatOnScreen(open));
     }
 
-    /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
+    /// A press of a button of the pet card or the waiting group. The worker sends it and reads the list again.
     pub fn press(&self, press: ironpet_shell_core::notify::Press) {
         let _ = self.commands.send(Command::Press(press));
     }
@@ -501,9 +504,17 @@ impl AppState {
         self.tasks.open_count()
     }
 
-    /// The numbers beside Agents, Alerts and Inbox.
+    /// The numbers beside Agents, Alerts, Inbox and Notifications. What waits for an answer counts in Notifications, where its group is.
     pub fn badges(&self) -> Badges {
-        Badges { inbox: self.open_tasks(), ..self.counts }
+        Badges { inbox: self.open_tasks(), notifications: self.counts.notifications + self.waiting.count(), ..self.counts }
+    }
+
+    /// "Show details" or "Hide details" on a waiting card.
+    pub fn toggle_waiting_details(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.waiting_expanded.remove(id) {
+            self.waiting_expanded.insert(id.to_string());
+        }
+        cx.notify();
     }
 
     /// The person pressed Install on the runtime card. The host downloads it and sends the waiting message again.
@@ -686,6 +697,27 @@ mod tests {
     use crate::backend::{coalesce, Command, Update};
     use gpui::AppContext as _;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn what_waits_counts_in_the_notifications_badge() {
+        use ironpet_shell_core::models::{Bubble, BubbleAction};
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut state = AppState::new(commands);
+        state.counts.notifications = 2;
+        let ask = Bubble {
+            id: "approval:t1".into(),
+            title: "Allow Bash?".into(),
+            subtitle: None,
+            body: None,
+            lines: vec![],
+            notification_id: None,
+            agent_id: None,
+            actions: vec![BubbleAction { id: "allow".into(), title: "Allow".into(), style: None }],
+        };
+        state.waiting = Waiting::from_lists(&[ask], &[], true);
+        assert_eq!(state.badges().notifications, 3);
+        assert_eq!(ironpet_shell_core::nav::Nav::badge(ironpet_shell_core::nav::NavItem::Notifications, &state.badges()), Some(3));
+    }
 
     #[test]
     fn the_saved_window_and_pet_settings_load_at_start_and_the_tray_gets_the_pet() {

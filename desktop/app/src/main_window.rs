@@ -1251,10 +1251,8 @@ impl Render for MainView {
             },
             Screen::Onboarding => unreachable!("returned above"),
         };
-        // The Notifications screen has the whole group, so the banner would say the same twice.
-        let banner = if screen == Screen::Notifications { None } else { self.waiting_banner(cx) };
         root.child(self.sidebar(cx))
-            .child(div().flex_1().h_full().min_w(px(0.0)).flex().flex_col().children(banner).child(div().flex_1().min_h(px(0.0)).child(content)))
+            .child(div().flex_1().h_full().min_w(px(0.0)).flex().flex_col().child(div().flex_1().min_h(px(0.0)).child(content)))
             .child(self.resize_handle(cx))
             .children(self.sidebar_menu(cx))
             .children(self.on_server_notice(cx))
@@ -1324,18 +1322,6 @@ impl MainView {
                     ),
             )
             .into_any_element()
-    }
-
-    /// The banner of the newest bubble that waits for an answer, with "N more" opening the Notifications screen.
-    fn waiting_banner(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let waiting = self.state.read(cx).waiting.clone();
-        let banner = waiting.banner()?;
-        let more = banner.more_label().map(|label| {
-            ui::button("waiting-more", label, ui::palette().accent)
-                .on_click(cx.listener(|this, _, window, cx| this.select(NavItem::Notifications, window, cx)))
-                .into_any_element()
-        });
-        Some(crate::waiting_view::banner(&banner, &self.state, more))
     }
 
     /// "This file is on <server name>: <path>", with a Copy path button, for a file that the server owns and another computer holds.
@@ -1626,6 +1612,33 @@ mod settings_dialog_tests {
 
     fn selected(window: gpui::WindowHandle<MainView>, vcx: &mut VisualTestContext) -> NavItem {
         window.update(vcx, |view, _, _| view.nav().selected()).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_waiting_bubble_puts_no_band_above_a_screen_and_the_sidebar_counts_it(cx: &mut TestAppContext) {
+        use ironpet_shell_core::models::{Bubble, BubbleAction};
+        let (window, state, mut vcx) = open(cx);
+        let ask = Bubble {
+            id: "approval:t1".into(),
+            title: "Allow Bash?".into(),
+            subtitle: None,
+            body: Some("swift test".into()),
+            lines: vec![],
+            notification_id: None,
+            agent_id: None,
+            actions: vec![BubbleAction { id: "allow".into(), title: "Allow".into(), style: Some("primary".into()) }],
+        };
+        state.update(&mut vcx, |s, cx| {
+            s.waiting = ironpet_shell_core::waiting::Waiting::from_lists(&[ask], &[], true);
+            cx.notify();
+        });
+        for item in [NavItem::Chat, NavItem::Tasks, NavItem::Automations] {
+            show(window, &mut vcx, item);
+            let bar = vcx.debug_bounds("title-bar").unwrap_or_else(|| panic!("{item:?} draws its title bar"));
+            assert_eq!(bar.top(), px(0.0), "{item:?}: the title row is at the top of the window, with no band above it");
+            assert!(vcx.debug_bounds("waiting-banner").is_none(), "the band is gone");
+        }
+        assert_eq!(state.read_with(&vcx, |s, _| s.badges().notifications), 1);
     }
 
     #[gpui::test]
