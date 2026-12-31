@@ -130,6 +130,13 @@ struct State {
     public_certificate: bool,
 }
 
+/// A macOS permission the app can ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Accessibility,
+    ScreenRecording,
+}
+
 pub struct ToolService {
     /// One file for each group.
     switches: BTreeMap<Group, SwitchStore>,
@@ -235,11 +242,30 @@ impl ToolService {
     /// Asks the system for Screen Recording, once for this run of the app and only while it is not allowed. The Permissions toggle
     /// calls it when Screen is turned on, so the system's dialog shows while the person is at the page. Nothing from the server calls it.
     pub fn request_screen_access(&self) {
-        if let Some(source) = self.screen.get() {
-            if source.permission() == ScreenPermission::NotAllowed && !self.screen_asked.swap(true, Ordering::SeqCst) {
-                source.request();
+        self.ask_for(Ask::ScreenRecording);
+    }
+
+    /// Asks the system for one permission, under the same once-per-run rule as `request_screen_access` and `request_desktop_access`.
+    /// Returns true when it asked now. False means the permission is allowed, the system was asked earlier in this run, or this
+    /// computer has no such source. The Desktop agent page opens System Settings only on false.
+    pub fn ask_for(&self, ask: Ask) -> bool {
+        match ask {
+            Ask::Accessibility => {
+                let Some(source) = self.desktop.get() else { return false };
+                if source.permission() == ScreenPermission::NotAllowed && !self.desktop_asked.swap(true, Ordering::SeqCst) {
+                    source.request();
+                    return true;
+                }
+            }
+            Ask::ScreenRecording => {
+                let Some(source) = self.screen.get() else { return false };
+                if source.permission() == ScreenPermission::NotAllowed && !self.screen_asked.swap(true, Ordering::SeqCst) {
+                    source.request();
+                    return true;
+                }
             }
         }
+        false
     }
 
     /// Gives the service the way this computer reads and operates other apps. The app calls it once, before the first `start`. Without
@@ -251,11 +277,7 @@ impl ToolService {
     /// Asks the system for Accessibility, once for this run of the app and only while it is not allowed. The Permissions toggle calls it
     /// when Desktop control is turned on. Nothing from the server calls it.
     pub fn request_desktop_access(&self) {
-        if let Some(source) = self.desktop.get() {
-            if source.permission() == ScreenPermission::NotAllowed && !self.desktop_asked.swap(true, Ordering::SeqCst) {
-                source.request();
-            }
-        }
+        self.ask_for(Ask::Accessibility);
     }
 
     /// Gives the service the way this computer reaches Calendar and Reminders. Only the macOS app calls it, once, before the first
@@ -1199,6 +1221,40 @@ mod tests {
 
     fn desktop_source(permission: ScreenPermission, support: DesktopSupport) -> Arc<FakeDesktop> {
         Arc::new(FakeDesktop { permission: Mutex::new(permission), support, requests: Default::default(), released: Default::default() })
+    }
+
+    #[test]
+    fn ask_for_asks_once_per_run_reports_whether_it_asked_and_asks_nothing_when_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = ToolService::new(dir.path());
+        let desktop = desktop_source(ScreenPermission::NotAllowed, DesktopSupport::Available);
+        let screen = screen_source(ScreenPermission::NotAllowed, Support::Full);
+        service.set_desktop_source(desktop.clone());
+        service.set_screen_source(screen.clone());
+        assert!(service.ask_for(Ask::Accessibility));
+        assert!(!service.ask_for(Ask::Accessibility));
+        assert_eq!(desktop.requests.load(Ordering::SeqCst), 1);
+        assert_eq!(screen.requests.load(Ordering::SeqCst), 0);
+        assert!(service.ask_for(Ask::ScreenRecording));
+        assert!(!service.ask_for(Ask::ScreenRecording));
+        assert_eq!(screen.requests.load(Ordering::SeqCst), 1);
+        // The switch handlers' `request_*` share the same once-per-run flag.
+        service.request_desktop_access();
+        assert_eq!(desktop.requests.load(Ordering::SeqCst), 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let allowed = ToolService::new(dir.path());
+        let desktop = desktop_source(ScreenPermission::Allowed, DesktopSupport::Available);
+        let screen = screen_source(ScreenPermission::Allowed, Support::Full);
+        allowed.set_desktop_source(desktop.clone());
+        allowed.set_screen_source(screen.clone());
+        assert!(!allowed.ask_for(Ask::Accessibility) && !allowed.ask_for(Ask::ScreenRecording));
+        assert_eq!(desktop.requests.load(Ordering::SeqCst) + screen.requests.load(Ordering::SeqCst), 0);
+
+        // No source (Windows, Linux without one): nothing to ask.
+        let dir = tempfile::tempdir().unwrap();
+        let none = ToolService::new(dir.path());
+        assert!(!none.ask_for(Ask::Accessibility) && !none.ask_for(Ask::ScreenRecording));
     }
 
     #[test]
