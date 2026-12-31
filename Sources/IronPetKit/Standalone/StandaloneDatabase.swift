@@ -279,6 +279,15 @@ public final class StandaloneDatabase: @unchecked Sendable {
 }
 
 extension StandaloneDatabase {
+    /// Empties the cache of the server: every `standalone_` table, the change log and the record versions (so the next pull starts from an
+    /// empty vector) and the peer records. The phone's node id stays. For a phone that pairs with another server.
+    public func clearCache() throws {
+        try database.write { db in
+            let names = try db.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'standalone\\_%' ESCAPE '\\'").compactMap { $0[0] as? String }
+            for name in names + ["sync_changes", "sync_versions", "sync_peers"] { try db.execute("DELETE FROM \"\(name)\"") }
+        }
+    }
+
     /// Every change the phone logged, in order. For tests and for the peer sync of step 2.
     public func changes() throws -> [Change] { try database.read { try SyncLog.changes($0) } }
 }

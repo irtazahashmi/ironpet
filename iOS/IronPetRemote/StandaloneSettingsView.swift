@@ -2,15 +2,13 @@ import IronPetKit
 import SwiftUI
 import UIKit
 
-/// The settings the paired phone keeps itself: its name, the Macs it syncs with, Watch pairing and the meeting recordings. The
+/// The settings the paired phone keeps itself: its name, its server, Watch pairing and the meeting recordings. The
 /// Settings of the paired Mac (`PhoneSettingsView`) shows these sections below the Mac's own.
 struct PhoneSettingsSections: View {
     let app: AppModel
     let agent: StandaloneAgentModel
     let sync: StandaloneSync
     @State private var keepRecordings: KeepRecordings
-    /// Moves on every 30 s while Settings is open, so a Mac whose last success gets older than 2 minutes turns unreachable on screen.
-    @State private var now = Date()
 
     init(app: AppModel, agent: StandaloneAgentModel, sync: StandaloneSync) {
         self.app = app
@@ -22,11 +20,10 @@ struct PhoneSettingsSections: View {
     var body: some View {
         Group {
             Section("This device") { DeviceNameRow { sync.rename($0) } }
-            PairedDevicesSection(rows: sync.rows(thisDevice: PhoneDeviceName().current, now: now),
-                                 serverName: app.server?.displayName,
-                                 remove: { id in Task { await sync.remove(deviceID: id) } },
-                                 pair: {},
-                                 pairSheet: { [sync] in AnyView(PairDeviceSheet(paired: { try sync.add($0) })) })
+            if let server = app.server {
+                ServerSection(name: server.displayName, address: server.endpoint.baseURL.absoluteString, status: sync.serverStatus,
+                              pairSheet: { [sync] in AnyView(PairDeviceSheet(paired: { try sync.add($0) })) })
+            }
             if let device = app.device { WatchPairingSection(device: device) }
             Section {
                 Picker("Keep recordings", selection: $keepRecordings) {
@@ -42,12 +39,6 @@ struct PhoneSettingsSections: View {
         .onChange(of: keepRecordings) { _, value in
             agent.database.keepRecordings = value
             agent.removeExpiredAudio()
-        }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                now = Date()
-            }
         }
     }
 }

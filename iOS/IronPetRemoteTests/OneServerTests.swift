@@ -58,7 +58,6 @@ final class OneServerTests: XCTestCase {
         let items = try await agent.inbox.items()
         XCTAssertEqual(items.map(\.title), ["Call Anna"])
         XCTAssertEqual(store.loadAll().devices.map(\.deviceID), ["a"], "a run never removes the server")
-        XCTAssertEqual(sync.rows(thisDevice: "iPhone").count, 2)
         XCTAssertEqual(a.count("POST /v1/sync/push"), 0)
         XCTAssertTrue(a.requests.allSatisfy { $0.headers["x-ironpet-node"] == nil }, "the phone sends no node id")
         XCTAssertEqual(a.syncLog.all.filter { $0.nodeID != a.macNodeID }.count, 0, "the phone wrote nothing into the server's log")
@@ -198,6 +197,50 @@ final class OneServerTests: XCTestCase {
         other.completePairing(c)
         XCTAssertEqual(other.server?.deviceID, "c")
         XCTAssertEqual(other.pairings.devices.map(\.deviceID), ["c"])
+    }
+
+    /// S6b: pairing B replaces A. A leaves the Keychain, the cache and the queue are emptied, nothing goes to A, and the next pull fills the
+    /// cache from B.
+    func testPairingAnotherServerClearsTheCacheAndTheQueueAndPullsFromTheNewOne() async throws {
+        b.suggestions = [RemoteSuggestion(id: "inbox_bbbbbbbbbbbb", title: "From B")]
+        let store = MemoryCredentialStore(pairing("a", a))
+        let model = AppModel(store: store, resumeDefaults: defaults)
+        let agent = agent()
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        _ = try sync.edits.addTask(InboxForm(title: "Waiting for A"))
+        try await waitUntil { sync.waiting == 1 }
+        let before = try await agent.inbox.items()
+        XCTAssertEqual(before.map(\.title), ["Waiting for A"])
+
+        try sync.add(pairing("b", b))
+        XCTAssertEqual(store.loadAll().devices.map(\.deviceID), ["b"], "the Keychain holds only B")
+        XCTAssertEqual(sync.waiting, 0)
+        XCTAssertEqual(sync.queue.count, 0)
+        let cleared = try await agent.inbox.items()
+        XCTAssertEqual(cleared.map(\.title), [], "the cache of A is gone")
+        defer { sync.stop() }
+        sync.start()
+        try await waitUntil { sync.lastPulled != nil }
+        let items = try await agent.inbox.items()
+        XCTAssertEqual(items.map(\.title), ["From B"])
+        XCTAssertEqual(a.requests.count, 0, "nothing is sent to the old server")
+    }
+
+    /// S6a: the status line of the server row.
+    func testTheServerStatusLine() {
+        let locale = Locale(identifier: "de_DE")
+        let zone = TimeZone(identifier: "UTC")!
+        let morning = Date(timeIntervalSince1970: 7 * 3600 + 52 * 60)
+        func line(_ pulled: Date?, offline: Bool, waiting: Int) -> String {
+            ServerStatus.line(lastPulled: pulled, offline: offline, waiting: waiting, locale: locale, timeZone: zone)
+        }
+        // The leading zero follows the device's 12 or 24 hour setting, so the test takes either.
+        XCTAssertTrue(["Synced 07:52", "Synced 7:52"].contains(line(morning, offline: false, waiting: 0)))
+        XCTAssertEqual(line(morning, offline: true, waiting: 3), "Offline, 3 changes waiting")
+        XCTAssertEqual(line(morning, offline: true, waiting: 1), "Offline, 1 change waiting")
+        XCTAssertEqual(line(nil, offline: true, waiting: 0), "Offline")
+        XCTAssertEqual(line(nil, offline: false, waiting: 0), "Not synced yet")
+        XCTAssertEqual(ServerStatus.line(lastPulled: morning, offline: false, waiting: 0, locale: Locale(identifier: "en_US"), timeZone: zone), "Synced 7:52\u{202F}AM")
     }
 
     /// A pairing that is not saved leaves A the server.

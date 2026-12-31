@@ -72,7 +72,11 @@ final class StandaloneSync {
         runID += 1
         queue.use(pairing: Self.key(model?.server))
         knownEdits = queue.count
+        macChats.close()
+        reachable = nil
         refreshWaiting()
+        refreshHealth()
+        revision += 1
     }
 
     private func refreshWaiting() {
@@ -229,62 +233,40 @@ final class StandaloneSync {
     /// The user renamed this phone. The name is kept in `PhoneDeviceName`, which the pairing sends; nothing is logged.
     func rename(_ name: String) { revision += 1 }
 
-    /// The rows of the Devices section: this phone, then the server with its status.
-    func rows(thisDevice: String, now: Date = Date()) -> [DeviceRow] {
+    /// What the server row of Settings says about the server.
+    var serverStatus: String {
         _ = revision
-        guard let model else { return [] }
-        return DeviceRow.remoteRows(thisDevice: thisDevice, pairings: model.pairings, currentReachable: reachable)
+        return ServerStatus.line(lastPulled: lastPulled, offline: reachable == false, waiting: waiting)
     }
 
-    /// A computer paired from Settings. It replaces the server, and the tabs switch to it.
+    /// A server paired from Settings. It replaces the old one: the old pairing leaves the Keychain, the cache and the queue are emptied,
+    /// and the next pull fills the cache from the new one. Nothing is sent to the old server.
     func add(_ device: PairedDevice) throws {
-        try model?.addPairing(device)
+        guard let model else { return }
+        let replaces = model.server.map { $0.deviceID != device.deviceID || $0.token != device.token } ?? false
+        try model.addPairing(device)
+        if replaces { try? database.clearCache() }
         followPairing()
-        revision += 1
-    }
-
-    /// The user removed the server: the pairing goes, and `AppModel.forget` asks the server to forget this phone. What was pulled stays.
-    func remove(deviceID: String) async {
-        model?.forget(deviceID: deviceID)
-        followPairing()
-        macChats.close()
-        reachable = nil
-        refreshHealth()
-        revision += 1
+        syncNow()
     }
 }
 
-/// One line of a Devices section (mockup 04a): an icon, a name, a status line under it and an optional label at the end.
-struct DeviceRow: Identifiable, Equatable {
-    static let thisDeviceID = "this-device"
-
-    var id: String
-    var name: String
-    var kind: SyncPeerKind
-    var status: String?
-    /// "This device", or "In use" for the Mac the phone talks to.
-    var trailing: String?
-
-    var isThisDevice: Bool { id == Self.thisDeviceID }
-    var symbol: String {
-        switch kind {
-        case .phone: return "iphone"
-        case .mac, .windows: return "laptopcomputer"
-        case .watch: return "applewatch"
+/// The status line of the server row in Settings.
+enum ServerStatus {
+    /// "Synced 07:52", "Offline, 3 changes waiting", "Offline, 1 change waiting", "Offline" or "Not synced yet". A server that did not
+    /// answer is offline whatever was pulled before.
+    static func line(lastPulled: Date?, offline: Bool, waiting: Int, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        if offline {
+            switch waiting {
+            case 0: return "Offline"
+            case 1: return "Offline, 1 change waiting"
+            default: return "Offline, \(waiting) changes waiting"
+            }
         }
-    }
-
-    /// The list while no sync runs: this phone, then the paired server. The phone talks to one server and keeps no sync state, so
-    /// only that Mac has a status, from the last answer it gave.
-    static func remoteRows(thisDevice: String, pairings: PairedDevices, currentReachable: Bool?) -> [DeviceRow] {
-        var rows = [DeviceRow(id: thisDeviceID, name: thisDevice, kind: .phone, status: SyncPeerState.reachable.label(), trailing: "This device")]
-        let current = pairings.current?.deviceID
-        for device in pairings.devices {
-            let inUse = device.deviceID == current
-            let status = inUse ? currentReachable.map { $0 ? "Reachable" : "Unreachable" } : nil
-            rows.append(DeviceRow(id: device.deviceID, name: device.displayName, kind: .mac, status: status, trailing: inUse ? "In use" : nil))
-        }
-        return rows
+        guard let lastPulled else { return "Not synced yet" }
+        var style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)
+        style.locale = locale
+        return "Synced \(lastPulled.formatted(style))"
     }
 }
 

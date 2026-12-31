@@ -46,7 +46,7 @@ When the keys are in, the screen switches the old app's login item off and remov
 | Paired iPhones | They keep working with no new pairing. The desktop app uses the same certificate (`~/.ironpet/remote/identity.key`), the same device tokens and the same address and port the old app listened on |
 | Agent hooks and the login item | The take-over removes the old app's login item and hooks when you leave the switch on. The server installs hooks for the agents you track, as the old app did, so the pet shows their sessions. The old app puts its own hooks back when you open it again |
 
-The desktop app's phone front announces the computer on the local network as the old app did, so a new phone lists it under Pair a computer and a paired phone finds it again after its address changes. macOS asks once whether the app may use the local network.
+The desktop app's phone front announces the computer on the local network as the old app did, so a new phone lists it under Pair with another server and a paired phone finds it again after its address changes. macOS asks once whether the app may use the local network.
 
 ## What the desktop app does on a Mac
 

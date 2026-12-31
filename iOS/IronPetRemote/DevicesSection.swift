@@ -2,75 +2,43 @@ import IronPetKit
 import SwiftUI
 import UIKit
 
-/// The Paired devices section of mockup 04a: this phone, then the computer it is paired with and any that is leaving, swipe to Remove, and Pair a computer.
-/// Settings and the Device sheet both show it.
-struct PairedDevicesSection: View {
-    let rows: [DeviceRow]
-    /// The name of the computer this phone is paired with. When set, "Pair a computer" asks first, because the new computer replaces it.
-    var serverName: String?
-    let remove: (String) -> Void
-    let pair: () -> Void
-    /// When set, the button opens this sheet itself. The sheet belongs to the one button because a sheet attached to a group of rows is
-    /// attached to every row, and SwiftUI then dismisses it again.
-    var pairSheet: (() -> AnyView)?
+/// The server section of Settings: the server's name, its address, its status and "Pair with another server". The Device sheet and the
+/// Settings of the paired phone both show it.
+struct ServerSection: View {
+    let name: String
+    let address: String
+    /// "Synced 07:52", "Offline, 3 changes waiting" or "Not synced yet" (`ServerStatus`).
+    let status: String
+    /// Opens the pairing sheet. The sheet belongs to the one button because a sheet attached to a group of rows is attached to every
+    /// row, and SwiftUI then dismisses it again.
+    let pairSheet: () -> AnyView
     @State private var showsPairSheet = false
     @State private var confirmsReplace = false
 
     var body: some View {
         Section {
-            ForEach(rows) { row in
-                if row.isThisDevice {
-                    label(row)
-                } else {
-                    label(row)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button("Remove", role: .destructive) { remove(row.id) }.accessibilityIdentifier("device-remove-\(row.id)")
-                    }
-                }
-            }
-            Button("Pair a computer") { if serverName != nil { confirmsReplace = true } else { startPairing() } }
-                .accessibilityIdentifier("pair-new-device")
-                .sheet(isPresented: $showsPairSheet) { pairSheet?() }
-                .confirmationDialog(replaceTitle, isPresented: $confirmsReplace, titleVisibility: .visible) {
-                    Button("Pair a new computer") { startPairing() }.accessibilityIdentifier("pair-replace-confirm")
+            LabeledContent("Name", value: name).accessibilityIdentifier("server-name")
+            LabeledContent("Address", value: address).accessibilityIdentifier("server-address")
+            LabeledContent("Status", value: status)
+                .accessibilityLabel("Status, \(status)")
+                .accessibilityIdentifier("server-status")
+            Button("Pair with another server") { confirmsReplace = true }
+                .accessibilityIdentifier("pair-another-server")
+                .sheet(isPresented: $showsPairSheet) { pairSheet() }
+                .confirmationDialog("Replace \(name)?", isPresented: $confirmsReplace, titleVisibility: .visible) {
+                    Button("Pair another server") { showsPairSheet = true }.accessibilityIdentifier("pair-replace-confirm")
                     Button("Cancel", role: .cancel) {}.accessibilityIdentifier("pair-replace-cancel")
                 } message: {
-                    Text("This iPhone works with one computer. Pairing a new one removes \(serverName ?? ""). What this iPhone already pulled stays until the new computer's data replaces it.")
+                    Text("This iPhone works with one server. Pairing another removes \(name), what this iPhone pulled from it and the changes still waiting for it.")
                 }
         } header: {
-            Text("Paired devices")
-        } footer: {
-            Text("Swipe a device to remove it.")
+            Text("Server")
         }
-    }
-
-    private var replaceTitle: String { "Replace \(serverName ?? "")?" }
-
-    private func startPairing() { if pairSheet != nil { showsPairSheet = true } else { pair() } }
-
-    private func label(_ row: DeviceRow) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Label(row.name, systemImage: row.symbol).labelStyle(DeviceLabelStyle())
-                if let status = row.status { Text(status).font(.footnote).foregroundStyle(.secondary) }
-            }
-            Spacer()
-            if let trailing = row.trailing { Text(trailing).foregroundStyle(.secondary) }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("device-row-\(row.id)")
     }
 }
 
-/// The icon close to the name, as in the mockup, instead of the list's icon column.
-private struct DeviceLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) { configuration.icon.font(.body); configuration.title }
-    }
-}
-
-/// The pairing steps: the Macs found on the network, the address field, Scan and the pasted link. The first screen and the "Pair a
-/// computer" sheet show it.
+/// The pairing steps: the Macs found on the network, the address field, Scan and the pasted link. The first screen and the "Pair with another
+/// server" sheet show it.
 struct PairingForm: View {
     let pairing: PairingModel
     let ask: AskPairingModel
@@ -97,7 +65,7 @@ struct PairingForm: View {
     }
 }
 
-/// "Pair a computer": the pairing steps in a sheet. A phone only pairs to a Mac (decision 4 of sync step 3), so the link is always a Mac's.
+/// "Pair with another server": the pairing steps in a sheet.
 struct PairDeviceSheet: View {
     let paired: (PairedDevice) throws -> Void
     @State private var pairing: PairingModel
@@ -117,7 +85,7 @@ struct PairDeviceSheet: View {
             ScrollView {
                 PairingForm(pairing: pairing, ask: ask, error: error).padding()
             }
-            .navigationTitle("Pair a computer")
+            .navigationTitle("Pair with another server")
             .navigationBarTitleDisplayMode(.inline)
             .themedScreen()
             .toolbar {
@@ -196,24 +164,18 @@ struct UnpairedView: View {
 }
 
 #if DEBUG
-/// The standalone Settings' Devices section with sample data, for screenshots (`--preview-devices`). Nothing is read or paired.
-struct DevicesPreview: View {
+/// The server section in its three states with sample data, for screenshots (`--preview-server`). Nothing is read or paired.
+struct ServerSectionPreview: View {
     var body: some View {
-        let now = Date()
-        let calendar = Calendar.current
-        // 09:12 today, as in the mockup, or ten minutes ago before then: a last success in the future would read as reachable.
-        let morning = min(calendar.date(bySettingHour: 9, minute: 12, second: 0, of: now) ?? now, now.addingTimeInterval(-600))
-        let records = [
-            SyncPeerRecord(nodeID: "node_00000000000000aa", name: "MacBook Pro", kind: .mac, direction: .outbound, deviceID: "a", lastSuccess: now),
-            SyncPeerRecord(nodeID: "node_00000000000000bb", name: "Studio test", kind: .mac, direction: .outbound, deviceID: "b", lastSuccess: morning,
-                           unreachableSince: morning),
-        ]
-        let pairings = PairedDevices(records.prefix(1).map {
-            PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.20:7443")!), token: "", deviceID: $0.deviceID ?? "", nodeID: $0.nodeID, name: $0.name)
-        })
+        let synced = Calendar.current.date(bySettingHour: 7, minute: 52, second: 0, of: Date()) ?? Date()
+        let states = [ServerStatus.line(lastPulled: synced, offline: false, waiting: 0),
+                      ServerStatus.line(lastPulled: synced, offline: true, waiting: 3),
+                      ServerStatus.line(lastPulled: nil, offline: false, waiting: 0)]
         return NavigationStack {
             Form {
-                PairedDevicesSection(rows: DeviceRow.remoteRows(thisDevice: "iPhone", pairings: pairings, currentReachable: true), serverName: "MacBook Pro", remove: { _ in }, pair: {})
+                ForEach(states, id: \.self) { status in
+                    ServerSection(name: "MacBook Pro", address: "https://192.168.1.20:7443", status: status, pairSheet: { AnyView(EmptyView()) })
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

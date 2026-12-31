@@ -45,7 +45,7 @@ struct AppTabs: View {
         dashboards.local = LocalDashboards(database: phone.agent.database)
         dashboards.localOnly = true
         let pairings = { [weak sync = phone.sync] in sync?.pairings ?? [] }
-        dashboards.hostClient = { DashboardHostRoute.resolve(host: $0.host, hostName: $0.hostName, pairings: pairings(), current: pairing.deviceID).client }
+        dashboards.hostClient = { DashboardHostRoute.resolve(host: $0.host, hostName: $0.hostName, pairings: pairings()).client }
         _dashboards = State(initialValue: dashboards)
         let agents = AgentsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
         // A pairing made before node ids were exchanged learns its Mac's node at the first sync, so the node is read at each load.
@@ -202,7 +202,7 @@ struct AppTabs: View {
         // The Mac that runs the dashboard answers it, whichever Mac the phone chats with. Without a pairing to it, or while it does
         // not answer, the saved view shows read-only.
         let saved = (try? local.view(id))?.dashboard
-        let route = DashboardHostRoute.resolve(host: saved?.host, hostName: saved?.hostName, pairings: phone.sync.pairings, current: live.pairing.deviceID)
+        let route = DashboardHostRoute.resolve(host: saved?.host, hostName: saved?.hostName, pairings: phone.sync.pairings)
         let viewModel: DashboardViewModel
         if let client = route.client {
             viewModel = DashboardViewModel(id: id, client: client, events: SharedEventSource(EventConnection(client: client)),

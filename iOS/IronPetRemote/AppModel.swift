@@ -51,8 +51,8 @@ final class AppModel {
         return pairings.current
     }
 
-    /// A computer paired from Settings ("Pair a computer"). It replaces the server, and the tabs switch to it. What was pulled from the
-    /// server before stays in the cache until the pull of the new one has replaced it.
+    /// A server paired from Settings ("Pair with another server"). It replaces the server, and the tabs switch to it. Nothing is sent
+    /// to the old one; `StandaloneSync.add` empties the cache and the queue.
     func addPairing(_ device: PairedDevice) throws {
         let before = store.loadAll().current?.deviceID
         let devices = PairedDevices([device], currentID: device.deviceID)
@@ -61,7 +61,7 @@ final class AppModel {
         if before != device.deviceID { usePairing(device) }
     }
 
-    /// Forgets the pairing on this phone: its token leaves the Keychain. Returns the pairing, so the caller can tell the server. With
+    /// Forgets the pairing on this phone: its token leaves the Keychain. Nothing is sent to the server. With
     /// none left the phone shows the pairing screen.
     @discardableResult
     func removePairing(deviceID: String) -> PairedDevice? {
@@ -73,13 +73,6 @@ final class AppModel {
         pairings = store.loadAll()
         if wasCurrent, case .paired = phase { usePairing(pairings.current) }
         return device
-    }
-
-    /// Removes the pairing on this phone and then asks the server to forget the phone (`DELETE /v1/devices/me`) once. A server that
-    /// cannot be reached keeps the row until the user removes it there. Data already synced stays.
-    func forget(deviceID: String) {
-        guard let device = removePairing(deviceID: deviceID) else { return }
-        Task { try? await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf() }
     }
 
     /// Shows the tabs for another Mac, or the phone's own when there is none. The resume point, the chat cache and the pet's widget and Live

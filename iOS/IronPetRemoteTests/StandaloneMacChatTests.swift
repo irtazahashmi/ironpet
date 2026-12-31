@@ -100,7 +100,8 @@ final class StandaloneMacChatTests: XCTestCase {
         sync.start()
         try await waitUntil { sync.health.stripVisible }
         sync.macChats.show(MacChatTarget(pairing: pairing, agentID: nil))
-        await sync.remove(deviceID: server.deviceID)
+        model.removePairing(deviceID: server.deviceID)
+        sync.followPairing()
         XCTAssertFalse(sync.health.stripVisible)
         XCTAssertNil(sync.health.failingSince)
         XCTAssertNil(sync.macChats.open)

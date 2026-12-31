@@ -247,15 +247,6 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(store.loadAll().devices, [mac("a")], "the others are gone from the Keychain")
     }
 
-    /// The Devices rows show the phone and its server, with the server's last answer.
-    func testTheDeviceRowsShowThePhoneAndItsServer() {
-        let rows = DeviceRow.remoteRows(thisDevice: "iPhone", pairings: PairedDevices([mac("a")]), currentReachable: true)
-        XCTAssertEqual(rows.map(\.name), ["iPhone", "Mac a"])
-        XCTAssertEqual(rows.map(\.trailing), ["This device", "In use"])
-        XCTAssertEqual(rows[1].status, "Reachable")
-        XCTAssertEqual(DeviceRow.remoteRows(thisDevice: "iPhone", pairings: PairedDevices([mac("a")]), currentReachable: false)[1].status, "Unreachable")
-    }
-
     /// Removing the server drops the pairing, keeps what was pulled, and shows the pairing screen.
     func testRemovingTheServerKeepsTheCacheAndShowsThePairingScreen() async throws {
         let store = MemoryCredentialStore()
@@ -264,8 +255,8 @@ final class StandaloneModeTests: XCTestCase {
         try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
         let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         try sync.add(mac("a"))
-        XCTAssertEqual(sync.rows(thisDevice: "iPhone").map(\.name), ["iPhone", "Mac a"])
-        await sync.remove(deviceID: "a")
+        model.removePairing(deviceID: "a")
+        sync.followPairing()
         XCTAssertEqual(store.loadAll().devices, [])
         XCTAssertEqual(model.phase, .unpaired)
         let items = try await agent.inbox.items()

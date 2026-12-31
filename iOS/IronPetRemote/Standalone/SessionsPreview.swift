@@ -65,9 +65,6 @@ struct SessionsPreview: View {
                         seeded.agent.meetingRecorder.loadPreview(notes: "- ship Friday, not Monday\n- ask Ana about pricing")
                     }
                 }
-        } else if ProcessInfo.processInfo.arguments.contains("--preview-pairing-summary") {
-            // The sheet after a first sync with the MacBook Pro, with sample counts.
-            StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac)
         } else {
             StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac)
                 .environment(\.macBackground, MacBackground(id: Self.argument("--preview-background") ?? ChatBackgrounds.defaultID))

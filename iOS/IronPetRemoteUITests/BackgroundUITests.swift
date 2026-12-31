@@ -179,4 +179,24 @@ final class BackgroundUITests: XCTestCase {
             back.tap()
         }
     }
+
+    // #1392 S6: Settings shows the one server and its status, has no list of paired devices, and asks before it pairs another.
+    func testSettingsShowsTheOneServerAndAsksBeforePairingAnother() {
+        pair()
+        openSettings()
+        reveal("pair-another-server")
+        XCTAssertTrue(any("server-name").exists)
+        XCTAssertTrue(any("server-address").exists)
+        let status = any("server-status")
+        XCTAssertTrue(status.exists)
+        XCTAssertTrue(status.label.contains("Synced") || status.label.contains("Not synced yet"), "the status reads \(status.label)")
+        XCTAssertFalse(app.staticTexts["Paired devices"].exists)
+        XCTAssertFalse(any("pair-new-device").exists)
+        any("pair-another-server").tap()
+        XCTAssertTrue(app.buttons["Pair another server"].firstMatch.appears(timeout: 10), "the confirmation asks before it replaces the server")
+        app.buttons["Pair another server"].firstMatch.tap()
+        XCTAssertTrue(any("pair-device-sheet").appears(timeout: 10))
+        app.buttons["pair-device-cancel"].tap()
+        XCTAssertTrue(any("server-name").appears(timeout: 10), "Cancel leaves the server as it was")
+    }
 }
