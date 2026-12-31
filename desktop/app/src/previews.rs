@@ -3050,7 +3050,7 @@ const AGENTS_SCROLL: f32 = 820.0;
 const SESSIONS_SCROLL: f32 = 1400.0;
 
 /// The Inbox preview with nothing special open: By date, as the Mac shows it first.
-const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None, scrolled: None, calendar: None, labels_menu: false, details_title: None };
+const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None, scrolled: None, calendar: None, labels_menu: false, details_title: None, panel_labels: false };
 
 const SHOTS: &[Shot] = &[
     Shot {
@@ -3621,6 +3621,20 @@ const SHOTS: &[Shot] = &[
         onboarding_step: None,
         chat: None,
         inbox: Some(crate::tasks_view::PreviewCase { labels_menu: true, ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-details-labels",
+        item: NavItem::Tasks,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { details: Some("t1"), panel_labels: true, ..PC }),
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,

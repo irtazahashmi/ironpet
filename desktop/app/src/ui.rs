@@ -392,7 +392,13 @@ pub fn content_width() -> f32 {
 /// The side padding of a scroll area whose content is at most `max` wide and centred, and at least `least`. The scroll area itself
 /// stays as wide as the window.
 pub fn gutter_for(max: f32, least: f32) -> gpui::Pixels {
-    px(((CONTENT_WIDTH.with(|w| w.get()) - max) / 2.0).max(least))
+    gutter_in(CONTENT_WIDTH.with(|w| w.get()), max, least)
+}
+
+/// The side padding of a scroll area in a pane `pane` wide. A screen with a panel beside its list passes the list pane's width, not
+/// the window's, so the list keeps its column when the pane has room and fills the pane otherwise.
+pub fn gutter_in(pane: f32, max: f32, least: f32) -> gpui::Pixels {
+    px(((pane - max) / 2.0).max(least))
 }
 
 /// The side padding that keeps a list or a page to the Mac's 768 px column.
@@ -514,6 +520,76 @@ pub fn view_header(title: impl Into<SharedString>) -> Div {
             .font_weight(gpui::FontWeight::BOLD)
             .child(title.into()),
     )
+}
+
+/// The header of a detail page: a back arrow and the name of the view it came from at the left, then `actions` at the right. It is
+/// the pinned title bar, so the page's body holds no back link and no action buttons. Esc goes back too: the page's root handles it.
+pub fn detail_header(
+    back_label: impl Into<SharedString>,
+    on_back: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    actions: Vec<gpui::AnyElement>,
+) -> Div {
+    let p = palette();
+    let label: SharedString = back_label.into();
+    let back = div()
+        .id("back")
+        .debug_selector(|| "detail-back".to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .h(px(28.0))
+        .pl_1()
+        .pr_2()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|s| s.bg(field_hover_fill()))
+        .role(gpui::Role::Button)
+        .aria_label(format!("Back to {label}"))
+        .whitespace_nowrap()
+        .text_size(crate::ui::tpx(15.0))
+        .font_weight(gpui::FontWeight::BOLD)
+        .child(gpui::svg().path("icons/chevron-left.svg").size(px(16.0)).flex_none().text_color(rgb(p.text)))
+        .child(label)
+        .on_click(on_back);
+    let actions = div().debug_selector(|| "detail-actions".to_string()).flex_none().flex().items_center().gap_2().children(actions);
+    bar().gap_2().child(back).child(div().flex_1()).child(actions)
+}
+
+/// Whether a key press is Esc, which goes back from a detail page as the Mac's `.cancelAction`.
+pub fn is_escape(event: &gpui::KeyDownEvent) -> bool {
+    event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
+}
+
+/// A group of rows on one rounded panel, as the automation details draw it: radius 10, a hairline border and a faint fill.
+pub fn panel_card() -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(divider())
+        .bg(gpui::rgba((palette().field_bg << 8) | 0x66))
+        .overflow_hidden()
+}
+
+/// The small caps title bar above a panel.
+pub fn panel_title(title: impl Into<SharedString>) -> Div {
+    let p = palette();
+    let title: SharedString = title.into();
+    div()
+        .flex_none()
+        .min_h(px(22.0))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded_md()
+        .bg(gpui::rgba((p.field_bg << 8) | 0x55))
+        .text_size(crate::ui::tpx(11.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(p.muted))
+        .child(SharedString::from(title.to_uppercase()))
 }
 
 /// The search field of a header: a magnifier and the input, 210 px wide.
@@ -798,6 +874,23 @@ pub fn runtime_card(
         }))
 }
 
+/// Test helper: the back control and the actions of a detail page sit inside the pinned title bar, back first.
+#[cfg(test)]
+pub(crate) fn assert_detail_header(vcx: &mut gpui::VisualTestContext, also_inside: &[&'static str]) {
+    let bar = vcx.debug_bounds("title-bar").expect("the title bar is drawn");
+    let back = vcx.debug_bounds("detail-back").expect("the back arrow is drawn");
+    let actions = vcx.debug_bounds("detail-actions").expect("the actions are drawn");
+    let inside = |b: gpui::Bounds<gpui::Pixels>| bar.contains(&b.origin) && bar.contains(&b.bottom_right());
+    assert!(inside(back), "the back arrow is in the bar: {back:?} in {bar:?}");
+    assert!(inside(actions), "the actions are in the bar: {actions:?} in {bar:?}");
+    assert!(back.right() <= actions.left(), "the back arrow is at the left and the actions at the right");
+    assert!(back.left() < bar.left() + px(40.0), "the back arrow starts at the bar's left edge");
+    for name in also_inside {
+        let b = vcx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
+        assert!(inside(b) && actions.contains(&b.origin), "{name} is an action in the bar: {b:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -880,6 +973,20 @@ mod tests {
     fn each_mode_picks_its_palette() {
         assert_eq!(palette_for(Mode::Light).content_bg, LIGHT.content_bg);
         assert_eq!(palette_for(Mode::Dark).content_bg, DARK.content_bg);
+    }
+
+    #[test]
+    fn a_pane_beside_a_panel_gets_its_own_gutter_and_not_the_windows() {
+        // A 1,400 px window with a 340 px panel leaves a 1,060 px pane: the 768 column is centred in it.
+        assert_eq!(gutter_in(1060.0, 768.0, 12.0), px(146.0));
+        // At 768 + 2 x 12 the column just fits, and under it the pane is filled with the least padding.
+        assert_eq!(gutter_in(792.0, 768.0, 12.0), px(12.0));
+        assert_eq!(gutter_in(600.0, 768.0, 12.0), px(12.0));
+        assert_eq!(gutter_in(600.0, 768.0, 16.0), px(16.0));
+        // The window's own gutter is the same rule with the window's width.
+        set_content_width(1400.0);
+        assert_eq!(gutter(12.0), gutter_in(1400.0, 768.0, 12.0));
+        set_content_width(0.0);
     }
 
     #[test]

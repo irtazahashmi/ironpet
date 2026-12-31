@@ -260,10 +260,16 @@ impl ScreenView {
         list.into_any_element()
     }
 
+    /// Back from a capture to the list.
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        self.model.close();
+        cx.notify();
+    }
+
     fn detail_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let offset = self.offset();
-        let mut page = div().id("screen-capture").flex_1().overflow_y_scroll().px(ui::gutter(16.0)).flex().flex_col().gap_3();
+        let mut page = div().id("screen-capture").flex_1().overflow_y_scroll().px(ui::gutter(16.0)).pt(ui::under_header(12.0)).pb_4().flex().flex_col().gap_3();
         match self.model.capture() {
             None => page = page.child(ui::muted("Loading")),
             Some(Err(e)) => page = page.child(div().text_sm().text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
@@ -300,28 +306,13 @@ impl ScreenView {
             }
         }
         div()
+            .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                div().flex().items_center().gap_2().px(ui::gutter(16.0)).pt_3().child(
-                    div()
-                        .id("back")
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .cursor_pointer()
-                        .child(gpui::svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                        .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Screen"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.model.close();
-                            cx.notify();
-                        })),
-                ),
-            )
             .child(page)
+            .child(ui::pinned(ui::detail_header("Screen", cx.listener(|this, _, _, cx| this.go_back(cx)), Vec::new())))
             .into_any_element()
     }
 }
@@ -360,6 +351,13 @@ impl Render for ScreenView {
         div()
             .id("screen")
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc goes back from a capture, as the Mac's `.cancelAction`.
+                if ui::is_escape(event) && this.model.open_id().is_some() {
+                    this.go_back(cx);
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -378,5 +376,36 @@ impl Render for ScreenView {
                     .text_color(rgb(if is_error { p.bad } else { p.muted }))
                     .child(SharedString::from(status))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use gpui::TestAppContext;
+    use ironpet_shell_core::screen::Capture;
+
+    use super::*;
+
+    #[gpui::test]
+    fn an_open_capture_has_a_pinned_header_with_a_back_arrow_and_esc_goes_back(cx: &mut TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            let mut view = ScreenView::new(state.clone(), window, cx);
+            view.model.open(7);
+            view.model.apply_capture(7, Ok(Capture { id: 7, app: "Safari".into(), window: "Docs".into(), text: Some("hello".into()), ..Capture::default() }));
+            view
+        });
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        vcx.run_until_parked();
+        ui::assert_detail_header(vcx, &[]);
+        let focus = view.read_with(vcx, |view, _| view.focus.clone());
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        vcx.simulate_keystrokes("escape");
+        assert!(view.read_with(vcx, |view, _| view.model.open_id().is_none()), "Esc went back to the list");
+        crate::ui::set_content_width(0.0);
     }
 }

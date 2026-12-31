@@ -283,6 +283,29 @@ pub fn entry_blocks(body: &str) -> Vec<Block> {
         .collect()
 }
 
+/// One panel of the open day: a project's heading and what follows it. Blocks before the first heading have no title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// The heading's text, without its looks.
+    pub title: Option<String>,
+    pub blocks: Vec<Block>,
+}
+
+/// The day's blocks split at each heading. A heading with nothing after it is still a section, so no title is lost.
+pub fn sections(blocks: &[Block]) -> Vec<Section> {
+    let mut found: Vec<Section> = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Heading { spans, .. } => found.push(Section { title: Some(transcript::plain_text(spans)), blocks: Vec::new() }),
+            other => match found.last_mut() {
+                Some(section) => section.blocks.push(other.clone()),
+                None => found.push(Section { title: None, blocks: vec![other.clone()] }),
+            },
+        }
+    }
+    found
+}
+
 /// The open day, ready to draw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Detail {
@@ -544,6 +567,19 @@ mod tests {
 
     fn day(key: &str, finalized: bool) -> Day {
         Day { day: key.into(), finalized, updated: "2026-12-03T17:30:00Z".into(), ..Day::default() }
+    }
+
+    #[test]
+    fn a_day_splits_into_one_section_per_heading() {
+        let body = "Morning notes\n\n**IronPet**\n\n- Fixed the picker\n- Reviewed #12\n\n**Herdr**\n\nPaired on the plan\n\n**Meetings and tasks**\n";
+        let found = sections(&entry_blocks(body));
+        let titles: Vec<Option<&str>> = found.iter().map(|s| s.title.as_deref()).collect();
+        assert_eq!(titles, [None, Some("IronPet"), Some("Herdr"), Some("Meetings and tasks")]);
+        assert_eq!(found[0].blocks.len(), 1, "the lead-in has no title");
+        assert_eq!(found[1].blocks.len(), 1, "the list is one block, under IronPet");
+        assert_eq!(found[2].blocks.len(), 1);
+        assert!(found[3].blocks.is_empty(), "a heading with nothing after it is still a panel");
+        assert!(sections(&[]).is_empty());
     }
 
     #[test]
