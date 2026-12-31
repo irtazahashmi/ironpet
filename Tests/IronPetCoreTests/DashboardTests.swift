@@ -193,7 +193,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(ran.value, 0)
         let present = try Self.makeExistingFile()
         defer { try? FileManager.default.removeItem(atPath: present) }
-        let there = try await DashboardRuntime.render(script: script.replacingOccurrences(of: missing, with: present), data: [:], allowed: ["run:\(present)"], host: host)
+        let there = try await DashboardRuntime.render(script: script.replacingOccurrences(of: missing, with: present.replacingOccurrences(of: "\\", with: "\\\\")), data: [:], allowed: ["run:\(present)"], host: host)
         XCTAssertEqual(there.root.children?.first?.text, "null", "a file that exists runs as before")
         XCTAssertEqual(ran.value, 1)
     }
