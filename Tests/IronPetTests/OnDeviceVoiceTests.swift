@@ -719,3 +719,84 @@ final class ModelsPageModelsTests: XCTestCase {
         XCTAssertNil(FixedModelRow.status(.ready))
     }
 }
+
+/// #1383: the engine is registered when Parakeet or Kokoro is on disk, because each engine call checks its own model.
+@MainActor
+final class OnDeviceVoiceEngineRegistrationTests: XCTestCase {
+    private final class Box { var present: Set<OnDeviceVoiceModels.Kind> = [] }
+    private typealias Kind = OnDeviceVoiceModels.Kind
+
+    override func setUp() async throws { OnDeviceSpeech.shared.engine = nil }
+    override func tearDown() async throws { OnDeviceSpeech.shared.engine = nil }
+
+    /// Models whose recorded-ready flags and files match `ready`, with the real engine object (it loads no model until used).
+    private func models(ready: Set<Kind>, files: Box = Box()) -> OnDeviceVoiceModels {
+        let defaults = makeTestDefaults("ironpet.test.ondevice.engine").defaults
+        for kind in ready { defaults.set(true, forKey: "onDeviceVoiceReady." + kind.rawValue) }
+        files.present = ready
+        return OnDeviceVoiceModels(
+            defaults: defaults, engine: FluidSpeechEngine(),
+            download: { kind, _ in files.present.insert(kind) },
+            filesPresent: { files.present.contains($0) },
+            deleteFiles: { files.present.remove($0) },
+            bytesOnDisk: { _ in 0 })
+    }
+
+    func testParakeetAloneRegistersTheEngineButIsNotReady() async {
+        let models = models(ready: [.transcription])
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertFalse(models.isReady)
+    }
+
+    func testKokoroAloneRegistersTheEngineAndNeitherDoesNot() async {
+        _ = models(ready: [.speech])
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        OnDeviceSpeech.shared.engine = nil
+        _ = models(ready: [])
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+    }
+
+    func testEngineStaysWhenKokoroFinishesAndWakeWordStartsOnlyOnce() async {
+        let files = Box()
+        let models = models(ready: [], files: files)
+        var started = 0
+        models.engineReady = { started += 1 }
+        models.download(.transcription)
+        await models.waitForDownloads()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertEqual(started, 1)
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertEqual(started, 1, "Kokoro finishing does not start the wake word again")
+        XCTAssertTrue(models.isReady)
+    }
+
+    func testWakeWordDoesNotStartWhenOnlyKokoroBecomesReady() async {
+        let models = models(ready: [])
+        var started = 0
+        models.engineReady = { started += 1 }
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertEqual(started, 0, "the wake word needs Parakeet")
+    }
+
+    func testRemovingOneModelKeepsTheEngineUntilTheOtherIsGone() async {
+        let models = models(ready: [.transcription, .speech])
+        await models.remove(.transcription)
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        await models.remove(.speech)
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+    }
+
+    func testRefreshAndFailureFollowTheSameRule() async {
+        let files = Box()
+        let models = models(ready: [.transcription, .speech], files: files)
+        files.present.remove(.transcription)
+        models.refresh()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine, "Kokoro is still on disk")
+        models.markSpeechFailed("broken")
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+    }
+}
