@@ -44,6 +44,7 @@ final class RemoteInboxEditTests: XCTestCase {
         XCTAssertEqual(api.tasks.suggestions.first { $0.id == id }?.labels, [])
         XCTAssertThrowsError(try route.edit(id, ["title": " "])) { XCTAssertEqual(RemoteFailure($0).status, 400) }
         XCTAssertThrowsError(try route.edit(id, ["title": 3])) { XCTAssertEqual(RemoteFailure($0).status, 400) }
+        XCTAssertThrowsError(try route.edit(id, ["due": 5])) { XCTAssertEqual(RemoteFailure($0).status, 400) }
         XCTAssertEqual(api.tasks.suggestions.first { $0.id == id }?.title, "B")
     }
 

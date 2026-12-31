@@ -121,6 +121,7 @@ package struct RemoteTasks {
         -> (title: String, notes: String, due: String?, labels: [String]) {
         if let labels = args["labels"], !(labels is [String]) { throw RemoteFailure.invalid("labels must be a list of text") }
         if let notes = args["notes"], !(notes is String) { throw RemoteFailure.invalid("notes must be text") }
+        if let raw = args["due"], !(raw is String), !(raw is NSNull) { throw RemoteFailure.invalid("due must be text") }
         let due: String?
         if let raw = args["due"] as? String { due = raw.trimmingCharacters(in: .whitespaces).isEmpty ? nil : raw } else if args["due"] is NSNull { due = nil } else { due = current?.due }
         return (title, args["notes"] as? String ?? current?.notes ?? "", due, args["labels"] as? [String] ?? current?.labels ?? [])
