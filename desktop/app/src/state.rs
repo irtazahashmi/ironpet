@@ -89,6 +89,9 @@ pub struct AppState {
     pub setup: Option<Setup>,
     /// The Keyboard shortcuts page changed a shortcut. The loop that owns the OS registrations registers them all again.
     pub shortcuts_changed: bool,
+    /// A shortcut field on the Keyboard shortcuts page is recording keys. The loop releases the global shortcuts meanwhile, so the keys
+    /// pressed do not run what they are bound to, and registers them again after.
+    pub shortcut_recording: bool,
     /// Presses of the voice note and spoken message shortcuts that the chat window has not handled yet.
     pub voice_presses: Vec<ironpet_shell_core::shortcuts::Press>,
     /// What a shortcut asks the chat window to do once it is open: attach a picture, or show the Screen Recording notice.
@@ -107,6 +110,8 @@ pub struct AppState {
     pub pet_shown: bool,
     /// "Keep pet always on top". Off lets other windows cover the pet.
     pub pet_on_top: bool,
+    /// "Pet size": how much of the sprite cell the pet window covers. The loop in `windows.rs` resizes the window to match.
+    pub pet_size: ironpet_shell_core::desktop_settings::PetSize,
     /// "Show system notifications" is off. Shared with the notifier of bubbles and approvals, which reads it when each one arrives.
     pub system_notifications_off: Arc<std::sync::atomic::AtomicBool>,
     /// The background, the pet's name and the journal switch, read from the host's settings.
@@ -148,6 +153,7 @@ impl AppState {
             setup: None,
             on_server_file: None,
             shortcuts_changed: false,
+            shortcut_recording: false,
             voice_presses: Vec::new(),
             chat_requests: Vec::new(),
             pending_notification: None,
@@ -157,6 +163,7 @@ impl AppState {
             send_after_dictation: true,
             pet_shown: true,
             pet_on_top: true,
+            pet_size: Default::default(),
             system_notifications_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chrome: Chrome::default(),
             counts: Badges::default(),
@@ -212,6 +219,7 @@ impl AppState {
         self.pet_shown = !saved.pet_hidden;
         crate::backend::PET_SHOWN.store(self.pet_shown, std::sync::atomic::Ordering::Relaxed);
         self.pet_on_top = !saved.pet_below_others;
+        self.pet_size = saved.pet_size;
         self.system_notifications_off.store(saved.system_notifications_off, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -252,6 +260,12 @@ impl AppState {
     pub fn set_pet_on_top(&mut self, on_top: bool, cx: &mut Context<Self>) {
         self.save_setting(|s| s.pet_below_others = !on_top);
         self.pet_on_top = on_top;
+        cx.notify();
+    }
+
+    pub fn set_pet_size(&mut self, size: ironpet_shell_core::desktop_settings::PetSize, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.pet_size = size);
+        self.pet_size = size;
         cx.notify();
     }
 
@@ -759,6 +773,30 @@ mod tests {
             _ => None,
         });
         assert_eq!(label, Some("Show pet"));
+    }
+
+    #[gpui::test]
+    fn the_pet_size_is_medium_on_a_fresh_install_and_kept_after_a_restart(cx: &mut gpui::TestAppContext) {
+        use ironpet_shell_core::desktop_settings::{PetSize, SettingsStore};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(dir.path().join("s.json")));
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut fresh = AppState::new(commands);
+        fresh.load_window_settings(&store.load());
+        assert_eq!(fresh.pet_size, PetSize::Medium);
+
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup { client: Arc::new(Client::new("http://127.0.0.1:9", None)), settings: store.clone(), host_name: String::new() });
+            state
+        });
+        state.update(cx, |state, cx| state.set_pet_size(PetSize::Large, cx));
+        assert_eq!(store.load().pet_size, PetSize::Large, "saved on this computer");
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut restarted = AppState::new(commands);
+        restarted.load_window_settings(&store.load());
+        assert_eq!(restarted.pet_size, PetSize::Large);
     }
 
     #[test]

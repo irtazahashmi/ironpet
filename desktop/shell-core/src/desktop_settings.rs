@@ -18,6 +18,45 @@ pub enum ServerChoice {
     Remote,
 }
 
+/// The Mac's Pet size setting (`Config.Window.PetSize`): how much of the 192 by 208 sprite cell the pet window covers. The stored names
+/// are the Mac's, and a name this build does not know reads as Medium.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PetSize {
+    Small,
+    Large,
+    // serde needs the catch-all variant last.
+    #[default]
+    #[serde(other)]
+    Medium,
+}
+
+impl PetSize {
+    pub const ALL: [PetSize; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+
+    /// The share of the sprite cell the pet covers, the same three numbers as the Mac's.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.48,
+            Self::Medium => 0.6,
+            Self::Large => 0.75,
+        }
+    }
+
+    /// The pet window's width and height in logical pixels.
+    pub fn window(self) -> (f32, f32) {
+        (crate::atlas::CELL_WIDTH as f32 * self.scale(), crate::atlas::CELL_HEIGHT as f32 * self.scale())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopSettings {
     /// Where IronPet runs. None until the person chose, and for an install from before the first-start question.
@@ -64,6 +103,9 @@ pub struct DesktopSettings {
     /// "Show pet on screen" is off. Stored as "off" so the default, shown, needs no field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pet_hidden: bool,
+    /// The Pet size. Kept on this computer, because each computer has its own screen. Medium needs no field.
+    #[serde(default, skip_serializing_if = "is_medium_pet")]
+    pub pet_size: PetSize,
     /// "Keep pet always on top" is off, so other windows cover the pet. Stored as "off" so the default, on, needs no field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pet_below_others: bool,
@@ -170,6 +212,10 @@ impl DesktopSettings {
     }
 }
 
+fn is_medium_pet(size: &PetSize) -> bool {
+    *size == PetSize::Medium
+}
+
 fn is_medium(size: &TextSize) -> bool {
     *size == TextSize::Medium
 }
@@ -238,6 +284,29 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pet_sizes_are_the_macs_three_scales_of_the_sprite_cell() {
+        assert_eq!(PetSize::ALL.map(PetSize::scale), [0.48, 0.6, 0.75]);
+        assert_eq!(PetSize::ALL.map(PetSize::label), ["Small", "Medium", "Large"]);
+        let (w, h) = PetSize::Medium.window();
+        assert_eq!((w.round(), h.round()), (115.0, 125.0), "Medium is 0.6 of 192 by 208");
+        assert!(PetSize::Small.window().0 < w && w < PetSize::Large.window().0);
+        assert_eq!(PetSize::default(), PetSize::Medium);
+    }
+
+    #[test]
+    fn pet_size_round_trips_with_the_macs_names_and_an_old_or_unknown_value_reads_as_medium() {
+        for (size, name) in [(PetSize::Small, "small"), (PetSize::Large, "large")] {
+            let text = serde_json::to_string(&DesktopSettings { pet_size: size, ..Default::default() }).unwrap();
+            assert!(text.contains(&format!("\"pet_size\":\"{name}\"")), "{text}");
+            assert_eq!(serde_json::from_str::<DesktopSettings>(&text).unwrap().pet_size, size);
+        }
+        let medium = serde_json::to_string(&DesktopSettings::default()).unwrap();
+        assert!(!medium.contains("pet_size"), "Medium needs no field");
+        assert_eq!(serde_json::from_str::<DesktopSettings>("{}").unwrap().pet_size, PetSize::Medium);
+        assert_eq!(serde_json::from_str::<DesktopSettings>("{\"pet_size\":\"huge\"}").unwrap().pet_size, PetSize::Medium);
+    }
 
     #[test]
     fn the_remembered_front_port_round_trips_and_an_old_file_without_it_loads() {

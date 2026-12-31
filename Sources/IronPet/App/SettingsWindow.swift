@@ -467,6 +467,13 @@ private struct GeneralSettings: View {
                 Toggle("Keep pet always on top", isOn: Binding(
                     get: { store.config.window.keepOnTop }, set: { on in store.update { $0.window.keepOnTop = on } }))
                     .disabled(!store.config.window.showPet)
+                Picker("Pet size", selection: Binding(
+                    get: { store.config.window.resolvedPetSize }, set: { value in store.update { $0.window.petSize = value.rawValue } })) {
+                    ForEach(Config.Window.PetSize.allCases) { size in
+                        Text(size.label).tag(size)
+                    }
+                }
+                .disabled(!store.config.window.showPet)
             }
             if let updates = model.updates { UpdatesSection(updates: updates) }
             Section {

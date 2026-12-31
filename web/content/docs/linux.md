@@ -67,7 +67,7 @@ Turn the check off with **Check for updates automatically** in the same place. *
 
 ## Window and pet settings
 
-Settings, General, App has Text size, Auto-hide chat when not in focus and Show pet on screen, as on the other systems. One row is missing. Keep pet always on top is not shown, because the window manager decides how windows stack and the app leaves it alone. Show system notifications is there and switches the notifications of bubbles and approvals. See [Window and pet settings](/docs/windows/) for what each row does.
+Settings, General, App has Text size, Pet size, Auto-hide chat when not in focus and Show pet on screen, as on the other systems. One row is missing. Keep pet always on top is not shown, because the window manager decides how windows stack and the app leaves it alone. Show system notifications is there and switches the notifications of bubbles and approvals. See [Window and pet settings](/docs/windows/) for what each row does.
 
 ## Permissions
 

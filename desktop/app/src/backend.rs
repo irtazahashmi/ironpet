@@ -227,14 +227,32 @@ pub enum Update {
 /// The frames of every animation row of the sheet, ready to draw.
 pub struct Sheet {
     rows: Vec<Vec<Arc<RenderImage>>>,
+    /// The idle row's first frame as RGBA, for the tray icon. The drawn frames are BGRA.
+    idle_rgba: Option<image::RgbaImage>,
+    /// Different for every sheet made in this run, so a tray icon that was drawn from one sheet is drawn again for the next.
+    id: u64,
 }
 
 impl Sheet {
+    /// Which sheet this is, for telling two apart without comparing pixels.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     pub fn frames(&self, row: &AtlasRow) -> Option<&[Arc<RenderImage>]> {
         self.rows
             .get(row.index as usize)
             .filter(|f| !f.is_empty())
             .map(Vec::as_slice)
+    }
+
+    /// The tray icon's source: the idle row's frame 0 in RGBA.
+    pub fn idle_frame(&self) -> Option<ironpet_shell_core::menu_bar::Frame<'_>> {
+        self.idle_rgba.as_ref().map(|image| ironpet_shell_core::menu_bar::Frame {
+            rgba: image.as_raw(),
+            width: image.width(),
+            height: image.height(),
+        })
     }
 
     /// Decodes a PNG or WebP atlas and cuts one image per frame. GPUI draws BGRA, so the channels are swapped here.
@@ -262,6 +280,9 @@ impl Sheet {
             AtlasRow::review(),
         ];
         let mut rows = vec![Vec::new(); atlas.row_count() as usize];
+        let idle_rgba = atlas
+            .cell(&AtlasRow::idle(), 0)
+            .map(|cell| image::imageops::crop_imm(rgba, cell.x, cell.y, CELL_WIDTH, CELL_HEIGHT).to_image());
         for row in animations {
             let mut frames = Vec::new();
             for frame in 0..row.frame_count() {
@@ -278,7 +299,9 @@ impl Sheet {
             }
             rows[row.index as usize] = frames;
         }
-        Ok(Self { rows })
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(Self { rows, idle_rgba, id })
     }
 }
 

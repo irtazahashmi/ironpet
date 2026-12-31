@@ -1837,6 +1837,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.setAgentsTracked(new.integrations.trackAgents)
         if new.review != old.review || new.screenCapture.enabled != old.screenCapture.enabled { syncReview?() }
         if new.window.keepOnTop != old.window.keepOnTop { syncPetsOnTop(new.window.keepOnTop) }
+        if new.window.petSize != old.window.petSize {
+            pet.applySize()
+            agentPets?.pets.values.forEach { $0.controller.applySize() }
+        }
         if new.window.showPet != old.window.showPet { applyPetVisibility(new.window.showPet, initial: false) }
         syncMenuShortcuts()
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.

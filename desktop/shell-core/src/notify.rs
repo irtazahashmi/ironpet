@@ -17,6 +17,10 @@ pub enum Target {
     Integrations,
     /// Settings, Desktop agent, where the failure card of the desktop agent sends the person.
     DesktopAgent,
+    /// Settings, on the page that was open last. The pet's right-click menu opens it.
+    Settings,
+    /// The Agents list. The pet's right-click menu opens it while ironpet tracks coding agents.
+    Agents,
 }
 
 impl Target {
@@ -25,6 +29,7 @@ impl Target {
         match self {
             Self::Integrations => Some(crate::setup::SettingsTab::Integrations),
             Self::DesktopAgent => Some(crate::setup::SettingsTab::DesktopAgent),
+            Self::Settings => Some(crate::setup::SettingsTab::General),
             _ => None,
         }
     }

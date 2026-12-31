@@ -1149,15 +1149,41 @@ package struct Config: Codable, Equatable {
             }
         }
 
+        /// How big the pet is drawn, as a share of its 192 by 208 sprite cell. Medium is the size the pet always had on the Mac.
+        package enum PetSize: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+            case small, medium, large
+
+            package var id: String { rawValue }
+
+            package var label: String {
+                switch self {
+                case .small: return "Small"
+                case .medium: return "Medium"
+                case .large: return "Large"
+                }
+            }
+
+            /// The share of the sprite cell the pet window covers. The desktop app uses the same three numbers.
+            package var scale: Double {
+                switch self {
+                case .small: return 0.48
+                case .medium: return 0.6
+                case .large: return 0.75
+                }
+            }
+        }
+
         package init(autoHide: Bool = false, keepOnTop: Bool = true, showPet: Bool = true,
                      appearance: String = Window.systemAppearance,
-                     textSize: String = Window.defaultTextSize, sidebarCollapsed: Bool = false) {
+                     textSize: String = Window.defaultTextSize, sidebarCollapsed: Bool = false,
+                     petSize: String = Window.defaultPetSize) {
             self.autoHide = autoHide
             self.keepOnTop = keepOnTop
             self.showPet = showPet
             self.appearance = appearance
             self.textSize = textSize
             self.sidebarCollapsed = sidebarCollapsed
+            self.petSize = petSize
         }
 
         /// Hide the window when another app becomes active, and bring it back when ironpet is activated again.
@@ -1175,13 +1201,18 @@ package struct Config: Codable, Equatable {
         package var textSize = Window.defaultTextSize
         /// Whether the desktop sidebar is collapsed to icons only.
         package var sidebarCollapsed = false
+        /// `"small"`, `"medium"` or `"large"`. The size of the pet on screen. Kept per computer.
+        package var petSize = Window.defaultPetSize
 
         package var resolvedTextSize: TextSize { TextSize(rawValue: textSize) ?? .medium }
+        package var resolvedPetSize: PetSize { PetSize(rawValue: petSize) ?? .medium }
 
         package static let systemAppearance = "system"
         package static let appearances = [systemAppearance, "light", "dark"]
         package static let defaultTextSize = TextSize.medium.rawValue
         package static let textSizes = TextSize.allCases.map(\.rawValue)
+        package static let defaultPetSize = PetSize.medium.rawValue
+        package static let petSizes = PetSize.allCases.map(\.rawValue)
     }
 
     package var pet = Pet()
@@ -1312,6 +1343,7 @@ package struct Config: Codable, Equatable {
         c.chat.sessionRetentionDays = min(Chat.retentionDaysRange.upperBound, max(Chat.retentionDaysRange.lowerBound, c.chat.sessionRetentionDays))
         if !Window.appearances.contains(c.window.appearance) { c.window.appearance = Window.systemAppearance }
         if !Window.textSizes.contains(c.window.textSize) { c.window.textSize = Window.defaultTextSize }
+        if !Window.petSizes.contains(c.window.petSize) { c.window.petSize = Window.defaultPetSize }
         c.openIn = c.openIn.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.openIn.isEmpty { c.openIn = Config().openIn }
         c.editors = c.editors.filter { !$0.name.isEmpty && !$0.bundleId.isEmpty }

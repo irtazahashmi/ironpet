@@ -809,6 +809,9 @@ enum PreviewRenderer {
                 render(SettingsView(model: settingsModel).frame(height: 600), to: dir, "settings-window-\(tab)" + suffix, scheme: scheme)
             }
         }
+        // General at full height, so the App section with Pet size shows.
+        settingsModel.tab = "general"
+        render(SettingsView(model: settingsModel).frame(height: 2100), to: dir, "settings-window-general-tall", scheme: .dark)
         // The detail pages of Screen, Transcripts and Automations, and the automation log window, as cards.
         let slackCapture = capturesStore.recent(limit: 50).first
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {

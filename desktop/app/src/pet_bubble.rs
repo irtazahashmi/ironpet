@@ -31,6 +31,8 @@ struct Shown {
     more: usize,
     expanded: bool,
     height: u32,
+    /// The card sits beside the pet window, so a new pet size puts it somewhere else.
+    pet_size: ironpet_shell_core::desktop_settings::PetSize,
 }
 
 /// The card to show now, or nothing: no bubble with buttons waits, or the pet is hidden.
@@ -38,7 +40,7 @@ fn wanted(state: &AppState) -> Option<(Card, Shown)> {
     let card = state.waiting.card(state.pet_shown)?;
     let expanded = state.waiting_expanded.contains(&card.item.id);
     let height = waiting_view::bubble_height(&card.item, expanded) + 2.0 * MARGIN;
-    let shown = Shown { id: card.item.id.clone(), more: card.more, expanded, height: height as u32 };
+    let shown = Shown { id: card.item.id.clone(), more: card.more, expanded, height: height as u32, pet_size: state.pet_size };
     Some((card, shown))
 }
 
@@ -175,6 +177,14 @@ mod tests {
             let card = place(pet, display, 120.0);
             assert!(card.right() <= pet.left(), "left of a {pet_size} px pet");
             assert_eq!(card.size.width, px(CARD_WIDTH + 2.0 * MARGIN));
+        }
+        // At each pet size the card stays attached: its right edge a few pixels left of the pet, and its bottom near the pet's middle.
+        for size in ironpet_shell_core::desktop_settings::PetSize::ALL {
+            let (w, h) = size.window();
+            let pet = bounds(1500.0, 600.0, w, h);
+            let card = place(pet, display, 120.0);
+            assert_eq!(card.right(), pet.left() - px(4.0), "{size:?}: the card touches the pet's left side with the same gap");
+            assert_eq!(card.bottom(), pet.center().y + px(20.0), "{size:?}: the card's bottom follows the pet's middle");
         }
         let at_edge = place(bounds(10.0, 600.0, 150.0, 150.0), display, 120.0);
         assert!(at_edge.left() >= px(160.0), "no room on the left, so it goes right of the pet");

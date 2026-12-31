@@ -22,6 +22,7 @@ mod hotkey;
 mod paste;
 #[cfg(any(target_os = "linux", test))]
 mod sni;
+mod tray_look;
 mod shortcut_status;
 mod signal;
 mod wake;
@@ -65,6 +66,7 @@ mod updates;
 mod call_offer_view;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod pet_bubble;
+mod pet_menu;
 #[cfg(any(windows, target_os = "linux"))]
 mod call_offers;
 #[cfg(not(target_os = "macos"))]
@@ -264,6 +266,8 @@ fn main() {
                 &poll_settings_of(&state),
             );
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            let mut shortcuts_paused = false;
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let dictator = dictator::make(&state, cx);
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             let desktop_agent = {
@@ -330,7 +334,19 @@ fn main() {
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     {
-                        let shortcuts = poll_state.update(cx, |s, _| std::mem::take(&mut s.shortcuts_changed));
+                        // While a field of the Keyboard shortcuts page records keys, the global shortcuts are released, so a key pressed
+                        // for the new combination does not run what it is bound to now. They come back when recording ends.
+                        let recording = poll_state.read(cx).shortcut_recording;
+                        let shortcuts = !recording && poll_state.update(cx, |s, _| std::mem::take(&mut s.shortcuts_changed));
+                        if recording != shortcuts_paused {
+                            shortcuts_paused = recording;
+                            if recording {
+                                drop(hotkey.take());
+                            } else if !shortcuts {
+                                let settings = poll_settings_of(&poll_state);
+                                hotkey = hotkey::GlobalHotkey::register(None, &settings);
+                            }
+                        }
                         if shortcuts {
                             // The old registrations are released first, so a small change of the same combination is not refused.
                             drop(hotkey.take());
@@ -444,6 +460,11 @@ fn main() {
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     tray.set_waiting(poll_state.read(cx).waiting.count());
+                    {
+                        let state = poll_state.read(cx);
+                        let look = tray_look::state_of(state, meeting_panel::recording());
+                        tray.set_look(&look, state.sheet.as_deref());
+                    }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     while let Some(action) = tray.poll() {
                         run_action(action, cx, &poll_state, &poll_windows);
@@ -594,7 +615,8 @@ mod tray {
     static CLICKS: std::sync::Mutex<Vec<MenuEvent>> = std::sync::Mutex::new(Vec::new());
 
     pub struct Tray {
-        _icon: TrayIcon,
+        icon: TrayIcon,
+        look: Option<(ironpet_shell_core::menu_bar::MenuBarState, u64)>,
         items: Vec<(MenuId, MenuAction)>,
         toggle: MenuItem,
         waiting: MenuItem,
@@ -635,11 +657,14 @@ mod tray {
             let icon = TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_tooltip("ironpet")
-                .with_icon(icon())
+                .with_icon(icon_of(&crate::tray_look::image(None, &Default::default())))
                 .build()
                 .expect("cannot create the tray icon");
+            #[cfg(target_os = "macos")]
+            icon.set_icon_as_template(true);
             Self {
-                _icon: icon,
+                icon,
+                look: None,
                 items,
                 toggle: toggle.expect("the menu has a pet toggle"),
                 waiting: waiting.expect("the menu has a waiting entry"),
@@ -669,6 +694,24 @@ mod tray {
             }
         }
 
+        /// Draws the pet in the tray as the Mac does: the icon, the count beside it (macOS) and the tooltip. Nothing changes while the
+        /// state and the sprite are the same as the last call.
+        pub fn set_look(&mut self, state: &ironpet_shell_core::menu_bar::MenuBarState, sheet: Option<&crate::backend::Sheet>) {
+            let key = crate::tray_look::key(state, sheet);
+            if self.look.as_ref() == Some(&key) {
+                return;
+            }
+            let _ = self.icon.set_icon(Some(icon_of(&crate::tray_look::image(sheet, state))));
+            #[cfg(target_os = "macos")]
+            {
+                self.icon.set_icon_as_template(true);
+                let badge = state.badge_text();
+                self.icon.set_title(if badge.is_empty() { None } else { Some(badge) });
+            }
+            let _ = self.icon.set_tooltip(Some(state.accessibility_label()));
+            self.look = Some(key);
+        }
+
         pub fn set_pet_visible(&mut self, visible: bool) {
             let label = tray_menu(visible).into_iter().find_map(|e| match e {
                 MenuEntry::Item {
@@ -683,22 +726,8 @@ mod tray {
         }
     }
 
-    /// A 32x32 filled circle in the app's blue. The pet's own sprite is on the host, and the tray icon must exist before it loads.
-    fn icon() -> Icon {
-        let size = 32u32;
-        let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-        for y in 0..size {
-            for x in 0..size {
-                let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
-                let inside = dx.hypot(dy) <= 14.0;
-                rgba.extend(if inside {
-                    [0x7a, 0xa2, 0xf7, 0xff]
-                } else {
-                    [0, 0, 0, 0]
-                });
-            }
-        }
-        Icon::from_rgba(rgba, size, size).expect("valid icon")
+    fn icon_of(image: &ironpet_shell_core::menu_bar::TrayImage) -> Icon {
+        Icon::from_rgba(image.rgba.clone(), image.size, image.size).expect("valid icon")
     }
 }
 

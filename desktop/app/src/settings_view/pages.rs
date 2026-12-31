@@ -16,6 +16,7 @@ use ironpet_shell_core::prompts::PromptState;
 use ironpet_shell_core::reply_draft_settings;
 use ironpet_shell_core::settings_form::{self, stepper_label};
 use ironpet_shell_core::setup::SettingsTab;
+use ironpet_shell_core::desktop_settings::PetSize;
 use ironpet_shell_core::theme::{TextSize, ThemeChoice};
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
@@ -762,7 +763,7 @@ impl SettingsView {
             Ok(()) => {
                 let _ = setup.settings.save(&settings);
                 self.shortcut_error = None;
-                self.shortcut_editing = None;
+                self.set_shortcut_editing(None, cx);
                 self.shortcuts_changed(cx);
             }
             Err(e) => self.shortcut_error = Some((shortcut, e)),
@@ -777,7 +778,7 @@ impl SettingsView {
         shortcuts::reset(&mut settings, shortcut);
         let _ = setup.settings.save(&settings);
         self.shortcut_error = None;
-        self.shortcut_editing = None;
+        self.set_shortcut_editing(None, cx);
         self.shortcuts_changed(cx);
         cx.notify();
     }
@@ -790,7 +791,7 @@ impl SettingsView {
         shortcuts::reset_all(&mut settings);
         let _ = setup.settings.save(&settings);
         self.shortcut_error = None;
-        self.shortcut_editing = None;
+        self.set_shortcut_editing(None, cx);
         self.shortcuts_changed(cx);
         cx.notify();
     }
@@ -805,9 +806,45 @@ impl SettingsView {
         });
     }
 
+    /// Starts or ends recording for a field, and tells the loop so it can release the global shortcuts while keys are recorded.
+    pub(super) fn set_shortcut_editing(&mut self, shortcut: Option<Shortcut>, cx: &mut Context<Self>) {
+        self.shortcut_editing = shortcut;
+        let recording = shortcut.is_some();
+        self.state.update(cx, |state, cx| {
+            if state.shortcut_recording != recording {
+                state.shortcut_recording = recording;
+                cx.notify();
+            }
+        });
+    }
+
+    /// A key pressed while a field records. A combination with a modifier is saved at once, Esc cancels, Delete or Backspace turns the
+    /// shortcut off, and any other key (no modifier, or one that cannot be a shortcut) is ignored while recording goes on.
+    pub(super) fn record_shortcut_key(&mut self, shortcut: Shortcut, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        use ironpet_shell_core::hotkey::{Hotkey, KeyNames};
+        let key = &event.keystroke;
+        let m = key.modifiers;
+        let bare = !(m.control || m.alt || m.shift || m.platform);
+        if bare && key.key == "escape" {
+            self.cancel_shortcut_edit(cx);
+            return;
+        }
+        if bare && (key.key == "delete" || key.key == "backspace") {
+            self.shortcut_input(shortcut).input.clone().update(cx, |i, cx| i.set_text("", cx));
+            self.save_shortcut(shortcut, cx);
+            return;
+        }
+        if let Ok(hotkey) = Hotkey::from_press(&key.key, m.control, m.alt, m.shift, m.platform) {
+            let text = hotkey.text(KeyNames::current());
+            self.shortcut_input(shortcut).input.clone().update(cx, |i, cx| i.set_text(&text, cx));
+            self.save_shortcut(shortcut, cx);
+        }
+    }
+
     /// Closes the open field without saving and shows the saved combination again.
     pub(super) fn cancel_shortcut_edit(&mut self, cx: &mut Context<Self>) {
-        if let Some(shortcut) = self.shortcut_editing.take() {
+        if let Some(shortcut) = self.shortcut_editing {
+            self.set_shortcut_editing(None, cx);
             let synced = self.shortcut_input(shortcut);
             let (input, last) = (synced.input.clone(), synced.last.clone());
             input.update(cx, |i, cx| i.set_text(&last, cx));
@@ -824,18 +861,26 @@ impl SettingsView {
         let p = ui::palette();
         let editing = self.shortcut_editing == Some(shortcut);
         let control = if editing {
-            div()
-                .w(px(180.0))
-                .flex()
-                .child(framed(synced.input.clone()))
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        this.cancel_shortcut_edit(cx);
-                    }
+            // The recorder takes the keys. A click anywhere else cancels, as Esc does.
+            div().flex().child(div()
+                .id(id("shortcut-recording", shortcut.title()))
+                .track_focus(&self.shortcut_focus)
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .bg(crate::ui::field_fill())
+                .border_1()
+                .border_color(rgb(p.accent))
+                .text_size(crate::ui::tpx(12.0))
+                .text_color(rgb(p.muted))
+                .child(RECORDING_TEXT)
+                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                    this.record_shortcut_key(shortcut, event, cx);
+                    cx.stop_propagation();
                 }))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.cancel_shortcut_edit(cx))))
         } else {
             let label = shortcut_chip_text(&saved_text, crate::shortcut_status::bound_text(shortcut));
-            let input = synced.input.clone();
             let mut control = div()
                 .flex()
                 .items_center()
@@ -843,6 +888,7 @@ impl SettingsView {
                 .child(
                     div()
                         .id(id("shortcut-chip", shortcut.title()))
+                        .debug_selector(move || format!("shortcut-chip-{}", shortcut.title()))
                         .px_3()
                         .py_1()
                         .rounded_md()
@@ -851,9 +897,9 @@ impl SettingsView {
                         .cursor_pointer()
                         .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.shortcut_editing = Some(shortcut);
+                            this.set_shortcut_editing(Some(shortcut), cx);
                             this.shortcut_error = None;
-                            input.update(cx, |i, cx| i.focus(window, cx));
+                            window.focus(&this.shortcut_focus, cx);
                             cx.notify();
                         })),
                 )
@@ -2284,6 +2330,14 @@ impl SettingsView {
                 })),
             )),
         }
+        let pet_size = self.state.read(cx).pet_size;
+        let pet_sizes: Vec<(String, String)> = PetSize::ALL.iter().map(|s| (s.label().to_string(), s.label().to_string())).collect();
+        let pet_size_select = self.select(SharedString::from("select-pet-size"), pet_size.label(), pet_sizes, pet_shown, cx, |this, label, cx| {
+            if let Some(size) = PetSize::ALL.into_iter().find(|s| s.label() == label) {
+                this.state.update(cx, |state, cx| state.set_pet_size(size, cx));
+            }
+        });
+        app.push(line("Pet size", None, pet_size_select));
         app.push(self.toggle_row("welcomeBack.enabled", cx));
         sections.push(group(Some("App"), app, Some(self.welcome_back_note())));
         sections.push(self.updates_group(cx));
@@ -5118,7 +5172,14 @@ pub(super) fn shortcut_chip_text(saved_text: &str, bound: Option<String>) -> Str
     }
 }
 
+/// What a recording field says until a combination is pressed. The Mac's wording.
+const RECORDING_TEXT: &str = "Type shortcut\u{2026}";
+
 fn chip_text(text: &str) -> String {
+    // A combination shows as the system writes it: the Mac's symbols, or `Alt+Space`.
+    if let Ok(hotkey) = ironpet_shell_core::hotkey::Hotkey::parse(text) {
+        return hotkey.display(ironpet_shell_core::hotkey::KeyNames::current());
+    }
     if !cfg!(target_os = "macos") {
         return text.to_string();
     }

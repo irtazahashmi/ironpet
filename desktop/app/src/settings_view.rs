@@ -201,7 +201,9 @@ pub struct SettingsView {
     custom_address: bool,
     /// Why the last typed shortcut was refused, with the shortcut it was for.
     shortcut_error: Option<(ironpet_shell_core::shortcuts::Shortcut, String)>,
-    /// The shortcut whose field is open to type a new combination.
+    /// Takes the keys while a shortcut field records them.
+    shortcut_focus: FocusHandle,
+    /// The shortcut whose field is recording: the next combination with a modifier is saved.
     shortcut_editing: Option<ironpet_shell_core::shortcuts::Shortcut>,
     /// Reset all was pressed once on the Keyboard shortcuts page and waits for its answer.
     shortcuts_reset_confirm: bool,
@@ -450,6 +452,7 @@ impl SettingsView {
             scroll: gpui::ScrollHandle::new(),
             menu: None,
             menu_focus: cx.focus_handle(),
+            shortcut_focus: cx.focus_handle(),
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
@@ -500,6 +503,8 @@ impl SettingsView {
             now: None,
         };
         view.sync_shortcut_inputs(cx);
+        // The global shortcuts are paused while a field records keys. Closing Settings must not leave them paused.
+        cx.on_release(|this, cx| this.state.update(cx, |state, _| state.shortcut_recording = false)).detach();
         view.run(cx, |model, client| model.load(client));
         let paired = view.model.host().to_string();
         view.pages.api_keys.set_paired_name(&paired);
@@ -537,6 +542,7 @@ impl SettingsView {
             scroll: gpui::ScrollHandle::new(),
             menu: None,
             menu_focus: cx.focus_handle(),
+            shortcut_focus: cx.focus_handle(),
             pet_open: None,
             pet_confirm: None,
             tg_open: false,
@@ -715,6 +721,12 @@ impl SettingsView {
         }
     }
 
+    /// Previews only: the field of `shortcut` is recording keys.
+    #[cfg(feature = "previews")]
+    pub fn preview_shortcut_recording(&mut self, shortcut: ironpet_shell_core::shortcuts::Shortcut, cx: &mut Context<Self>) {
+        self.set_shortcut_editing(Some(shortcut), cx);
+    }
+
     /// Opens the question of a destructive button, for previews.
     #[cfg(feature = "previews")]
     pub fn preview_confirm(&mut self, action: ironpet_shell_core::data_actions::Action) {
@@ -848,7 +860,7 @@ impl SettingsView {
         self.local_error = None;
         self.confirm_delete = None;
         self.confirm.cancel();
-        self.shortcut_editing = None;
+        self.set_shortcut_editing(None, cx);
         self.shortcut_error = None;
         self.shortcuts_reset_confirm = false;
         if tab == SettingsTab::Shortcuts {
@@ -1575,6 +1587,7 @@ mod tests {
             state.set_pet_shown(false, cx);
             state.set_pet_on_top(false, cx);
             state.set_system_notifications(false, cx);
+            state.set_pet_size(ironpet_shell_core::desktop_settings::PetSize::Small, cx);
         });
         for _ in 0..5 {
             vcx.run_until_parked();
@@ -1583,6 +1596,7 @@ mod tests {
         let saved = store.load();
         assert_eq!(saved.text_size, TextSize::Large);
         assert!(saved.auto_hide && saved.pet_hidden && saved.pet_below_others && saved.system_notifications_off);
+        assert_eq!(saved.pet_size, ironpet_shell_core::desktop_settings::PetSize::Small);
         let writes: Vec<_> = seen.lock().unwrap().iter().filter(|l| !l.starts_with("GET ")).cloned().collect();
         assert!(writes.is_empty(), "nothing is written to the host: {writes:?}");
         // The page reads the same values.
@@ -1746,6 +1760,87 @@ mod tests {
         assert!(state.update(cx, |s, _| !s.shortcuts_changed));
         let error = window.update(cx, |v, _, _| v.shortcut_error.clone()).unwrap();
         assert_eq!(error, Some((Shortcut::Dictation, "Ctrl+Alt+Space is already used by Open chat.".to_string())));
+    }
+
+    /// The Keyboard shortcuts page in a window that draws, so a click and a key press reach it.
+    fn shortcuts_visual(
+        cx: &mut TestAppContext,
+    ) -> (gpui::WindowHandle<SettingsView>, gpui::VisualTestContext, Entity<AppState>, Arc<SettingsStore>, tempfile::TempDir) {
+        let (window, state, store, dir) = shortcuts_view(cx);
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(2400.0)));
+        vcx.run_until_parked();
+        (window, vcx, state, store, dir)
+    }
+
+    fn click_chip(vcx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        vcx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn clicking_a_field_records_the_next_combination_with_a_modifier_and_saves_it_at_once(cx: &mut TestAppContext) {
+        let (window, mut vcx, state, store, _dir) = shortcuts_visual(cx);
+        click_chip(&mut vcx, "shortcut-chip-Voice note");
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_editing).unwrap(), Some(Shortcut::Voice), "the click starts recording");
+        assert!(state.read_with(&vcx, |s, _| s.shortcut_recording), "the global shortcuts pause while recording");
+        assert!(vcx.debug_bounds("shortcut-chip-Voice note").is_none(), "the field shows the recorder, not a text field with the old keys");
+
+        // A key without a modifier is ignored and recording goes on.
+        vcx.simulate_keystrokes("k");
+        vcx.simulate_keystrokes("f5");
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_editing).unwrap(), Some(Shortcut::Voice));
+        assert_eq!(store.load().voice_hotkey, None, "nothing saved");
+
+        // The combination is saved with no Enter, and recording ends.
+        vcx.simulate_keystrokes("alt-k");
+        assert_eq!(store.load().voice_hotkey.as_deref(), Some("Alt+K"));
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_editing).unwrap(), None);
+        assert!(state.read_with(&vcx, |s, _| !s.shortcut_recording), "the global shortcuts come back");
+        assert!(state.update(&mut vcx, |s, _| std::mem::take(&mut s.shortcuts_changed)), "and are registered again with the new keys");
+        let shown = window.read_with(&vcx, |v, _| shortcut_chip_text(&v.shortcut_input(Shortcut::Voice).last, None)).unwrap();
+        assert_eq!(shown, ironpet_shell_core::hotkey::Hotkey::parse("Alt+K").unwrap().display(ironpet_shell_core::hotkey::KeyNames::current()));
+    }
+
+    #[gpui::test]
+    fn escape_cancels_recording_without_a_change_and_delete_clears_the_shortcut(cx: &mut TestAppContext) {
+        let (window, mut vcx, state, store, _dir) = shortcuts_visual(cx);
+        click_chip(&mut vcx, "shortcut-chip-Voice note");
+        vcx.simulate_keystrokes("escape");
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_editing).unwrap(), None);
+        assert_eq!(store.load().voice_hotkey, None, "Esc changes nothing");
+        assert!(state.read_with(&vcx, |s, _| !s.shortcut_recording));
+
+        click_chip(&mut vcx, "shortcut-chip-Voice note");
+        vcx.simulate_keystrokes("delete");
+        assert_eq!(store.load().voice_hotkey.as_deref(), Some(""), "Delete turns the shortcut off");
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_editing).unwrap(), None);
+
+        click_chip(&mut vcx, "shortcut-chip-Voice note");
+        vcx.simulate_keystrokes("ctrl-alt-j");
+        click_chip(&mut vcx, "shortcut-chip-Voice note");
+        vcx.simulate_keystrokes("backspace");
+        assert_eq!(store.load().voice_hotkey.as_deref(), Some(""), "Backspace clears too");
+    }
+
+    #[gpui::test]
+    fn a_click_outside_the_recorder_cancels_and_a_combination_in_use_stays_recording(cx: &mut TestAppContext) {
+        let (window, mut vcx, state, store, _dir) = shortcuts_visual(cx);
+        click_chip(&mut vcx, "shortcut-chip-Voice note");
+        // The Voice note row's own title is not part of the recorder.
+        vcx.simulate_click(gpui::point(gpui::px(4.0), gpui::px(4.0)), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_editing).unwrap(), None, "a click outside cancels");
+        assert!(state.read_with(&vcx, |s, _| !s.shortcut_recording));
+        assert_eq!(store.load().voice_hotkey, None);
+
+        // Open chat uses Ctrl+Alt+Space, so recording it for Voice note is refused under the row and recording goes on.
+        click_chip(&mut vcx, "shortcut-chip-Voice note");
+        vcx.simulate_keystrokes("ctrl-alt-space");
+        assert_eq!(store.load().voice_hotkey, None);
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_error.clone()).unwrap().map(|(s, _)| s), Some(Shortcut::Voice));
+        assert_eq!(window.read_with(&vcx, |v, _| v.shortcut_editing).unwrap(), Some(Shortcut::Voice));
     }
 
     #[gpui::test]

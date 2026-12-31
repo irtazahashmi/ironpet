@@ -47,7 +47,7 @@ use crate::chat_view::ChatView;
 use crate::dashboards_view::DashboardsView;
 use crate::main_window::{MainView, Screens};
 use crate::onboarding_view::OnboardingView;
-use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
+use crate::pet_view::PetView;
 use crate::screen_view::ScreenView;
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
@@ -2839,6 +2839,8 @@ enum PagesCase {
     ServerMoveFailed,
     /// The Keyboard shortcuts page with a changed row, an Off row and a system warning.
     Shortcuts,
+    /// The Keyboard shortcuts page while the Voice note field records keys.
+    ShortcutsRecording,
     /// A pet's details with the image gallery: the first pet, a second pet, and a second pet with the Describe field open.
     PetImagesFirst,
     PetImagesSecond,
@@ -2916,6 +2918,8 @@ enum PagesCase {
     MeetingsBottom,
     /// General scrolled to its Shortcuts group.
     GeneralShortcuts,
+    /// General scrolled to the App group, which holds Pet size.
+    GeneralApp,
     /// A host without screen capture or meeting recording (the Windows and Linux host).
     NoCapture,
     /// The Forget Everything question is open on the Memory tab.
@@ -4283,6 +4287,34 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::GeneralShortcuts,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-app",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::GeneralApp,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-shortcuts-recording",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Shortcuts,
+        pages: PagesCase::ShortcutsRecording,
         panel: PanelCase::None,
     },
     Shot {
@@ -6725,6 +6757,10 @@ fn open_shot(
                 view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
                     PagesCase::Shortcuts => view.preview_shortcuts(cx),
+                    PagesCase::ShortcutsRecording => {
+                        view.preview_shortcuts(cx);
+                        view.preview_shortcut_recording(ironpet_shell_core::shortcuts::Shortcut::Voice, cx);
+                    }
                     PagesCase::PetImagesFirst => view.preview_pet_images("pet-1", 0, false, None, cx),
                     PagesCase::PetImagesSecond => view.preview_pet_images("pet-2", 4, true, None, cx),
                     PagesCase::PetImagesBuild => view.preview_pet_images("pet-2", 4, true, Some("a red fox with a scarf"), cx),
@@ -6973,6 +7009,7 @@ fn open_shot(
                     PagesCase::ConnectCategory => view.preview_scroll(120.0),
                     PagesCase::MeetingsBottom => view.preview_scroll(900.0),
                     PagesCase::GeneralShortcuts => view.preview_scroll(700.0),
+                    PagesCase::GeneralApp => view.preview_scroll(1500.0),
                     PagesCase::VoicePicker => view.preview_scroll(1300.0),
                     PagesCase::VoicePickerAdd => view.preview_scroll(2000.0),
                     PagesCase::WritingDraft => {
@@ -7185,9 +7222,32 @@ pub fn run(dir: PathBuf) {
             let sample_host = host.clone();
             let state = sample_state(cx, host, lists.clone(), ChatCase::Done, theme);
             state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(2)), cx));
-            let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
+            let (pet_width, pet_height) = ironpet_shell_core::desktop_settings::PetSize::Medium.window();
+            let pet = cx.open_window(options(pet_width, pet_height, true), {
                 let state = state.clone();
                 move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
+            });
+            // The pet at the other two sizes, each with its own state so the badge scales with it.
+            let sized_pets: Vec<_> = [
+                ("pet-small", ironpet_shell_core::desktop_settings::PetSize::Small),
+                ("pet-large", ironpet_shell_core::desktop_settings::PetSize::Large),
+            ]
+            .into_iter()
+            .map(|(name, size)| {
+                let own = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+                own.update(cx, |s, cx| {
+                    s.apply(Update::Waiting(sample_waiting(2)), cx);
+                    s.pet_size = size;
+                });
+                let (w, h) = size.window();
+                (name, cx.open_window(options(w, h, true), move |_, cx| cx.new(|cx| PetView::new(own, |_, _| {}, cx))))
+            })
+            .collect();
+            // The pet's right-click menu with the Actions submenu open.
+            let (pet_menu_w, pet_menu_h) = crate::pet_menu::preview_size(&state, cx);
+            let pet_menu = cx.open_window(options(pet_menu_w, pet_menu_h, true), {
+                let state = state.clone();
+                move |_, cx| crate::pet_menu::preview(&state, cx)
             });
             let menu = cx.open_window(options(220.0, 250.0, false), |_, cx| {
                 cx.new(|_| MenuPreview { pet_visible: true, waiting: 2 })
@@ -7450,6 +7510,22 @@ pub fn run(dir: PathBuf) {
                     ("tray-menu".into(), shoot(cx, menu)),
                     ("notifications".into(), shoot(cx, toast)),
                 ];
+                match pet_menu.await {
+                    Ok(handle) => images.push(("pet-menu".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the pet menu window did not open: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                for (name, task) in sized_pets {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
                 match speaker_prompt.await {
                     Ok(handle) => images.push(("speaker-prompt".into(), shoot(cx, handle))),
                     Err(e) => {

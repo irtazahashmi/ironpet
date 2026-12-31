@@ -542,6 +542,33 @@ extension ConfigTests {
         XCTAssertEqual(Config.load(from: file).config.window.appearance, "dark")
     }
 
+    func testPetSizeDefaultsToMediumWhenMissingOrUnknownAndKeepsTheThreeScales() throws {
+        XCTAssertEqual(Config().window.petSize, "medium")
+        XCTAssertEqual(Config.Window.PetSize.allCases.map(\.scale), [0.48, 0.6, 0.75])
+        XCTAssertEqual(Config.Window.PetSize.allCases.map(\.label), ["Small", "Medium", "Large"])
+
+        // A config.json from before the setting has no `petSize` and must still load, as Medium.
+        try """
+        { "window": { "textSize": "large" } }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        let (older, olderError) = Config.load(from: file)
+        XCTAssertNil(olderError)
+        XCTAssertEqual(older.window.petSize, "medium")
+        XCTAssertEqual(older.window.resolvedPetSize, .medium)
+
+        try """
+        { "window": { "petSize": "huge" } }
+        """.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(Config.load(from: file).config.window.petSize, "medium")
+
+        for size in Config.Window.PetSize.allCases {
+            try """
+            { "window": { "petSize": "\(size.rawValue)" } }
+            """.write(to: file, atomically: true, encoding: .utf8)
+            XCTAssertEqual(Config.load(from: file).config.window.resolvedPetSize, size)
+        }
+    }
+
     func testWindowTextSizeDefaultsToMediumSanitizesUnknownAndStepsWithinBounds() throws {
         XCTAssertEqual(Config().window.textSize, "medium")
         XCTAssertEqual(Config().window.resolvedTextSize, .medium)

@@ -170,6 +170,10 @@ package enum SettingsCatalog {
             description: "Text size preset for the Mac ironpet window.",
             allowedValues: Config.Window.textSizes
         ),
+        "window.petSize": Meta(
+            description: "How big the pet is on screen: small (0.48), medium (0.6) or large (0.75) of its sprite cell.",
+            allowedValues: Config.Window.petSizes
+        ),
         "window.sidebarCollapsed": Meta(description: "Whether the main window sidebar is collapsed to icons only."),
 
         // Hotkeys
