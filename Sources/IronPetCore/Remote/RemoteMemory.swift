@@ -2,7 +2,7 @@ import Foundation
 import IronPetKit
 
 /// The Memory routes, as calls on `IronPetAPI.memory`. Facts about the user and the people around them leave the Mac here (SECURITY.md,
-/// "Memory"). The phone can browse, search, pin and forget; it cannot edit a fact, merge pages or run the learning pass.
+/// "Memory"). The phone can browse, search, add and edit a fact, pin and forget; it cannot merge pages or run the learning pass.
 @MainActor
 package struct RemoteMemory {
     package init(api: IronPetAPI) {
@@ -54,6 +54,44 @@ package struct RemoteMemory {
                 })
             }, updated: detail.updated, firstSeen: detail.firstSeen,
             inbox: api.tasks.items(mentioning: detail.entity.ref).map { RemoteMemoryInboxItem(id: $0.id, title: $0.title) }))
+    }
+
+    /// `POST /v1/memory/facts` with `{page, text, id?}`: adds a fact to a page (`me` is the user's own page) and answers `{ref, page, text}`.
+    /// `id` is the `claim_` id a phone made when it queued the note. A request that is sent again with an `id`, for a text the page
+    /// already holds, answers that fact instead of failing, so a retried delivery adds one note.
+    package func addFact(_ body: [String: Any]) throws -> [String: Any] {
+        guard let page = (body["page"] as? String)?.trimmingCharacters(in: .whitespaces), !page.isEmpty, page.count <= 200,
+              let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 2000 else {
+            throw RemoteFailure.invalid("page and text are required")
+        }
+        var hasID = false
+        if let raw = body["id"] {
+            guard let id = raw as? String, RecordID.parse(id)?.kind == .claim else { throw RemoteFailure.invalid("id must look like claim_ followed by hex digits") }
+            hasID = true
+        }
+        let memory = try memory()
+        switch memory.addClaim(text, to: page) {
+        case .success(let claim): return ["ref": claim.ref, "page": claim.entity, "text": claim.text]
+        case .failure(let failure):
+            if hasID, let entity = memory.detail(page)?.entity.id,
+               let same = memory.claims(of: entity).first(where: { $0.invalidAt == nil && MemoryNote.normalized($0.text) == MemoryNote.normalized(text) }) {
+                return ["ref": same.ref, "page": same.entity, "text": same.text]
+            }
+            throw RemoteFailure.invalid(failure.message)
+        }
+    }
+
+    /// `POST /v1/memory/facts/:ref/edit` with `{text}`: replaces one fact's text.
+    package func editFact(_ ref: String, _ body: [String: Any]) throws -> [String: Any] {
+        guard let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 2000 else {
+            throw RemoteFailure.invalid("text is required")
+        }
+        let memory = try memory()
+        guard let claim = memory.claim(ref: ref) else { throw notFound("fact") }
+        switch memory.editClaim(claim.id, to: text) {
+        case .success(let edited): return ["ref": edited.ref, "text": edited.text]
+        case .failure(let failure): throw RemoteFailure.invalid(failure.message)
+        }
     }
 
     package func pin(_ ref: String, pinned: Bool) throws -> [String: Any] {

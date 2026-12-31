@@ -84,32 +84,46 @@ package struct RemoteTasks {
         }
     }
 
-    /// `POST /v1/suggestions/manual`: an item the user typed in the phone's Inbox form. It is the user's, not the agent's, and has no
-    /// stable id to deduplicate on, so a request that is sent twice adds two items. The answer is the item as the list shows it.
+    /// `POST /v1/suggestions/manual`: an item the user typed in the phone's Inbox form. It is the user's, not the agent's. An optional
+    /// `id` (`inbox_` and hex digits) is the id the phone made when it queued the item. A request that is sent again with that id
+    /// answers the item it made and adds nothing. Without an `id`, a request that is sent twice adds two items. The answer is the item
+    /// as the list shows it.
     package func addByHand(_ args: [String: Any]) throws -> [String: Any] {
         try available()
-        let form = try Self.form(args)
-        let item = try tasks.add(title: form.title, notes: form.notes, due: form.due, labels: form.labels)
+        var id: String?
+        if let raw = args["id"] {
+            guard let text = raw as? String, RecordID.parse(text)?.kind == .inbox else { throw RemoteFailure.invalid("id must look like inbox_ followed by hex digits") }
+            id = text
+        }
+        guard let title = args["title"] as? String else { throw RemoteFailure.invalid("title is required") }
+        let form = try Self.form(args, title: title, current: nil)
+        let item = try tasks.add(title: form.title, notes: form.notes, due: form.due, labels: form.labels, id: id)
         return RemoteWire.object(RemoteSuggestion(item, mentions: tasks.mentionIndex()))
     }
 
-    /// `POST /v1/suggestions/:id/edit`: the phone's form replaces the item's title, description, due date and labels. A missing or
-    /// blank `due` clears the date. The answer is the item as the list shows it.
+    /// `POST /v1/suggestions/:id/edit`: changes the item's title, description, due date and labels. A key the body leaves out keeps
+    /// what the item has, so a phone sends only what it changed. An empty `due` clears the date, an empty `notes` clears the
+    /// description and an empty `labels` list removes the labels. The title may be left out but not empty. The answer is the item as
+    /// the list shows it.
     package func edit(_ id: String, _ args: [String: Any]) throws -> [String: Any] {
         try available()
-        let form = try Self.form(args)
-        guard tasks.suggestions.contains(where: { $0.id == id }) else {
+        guard let current = tasks.suggestions.first(where: { $0.id == id }) else {
             throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no inbox item \"\(id)\"")
         }
+        if let title = args["title"], !(title is String) { throw RemoteFailure.invalid("title must be text") }
+        let form = try Self.form(args, title: args["title"] as? String ?? current.title, current: current)
         let item = try tasks.edit(EditSuggestionRequest(id: id, title: form.title, notes: form.notes, due: form.due, labels: form.labels), agent: nil)
         return RemoteWire.object(RemoteSuggestion(item, mentions: tasks.mentionIndex()))
     }
 
-    private static func form(_ args: [String: Any]) throws -> (title: String, notes: String, due: String?, labels: [String]) {
-        guard let title = args["title"] as? String else { throw RemoteFailure.invalid("title is required") }
+    /// The fields a request carries, with `current`'s value for each key the request leaves out.
+    private static func form(_ args: [String: Any], title: String, current: TaskSuggestion?) throws
+        -> (title: String, notes: String, due: String?, labels: [String]) {
         if let labels = args["labels"], !(labels is [String]) { throw RemoteFailure.invalid("labels must be a list of text") }
-        let due = (args["due"] as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        return (title, args["notes"] as? String ?? "", due, args["labels"] as? [String] ?? [])
+        if let notes = args["notes"], !(notes is String) { throw RemoteFailure.invalid("notes must be text") }
+        let due: String?
+        if let raw = args["due"] as? String { due = raw.trimmingCharacters(in: .whitespaces).isEmpty ? nil : raw } else if args["due"] is NSNull { due = nil } else { due = current?.due }
+        return (title, args["notes"] as? String ?? current?.notes ?? "", due, args["labels"] as? [String] ?? current?.labels ?? [])
     }
 
     /// Marks the item done. It leaves the list on the Mac and on every phone.

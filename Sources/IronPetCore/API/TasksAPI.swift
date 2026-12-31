@@ -126,8 +126,8 @@ package final class TasksAPI {
 
     /// Adds an item the user typed in the app. `agent` is nil because only the app calls it.
     @discardableResult
-    package func add(title: String, notes: String = "", due: String? = nil, labels: [String] = []) throws -> TaskSuggestion {
-        try run { try store.addByHand(title: title, notes: notes, due: due, labels: labels) }
+    package func add(title: String, notes: String = "", due: String? = nil, labels: [String] = [], id: String? = nil) throws -> TaskSuggestion {
+        try run { try store.addByHand(title: title, notes: notes, due: due, labels: labels, id: id) }
     }
 
     /// Changes an open item's title, description, due date and labels, and records the edit as a note by `user`. `agent` nil is the user, in the app.
