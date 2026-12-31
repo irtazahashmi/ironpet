@@ -302,6 +302,10 @@ pub trait PagesHost {
     fn meeting_action(&self, _action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
         Err(NO_MEETINGS.into())
     }
+    /// The key that seals the stored voices, as text for the clipboard.
+    fn meeting_voice_key(&self) -> Result<String, String> {
+        Err(NO_MEETINGS.into())
+    }
     /// The WAV clip of a speaker to play here.
     fn meeting_clip(&self, _speaker: i64) -> Result<Vec<u8>, String> {
         Err(NO_MEETINGS.into())
@@ -631,6 +635,9 @@ impl PagesHost for Client {
     }
     fn meeting_action(&self, action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
         Client::meeting_action(self, action).map_err(|e| host_message(&e))
+    }
+    fn meeting_voice_key(&self) -> Result<String, String> {
+        Client::meeting_voice_key(self).map_err(|e| host_message(&e))
     }
     fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, String> {
         Client::meeting_clip(self, speaker).map_err(|e| host_message(&e))
@@ -1064,8 +1071,13 @@ pub(crate) mod fake {
                 A::RenameVoice { id, name } => state.voices.iter_mut().filter(|v| v.id == *id).for_each(|v| v.name = name.clone()),
                 A::ForgetVoice(id) => state.voices.retain(|v| v.id != *id),
                 A::ForgetAllVoices => state.voices.clear(),
+                A::EnterVoiceKey(_) => state.unreadable_voices = 0,
             }
             Ok(state.clone())
+        }
+        fn meeting_voice_key(&self) -> Result<String, String> {
+            self.check("meeting_voice_key".into())?;
+            Ok("fake-voice-key".into())
         }
         fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, String> {
             self.check(format!("meeting_clip {speaker}"))?;

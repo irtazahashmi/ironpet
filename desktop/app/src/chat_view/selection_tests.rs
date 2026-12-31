@@ -200,6 +200,37 @@ fn a_click_on_a_link_opens_it_and_a_drag_from_it_selects_text_and_opens_nothing(
 }
 
 #[gpui::test]
+fn a_click_on_a_file_link_asks_the_app_to_open_that_server_path(cx: &mut TestAppContext) {
+    let reply = "Open [the notes](/Users/x/notes.md) or the [docs](https://example.com).";
+    let mut rig = Rig::new(cx, &[message("a1", "assistant", 1, reply)]);
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen = opened.clone();
+    rig.view(|view, _, _| view.select.borrow_mut().opener = Rc::new(move |url| seen.borrow_mut().push(url.to_string())));
+    let text = rig.text_of("a1", &[0]);
+    let at = rig.at("a1", &[0], text.find("notes").unwrap() + 1);
+    rig.click(at, 1, Modifiers::none());
+    assert_eq!(rig.state.read_with(&rig.vcx, |s, _| s.opened_server_paths.clone()), [("/Users/x/notes.md".to_string(), false)]);
+    assert!(opened.borrow().is_empty(), "a server path is not a web address");
+    let at = rig.at("a1", &[0], text.find("docs").unwrap() + 1);
+    rig.click(at, 1, Modifiers::none());
+    assert_eq!(*opened.borrow(), ["https://example.com"]);
+    assert_eq!(rig.state.read_with(&rig.vcx, |s, _| s.opened_server_paths.len()), 1);
+}
+
+#[gpui::test]
+fn a_reply_with_pictures_of_server_files_draws_each_state_and_keeps_its_text(cx: &mut TestAppContext) {
+    let reply = "Before.\n\n![glass](/Users/x/glass.png)\n\n![key](/Users/x/.ssh/id_rsa)\n\nAfter.";
+    let mut rig = Rig::new(cx, &[message("a1", "assistant", 1, reply)]);
+    rig.view(|view, _, _| {
+        view.preview_server_images_for_test("/Users/x/glass.png", Some(image::RgbaImage::new(40, 30)));
+        view.preview_server_images_for_test("/Users/x/.ssh/id_rsa", None);
+    });
+    rig.draw();
+    assert_eq!(rig.text_of("a1", &[0]), "Before.");
+    assert_eq!(rig.text_of("a1", &[3]), "After.");
+}
+
+#[gpui::test]
 fn the_selection_stays_on_the_same_characters_while_the_chat_grows_and_scrolls(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx, &[message("u1", "user", 1, "hello there"), message("a1", "assistant", 2, "Alpha beta gamma.\n\nSecond block.")]);
     let (from, to) = (rig.at("a1", &[0], 6), rig.at("a1", &[0], 16));
@@ -802,4 +833,93 @@ fn the_end_of_the_chat_keeps_the_same_gap_above_the_composer(cx: &mut TestAppCon
     apply(&mut rig, value(true, true));
     let room = gap(&mut rig);
     assert!((room - want).abs() < px(0.5), "{room:?} with an approval card");
+}
+
+// The capsule at the field's trailing edge (the Mac's `ComposerAction`) and where a finished voice note goes.
+
+fn type_into_field(rig: &mut Rig, text: &str) {
+    rig.view(|view, _, cx| view.input.update(cx, |input, cx| input.set_text(text, cx)));
+    rig.draw();
+}
+
+#[gpui::test]
+fn an_empty_field_shows_voice_mode_and_typing_turns_it_into_the_send_arrow(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    with_speech(&mut rig, true);
+    assert!(rig.vcx.debug_bounds("voice-mode").is_some(), "the voice mode button is in the input row");
+    assert!(rig.vcx.debug_bounds("send").is_none());
+    type_into_field(&mut rig, "hello");
+    assert!(rig.vcx.debug_bounds("send").is_some(), "text turns it into the send arrow");
+    assert!(rig.vcx.debug_bounds("voice-mode").is_none());
+    type_into_field(&mut rig, "");
+    assert!(rig.vcx.debug_bounds("voice-mode").is_some());
+}
+
+#[gpui::test]
+fn a_server_that_cannot_speak_has_no_voice_mode_button_and_a_disabled_send_arrow(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    with_speech(&mut rig, false);
+    assert!(rig.vcx.debug_bounds("voice-mode").is_none());
+    let send = rig.vcx.debug_bounds("send").expect("the send arrow shows, disabled");
+    rig.click(send.center(), 1, Modifiers::none());
+    assert!(rig.outbox.try_recv().is_err(), "a disabled arrow sends nothing");
+}
+
+#[gpui::test]
+fn voice_mode_shows_end_and_a_running_turn_adds_stop_beside_it(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    with_speech(&mut rig, true);
+    rig.view(|view, _, _| view.voice.start_conversation_for_test());
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("stop").is_none());
+    let end = rig.vcx.debug_bounds("voice-mode").expect("End voice mode shows while voice mode runs");
+    rig.click(end.center(), 1, Modifiers::none());
+    assert!(!rig.view(|view, _, _| view.voice.in_conversation()), "a click ends voice mode");
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("voice-mode").is_some(), "the start button is back");
+}
+
+fn a_voice_note_arrives(rig: &mut Rig, text: &str) {
+    rig.view(|view, _, cx| view.run_actions(vec![ironpet_shell_core::voice::Action::Insert(text.into())], cx));
+    rig.draw();
+}
+
+#[gpui::test]
+fn a_finished_voice_note_is_sent_when_the_setting_is_on_and_lands_in_the_field_when_it_is_off(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    assert!(rig.state.read_with(&rig.vcx, |state, _| state.send_after_dictation), "on by default");
+    a_voice_note_arrives(&mut rig, "check the build");
+    match rig.outbox.try_recv() {
+        Ok(Command::Send { text, .. }) => assert_eq!(text, "check the build"),
+        _ => panic!("the voice note was sent at once"),
+    }
+    assert_eq!(rig.view(|view, _, cx| view.input.read(cx).text().to_string()), "");
+    finish_sends(&mut rig);
+
+    rig.state.update(&mut rig.vcx, |state, cx| state.set_send_after_dictation(false, cx));
+    a_voice_note_arrives(&mut rig, "and the lint");
+    assert!(rig.outbox.try_recv().is_err(), "with the setting off nothing is sent");
+    assert_eq!(rig.view(|view, _, cx| view.input.read(cx).text().to_string()), "and the lint");
+}
+
+#[gpui::test]
+fn pasted_and_typed_text_is_never_sent_by_itself(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    type_into_field(&mut rig, "typed or pasted");
+    assert!(rig.outbox.try_recv().is_err());
+    assert_eq!(rig.view(|view, _, cx| view.input.read(cx).text().to_string()), "typed or pasted");
+}
+
+#[gpui::test]
+fn the_chat_menu_has_the_switch_and_it_changes_the_setting(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    rig.view(|view, _, _| view.popover = Some(ironpet_shell_core::chat_options::OptionsModel::with_options(Default::default())));
+    rig.draw();
+    let switch = rig.vcx.debug_bounds("send-after-dictation").expect("the menu has Send voice notes automatically");
+    rig.click(switch.center(), 1, Modifiers::none());
+    assert!(!rig.state.read_with(&rig.vcx, |state, _| state.send_after_dictation), "a click turns it off");
+    rig.draw();
+    let switch = rig.vcx.debug_bounds("send-after-dictation").unwrap();
+    rig.click(switch.center(), 1, Modifiers::none());
+    assert!(rig.state.read_with(&rig.vcx, |state, _| state.send_after_dictation), "and on again");
 }

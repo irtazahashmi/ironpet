@@ -68,6 +68,8 @@ pub enum Event {
         agent_id: Option<String>,
         /// Which part of the area changed, for an area read in parts (`desktop_agent.changed`: `state`, `ink` or `chip`).
         part: Option<String>,
+        /// When the host published it (ISO 8601). A `pet.trick` older than ten seconds does not play.
+        at: Option<String>,
     },
     /// Any other frame, such as `chat.ack`. The shell ignores it.
     Other,
@@ -83,6 +85,8 @@ struct Frame {
     agent_id: Option<String>,
     #[serde(default)]
     part: Option<String>,
+    #[serde(default)]
+    at: Option<String>,
     #[serde(default)]
     capabilities: Vec<String>,
 }
@@ -106,6 +110,7 @@ pub fn parse_frame(text: &str) -> Option<Event> {
             id: frame.id,
             agent_id: frame.agent_id,
             part: frame.part,
+            at: frame.at,
         },
         _ => Event::Other,
     })
@@ -211,6 +216,22 @@ mod tests {
                 id: Some("background".into()),
                 agent_id: None,
                 part: None,
+                at: None,
+            })
+        );
+    }
+
+    #[test]
+    fn a_pet_trick_carries_its_name_pet_and_time() {
+        assert_eq!(
+            parse_frame(r#"{"seq":8,"at":"2026-12-31T10:00:00Z","kind":"pet.trick","id":"Take a nap","agentId":"agent-2"}"#),
+            Some(Event::Changed {
+                seq: 8,
+                kind: "pet.trick".into(),
+                id: Some("Take a nap".into()),
+                agent_id: Some("agent-2".into()),
+                part: None,
+                at: Some("2026-12-31T10:00:00Z".into()),
             })
         );
     }
@@ -243,6 +264,7 @@ mod tests {
                 id: Some("7C0D".into()),
                 agent_id: None,
                 part: None,
+                at: Some("2026-11-06T21:20:00Z".into()),
             })
         );
         assert_eq!(
@@ -253,6 +275,7 @@ mod tests {
                 id: None,
                 agent_id: Some("agent-2".into()),
                 part: None,
+                at: None,
             })
         );
         assert_eq!(
@@ -322,6 +345,7 @@ mod tests {
                 id: Some("m1".into()),
                 agent_id: None,
                 part: None,
+                at: Some("x".into()),
             })
         );
         assert!(matches!(stream.next(t), Err(EventError::Closed)));

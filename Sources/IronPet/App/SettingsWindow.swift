@@ -467,6 +467,13 @@ private struct GeneralSettings: View {
                 Toggle("Keep pet always on top", isOn: Binding(
                     get: { store.config.window.keepOnTop }, set: { on in store.update { $0.window.keepOnTop = on } }))
                     .disabled(!store.config.window.showPet)
+                Picker("Pet size", selection: Binding(
+                    get: { store.config.window.resolvedPetSize }, set: { value in store.update { $0.window.petSize = value.rawValue } })) {
+                    ForEach(Config.Window.PetSize.allCases) { size in
+                        Text(size.label).tag(size)
+                    }
+                }
+                .disabled(!store.config.window.showPet)
             }
             if let updates = model.updates { UpdatesSection(updates: updates) }
             Section {
@@ -960,6 +967,8 @@ struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
     /// For `--render-previews`: shows the locked notice with no store behind it.
     var previewLocked = false
+    /// For `--render-previews`: shows the unreadable-voices notice with no store behind it.
+    var previewUnreadable: Int?
     /// For the "Manage models" link. Nil in preview renders.
     var settings: SettingsModel?
     @ObservedObject private var store = SettingsAPI.live
@@ -970,6 +979,10 @@ struct SpeakerSettings: View {
     @State private var renaming: String?
     @State private var draft = ""
     @State private var renameError: String?
+    @State private var unreadable = 0
+    @State private var enteringKey = false
+    @State private var keyDraft = ""
+    @State private var keyError: String?
 
     var body: some View {
         Section {
@@ -984,6 +997,14 @@ struct SpeakerSettings: View {
                     Text("Voices are locked. ironpet is waiting for Keychain access to the voice key.").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Try again") { reload() }.controlSize(.small)
+                }
+            }
+            if unreadable > 0 {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(VoiceKeyCopy.unreadable(unreadable)).font(.caption).foregroundStyle(.secondary)
+                    Text(VoiceKeyCopy.steps).font(.caption).foregroundStyle(.secondary)
+                    Button("Enter voice key") { keyDraft = ""; keyError = nil; enteringKey = true }.controlSize(.small)
+                        .accessibilityIdentifier("voice-key-enter")
                 }
             }
             if !voices.isEmpty {
@@ -1004,16 +1025,37 @@ struct SpeakerSettings: View {
                 }
             }
             if let renameError { Text(renameError).font(.caption).foregroundStyle(.red) }
+            if meetings?.hasVoiceFile == true || !voices.isEmpty {
+                Button("Copy voice key") { copyVoiceKey() }
+                    .help("Copies the key that opens the stored voices, to enter it on another computer.")
+                    .accessibilityIdentifier("voice-key-copy")
+            }
             Button("Forget all voices", role: .destructive) { confirmForgetAll = true }
                 .disabled(voices.isEmpty && meetings?.hasVoiceFile != true)
-                .confirmationDialog("Forget all voices?", isPresented: $confirmForgetAll) {
+                .confirmationDialog("Forget all voices?", isPresented: $confirmForgetAll, titleVisibility: .visible) {
                     Button("Forget all voices", role: .destructive) { meetings?.forgetAllVoices(); reload() }
+                } message: {
+                    Text(VoiceKeyCopy.forgetAll(unreadable: unreadable))
                 }
         } footer: {
             Text("Splits the other side of a call into speakers. After a meeting ironpet asks who each unnamed voice is, and recognises named voices in later meetings. Voiceprints are biometric data. Each device keeps them in its own encrypted store, with a key in its Keychain. Named voices sync to the devices you have paired with this Mac and nowhere else, and forgetting a voice forgets it on those devices too. The people recognised have not consented, so tell them. Turning this on downloads about 21 MB of models once.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear(perform: reload)
+        .sheet(isPresented: $enteringKey) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Enter voice key").font(.headline)
+                Text(VoiceKeyCopy.steps).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                TextField("Paste the voice key", text: $keyDraft).textFieldStyle(.roundedBorder)
+                if let keyError { Text(keyError).font(.caption).foregroundStyle(.red) }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { enteringKey = false }
+                    Button("Open voices") { enterKey() }.keyboardShortcut(.defaultAction).disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .padding(20).frame(width: 420)
+        }
         .task(id: locked) {
             // Watches the state without reading voices, so a denied dialog is not asked again every second.
             while locked, !Task.isCancelled {
@@ -1060,6 +1102,24 @@ struct SpeakerSettings: View {
     private func reload() {
         voices = meetings?.voiceprints() ?? []
         locked = previewLocked || meetings?.voicesLocked == true
+        unreadable = previewUnreadable ?? meetings?.unreadableVoices ?? 0
+    }
+
+    private func copyVoiceKey() {
+        guard let key = meetings?.voiceKeyText() else { renameError = "The voice key is not available now."; return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(key, forType: .string)
+    }
+
+    private func enterKey() {
+        switch meetings?.enterVoiceKey(keyDraft) {
+        case .opened, .installed: enteringKey = false
+        case .notAKey: keyError = "That is not a voice key. Copy it again on the other computer."
+        case .sameKey: keyError = "This computer uses that key already."
+        case .wrongKey: keyError = "That key opens none of the voices here. Copy the key from the computer the voices came from."
+        case .unavailable, .none: keyError = "The voice key could not be stored."
+        }
+        reload()
     }
 }
 

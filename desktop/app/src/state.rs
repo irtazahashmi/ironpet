@@ -51,6 +51,15 @@ pub enum ChatRequest {
     ScreenPermission,
 }
 
+/// The most bytes of a file downloaded from the server to open it.
+const FETCHED_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A trick on the pet window: its steps and when it began.
+pub struct PlayingTrick {
+    pub steps: Vec<ironpet_shell_core::tricks::Step>,
+    pub started: std::time::Instant,
+}
+
 pub struct AppState {
     /// A file the person asked to open that is on the server's computer. The main window shows it with a Copy path button.
     pub on_server_file: Option<ironpet_shell_core::where_is::OnServer>,
@@ -61,6 +70,14 @@ pub struct AppState {
     pub tasks: TasksModel,
     pub automations: AutomationsModel,
     pub pet: Option<Pet>,
+    /// The trick the pet plays now, from a `pet.trick` event. It goes back to the pet's mood when the steps end.
+    pub trick: Option<PlayingTrick>,
+    /// The paths `open_server_path` was asked for, in tests.
+    #[cfg(test)]
+    pub opened_server_paths: Vec<(String, bool)>,
+    /// The downloaded copies `fetch_server_file` would have opened, in tests.
+    #[cfg(test)]
+    pub opened_copies: Vec<std::path::PathBuf>,
     pub sheet: Option<Arc<Sheet>>,
     pub online: bool,
     pub offline_detail: Option<String>,
@@ -72,6 +89,9 @@ pub struct AppState {
     pub setup: Option<Setup>,
     /// The Keyboard shortcuts page changed a shortcut. The loop that owns the OS registrations registers them all again.
     pub shortcuts_changed: bool,
+    /// A shortcut field on the Keyboard shortcuts page is recording keys. The loop releases the global shortcuts meanwhile, so the keys
+    /// pressed do not run what they are bound to, and registers them again after.
+    pub shortcut_recording: bool,
     /// Presses of the voice note and spoken message shortcuts that the chat window has not handled yet.
     pub voice_presses: Vec<ironpet_shell_core::shortcuts::Press>,
     /// What a shortcut asks the chat window to do once it is open: attach a picture, or show the Screen Recording notice.
@@ -84,10 +104,14 @@ pub struct AppState {
     pub text_size: TextSize,
     /// "Auto-hide chat when not in focus": the main window closes when another app takes the focus.
     pub auto_hide: bool,
+    /// "Send voice notes automatically" in the chat's menu. On unless the person turned it off, as on the Mac.
+    pub send_after_dictation: bool,
     /// "Show pet on screen". The loop in `main.rs` opens or closes the pet window to match, and the tray entry reads it.
     pub pet_shown: bool,
     /// "Keep pet always on top". Off lets other windows cover the pet.
     pub pet_on_top: bool,
+    /// "Pet size": how much of the sprite cell the pet window covers. The loop in `windows.rs` resizes the window to match.
+    pub pet_size: ironpet_shell_core::desktop_settings::PetSize,
     /// "Show system notifications" is off. Shared with the notifier of bubbles and approvals, which reads it when each one arrives.
     pub system_notifications_off: Arc<std::sync::atomic::AtomicBool>,
     /// The background, the pet's name and the journal switch, read from the host's settings.
@@ -98,6 +122,8 @@ pub struct AppState {
     pub desktop_agent: ironpet_shell_core::desktop_agent::AgentModel,
     /// What waits for the person on this computer: bubbles with buttons and automations waiting for Approve.
     pub waiting: Waiting,
+    /// The waiting cards whose full body shows ("Show details"), by item id.
+    pub waiting_expanded: std::collections::HashSet<String>,
     /// Counts the pet images that changed without Settings doing it (a built sheet given to its pet), so Settings draws them again.
     pub images_epoch: u64,
     /// The wait for a sheet that "Build a new pet" asked the chat to draw. A new request replaces it.
@@ -113,6 +139,11 @@ impl AppState {
             tasks: TasksModel::new(),
             automations: AutomationsModel::new(),
             pet: None,
+            trick: None,
+            #[cfg(test)]
+            opened_server_paths: Vec::new(),
+            #[cfg(test)]
+            opened_copies: Vec::new(),
             sheet: None,
             online: true,
             offline_detail: None,
@@ -122,19 +153,23 @@ impl AppState {
             setup: None,
             on_server_file: None,
             shortcuts_changed: false,
+            shortcut_recording: false,
             voice_presses: Vec::new(),
             chat_requests: Vec::new(),
             pending_notification: None,
             theme: ThemeChoice::System,
             text_size: TextSize::Medium,
             auto_hide: false,
+            send_after_dictation: true,
             pet_shown: true,
             pet_on_top: true,
+            pet_size: Default::default(),
             system_notifications_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chrome: Chrome::default(),
             counts: Badges::default(),
             desktop_agent: Default::default(),
             waiting: Waiting::default(),
+            waiting_expanded: Default::default(),
             images_epoch: 0,
             pet_build: None,
             commands,
@@ -180,8 +215,11 @@ impl AppState {
     pub fn load_window_settings(&mut self, saved: &ironpet_shell_core::desktop_settings::DesktopSettings) {
         self.text_size = saved.text_size;
         self.auto_hide = saved.auto_hide;
+        self.send_after_dictation = saved.send_after_dictation();
         self.pet_shown = !saved.pet_hidden;
+        crate::backend::PET_SHOWN.store(self.pet_shown, std::sync::atomic::Ordering::Relaxed);
         self.pet_on_top = !saved.pet_below_others;
+        self.pet_size = saved.pet_size;
         self.system_notifications_off.store(saved.system_notifications_off, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -198,6 +236,12 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_send_after_dictation(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.send_after_dictation_off = !on);
+        self.send_after_dictation = on;
+        cx.notify();
+    }
+
     pub fn set_auto_hide(&mut self, on: bool, cx: &mut Context<Self>) {
         self.save_setting(|s| s.auto_hide = on);
         self.auto_hide = on;
@@ -208,6 +252,8 @@ impl AppState {
     pub fn set_pet_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.save_setting(|s| s.pet_hidden = !shown);
         self.pet_shown = shown;
+        crate::backend::PET_SHOWN.store(shown, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.commands.send(Command::ReportPetShown);
         cx.notify();
     }
 
@@ -217,27 +263,88 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_pet_size(&mut self, size: ironpet_shell_core::desktop_settings::PetSize, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.pet_size = size);
+        self.pet_size = size;
+        cx.notify();
+    }
+
     pub fn set_system_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
         self.save_setting(|s| s.system_notifications_off = !on);
         self.system_notifications_off.store(!on, std::sync::atomic::Ordering::Relaxed);
         cx.notify();
     }
 
-    /// Opens or reveals a path the server sent. A server on this computer gets the system opener. A server elsewhere never does: the
-    /// main window says the file is on the server.
+    /// Opens or reveals a path the server sent. A server on this computer gets the system opener. A server elsewhere never gets its path
+    /// handed to a local program: a file is downloaded through `/v1/files/preview` into this app's temp folder and the copy opens, and
+    /// anything else (a folder, or a reveal) gets the notice that says where it is.
     pub fn open_server_path(&mut self, path: &str, reveal: bool, cx: &mut Context<Self>) {
-        use ironpet_shell_core::where_is::{decide, FileTarget, Open};
+        // A test records the request and starts nothing on the machine it runs on.
+        #[cfg(test)]
+        {
+            self.opened_server_paths.push((path.to_string(), reveal));
+            cx.notify();
+        }
+        #[cfg(not(test))]
+        self.open_server_path_now(path, reveal, cx);
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    fn open_server_path_now(&mut self, path: &str, reveal: bool, cx: &mut Context<Self>) {
+        use ironpet_shell_core::where_is::{decide, looks_like_file, preview_route, FileTarget, Open};
         let (same, name) = match &self.setup {
             Some(setup) => (setup.same_computer(), setup.host_name.clone()),
             None => (true, String::new()),
         };
-        match decide(FileTarget::ServerPath(path), same, &name) {
+        let route = preview_route(path);
+        let target = if !reveal && looks_like_file(path) {
+            FileTarget::ServerRecord { path, route: &route }
+        } else {
+            FileTarget::ServerPath(path)
+        };
+        match decide(target, same, &name) {
             Open::Local(path) => crate::tasks_view::open_local_path(&path, reveal),
             Open::OnServer(notice) => self.on_server_file = Some(notice),
-            // Nothing passes a `ServerRecord`, so there is no route to fetch, and no link here.
-            Open::Fetch(_) | Open::Browser(_) => {}
+            Open::Fetch(_) => self.fetch_server_file(path, cx),
+            Open::Browser(_) => {}
         }
         cx.notify();
+    }
+
+    /// Downloads a file of the server's computer into the app's temp folder and opens the copy. The server's reason shows in the main
+    /// window when it refuses (a key file, too large, missing).
+    pub(crate) fn fetch_server_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(setup) = self.setup.clone() else { return };
+        let path = path.to_string();
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move {
+                let bytes = setup.client.file_preview(&path, FETCHED_FILE_BYTES).map_err(|e| ironpet_shell_core::where_is::file_error_text(&e))?;
+                let guessed = image::guess_format(&bytes).ok().map(|f| f.extensions_str().first().copied().unwrap_or("png"));
+                let base = std::env::temp_dir().join("ironpet-files");
+                ironpet_shell_core::chat_files::save(&base, &path, &bytes, guessed).map_err(|e| e.to_string())
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(copy) => {
+                        // A test records the copy and starts no program.
+                        #[cfg(test)]
+                        this.opened_copies.push(copy.clone());
+                        // Only a known data type opens. The system shows any other file in its folder.
+                        #[cfg(not(test))]
+                        let _ = ironpet_shell_core::chat_files::open_or_show(&copy);
+                    }
+                    Err(reason) => {
+                        this.on_server_file = Some(ironpet_shell_core::where_is::OnServer { text: reason, path });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The person pressed Yes, No, Stop or Resume of the voice agent.
@@ -266,14 +373,23 @@ impl AppState {
         let _ = self.commands.send(Command::ChatOnScreen(open));
     }
 
-    /// A press of a button of the waiting banner or group. The worker sends it and reads the list again.
+    /// A press of a button of the pet card or the waiting group. The worker sends it and reads the list again.
     pub fn press(&self, press: ironpet_shell_core::notify::Press) {
         let _ = self.commands.send(Command::Press(press));
+    }
+
+    /// Starts a trick on the pet this app shows. A second trick replaces the first. Nothing plays while the pet is hidden.
+    pub fn play_trick(&mut self, name: &str) {
+        if !self.pet_shown {
+            return;
+        }
+        self.trick = ironpet_shell_core::tricks::steps(name).map(|steps| PlayingTrick { steps, started: std::time::Instant::now() });
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Throttled { seconds } => self.throttled_for = Some(seconds),
+            Update::PetTrick(name) => self.play_trick(&name),
             Update::Pet { pet, sheet } => {
                 self.throttled_for = None;
                 self.pet = Some(pet);
@@ -422,9 +538,17 @@ impl AppState {
         self.tasks.open_count()
     }
 
-    /// The numbers beside Agents, Alerts and Inbox.
+    /// The numbers beside Agents, Alerts, Inbox and Notifications. What waits for an answer counts in Notifications, where its group is.
     pub fn badges(&self) -> Badges {
-        Badges { inbox: self.open_tasks(), ..self.counts }
+        Badges { inbox: self.open_tasks(), notifications: self.counts.notifications + self.waiting.count(), ..self.counts }
+    }
+
+    /// "Show details" or "Hide details" on a waiting card.
+    pub fn toggle_waiting_details(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.waiting_expanded.remove(id) {
+            self.waiting_expanded.insert(id.to_string());
+        }
+        cx.notify();
     }
 
     /// The person pressed Install on the runtime card. The host downloads it and sends the waiting message again.
@@ -639,6 +763,27 @@ mod tests {
     use std::sync::mpsc::channel;
 
     #[test]
+    fn what_waits_counts_in_the_notifications_badge() {
+        use ironpet_shell_core::models::{Bubble, BubbleAction};
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut state = AppState::new(commands);
+        state.counts.notifications = 2;
+        let ask = Bubble {
+            id: "approval:t1".into(),
+            title: "Allow Bash?".into(),
+            subtitle: None,
+            body: None,
+            lines: vec![],
+            notification_id: None,
+            agent_id: None,
+            actions: vec![BubbleAction { id: "allow".into(), title: "Allow".into(), style: None }],
+        };
+        state.waiting = Waiting::from_lists(&[ask], &[], true);
+        assert_eq!(state.badges().notifications, 3);
+        assert_eq!(ironpet_shell_core::nav::Nav::badge(ironpet_shell_core::nav::NavItem::Notifications, &state.badges()), Some(3));
+    }
+
+    #[test]
     fn the_saved_window_and_pet_settings_load_at_start_and_the_tray_gets_the_pet() {
         use ironpet_shell_core::desktop_settings::SettingsStore;
         use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
@@ -668,6 +813,30 @@ mod tests {
             _ => None,
         });
         assert_eq!(label, Some("Show pet"));
+    }
+
+    #[gpui::test]
+    fn the_pet_size_is_medium_on_a_fresh_install_and_kept_after_a_restart(cx: &mut gpui::TestAppContext) {
+        use ironpet_shell_core::desktop_settings::{PetSize, SettingsStore};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(dir.path().join("s.json")));
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut fresh = AppState::new(commands);
+        fresh.load_window_settings(&store.load());
+        assert_eq!(fresh.pet_size, PetSize::Medium);
+
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup { client: Arc::new(Client::new("http://127.0.0.1:9", None)), settings: store.clone(), host_name: String::new() });
+            state
+        });
+        state.update(cx, |state, cx| state.set_pet_size(PetSize::Large, cx));
+        assert_eq!(store.load().pet_size, PetSize::Large, "saved on this computer");
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut restarted = AppState::new(commands);
+        restarted.load_window_settings(&store.load());
+        assert_eq!(restarted.pet_size, PetSize::Large);
     }
 
     #[test]
@@ -720,6 +889,26 @@ mod tests {
         assert_eq!(state.connection_notice().unwrap(), "Cannot reach Studio Mac. It may be turned off, asleep or off the network.");
         state.offline_detail = Some("the host's computer answers the connection but not the secure handshake. A firewall on that computer may be blocking ironpet. (x)".into());
         assert_eq!(state.connection_notice().unwrap(), "Cannot reach Studio Mac. A firewall on its computer may be blocking ironpet.");
+    }
+
+    #[gpui::test]
+    fn a_pet_trick_event_starts_the_trick_on_the_shown_pet_and_a_hidden_pet_plays_nothing(cx: &mut gpui::TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        state.update(cx, |state, cx| {
+            assert!(state.trick.is_none());
+            state.apply(Update::PetTrick("Take a nap".into()), cx);
+            let nap = state.trick.as_ref().expect("the nap plays");
+            assert_eq!(nap.steps.len(), 1);
+            assert_eq!(nap.steps[0].seconds, 6.0);
+            state.apply(Update::PetTrick("Dance".into()), cx);
+            assert_eq!(state.trick.as_ref().unwrap().steps.len(), 5, "a second trick replaces the first");
+            state.apply(Update::PetTrick("Moonwalk".into()), cx);
+            assert!(state.trick.is_none(), "an unknown name plays nothing");
+            state.pet_shown = false;
+            state.apply(Update::PetTrick("Wave".into()), cx);
+            assert!(state.trick.is_none(), "Show pet is off");
+        });
     }
 
     #[gpui::test]
@@ -843,5 +1032,91 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["chat", "pet", "send", "send"]);
+    }
+
+    fn file_host(status: &'static str, content_type: &'static str, body: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                }
+                log.lock().unwrap().push(line.trim_end().to_string());
+                let head = format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let mut out = stream;
+                out.write_all(head.as_bytes()).unwrap();
+                out.write_all(&body).unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    fn state_for(cx: &mut gpui::TestAppContext, url: &str, dir: &std::path::Path) -> gpui::Entity<AppState> {
+        let (commands, _unused) = std::sync::mpsc::channel();
+        cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(ironpet_shell_core::client::Client::new(url, Some("t".into()))),
+                settings: Arc::new(ironpet_shell_core::desktop_settings::SettingsStore::new(dir.join("s.json"))),
+                host_name: "Studio".into(),
+            });
+            state
+        })
+    }
+
+    #[gpui::test]
+    fn a_file_of_a_server_elsewhere_is_downloaded_through_the_preview_route_and_the_copy_is_opened(cx: &mut gpui::TestAppContext) {
+        let (url, seen) = file_host("200 OK", "text/markdown", b"# notes\n".to_vec());
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_for(cx, &url, dir.path());
+        state.update(cx, |s, cx| s.fetch_server_file("/Users/x/notes.md", cx));
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if !state.read_with(cx, |s, _| s.opened_copies.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let copies = state.read_with(cx, |s, _| s.opened_copies.clone());
+        assert_eq!(copies.len(), 1, "the copy is handed to the opener once");
+        assert!(copies[0].starts_with(std::env::temp_dir().join("ironpet-files")), "{copies:?}");
+        assert_eq!(std::fs::read(&copies[0]).unwrap(), b"# notes\n");
+        assert!(seen.lock().unwrap()[0].starts_with("GET /v1/files/preview?path="), "{:?}", seen.lock().unwrap());
+        assert!(seen.lock().unwrap()[0].contains("notes.md"));
+        assert!(state.read_with(cx, |s, _| s.on_server_file.is_none()));
+        let _ = std::fs::remove_file(&copies[0]);
+    }
+
+    #[gpui::test]
+    fn a_file_the_server_refuses_opens_nothing_and_shows_the_servers_reason(cx: &mut gpui::TestAppContext) {
+        let body = br#"{"error":{"code":"forbidden","message":"keys are not sent"}}"#.to_vec();
+        let (url, _seen) = file_host("403 Forbidden", "application/json", body);
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_for(cx, &url, dir.path());
+        state.update(cx, |s, cx| s.fetch_server_file("/Users/x/.ssh/id_rsa", cx));
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if state.read_with(cx, |s, _| s.on_server_file.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (copies, shown) = state.read_with(cx, |s, _| (s.opened_copies.clone(), s.on_server_file.clone()));
+        assert!(copies.is_empty());
+        let shown = shown.expect("the reason shows");
+        assert_eq!(shown.path, "/Users/x/.ssh/id_rsa");
+        assert!(shown.text.contains("keys are not sent"), "{}", shown.text);
     }
 }

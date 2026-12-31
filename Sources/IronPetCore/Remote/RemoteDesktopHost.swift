@@ -727,6 +727,7 @@ package struct RemoteDesktopHost {
             "recording_supported": meetings.recordingSupported, "speakers": speakers,
             "names": meetings.knownNames(stored: meetings.storedNames), "voices": voices,
             "voices_locked": meetings.voicesLocked, "has_voice_file": meetings.hasVoiceFile,
+            "unreadable_voices": meetings.unreadableVoices,
             "can_regenerate_summary": meetings.canRegenerateSummary, "regenerating_summary": meetings.regeneratingSummary,
             "keep_recordings": meetings.keepRecordings.rawValue,
             "keep_options": KeepRecordings.allCases.map { ["id": $0.rawValue, "label": $0.label] },
@@ -808,6 +809,35 @@ package struct RemoteDesktopHost {
         return try meetingSettingsState()
     }
 
+    /// `GET /v1/settings/meetings/voice-key`: the key that seals the stored voices, as `{key}` text, for "Copy voice key". The route is for a
+    /// desktop app with Full control, and nothing logs the answer. A phone cannot ask.
+    package func meetingVoiceKey() throws -> [String: Any] {
+        try requireDesktop()
+        guard let key = try recordingMeetings().voiceKeyText() else { throw Self.unavailable("The voice key") }
+        return ["key": key]
+    }
+
+    /// `PUT /v1/settings/meetings/voice-key` with `{key}`: the key of the computer the voices came from. Answers the Meetings state and
+    /// `{opened, terms}` in `result`.
+    package func meetingEnterVoiceKey(_ body: [String: Any]) throws -> [String: Any] {
+        try requireDesktop()
+        guard let text = body["key"] as? String else { throw RemoteFailure.invalid("key is required") }
+        var answer: [String: Any]
+        switch try recordingMeetings().enterVoiceKey(text) {
+        case .notAKey: throw RemoteFailure.invalid("That is not a voice key. Copy it again on the other computer.")
+        case .sameKey: throw RemoteFailure.invalid("This computer uses that key already.")
+        case .wrongKey: throw RemoteFailure.invalid("That key opens none of the voices here. Copy the key from the computer the voices came from.")
+        case .unavailable: throw Self.unavailable("The voice key")
+        case .installed(let voices):
+            answer = try meetingSettingsState()
+            answer["result"] = ["opened": voices, "terms": 0]
+        case .opened(let voices, let terms):
+            answer = try meetingSettingsState()
+            answer["result"] = ["opened": voices, "terms": terms]
+        }
+        return answer
+    }
+
     /// `POST /v1/settings/meetings/voices/forget-all` with `{confirm: true}`.
     package func meetingVoicesForgetAll(_ body: [String: Any]) throws -> [String: Any] {
         try requireDesktop()
@@ -827,9 +857,13 @@ package struct RemoteDesktopHost {
     package func jobHostState() throws -> [String: Any] {
         try requireDesktop()
         let jobHost = try jobHostAPI()
-        return ["runs_jobs": jobHost.runsJobs, "choices": jobHost.choices().map {
+        let choices = jobHost.choices()
+        var state: [String: Any] = ["runs_jobs": jobHost.runsJobs, "choices": choices.map {
             ["node": $0.node, "name": $0.name, "this_mac": $0.isThisMac, "host": $0.isHost] as [String: Any]
         }]
+        // The computer chosen before is gone: its node id, so a client can say so and name the computer that runs the jobs now.
+        if let stale = jobHost.staleHost { state["stale_host"] = stale }
+        return state
     }
 
     /// `PUT /v1/settings/job-host` with `{node}`.
@@ -968,7 +1002,7 @@ package struct RemoteDesktopHost {
         [
             "supported": supported, "message": supported ? NSNull() : message as Any, "preparing": preparing,
             "groups": groups.map { group -> [String: Any] in
-                ["id": group.id, "title": group.title, "in_use_text": group.inUseText ?? NSNull(), "footer": group.footer,
+                ["id": group.id, "title": group.title, "in_use_text": group.inUseText ?? NSNull(), "footer": group.footer, "use_tooltip": group.useTooltip,
                  "rows": group.rows.map(Self.modelRow)]
             },
         ]
@@ -1176,6 +1210,13 @@ package struct RemoteDesktopHost {
         guard api.dashboards.list().contains(where: { $0.id == id }) else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no dashboard \(id)") }
         try api.dashboards.delete(id, agent: nil)
         return ["deleted": true]
+    }
+
+    /// `POST /v1/dashboards/:id/reset-approval`: the Capabilities sheet's "Ask again". Every decision on the dashboard is forgotten, so it
+    /// waits for Approve or Deny as a new one does. Answers the dashboard as the list shows it. A dashboard another Mac runs refuses it.
+    package func resetDashboardApproval(_ id: String) throws -> [String: Any] {
+        try requireDesktop()
+        return try RemoteDashboards(api: api).resetApproval(id)
     }
 
     /// `GET /v1/dashboards/:id/script`: where the dashboard's code is on this machine, for the menu's "Edit code". The app opens it in

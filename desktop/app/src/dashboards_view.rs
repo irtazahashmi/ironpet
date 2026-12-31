@@ -29,7 +29,7 @@ use crate::tasks_view::open_in_browser;
 use crate::terminal_view::{Connect, TerminalView};
 use crate::text_input::{InputEvent, TextInput};
 use crate::timeline_view::OpenChat;
-use crate::ui;
+use crate::ui::{self, OwnClick};
 
 /// The height of a terminal card when the node names none, as on the Mac.
 const DEFAULT_TERMINAL_HEIGHT: f32 = 320.0;
@@ -252,6 +252,17 @@ impl DashboardsView {
         view
     }
 
+    /// Fills the list and opens a dashboard with a view, as a host's answers would, for tests of the main window.
+    #[cfg(test)]
+    pub fn load_for_test(&mut self, list: Vec<dashboards::Dashboard>, open: Option<(&str, DashboardView)>, cx: &mut Context<Self>) {
+        self.model = DashboardsModel::with_list(list);
+        if let Some((id, shown)) = open {
+            self.model.open(id);
+            self.model.apply_view(id, Ok(shown));
+        }
+        cx.notify();
+    }
+
     /// Puts a terminal that shows `output` at `path`, for previews. It starts nothing.
     #[cfg(feature = "previews")]
     pub fn preview_terminal(&mut self, path: &str, output: &[u8], cols: usize, rows: usize, cx: &mut Context<Self>) {
@@ -260,11 +271,12 @@ impl DashboardsView {
         self.terminals.insert(path.to_string(), RunningTerminal { view, dashboard: String::new(), command: vec![] });
     }
 
-    /// The header menu (1) or the edit popup (2) open, for previews.
+    /// The header menu (1), the edit popup (2) or the Capabilities sheet (3) open, for previews.
     #[cfg(feature = "previews")]
     pub fn preview_popover(&mut self, kind: u8, cx: &mut Context<Self>) {
         match kind {
             1 => self.menu = true,
+            3 => self.capabilities = true,
             _ => self.open_editor(cx),
         }
     }
@@ -516,6 +528,52 @@ impl DashboardsView {
         );
     }
 
+    /// "Ask again" in the Capabilities sheet: the host forgets its decisions and the dashboard waits for Approve or Deny.
+    fn ask_again(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.model.open_id().map(str::to_string) else { return };
+        if self.deciding {
+            return;
+        }
+        self.deciding = true;
+        self.on_host(
+            cx,
+            move |client| client.dashboard_reset_approval(&id).map_err(|e| host_message(&e)),
+            |this, result, cx| {
+                this.deciding = false;
+                this.model.apply_decision(result);
+                this.fetch_view(cx);
+            },
+        );
+    }
+
+    /// What a decided dashboard may do, in the words of its capabilities.
+    fn capabilities_review(&self, review: &dashboards::CapabilitiesReview) -> AnyElement {
+        let p = ui::palette();
+        let mut col = div()
+            .id("capabilities-review")
+            .debug_selector(|| "capabilities-review".to_string())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_base().font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(review.title.clone())))
+            .child(ui::muted(review.status));
+        for capability in &review.capabilities {
+            col = col.child(
+                card_frame()
+                    .p(px(10.0))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(SharedString::from(capability.title.clone())))
+                    .child(div().text_xs().font_family(MONO).text_color(rgb(p.muted)).whitespace_normal().child(SharedString::from(capability.detail.clone()))),
+            );
+        }
+        if let Some(notice) = self.model.current().and_then(|o| o.decision_notice.clone()) {
+            col = col.child(div().text_xs().text_color(rgb(p.warn)).child(SharedString::from(notice)));
+        }
+        col.into_any_element()
+    }
+
     /// Makes the text fields match the view that came. A field the script set takes the new text unless it is an echo of what the
     /// person typed.
     fn sync_fields(&mut self, cx: &mut Context<Self>) {
@@ -704,11 +762,11 @@ impl DashboardsView {
                     .flex()
                     .gap_2()
                     .child(
-                        ui::button("deny", "Deny", if busy { p.muted } else { p.text })
+                        ui::button("deny", "Deny", if busy { p.muted } else { p.text }).debug_selector(|| "deny".to_string())
                             .on_click(cx.listener(|this, _, _, cx| this.decide(false, cx))),
                     )
                     .child(
-                        ui::button("approve", "Approve", if busy { p.muted } else { p.text })
+                        ui::button("approve", "Approve", if busy { p.muted } else { p.text }).debug_selector(|| "approve".to_string())
                             .on_click(cx.listener(|this, _, _, cx| this.decide(true, cx))),
                     ),
             );
@@ -839,6 +897,7 @@ impl DashboardsView {
         let p = ui::palette();
         div()
             .id(id)
+            .debug_selector(|| id.to_string())
             .size(px(24.0))
             .flex_none()
             .flex()
@@ -898,7 +957,10 @@ impl DashboardsView {
 
     /// Opens the edit popup on the open dashboard, with its name, icon and colour.
     pub fn open_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)) else { return };
+        // The list may not hold the open dashboard yet, for one opened from a link. The open view carries its entry too.
+        let open = self.model.open_id().map(str::to_string);
+        let from_view = self.model.current().and_then(|o| o.view.as_ref()).and_then(|v| v.as_ref().ok()).map(|v| &v.dashboard);
+        let Some(d) = open.as_deref().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id).or(from_view.filter(|d| d.id == id))) else { return };
         let form = dashboards::EditForm::new(&d.title, &d.icon, &d.color);
         let title = d.title.clone();
         let d_id = d.id.clone();
@@ -992,6 +1054,7 @@ impl DashboardsView {
         let colour = if danger { p.bad } else { p.text };
         div()
             .id(id)
+            .debug_selector(|| id.to_string())
             .h(px(26.0))
             .px_2()
             .flex()
@@ -1019,15 +1082,15 @@ impl DashboardsView {
             .shadow_md()
             .flex()
             .flex_col()
-            .child(self.menu_item("menu-icon", "icons/dash-star.svg", "Edit dashboard\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.open_editor(cx))))
-            .child(self.menu_item("menu-code", "icons/dash-doc.svg", "Edit code\u{2026}", false).on_click(cx.listener(|this, _, _, cx| this.edit_code(cx))))
-            .child(self.menu_item("menu-capabilities", "icons/shield-check.svg", "Capabilities\u{2026}", false).on_click(cx.listener(|this, _, _, cx| {
+            .child(self.menu_item("menu-icon", "icons/dash-star.svg", "Edit dashboard\u{2026}", false).on_own_click(cx.listener(|this, _, _, cx| this.open_editor(cx))))
+            .child(self.menu_item("menu-code", "icons/dash-doc.svg", "Edit code\u{2026}", false).on_own_click(cx.listener(|this, _, _, cx| this.edit_code(cx))))
+            .child(self.menu_item("menu-capabilities", "icons/shield-check.svg", "Capabilities\u{2026}", false).on_own_click(cx.listener(|this, _, _, cx| {
                 this.menu = false;
                 this.capabilities = true;
                 cx.notify();
             })))
             .child(div().my_1().h(px(1.0)).bg(ui::divider()))
-            .child(self.menu_item("menu-delete", "icons/trash.svg", "Delete dashboard\u{2026}", true).on_click(cx.listener(|this, _, _, cx| {
+            .child(self.menu_item("menu-delete", "icons/trash.svg", "Delete dashboard\u{2026}", true).on_own_click(cx.listener(|this, _, _, cx| {
                 this.menu = false;
                 this.delete_asked = true;
                 cx.notify();
@@ -1194,9 +1257,14 @@ impl DashboardsView {
                             .border_color(ui::dialog_edge())
                                 .flex()
                                 .flex_col()
-                                .child(div().id("capabilities-body").overflow_y_scroll().p_3().child(self.approval(view, cx)))
+                                .child(div().id("capabilities-body").overflow_y_scroll().p_3().child(match dashboards::capabilities_sheet(&view.dashboard) {
+                                    dashboards::CapabilitiesSheet::Decide(_) => self.approval(view, cx),
+                                    dashboards::CapabilitiesSheet::Review(review) => self.capabilities_review(&review),
+                                }))
                                 .child(
-                                    div().flex().justify_end().px_3().pb_3().child(
+                                    div().flex().justify_end().gap_2().px_3().pb_3().when(!view.dashboard.pending() && self.model.read_only().is_none(), |row| {
+                                        row.child(ui::dialog_text_button("capabilities-ask-again", "Ask again", p.text).debug_selector(|| "capabilities-ask-again".to_string()).on_click(cx.listener(|this, _, _, cx| this.ask_again(cx))))
+                                    }).child(
                                         ui::dialog_text_button("capabilities-close", "Close", p.text).on_click(cx.listener(|this, _, _, cx| {
                                             this.capabilities = false;
                                             cx.notify();
@@ -1369,5 +1437,150 @@ impl Render for DashboardsView {
             .when(!status.is_empty(), |c| c.child(div().absolute().bottom_0().left_0().w_full().px_3().py_1().text_xs().text_color(rgb(p.bad)).child(SharedString::from(status))))
             .children(popover)
             .children(overlay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use std::sync::mpsc::channel;
+
+    fn open_dashboard_window(cx: &mut TestAppContext) -> (gpui::WindowHandle<DashboardsView>, VisualTestContext) {
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let work = dashboards::Dashboard {
+            id: "d1".into(),
+            title: "Work".into(),
+            icon: "briefcase".into(),
+            color: "teal".into(),
+            approval: "approved".into(),
+            decided: true,
+            ..dashboards::Dashboard::default()
+        };
+        let shown = DashboardView { dashboard: work.clone(), ..DashboardView::default() };
+        let window = cx.add_window(|_, cx| DashboardsView::for_preview(state.clone(), vec![work], Some(("d1", shown)), cx));
+        let vcx = VisualTestContext::from_window(window.into(), cx);
+        (window, vcx)
+    }
+
+    fn click(vcx: &mut VisualTestContext, selector: &'static str) {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+    }
+
+    #[gpui::test]
+    fn edit_dashboard_in_the_menu_opens_the_editor_and_escape_closes_it(cx: &mut TestAppContext) {
+        let (window, mut vcx) = open_dashboard_window(cx);
+        click(&mut vcx, "dashboard-menu");
+        assert!(vcx.debug_bounds("dashboard-menu-panel").is_some(), "the menu opens");
+        click(&mut vcx, "menu-icon");
+        assert!(vcx.debug_bounds("dashboard-editor-panel").is_some(), "Edit dashboard opens the editor");
+        assert!(window.update(&mut vcx, |v, _, _| v.editor.is_some()).unwrap());
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("dashboard-editor-panel").is_none(), "Esc closes the editor");
+        assert!(window.update(&mut vcx, |v, _, _| v.editor.is_none() && v.saved == 0).unwrap());
+    }
+
+    #[gpui::test]
+    fn capabilities_shows_what_a_decided_dashboard_may_do_and_the_request_for_a_pending_one(cx: &mut TestAppContext) {
+        let (window, mut vcx) = open_dashboard_window(cx);
+        click(&mut vcx, "dashboard-menu");
+        click(&mut vcx, "menu-capabilities");
+        assert!(vcx.debug_bounds("dashboard-menu-panel").is_none(), "the menu closes");
+        assert!(vcx.debug_bounds("capabilities-review").is_some(), "an approved dashboard shows what it may do, not a broken request");
+        assert!(vcx.debug_bounds("capabilities-ask-again").is_some(), "with Ask again");
+        // The host answers Ask again with the dashboard waiting: the sheet turns into the request.
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let pending = dashboards::Dashboard {
+                    id: "d1".into(),
+                    title: "Work".into(),
+                    approval: "pending".into(),
+                    pending_tokens: vec!["prompt".into()],
+                    capabilities: vec![dashboards::Capability { kind: "prompt".into(), title: "Ask the pet".into(), detail: "d".into(), is_new: true }],
+                    ..dashboards::Dashboard::default()
+                };
+                v.model.apply_decision(Ok(pending));
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("capabilities-review").is_none());
+        assert!(vcx.debug_bounds("approve").is_some(), "Approve and Deny show for the pending dashboard");
+        assert!(vcx.debug_bounds("deny").is_some());
+    }
+
+    /// A host that answers every request with `body` as JSON, and records the request lines.
+    fn host(body: String) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut length = 0usize;
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut rest = vec![0u8; length];
+                reader.read_exact(&mut rest).unwrap();
+                log.lock().unwrap().push(line.trim_end().to_string());
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let mut out = stream;
+                out.write_all(head.as_bytes()).unwrap();
+                out.write_all(body.as_bytes()).unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    /// S2: Edit code asks the host for the script (`GET /v1/dashboards/:id/script`) and opens the path it names, as the Mac does.
+    #[gpui::test]
+    fn edit_code_asks_the_host_for_the_script_and_opens_the_path(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("script.js");
+        std::fs::write(&script, "export default {};").unwrap();
+        let (url, seen) = host(serde_json::json!({ "path": script.to_string_lossy() }).to_string());
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(crate::state::Setup {
+                client: std::sync::Arc::new(ironpet_shell_core::client::Client::new(&url, Some("t".into()))),
+                settings: std::sync::Arc::new(ironpet_shell_core::desktop_settings::SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "Studio".into(),
+            });
+            state
+        });
+        let work = dashboards::Dashboard { id: "d1".into(), title: "Work".into(), icon: "briefcase".into(), color: "teal".into(), approval: "approved".into(), decided: true, ..dashboards::Dashboard::default() };
+        let shown = DashboardView { dashboard: work.clone(), ..DashboardView::default() };
+        let window = cx.add_window(|_, cx| DashboardsView::for_preview(state.clone(), vec![work], Some(("d1", shown)), cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        click(&mut vcx, "dashboard-menu");
+        click(&mut vcx, "menu-code");
+        assert!(vcx.debug_bounds("dashboard-menu-panel").is_none(), "the menu closes");
+        for _ in 0..100 {
+            vcx.run_until_parked();
+            if !state.read_with(&vcx, |s, _| s.opened_server_paths.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(seen.lock().unwrap().iter().filter(|l| l.starts_with("GET /v1/dashboards/d1/script")).count(), 1, "{:?}", seen.lock().unwrap());
+        assert_eq!(state.read_with(&vcx, |s, _| s.opened_server_paths.clone()), vec![(script.to_string_lossy().to_string(), false)]);
     }
 }

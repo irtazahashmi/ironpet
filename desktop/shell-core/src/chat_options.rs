@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 
 use crate::client::{host_message, Client};
 
+/// The help text of the "Send voice notes automatically" switch, as the Mac words it (`ChatView.swift`).
+pub const SEND_AFTER_DICTATION_HELP: &str =
+    "Send a voice note recorded in ironpet as soon as it is transcribed. Pasted, typed and Wispr Flow text is never sent automatically";
+
 /// What the popover asks of the host. Every error is the text to show: for a 400 or 409 it is the host's own message.
 pub trait OptionsHost {
     fn chat_state(&self) -> Result<Value, String>;

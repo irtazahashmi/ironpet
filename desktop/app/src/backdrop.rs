@@ -1,10 +1,12 @@
-//! The picture behind every view of the main window, drawn as the Mac draws it: a gradient with tiled doodles. The table and the
-//! placement are in `ironpet_shell_core::background`.
+//! The picture behind every view of the main window, drawn as the Mac draws it: a gradient with a repeating tile of line doodles. The
+//! colours are in `ironpet_shell_core::background`, the tile in `ironpet_shell_core::doodle_tile`.
 
-use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, Bounds, Div, Pixels, PathBuilder, Window,
-};
-use ironpet_shell_core::background::{built_in, doodle_cell, BuiltIn, Doodle};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use gpui::{canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, Bounds, Div, Path, PathBuilder, Pixels, Window};
+use ironpet_shell_core::background::built_in;
+use ironpet_shell_core::doodle_tile::{KINDS, LINE_WIDTH, PLACEMENTS, SIZE};
 use ironpet_shell_core::theme::Mode;
 
 use crate::ui;
@@ -22,16 +24,16 @@ pub fn backdrop_scaled(id: &str, mode: Mode, scale: f32) -> Div {
         Some(b) => {
             let (top, bottom) = b.colors(mode);
             let (ink, opacity) = b.ink(mode);
-            let b: BuiltIn = *b;
-            base.bg(linear_gradient(
-                166.0,
-                linear_color_stop(rgb(top), 0.0),
-                linear_color_stop(rgb(bottom), 1.0),
-            ))
-            .child(
+            let doodles = b.has_doodles;
+            base.child(
                 canvas(
                     |_, _, _| (),
-                    move |bounds, _, window, _| paint_doodles(&b, ink, opacity, scale, bounds, window),
+                    move |bounds, _, window, _| {
+                        paint_gradient(top, bottom, bounds, window);
+                        if doodles {
+                            paint_doodles(ink, opacity, scale, bounds, window);
+                        }
+                    },
                 )
                 .size_full(),
             )
@@ -40,91 +42,74 @@ pub fn backdrop_scaled(id: &str, mode: Mode, scale: f32) -> Div {
     }
 }
 
-fn paint_doodles(b: &BuiltIn, ink: u32, opacity: f32, scale: f32, bounds: Bounds<Pixels>, window: &mut Window) {
-    if b.doodles.is_empty() {
-        return;
-    }
+/// The Mac's gradient runs from the top left corner (0, 0) to (0.4 width, height). As a CSS-style angle, 0 points up and the angle
+/// grows clockwise, so a direction of (0.4 width, height) is 180 degrees minus its lean from the vertical.
+fn gradient_angle(width: f32, height: f32) -> f32 {
+    180.0 - (0.4 * width / height.max(1.0)).atan().to_degrees()
+}
+
+fn paint_gradient(top: u32, bottom: u32, bounds: Bounds<Pixels>, window: &mut Window) {
+    let angle = gradient_angle(f32::from(bounds.size.width), f32::from(bounds.size.height));
+    window.paint_quad(fill(bounds, linear_gradient(angle, linear_color_stop(rgb(top), 0.0), linear_color_stop(rgb(bottom), 1.0))));
+}
+
+thread_local! {
+    /// The tiles already built, by scale, origin and tile number, so a repaint draws them again instead of tracing 300 doodles.
+    static TILES: RefCell<HashMap<(u32, u32, u32, i32, i32), Path>> = RefCell::new(HashMap::new());
+}
+
+/// Draws the doodle tile over `bounds`, one copy per 512 pt tile (times `scale`). The tiles before the first one and after the last one are drawn
+/// too, because their doodles reach over the edge into view.
+fn paint_doodles(ink: u32, opacity: f32, scale: f32, bounds: Bounds<Pixels>, window: &mut Window) {
     let colour = rgba((ink << 8) | (opacity * 255.0).round() as u32);
-    let cell = 78.0 * scale;
-    let rows = (f32::from(bounds.size.height) / cell) as i32 + 2;
-    let cols = (f32::from(bounds.size.width) / cell) as i32 + 2;
-    for row in -1..rows {
-        for col in -1..cols {
-            let Some((x, y, tilt, kind)) = doodle_cell(b.doodles, row, col, scale) else {
-                continue;
+    let tile = SIZE * scale;
+    let rows = (f32::from(bounds.size.height) / tile).ceil() as i32;
+    let cols = (f32::from(bounds.size.width) / tile).ceil() as i32;
+    for row in -1..=rows {
+        for col in -1..=cols {
+            let key = (scale.to_bits(), f32::from(bounds.origin.x).to_bits(), f32::from(bounds.origin.y).to_bits(), col, row);
+            let cached = TILES.with(|t| t.borrow().get(&key).cloned());
+            let path = match cached {
+                Some(path) => path,
+                None => {
+                    let origin = (f32::from(bounds.origin.x) + col as f32 * tile, f32::from(bounds.origin.y) + row as f32 * tile);
+                    let Some(path) = tile_path(scale, origin) else { continue };
+                    TILES.with(|t| {
+                        let mut t = t.borrow_mut();
+                        if t.len() > 256 {
+                            t.clear();
+                        }
+                        t.insert(key, path.clone());
+                    });
+                    path
+                }
             };
-            let mut path = PathBuilder::stroke(px(1.6 * scale.max(0.6)));
-            doodle(&mut path, kind);
-            path.scale(scale);
-            path.rotate(tilt);
-            path.translate(point(bounds.origin.x + px(x), bounds.origin.y + px(y)));
-            if let Ok(built) = path.build() {
-                window.paint_path(built, colour);
-            }
+            window.paint_path(path, colour);
         }
     }
 }
 
-fn pt(x: f32, y: f32) -> gpui::Point<Pixels> {
-    point(px(x), px(y))
-}
-
-fn ellipse(path: &mut PathBuilder, x: f32, y: f32, w: f32, h: f32) {
-    let (cx, cy, rx, ry) = (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0);
-    let points: Vec<_> = (0..20)
-        .map(|i| {
-            let a = i as f32 * std::f32::consts::TAU / 20.0;
-            pt(cx + rx * a.cos(), cy + ry * a.sin())
-        })
-        .collect();
-    path.add_polygon(&points, true);
-}
-
-/// A doodle about 26 px across, centred on the origin. The shapes are the Mac's.
-fn doodle(path: &mut PathBuilder, kind: Doodle) {
-    match kind {
-        Doodle::Paw => {
-            ellipse(path, -6.0, 1.0, 12.0, 9.0);
-            for (x, y) in [(-9.0, -3.0), (-3.5, -8.0), (3.5, -8.0), (9.0, -3.0)] {
-                ellipse(path, x - 2.4, y - 3.0, 4.8, 6.0);
+/// Every doodle of the tile as one stroked path, its corner at `origin`. The copies that wrap over an edge are left out: the next
+/// tile's own doodle reaches over the edge, so drawing them too would draw a doodle twice.
+fn tile_path(scale: f32, origin: (f32, f32)) -> Option<Path> {
+    let mut path = PathBuilder::stroke(px(LINE_WIDTH * scale.max(0.6)));
+    for place in PLACEMENTS.iter().filter(|p| !p.wrap) {
+        let (sin, cos) = place.rotation.to_radians().sin_cos();
+        let unit = place.scale * scale;
+        let at = |x: f32, y: f32| {
+            let (x, y) = (x * unit, y * unit);
+            point(px(origin.0 + place.x * scale + x * cos - y * sin), px(origin.1 + place.y * scale + x * sin + y * cos))
+        };
+        for c in KINDS[place.kind].path {
+            match c[0] as u8 {
+                0 => path.move_to(at(c[1], c[2])),
+                1 => path.line_to(at(c[1], c[2])),
+                2 => path.cubic_bezier_to(at(c[5], c[6]), at(c[1], c[2]), at(c[3], c[4])),
+                _ => path.close(),
             }
         }
-        Doodle::Ghost => {
-            path.move_to(pt(-9.0, 10.0));
-            path.line_to(pt(-9.0, -2.0));
-            path.cubic_bezier_to(pt(9.0, -2.0), pt(-9.0, -16.0), pt(9.0, -16.0));
-            path.line_to(pt(9.0, 10.0));
-            path.line_to(pt(4.5, 6.0));
-            path.line_to(pt(0.0, 10.0));
-            path.line_to(pt(-4.5, 6.0));
-            path.close();
-            ellipse(path, -5.0, -4.0, 2.4, 3.0);
-            ellipse(path, 2.6, -4.0, 2.4, 3.0);
-        }
-        Doodle::Star => {
-            let points: Vec<_> = (0..10)
-                .map(|i| {
-                    let a = i as f32 * std::f32::consts::PI / 5.0 - std::f32::consts::FRAC_PI_2;
-                    let r = if i % 2 == 0 { 10.0 } else { 4.2 };
-                    pt(r * a.cos(), r * a.sin())
-                })
-                .collect();
-            path.add_polygon(&points, true);
-        }
-        Doodle::Bubble => {
-            path.add_polygon(
-                &[pt(-5.0, -9.0), pt(5.0, -9.0), pt(11.0, -5.0), pt(11.0, 1.0), pt(5.0, 6.0), pt(1.0, 6.0), pt(-7.0, 11.0), pt(-4.0, 6.0), pt(-5.0, 6.0), pt(-11.0, 1.0), pt(-11.0, -5.0)],
-                true,
-            );
-        }
-        Doodle::Leaf => {
-            path.move_to(pt(-9.0, 9.0));
-            path.cubic_bezier_to(pt(9.0, -9.0), pt(-12.0, -6.0), pt(0.0, -12.0));
-            path.cubic_bezier_to(pt(-9.0, 9.0), pt(12.0, 4.0), pt(0.0, 12.0));
-            path.move_to(pt(-9.0, 9.0));
-            path.line_to(pt(3.0, -3.0));
-        }
     }
+    path.build().ok()
 }
 
 /// A veil over the backdrop for a panel that sits one step off it, such as the sidebar: a touch lighter in dark, a touch darker in light.
@@ -145,5 +130,19 @@ mod tests {
         assert_eq!(veil(Mode::Light) >> 8, 0x000000);
         // Both are faint: an alpha of about 4 to 5 percent.
         assert!((veil(Mode::Dark) & 0xff) < 0x20 && (veil(Mode::Light) & 0xff) < 0x20);
+    }
+
+    #[test]
+    fn the_gradient_leans_as_the_macs_does() {
+        // From (0, 0) to (0.4 w, h): a square leans about 22 degrees off straight down, a wide window leans more.
+        assert!((gradient_angle(100.0, 100.0) - 158.2).abs() < 0.1);
+        assert!(gradient_angle(1400.0, 800.0) < gradient_angle(800.0, 800.0));
+        assert!(gradient_angle(10.0, 1000.0) > 177.0);
+    }
+
+    #[test]
+    fn a_tile_traces_into_a_path_at_every_scale() {
+        assert!(tile_path(1.0, (0.0, 0.0)).is_some());
+        assert!(tile_path(0.45, (120.0, 40.0)).is_some());
     }
 }

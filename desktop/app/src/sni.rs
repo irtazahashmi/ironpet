@@ -59,21 +59,10 @@ pub fn started_or_say<T, E: Display>(
     }
 }
 
-/// A 32x32 filled circle in the app's blue, as the ARGB32 bytes (network byte order) that StatusNotifierItem expects.
-pub fn icon_argb() -> (i32, Vec<u8>) {
-    let size = 32i32;
-    let mut data = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
-            data.extend(if dx.hypot(dy) <= 14.0 {
-                [0xff, 0x7a, 0xa2, 0xf7]
-            } else {
-                [0, 0, 0, 0]
-            });
-        }
-    }
-    (size, data)
+/// The ARGB32 bytes (network byte order) that StatusNotifierItem expects, and the side of the square image.
+pub fn icon_argb(sheet: Option<&crate::backend::Sheet>, state: &ironpet_shell_core::menu_bar::MenuBarState) -> (i32, Vec<u8>) {
+    let image = crate::tray_look::coloured(sheet, state);
+    (image.size as i32, image.argb())
 }
 
 #[cfg(target_os = "linux")]
@@ -90,6 +79,8 @@ mod linux {
     struct Model {
         pet_visible: bool,
         waiting: usize,
+        look: ironpet_shell_core::menu_bar::MenuBarState,
+        icon: (i32, Vec<u8>),
         tx: Tx<MenuAction>,
     }
 
@@ -101,12 +92,15 @@ mod linux {
             "ironpet".into()
         }
         fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            let (size, data) = icon_argb();
+            let (size, data) = self.icon.clone();
             vec![ksni::Icon {
                 width: size,
                 height: size,
                 data,
             }]
+        }
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip { title: self.look.accessibility_label(), ..Default::default() }
         }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             sni_items_with(self.pet_visible, crate::updates::can_check_now())
@@ -131,15 +125,18 @@ mod linux {
     pub struct Tray {
         handle: Option<Handle<Model>>,
         waiting: usize,
+        look: Option<(ironpet_shell_core::menu_bar::MenuBarState, u64)>,
         rx: Receiver<MenuAction>,
     }
 
     impl Tray {
         pub fn new(pet_visible: bool) -> Self {
             let (tx, rx) = wake_channel();
-            let result = Model { pet_visible, waiting: 0, tx }.spawn();
+            let look = ironpet_shell_core::menu_bar::MenuBarState::default();
+            let icon = icon_argb(None, &look);
+            let result = Model { pet_visible, waiting: 0, look, icon, tx }.spawn();
             let handle = started_or_say(result, &mut |line| eprintln!("{line}"));
-            Self { handle, waiting: 0, rx }
+            Self { handle, waiting: 0, look: None, rx }
         }
 
         pub fn poll(&mut self) -> Option<MenuAction> {
@@ -155,6 +152,23 @@ mod linux {
             if let Some(handle) = &self.handle {
                 let _ = handle.update(|model| model.waiting = count);
             }
+        }
+
+        /// Draws the pet and its tooltip, as the Mac's menu bar item does. Nothing changes while the state and the sprite stay the same.
+        pub fn set_look(&mut self, state: &ironpet_shell_core::menu_bar::MenuBarState, sheet: Option<&crate::backend::Sheet>) {
+            let key = crate::tray_look::key(state, sheet);
+            if self.look.as_ref() == Some(&key) {
+                return;
+            }
+            let icon = icon_argb(sheet, state);
+            if let Some(handle) = &self.handle {
+                let state = state.clone();
+                let _ = handle.update(move |model| {
+                    model.look = state;
+                    model.icon = icon;
+                });
+            }
+            self.look = Some(key);
         }
 
         pub fn set_pet_visible(&mut self, visible: bool) {
@@ -245,10 +259,19 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_32_by_32_argb() {
-        let (size, data) = icon_argb();
+    fn the_icon_is_36_by_36_argb_and_a_busy_pet_shows_the_dot_and_the_badge() {
+        use ironpet_shell_core::menu_bar::MenuBarState;
+        let idle = MenuBarState::default();
+        let (size, data) = icon_argb(None, &idle);
+        assert_eq!(size, 36);
         assert_eq!(data.len(), (size * size * 4) as usize);
-        assert_eq!(&data[(16 * 32 + 16) * 4..][..4], &[0xff, 0x7a, 0xa2, 0xf7]);
-        assert_eq!(&data[..4], &[0, 0, 0, 0]);
+        assert_eq!(&data[..4], &[0, 0, 0, 0], "the corner is clear");
+        assert!(data.chunks_exact(4).any(|p| p[0] == 0xff), "the paw is opaque somewhere");
+        let busy = MenuBarState::make("Ghost", "needsInput", 3, 0, false, false);
+        let (_, with_badge) = icon_argb(None, &busy);
+        assert_ne!(with_badge, data);
+        // Alpha is the first byte, then red, green and blue: the badge's red disc at the top right.
+        let at = (3 * 36 + 28) * 4;
+        assert_eq!(&with_badge[at..at + 4], &[0xff, 0xE5, 0x48, 0x4D]);
     }
 }

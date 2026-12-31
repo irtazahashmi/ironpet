@@ -32,6 +32,34 @@ final class PetClickTests: XCTestCase {
         XCTAssertFalse(PetView.badgeHit(CGPoint(x: bounds.midX, y: bounds.midY), in: bounds, badgeShown: true))
     }
 
+    /// The pet size setting scales the badge and keeps it in the top right corner, and the window keeps its bottom-right corner.
+    func testBadgeScalesWithThePetSizeAndStaysAtTheTopRight() async {
+        var diameters: [CGFloat] = []
+        for size in Config.Window.PetSize.allCases {
+            let window = PetController.windowSize(scale: CGFloat(size.scale))
+            let bounds = CGRect(origin: .zero, size: window)
+            let rect = PetView.badgeRect(in: bounds)
+            XCTAssertEqual(rect.maxX, bounds.maxX - 2 * PetView.sizeFactor(in: bounds), accuracy: 0.001, "\(size)")
+            XCTAssertEqual(rect.maxY, bounds.maxY - 2 * PetView.sizeFactor(in: bounds), accuracy: 0.001, "\(size)")
+            diameters.append(rect.width)
+            XCTAssertTrue(PetView.badgeHit(CGPoint(x: rect.midX, y: rect.midY), in: bounds, badgeShown: true), "\(size)")
+        }
+        XCTAssertEqual(diameters[1], PetView.badgeDiameter, accuracy: 0.001, "Medium keeps the 22 pt badge")
+        XCTAssertLessThan(diameters[0], diameters[1])
+        XCTAssertGreaterThan(diameters[2], diameters[1])
+    }
+
+    func testResizingKeepsTheBottomRightCorner() async {
+        let small = PetController.windowSize(scale: 0.48), large = PetController.windowSize(scale: 0.75)
+        let frame = CGRect(x: 1000, y: 40, width: 115.2, height: 124.8)
+        for size in [small, large] {
+            let resized = PetController.resizedFrame(frame, to: size)
+            XCTAssertEqual(resized.size, size)
+            XCTAssertEqual(resized.maxX, frame.maxX, accuracy: 0.001)
+            XCTAssertEqual(resized.minY, frame.minY, accuracy: 0.001)
+        }
+    }
+
     func testNoBadgeMeansNoBadgeHit() {
         let bounds = CGRect(origin: .zero, size: size)
         let rect = PetView.badgeRect(in: bounds)

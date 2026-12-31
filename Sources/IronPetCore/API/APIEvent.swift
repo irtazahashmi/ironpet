@@ -17,6 +17,9 @@ package enum APIEventKind: String, Codable, CaseIterable {
     case meetingsChanged = "meetings.changed"
     case settingsChanged = "settings.changed"
     case petMood = "pet.mood"
+    /// The pet does a trick. The id is the trick's name (`PetTrick`) and `agentId` the pet, left out for agent 1's. Only a desktop app that
+    /// shows the pet plays it. The bus never replays it: a trick that nobody saw is not played later.
+    case petTrick = "pet.trick"
     case assetsChanged = "assets.changed"
     /// A dashboard was added, edited, approved, removed, or its saved data changed. The event carries the dashboard id.
     case dashboardsChanged = "dashboards.changed"
@@ -118,7 +121,7 @@ package final class APIEventBus {
 
     /// The events with a `seq` above `seq`, oldest first, and whether older ones were already dropped.
     package func replay(after seq: Int) -> (events: [APIEvent], gap: Bool) {
-        let missed = buffer.filter { $0.seq > seq }
+        let missed = buffer.filter { $0.seq > seq && $0.kind != .petTrick }
         // A `seq` above `lastSeq` comes from an earlier launch, whose numbers restarted: the client must re-read everything.
         return (missed, seq < evictedThrough || seq > lastSeq)
     }

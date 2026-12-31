@@ -17,6 +17,8 @@ struct DashboardPage: View {
     @State private var view: RemoteDashboardView?
     @State private var generation = 0
     @State private var showApproval = false
+    /// "Capabilities…" on a dashboard nothing waits on: what it may do, with Ask again.
+    @State private var showCapabilities = false
     @State private var confirmDelete = false
     @State private var clickError: DashboardClickError?
     @State private var showStack = false
@@ -68,6 +70,9 @@ struct DashboardPage: View {
         .background { backShortcut }
         .background(MouseBackButton(gate: gate) { goBack() })
         .sheet(isPresented: $showApproval) { approvalSheet(dashboard) }
+        .sheet(isPresented: $showCapabilities) {
+            DashboardCapabilitiesSheet(dashboard: dashboard, onAskAgain: { askAgain() }, onClose: { showCapabilities = false })
+        }
         // A script waiting on `await ironpet.confirm(text)`. Both buttons answer it; the script goes on or stops.
         .alert(view?.confirm?.text ?? "", isPresented: Binding(get: { view?.confirm != nil }, set: { _ in }), presenting: view?.confirm) { question in
             Button("OK") { answer(question, yes: true) }
@@ -286,7 +291,21 @@ struct DashboardPage: View {
 
     private func openApproval() async {
         detail = try? dashboards.get(id)
-        showApproval = detail != nil
+        guard let detail else { return }
+        // Nothing waits: show what the dashboard may do, not a request with no buttons.
+        if detail.dashboard.approval == "pending" { showApproval = true } else { showCapabilities = true }
+    }
+
+    /// "Ask again": the dashboard waits for a decision as a new one does, and the request opens.
+    private func askAgain() {
+        do {
+            try dashboards.resetApproval(id)
+            showCapabilities = false
+            Task { await reload() }
+        } catch {
+            clickError = DashboardClickError(message: error.localizedDescription)
+            showCapabilities = false
+        }
     }
 
     @ViewBuilder private func approvalSheet(_ dashboard: RemoteDashboard) -> some View {
@@ -295,6 +314,47 @@ struct DashboardPage: View {
         }, onDeny: {
             decide(approving: false, dashboard)
         })
+    }
+}
+
+/// What a dashboard nothing waits on may run, with Close and Ask again.
+struct DashboardCapabilitiesSheet: View {
+    let dashboard: RemoteDashboard
+    let onAskAgain: () -> Void
+    let onClose: () -> Void
+
+    private var copy: DashboardCapabilitiesCopy { DashboardCapabilitiesCopy(dashboard) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(copy.title).scaledFont(15, weight: .semibold)
+                Text(copy.status).scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(dashboard.capabilities.enumerated()), id: \.element.kind) { index, capability in
+                    if index > 0 { Divider() }
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: DashboardApprovalSheet.symbol(capability.kind)).frame(width: 22).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(capability.title).scaledFont(13, weight: .semibold)
+                            Text(capability.detail).scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            HStack {
+                Spacer()
+                Button("Ask again", action: onAskAgain).accessibilityIdentifier("dashboard-ask-again")
+                Button("Close", action: onClose).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
     }
 }
 

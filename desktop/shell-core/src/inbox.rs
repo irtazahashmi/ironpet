@@ -85,6 +85,42 @@ pub fn all_labels(tasks: &[Task]) -> Vec<String> {
     labels
 }
 
+/// The most labels one item has, as on the Mac (`InboxLabels.maxLabels`).
+pub const MAX_LABELS: usize = 10;
+/// The longest label, in characters, as on the Mac (`InboxLabels.maxLength`).
+pub const MAX_LABEL_LEN: usize = 40;
+
+/// A typed label on one line, trimmed and cut to `MAX_LABEL_LEN` characters.
+pub fn clean_label(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_LABEL_LEN).collect::<String>().trim().to_string()
+}
+
+/// `labels` with `label` removed when it has it (in any case) and added when it has not. A full item (`MAX_LABELS`) does not take
+/// another label.
+pub fn toggle_label(labels: &[String], label: &str) -> Vec<String> {
+    let label = clean_label(label);
+    if labels.iter().any(|l| l.eq_ignore_ascii_case(&label)) {
+        return labels.iter().filter(|l| !l.eq_ignore_ascii_case(&label)).cloned().collect();
+    }
+    let mut next = labels.to_vec();
+    if !label.is_empty() && next.len() < MAX_LABELS {
+        next.push(label);
+    }
+    next
+}
+
+/// The labels of `all` that contain what was typed, in any case. With nothing typed, every label.
+pub fn label_choices(all: &[String], typed: &str) -> Vec<String> {
+    let typed = clean_label(typed).to_lowercase();
+    all.iter().filter(|l| typed.is_empty() || l.to_lowercase().contains(&typed)).cloned().collect()
+}
+
+/// The label "Create" makes for what was typed: `None` when nothing is typed or a label of that name exists already.
+pub fn label_to_create(all: &[String], typed: &str) -> Option<String> {
+    let label = clean_label(typed);
+    (!label.is_empty() && !all.iter().any(|l| l.eq_ignore_ascii_case(&label))).then_some(label)
+}
+
 fn matches(task: &Task, filter: &InboxFilter) -> bool {
     if let Some(label) = &filter.label {
         if !task.labels.iter().any(|l| l.eq_ignore_ascii_case(label)) {
@@ -424,6 +460,27 @@ pub fn now() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn toggling_a_label_adds_or_removes_it_in_any_case_and_stops_at_ten() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::toggle_label(&l(&["work"]), "finance"), l(&["work", "finance"]));
+        assert_eq!(super::toggle_label(&l(&["work", "finance"]), "WORK"), l(&["finance"]));
+        let full: Vec<String> = (0..10).map(|i| format!("l{i}")).collect();
+        assert_eq!(super::toggle_label(&full, "more"), full, "a full item takes no more");
+        assert_eq!(super::toggle_label(&l(&[]), &"x".repeat(60))[0].chars().count(), 40);
+    }
+
+    #[test]
+    fn the_picker_filters_by_what_is_typed_and_offers_create_only_for_a_new_name() {
+        let all: Vec<String> = ["Finance", "work", "home"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::label_choices(&all, ""), all);
+        assert_eq!(super::label_choices(&all, " FIN "), vec!["Finance".to_string()]);
+        assert!(super::label_choices(&all, "zzz").is_empty());
+        assert_eq!(super::label_to_create(&all, "zzz  q"), Some("zzz q".to_string()));
+        assert_eq!(super::label_to_create(&all, "FINANCE"), None, "it exists in another case");
+        assert_eq!(super::label_to_create(&all, "  "), None);
+    }
+
     #[test]
     fn a_list_time_has_no_year_and_a_two_digit_hour() {
         assert_eq!(super::list_time("2026-12-14T09:39:44Z", 0), "14. Dec at 09:39:44");

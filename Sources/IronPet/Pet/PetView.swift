@@ -17,8 +17,14 @@ final class PetView: NSView {
     }
     static let updateBadgeDiameter: CGFloat = 20
 
+    /// What the badges, the highlight and the Recording button are multiplied by: 1 at Medium, the size the points below are drawn for.
+    static func sizeFactor(in bounds: CGRect) -> CGFloat {
+        bounds.width > 0 ? bounds.width / (Atlas.cell.width * 0.6) : 1
+    }
+
     static func updateBadgeRect(in bounds: CGRect) -> CGRect {
-        CGRect(x: bounds.minX + 2, y: bounds.maxY - updateBadgeDiameter - 2, width: updateBadgeDiameter, height: updateBadgeDiameter)
+        let k = sizeFactor(in: bounds), diameter = updateBadgeDiameter * k
+        return CGRect(x: bounds.minX + 2 * k, y: bounds.maxY - diameter - 2 * k, width: diameter, height: diameter)
     }
 
     /// Whether `point` hits the update badge, with the same slop as the number badge. False while no update is waiting.
@@ -35,7 +41,8 @@ final class PetView: NSView {
 
     /// The highlight ellipse, centred under the pet in a view with these bounds.
     static func highlightRect(in bounds: CGRect) -> CGRect {
-        CGRect(x: bounds.midX - bounds.width * 0.3, y: 1, width: bounds.width * 0.6, height: 9)
+        let k = sizeFactor(in: bounds)
+        return CGRect(x: bounds.midX - bounds.width * 0.3, y: k, width: bounds.width * 0.6, height: 9 * k)
     }
 
     enum Recording { case none, shown, hidden }
@@ -44,7 +51,8 @@ final class PetView: NSView {
         didSet { if recording != oldValue { needsDisplay = true } }
     }
     private var recordingRect: CGRect {
-        CGRect(x: bounds.midX - 38, y: 4, width: 76, height: 20)
+        let k = Self.sizeFactor(in: bounds)
+        return CGRect(x: bounds.midX - 38 * k, y: 4 * k, width: 76 * k, height: 20 * k)
     }
 
     private var atlas: Atlas?
@@ -56,7 +64,8 @@ final class PetView: NSView {
 
     /// The drawn badge circle, in the top right corner of a view with these bounds.
     static func badgeRect(in bounds: CGRect) -> CGRect {
-        CGRect(x: bounds.maxX - badgeDiameter - 2, y: bounds.maxY - badgeDiameter - 2, width: badgeDiameter, height: badgeDiameter)
+        let k = sizeFactor(in: bounds), diameter = badgeDiameter * k
+        return CGRect(x: bounds.maxX - diameter - 2 * k, y: bounds.maxY - diameter - 2 * k, width: diameter, height: diameter)
     }
 
     /// Whether `point` hits the badge: its circle plus `badgeSlop`. False while no badge is drawn.
@@ -255,16 +264,16 @@ final class PetView: NSView {
     }
 
     private func drawRecordingButton() {
-        let rect = recordingRect
+        let rect = recordingRect, k = Self.sizeFactor(in: bounds)
         NSColor.systemRed.setFill()
         NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
         NSColor.white.setFill()
-        NSBezierPath(ovalIn: CGRect(x: rect.minX + 8, y: rect.midY - 3.5, width: 7, height: 7)).fill()
+        NSBezierPath(ovalIn: CGRect(x: rect.minX + 8 * k, y: rect.midY - 3.5 * k, width: 7 * k, height: 7 * k)).fill()
         let text = NSAttributedString(string: "Recording", attributes: [
-            .font: NSFont.boldSystemFont(ofSize: 10), .foregroundColor: NSColor.white,
+            .font: NSFont.boldSystemFont(ofSize: 10 * k), .foregroundColor: NSColor.white,
         ])
         let s = text.size()
-        text.draw(at: NSPoint(x: rect.minX + 19, y: rect.midY - s.height / 2))
+        text.draw(at: NSPoint(x: rect.minX + 19 * k, y: rect.midY - s.height / 2))
     }
 
     private func drawPlaceholder(_ ctx: CGContext) {
@@ -295,7 +304,7 @@ final class PetView: NSView {
         color.setFill()
         NSBezierPath(ovalIn: rect).fill()
         let text = NSAttributedString(string: "\(badge)", attributes: [
-            .font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.white,
+            .font: NSFont.boldSystemFont(ofSize: 12 * Self.sizeFactor(in: bounds)), .foregroundColor: NSColor.white,
         ])
         let s = text.size()
         text.draw(at: NSPoint(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2))
@@ -306,7 +315,7 @@ final class PetView: NSView {
         NSColor.systemBlue.setFill()
         NSBezierPath(ovalIn: rect).fill()
         guard let arrow = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: "Update ready")?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .bold)) else { return }
+            .withSymbolConfiguration(.init(pointSize: 11 * Self.sizeFactor(in: bounds), weight: .bold)) else { return }
         let tinted = arrow.copy() as! NSImage
         tinted.lockFocus()
         NSColor.white.set()

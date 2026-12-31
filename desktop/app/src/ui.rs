@@ -167,6 +167,16 @@ pub fn palette_for(mode: Mode) -> Palette {
     }
 }
 
+/// The text caret: the palette's accent, as the macOS insertion point follows the accent colour. In dark mode the accent is one step
+/// lighter, because `0x0a6cf0` reaches only 2.99:1 on the field fill and the caret needs 3:1. The 3:1 clause of the brief wins over
+/// "the accent exactly" (accepted by the orchestrator, 31 Dec).
+pub fn caret_colour_for(mode: Mode) -> u32 {
+    match mode {
+        Mode::Light => palette_for(mode).accent,
+        Mode::Dark => 0x2a7ef3,
+    }
+}
+
 /// The fill of a button or pill: white with a thin border in the light theme, as on the Mac (its Open buttons in the Inbox render).
 pub fn button_fill() -> gpui::Rgba {
     match mode() {
@@ -200,28 +210,23 @@ pub fn quiet_fill_for(mode: Mode) -> gpui::Rgba {
     }
 }
 
-/// The message field and the round buttons beside it. The Mac draws no fill there, only the thin edge, so the chat's background
-/// pattern shows through. GPUI cannot blur what is behind, and the Mac's field does not either in its render.
+/// The message field and the round buttons beside it. They use the sidebar's fill, `backdrop::veil`, so the chat input, the title
+/// bar and the sidebar are one step off the backdrop by the same amount. No blur, no shadow: GPUI cannot blur what is behind.
 pub fn composer_fill() -> gpui::Rgba {
     composer_fill_for(mode())
 }
 
 pub fn composer_fill_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgba(0xffffff08),
-        Mode::Light => gpui::rgba(0x00000008),
-    }
+    gpui::rgba(crate::backdrop::veil(mode))
 }
 
+/// The edge of the message field: the same 1 px edge as `divider()`.
 pub fn composer_edge() -> gpui::Rgba {
     composer_edge_for(mode())
 }
 
 pub fn composer_edge_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgba(0xffffff33),
-        Mode::Light => gpui::rgba(0x0000001a),
-    }
+    divider_for(mode)
 }
 
 /// The thin line around a text field.
@@ -237,6 +242,15 @@ pub fn field_hover_fill() -> gpui::Rgba {
     match mode() {
         Mode::Dark => gpui::rgba(0xffffff2b),
         Mode::Light => gpui::rgba(0x00000017),
+    }
+}
+
+/// The fill of the voice mode capsule and the disabled send capsule: the text colour at 10%. The Mac's
+/// `Color.primary.opacity(0.1)` in `ChatView.inlineSendButton`.
+pub fn voice_mode_fill() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff1a),
+        Mode::Light => gpui::rgba(0x0000001a),
     }
 }
 
@@ -378,7 +392,13 @@ pub fn content_width() -> f32 {
 /// The side padding of a scroll area whose content is at most `max` wide and centred, and at least `least`. The scroll area itself
 /// stays as wide as the window.
 pub fn gutter_for(max: f32, least: f32) -> gpui::Pixels {
-    px(((CONTENT_WIDTH.with(|w| w.get()) - max) / 2.0).max(least))
+    gutter_in(CONTENT_WIDTH.with(|w| w.get()), max, least)
+}
+
+/// The side padding of a scroll area in a pane `pane` wide. A screen with a panel beside its list passes the list pane's width, not
+/// the window's, so the list keeps its column when the pane has room and fills the pane otherwise.
+pub fn gutter_in(pane: f32, max: f32, least: f32) -> gpui::Pixels {
+    px(((pane - max) / 2.0).max(least))
 }
 
 /// The side padding that keeps a list or a page to the Mac's 768 px column.
@@ -394,12 +414,32 @@ pub fn card_fill() -> gpui::Rgba {
     }
 }
 
+/// The shadow under the card beside the pet: black at 28% (Mac `BubbleView.standard`), 3 px down, 8 px blur.
+pub fn bubble_shadow() -> Vec<gpui::BoxShadow> {
+    vec![gpui::BoxShadow {
+        color: gpui::hsla(0.0, 0.0, 0.0, 0.28),
+        offset: gpui::point(px(0.0), px(3.0)),
+        blur_radius: px(8.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
+}
+
 /// The divider colour under a view's header and between panels: a faint line over the backdrop.
 pub fn divider() -> gpui::Rgba {
-    match mode() {
+    divider_for(mode())
+}
+
+pub fn divider_for(mode: Mode) -> gpui::Rgba {
+    match mode {
         Mode::Dark => gpui::rgba(0xffffff2e),
         Mode::Light => gpui::rgba(0x0000002e),
     }
+}
+
+/// The fill of a title bar: the sidebar's fill, `backdrop::veil`.
+pub fn bar_fill_for(mode: Mode) -> gpui::Rgba {
+    gpui::rgba(crate::backdrop::veil(mode))
 }
 
 /// A group heading in a list: small, medium weight and dim, in capitals. Every view uses it.
@@ -418,18 +458,9 @@ pub fn group_title(text: impl Into<SharedString>) -> Div {
 /// The height of a page header. On the Mac it is also the height of the title bar.
 pub const HEADER_HEIGHT: f32 = 52.0;
 
-/// The bar at the top of a view. It is the Mac's title bar: it spans the whole width of the view, keeps the Mac render's hairline below it, and fades from the
-/// window colour at its top edge to nothing at its bottom edge, so the content that scrolls under it shows through. GPUI cannot blur
-/// what is behind a bar, so the fade keeps the title readable instead.
+/// The bar at the top of a view. It is the Mac's title bar: it spans the whole width of the view and has the sidebar's fill
+/// (`backdrop::veil`) with the `divider()` hairline below it. No gradient, blur or shadow.
 pub fn bar() -> Div {
-    let colour: gpui::Hsla = rgb(palette().content_bg).into();
-    let layer = |top: f32, height: f32, from: f32, to: f32| {
-        div().absolute().top(px(top)).left_0().w_full().h(px(height)).bg(gpui::linear_gradient(
-            180.0,
-            gpui::linear_color_stop(colour.opacity(from), 0.0),
-            gpui::linear_color_stop(colour.opacity(to), 1.0),
-        ))
-    };
     div()
         .relative()
         .debug_selector(|| "title-bar".to_string())
@@ -439,12 +470,9 @@ pub fn bar() -> Div {
         .h(px(HEADER_HEIGHT))
         // A fixed side padding. The content under the bar keeps its own column; the bar does not follow it.
         .px(px(HEADER_PAD))
+        .bg(bar_fill_for(mode()))
         .border_b_1()
         .border_color(divider())
-        // Two layers make the fade: the part behind the title hides most of what scrolls under it, and the rest fades to nothing
-        // below the bar, so no hard edge cuts the content.
-        .child(layer(0.0, HEADER_HEIGHT * 0.6, 1.0, 0.9))
-        .child(layer(HEADER_HEIGHT * 0.6, HEADER_HEIGHT * 0.4, 0.9, 0.0))
 }
 
 /// The side padding of the title bar, and the distance of its right-hand buttons from the window's edge.
@@ -492,6 +520,76 @@ pub fn view_header(title: impl Into<SharedString>) -> Div {
             .font_weight(gpui::FontWeight::BOLD)
             .child(title.into()),
     )
+}
+
+/// The header of a detail page: a back arrow and the name of the view it came from at the left, then `actions` at the right. It is
+/// the pinned title bar, so the page's body holds no back link and no action buttons. Esc goes back too: the page's root handles it.
+pub fn detail_header(
+    back_label: impl Into<SharedString>,
+    on_back: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    actions: Vec<gpui::AnyElement>,
+) -> Div {
+    let p = palette();
+    let label: SharedString = back_label.into();
+    let back = div()
+        .id("back")
+        .debug_selector(|| "detail-back".to_string())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .h(px(28.0))
+        .pl_1()
+        .pr_2()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|s| s.bg(field_hover_fill()))
+        .role(gpui::Role::Button)
+        .aria_label(format!("Back to {label}"))
+        .whitespace_nowrap()
+        .text_size(crate::ui::tpx(15.0))
+        .font_weight(gpui::FontWeight::BOLD)
+        .child(gpui::svg().path("icons/chevron-left.svg").size(px(16.0)).flex_none().text_color(rgb(p.text)))
+        .child(label)
+        .on_click(on_back);
+    let actions = div().debug_selector(|| "detail-actions".to_string()).flex_none().flex().items_center().gap_2().children(actions);
+    bar().gap_2().child(back).child(div().flex_1()).child(actions)
+}
+
+/// Whether a key press is Esc, which goes back from a detail page as the Mac's `.cancelAction`.
+pub fn is_escape(event: &gpui::KeyDownEvent) -> bool {
+    event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
+}
+
+/// A group of rows on one rounded panel, as the automation details draw it: radius 10, a hairline border and a faint fill.
+pub fn panel_card() -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(divider())
+        .bg(gpui::rgba((palette().field_bg << 8) | 0x66))
+        .overflow_hidden()
+}
+
+/// The small caps title bar above a panel.
+pub fn panel_title(title: impl Into<SharedString>) -> Div {
+    let p = palette();
+    let title: SharedString = title.into();
+    div()
+        .flex_none()
+        .min_h(px(22.0))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded_md()
+        .bg(gpui::rgba((p.field_bg << 8) | 0x55))
+        .text_size(crate::ui::tpx(11.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(p.muted))
+        .child(SharedString::from(title.to_uppercase()))
 }
 
 /// The search field of a header: a magnifier and the input, 210 px wide.
@@ -659,6 +757,36 @@ pub fn button(
         .child(label.into())
 }
 
+/// A button filled with the accent colour and white text: the Mac's `.borderedProminent`, the primary button of a bubble.
+pub fn primary_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let p = palette();
+    claims_press(div().id(id))
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(p.accent))
+        .text_size(crate::ui::tpx(12.0))
+        .text_color(rgb(p.on_accent))
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.85))
+        .child(label.into())
+}
+
+/// A button of a bubble, by its style: primary is filled with the accent, the others are plain (`.bordered`), a destructive one
+/// with red text.
+pub fn bubble_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    style: ironpet_shell_core::notify::ButtonStyle,
+) -> Stateful<Div> {
+    use ironpet_shell_core::notify::ButtonStyle;
+    match style {
+        ButtonStyle::Primary => primary_button(id, label),
+        ButtonStyle::Destructive => button(id, label, palette().bad),
+        ButtonStyle::Normal => button(id, label, palette().text),
+    }
+}
+
 /// A field with a frame. The input draws itself inside.
 pub fn framed(input: Entity<crate::text_input::TextInput>) -> Div {
     div()
@@ -746,6 +874,23 @@ pub fn runtime_card(
         }))
 }
 
+/// Test helper: the back control and the actions of a detail page sit inside the pinned title bar, back first.
+#[cfg(test)]
+pub(crate) fn assert_detail_header(vcx: &mut gpui::VisualTestContext, also_inside: &[&'static str]) {
+    let bar = vcx.debug_bounds("title-bar").expect("the title bar is drawn");
+    let back = vcx.debug_bounds("detail-back").expect("the back arrow is drawn");
+    let actions = vcx.debug_bounds("detail-actions").expect("the actions are drawn");
+    let inside = |b: gpui::Bounds<gpui::Pixels>| bar.contains(&b.origin) && bar.contains(&b.bottom_right());
+    assert!(inside(back), "the back arrow is in the bar: {back:?} in {bar:?}");
+    assert!(inside(actions), "the actions are in the bar: {actions:?} in {bar:?}");
+    assert!(back.right() <= actions.left(), "the back arrow is at the left and the actions at the right");
+    assert!(back.left() < bar.left() + px(40.0), "the back arrow starts at the bar's left edge");
+    for name in also_inside {
+        let b = vcx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
+        assert!(inside(b) && actions.contains(&b.origin), "{name} is an action in the bar: {b:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -791,12 +936,28 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_is_the_accent_and_shows_on_every_field_background() {
+        for (mode, p) in [(Mode::Dark, DARK), (Mode::Light, LIGHT)] {
+            if mode == Mode::Light {
+                assert_eq!(caret_colour_for(mode), p.accent, "the caret is the accent");
+            } else {
+                assert_ne!(caret_colour_for(mode), p.accent, "dark lifts the accent one step");
+            }
+            for (name, bg) in [("content", p.content_bg), ("sidebar", p.sidebar_bg), ("field", p.field_bg)] {
+                let ratio = contrast(caret_colour_for(mode), bg);
+                assert!(ratio >= 3.0, "{mode:?} caret on {name} {bg:06x} is {ratio:.2}:1");
+            }
+        }
+    }
+
+    #[test]
     fn quiet_controls_and_the_message_field_have_no_solid_fill() {
         for mode in [Mode::Dark, Mode::Light] {
             assert!(quiet_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} quiet fill");
-            assert!(composer_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} message field");
-            assert!(composer_fill_for(mode).a < 0.1, "{mode:?} the pattern shows through the message field");
-            assert!(composer_edge_for(mode).a > 0.0, "{mode:?} the message field keeps its thin edge");
+            let veil = gpui::rgba(crate::backdrop::veil(mode));
+            assert_eq!(composer_fill_for(mode), veil, "{mode:?} message field fill is the sidebar's");
+            assert_eq!(bar_fill_for(mode), veil, "{mode:?} title bar fill is the sidebar's");
+            assert_eq!(composer_edge_for(mode), divider_for(mode), "{mode:?} message field edge");
         }
     }
 
@@ -812,6 +973,20 @@ mod tests {
     fn each_mode_picks_its_palette() {
         assert_eq!(palette_for(Mode::Light).content_bg, LIGHT.content_bg);
         assert_eq!(palette_for(Mode::Dark).content_bg, DARK.content_bg);
+    }
+
+    #[test]
+    fn a_pane_beside_a_panel_gets_its_own_gutter_and_not_the_windows() {
+        // A 1,400 px window with a 340 px panel leaves a 1,060 px pane: the 768 column is centred in it.
+        assert_eq!(gutter_in(1060.0, 768.0, 12.0), px(146.0));
+        // At 768 + 2 x 12 the column just fits, and under it the pane is filled with the least padding.
+        assert_eq!(gutter_in(792.0, 768.0, 12.0), px(12.0));
+        assert_eq!(gutter_in(600.0, 768.0, 12.0), px(12.0));
+        assert_eq!(gutter_in(600.0, 768.0, 16.0), px(16.0));
+        // The window's own gutter is the same rule with the window's width.
+        set_content_width(1400.0);
+        assert_eq!(gutter(12.0), gutter_in(1400.0, 768.0, 12.0));
+        set_content_width(0.0);
     }
 
     #[test]
@@ -844,9 +1019,10 @@ mod tests {
     /// Connect window and the server windows. Previews draw those too.
     #[test]
     fn a_main_window_file_sizes_text_with_tpx_and_not_with_a_plain_px() {
-        const FIXED_SIZE_FILES: [&str; 11] = [
+        const FIXED_SIZE_FILES: [&str; 12] = [
             "pet_view.rs",
             "call_offer_view.rs",
+            "pet_bubble.rs",
             "pill.rs",
             "reply_overlay.rs",
             "meeting_panel.rs",

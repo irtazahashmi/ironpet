@@ -443,6 +443,7 @@ impl TranscriptsView {
 fn small_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .h(px(20.0))
         .px_2()
         .flex()
@@ -459,6 +460,7 @@ fn icon_button(id: &'static str, icon: &'static str) -> gpui::Stateful<gpui::Div
     let p = ui::palette();
     div()
         .id(id)
+        .debug_selector(move || id.to_string())
         .size(px(22.0))
         .flex()
         .items_center()
@@ -495,6 +497,17 @@ impl gpui::Render for TranscriptsView {
         div()
             .id("transcripts")
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes the Regenerate menu, then goes back to the list, as the Mac's `.cancelAction`.
+                if ui::is_escape(event) && this.selection.is_some() {
+                    if std::mem::take(&mut this.regenerate_menu) {
+                        cx.notify();
+                    } else {
+                        this.close(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -617,18 +630,6 @@ impl TranscriptsView {
             Some(Ok(l)) => l.errors.get(&m.id).cloned(),
             _ => None,
         };
-        let back = ui::view_header("").gap_2().child(
-            div()
-                .id("transcripts-back")
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .cursor_pointer()
-                .child(gpui::svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Transcripts"))
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-        );
-
         // The switch, then Ask, Regenerate, Reveal and Trash.
         let switch = {
             let mut row = div().flex().rounded_md().bg(crate::ui::field_fill()).p(px(1.0));
@@ -662,55 +663,45 @@ impl TranscriptsView {
         let summary_reason = m.summary_blocked.clone();
         let can_regen = regen_reason.is_none();
         let can_delete = m.can_delete;
-        let toolbar = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(switch)
-            .child(div().flex_1())
-            .child(
-                small_button("ask", "")
-                    .when(!m.can_ask, |b| b.opacity(0.4))
-                    .child(gpui::svg().path("icons/sparkle.svg").size(px(11.0)).text_color(rgb(p.text)))
-                    .child(SharedString::from(format!("Ask {pet}")))
-                    .on_click(cx.listener(|this, _, _, cx| this.ask(cx))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(
-                        icon_button("regenerate", "icons/refresh.svg")
-                            .when(!can_regen, |b| b.opacity(0.4))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if can_regen {
-                                    this.regenerate(true, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        icon_button("regenerate-menu", "icons/chevron-down.svg")
-                            .when(!can_regen, |b| b.opacity(0.4))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if can_regen {
-                                    this.regenerate_menu = !this.regenerate_menu;
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-            )
-            .child(icon_button("reveal", "icons/folder.svg").on_click(cx.listener(|this, _, _, cx| this.reveal(cx))))
-            .child(
-                icon_button("delete", "icons/trash.svg")
-                    .when(!can_delete, |b| b.opacity(0.4))
-                    .when(self.confirm_delete, |b| b.w_auto().px_2().bg(gpui::rgba((p.bad << 8) | 0x33)))
-                    .when(self.confirm_delete, |b| b.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child("Press again to move to the Trash")))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if can_delete {
-                            this.delete(cx);
+        let actions: Vec<gpui::AnyElement> = vec![
+            small_button("ask", "")
+                .when(!m.can_ask, |b| b.opacity(0.4))
+                .child(gpui::svg().path("icons/sparkle.svg").size(px(11.0)).text_color(rgb(p.text)))
+                .child(SharedString::from(format!("Ask {pet}")))
+                .on_click(cx.listener(|this, _, _, cx| this.ask(cx)))
+                .into_any_element(),
+            div()
+                .flex()
+                .items_center()
+                .child(
+                    icon_button("regenerate", "icons/refresh.svg").when(!can_regen, |b| b.opacity(0.4)).on_click(cx.listener(move |this, _, _, cx| {
+                        if can_regen {
+                            this.regenerate(true, cx);
                         }
                     })),
-            );
+                )
+                .child(
+                    icon_button("regenerate-menu", "icons/chevron-down.svg").when(!can_regen, |b| b.opacity(0.4)).on_click(cx.listener(move |this, _, _, cx| {
+                        if can_regen {
+                            this.regenerate_menu = !this.regenerate_menu;
+                            cx.notify();
+                        }
+                    })),
+                )
+                .into_any_element(),
+            icon_button("reveal", "icons/folder.svg").on_click(cx.listener(|this, _, _, cx| this.reveal(cx))).into_any_element(),
+            icon_button("delete", "icons/trash.svg")
+                .when(!can_delete, |b| b.opacity(0.4))
+                .when(self.confirm_delete, |b| b.w_auto().px_2().bg(gpui::rgba((p.bad << 8) | 0x33)))
+                .when(self.confirm_delete, |b| b.child(div().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child("Press again to move to the Trash")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if can_delete {
+                        this.delete(cx);
+                    }
+                }))
+                .into_any_element(),
+        ];
+        let back = ui::detail_header("Transcripts", cx.listener(|this, _, _, cx| this.close(cx)), actions);
         let menu = self.regenerate_menu.then(|| {
             div()
                 .flex()
@@ -753,7 +744,7 @@ impl TranscriptsView {
                             .child(SharedString::from(r)),
                     )
             }))
-            .child(toolbar)
+            .child(div().flex().child(switch))
             .children(menu)
             .children(regen_reason.filter(|_| !can_regen).map(|r| div().text_size(crate::ui::tpx(10.0)).text_color(rgb(p.muted)).child(SharedString::from(r))));
 
@@ -970,3 +961,35 @@ fn group_label(text: &str) -> gpui::Div {
     ui::group_title(text)
 }
 
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use gpui::TestAppContext;
+    use ironpet_shell_core::transcripts::Library;
+
+    use super::*;
+
+    #[gpui::test]
+    fn an_open_transcript_has_its_back_arrow_and_actions_in_the_title_bar_and_esc_goes_back(cx: &mut TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        let meeting: Meeting = serde_json::from_str(r#"{"id":"m1","date":"2026-12-14T09:00:00Z","title":"Planning","has_summary":true,"has_transcript":true,"can_ask":true,"can_delete":true}"#).unwrap();
+        let (view, vcx) = cx.add_window_view(|_, cx| {
+            let mut view = TranscriptsView::new(state.clone(), cx);
+            view.library = Some(Ok(Library { meetings: vec![meeting], ..Library::default() }));
+            view.selection = Some("m1".into());
+            view.text = Text::Missing;
+            view
+        });
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        vcx.run_until_parked();
+        ui::assert_detail_header(vcx, &["ask", "delete"]);
+        let focus = view.read_with(vcx, |view, _| view.focus.clone());
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        vcx.simulate_keystrokes("escape");
+        assert!(view.read_with(vcx, |view, _| view.selection.is_none()), "Esc went back to the list");
+        crate::ui::set_content_width(0.0);
+    }
+}

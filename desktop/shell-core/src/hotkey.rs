@@ -85,6 +85,112 @@ impl Hotkey {
     pub fn default_hotkey() -> Self {
         Self::parse(DEFAULT_HOTKEY).expect("the default hotkey parses")
     }
+
+    /// The combination a key press makes, for a field that records keys. `key` is the pressed key's name as the window system gives
+    /// it (`a`, `1`, `space`, `f5`, `up`, `backspace`), unaffected by Shift or Option. A press of a modifier alone names no key
+    /// (`NoKey`), a key with no modifier would take that key from every app (`NoModifier`), and a key this app cannot register is
+    /// `UnknownKey`. The caller keeps recording on every error.
+    pub fn from_press(key: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Result<Self, HotkeyError> {
+        let modifier_names = ["shift", "control", "ctrl", "alt", "option", "platform", "meta", "super", "cmd", "win", "function", "fn"];
+        if modifier_names.contains(&key.to_ascii_lowercase().as_str()) {
+            return Err(HotkeyError::NoKey);
+        }
+        let code = key_code(key).ok_or_else(|| HotkeyError::UnknownKey(key.into()))?;
+        if !(ctrl || alt || shift || meta) {
+            return Err(HotkeyError::NoModifier);
+        }
+        Ok(Hotkey { ctrl, alt, shift, meta, code })
+    }
+
+    /// The text that is saved, which `parse` reads back: `Ctrl+Alt+Space`. The Windows key is `Win`, Command is `Cmd`.
+    pub fn text(&self, names: KeyNames) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if self.ctrl {
+            parts.push("Ctrl");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        if self.meta {
+            parts.push(if names == KeyNames::Mac { "Cmd" } else { "Win" });
+        }
+        let key = self.key_text();
+        parts.push(&key);
+        parts.join("+")
+    }
+
+    /// The name `parse` reads for the key: `K`, `1`, `F5`, `Space`, `Up`.
+    fn key_text(&self) -> String {
+        match self.code.as_str() {
+            "ArrowUp" => "Up".into(),
+            "ArrowDown" => "Down".into(),
+            "ArrowLeft" => "Left".into(),
+            "ArrowRight" => "Right".into(),
+            code => code.strip_prefix("Key").or_else(|| code.strip_prefix("Digit")).unwrap_or(code).to_string(),
+        }
+    }
+
+    /// How the system writes the combination. On a Mac that is the Mac app's `Shortcut.display`: the modifier symbols in the order
+    /// control, option, shift, command, then the key (the symbol for option and "Space"). Elsewhere it is the names joined with `+`
+    /// (`Alt+Space`).
+    pub fn display(&self, names: KeyNames) -> String {
+        if names == KeyNames::Mac {
+            let key = match self.code.as_str() {
+                "Enter" => "\u{21A9}".to_string(),
+                "Tab" => "\u{21E5}".to_string(),
+                "Escape" => "Esc".to_string(),
+                "ArrowUp" => "\u{2191}".to_string(),
+                "ArrowDown" => "\u{2193}".to_string(),
+                "ArrowLeft" => "\u{2190}".to_string(),
+                "ArrowRight" => "\u{2192}".to_string(),
+                _ => self.key_text(),
+            };
+            let mut out = String::new();
+            for (on, symbol) in [(self.ctrl, '\u{2303}'), (self.alt, '\u{2325}'), (self.shift, '\u{21E7}'), (self.meta, '\u{2318}')] {
+                if on {
+                    out.push(symbol);
+                }
+            }
+            out.push_str(&key);
+            return out;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        for (on, name) in [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.meta, if names == KeyNames::Windows { "Win" } else { "Super" })] {
+            if on {
+                parts.push(name.into());
+            }
+        }
+        parts.push(self.key_text());
+        parts.join("+")
+    }
+}
+
+/// Which system's key names a combination is written with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyNames {
+    Mac,
+    Windows,
+    Linux,
+}
+
+impl KeyNames {
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// The text of a saved combination as this system writes it. A text that is not a combination shows as it is.
+pub fn display_text(saved: &str, names: KeyNames) -> String {
+    Hotkey::parse(saved).map_or_else(|_| saved.to_string(), |h| h.display(names))
 }
 
 /// The hotkey from a setting: the default when there is none, no hotkey when the text is empty (off), and the default with a message
@@ -192,6 +298,53 @@ mod tests {
             Hotkey::parse("Ctrl+F25"),
             Err(HotkeyError::UnknownKey("F25".into()))
         );
+    }
+
+    fn press(key: &str, mods: &str) -> Result<Hotkey, HotkeyError> {
+        Hotkey::from_press(key, mods.contains('c'), mods.contains('a'), mods.contains('s'), mods.contains('m'))
+    }
+
+    #[test]
+    fn a_key_press_with_a_modifier_is_a_combination_and_the_saved_text_parses_back() {
+        let h = press("space", "a").unwrap();
+        assert_eq!(h, Hotkey { ctrl: false, alt: true, shift: false, meta: false, code: "Space".into() });
+        for (key, mods) in [("a", "ca"), ("1", "s"), ("f5", "c"), ("up", "cm"), ("backspace", "a"), ("enter", "s"), ("pagedown", "ca")] {
+            let h = press(key, mods).unwrap();
+            for names in [KeyNames::Mac, KeyNames::Windows, KeyNames::Linux] {
+                assert_eq!(Hotkey::parse(&h.text(names)).unwrap(), h, "{key} {mods} as {names:?}: {}", h.text(names));
+            }
+        }
+        assert_eq!(press("k", "cas").unwrap().text(KeyNames::Windows), "Ctrl+Alt+Shift+K");
+        assert_eq!(press("k", "m").unwrap().text(KeyNames::Mac), "Cmd+K");
+        assert_eq!(press("k", "m").unwrap().text(KeyNames::Windows), "Win+K");
+    }
+
+    #[test]
+    fn a_key_with_no_modifier_is_not_a_shortcut_and_a_modifier_alone_names_no_key() {
+        assert_eq!(press("k", ""), Err(HotkeyError::NoModifier));
+        assert_eq!(press("f5", ""), Err(HotkeyError::NoModifier));
+        assert_eq!(press("space", ""), Err(HotkeyError::NoModifier));
+        assert_eq!(press("shift", "s"), Err(HotkeyError::NoKey));
+        assert_eq!(press("alt", "a"), Err(HotkeyError::NoKey));
+        assert_eq!(press("platform", "m"), Err(HotkeyError::NoKey));
+        assert_eq!(press("capslock", "c"), Err(HotkeyError::UnknownKey("capslock".into())));
+    }
+
+    #[test]
+    fn the_display_text_is_the_macs_symbols_on_a_mac_and_names_elsewhere() {
+        let alt_space = press("space", "a").unwrap();
+        assert_eq!(alt_space.display(KeyNames::Mac), "\u{2325}Space");
+        assert_eq!(alt_space.display(KeyNames::Windows), "Alt+Space");
+        assert_eq!(alt_space.display(KeyNames::Linux), "Alt+Space");
+        let all = press("g", "casm").unwrap();
+        assert_eq!(all.display(KeyNames::Mac), "\u{2303}\u{2325}\u{21E7}\u{2318}G", "control, option, shift, command, as the Mac");
+        assert_eq!(all.display(KeyNames::Windows), "Ctrl+Alt+Shift+Win+G");
+        assert_eq!(all.display(KeyNames::Linux), "Ctrl+Alt+Shift+Super+G");
+        assert_eq!(press("up", "c").unwrap().display(KeyNames::Mac), "\u{2303}\u{2191}");
+        assert_eq!(press("f12", "m").unwrap().display(KeyNames::Mac), "\u{2318}F12");
+        assert_eq!(display_text("Ctrl+Alt+Space", KeyNames::Mac), "\u{2303}\u{2325}Space");
+        assert_eq!(display_text("Ctrl+Alt+Space", KeyNames::Windows), "Ctrl+Alt+Space");
+        assert_eq!(display_text("not a key", KeyNames::Mac), "not a key");
     }
 
     #[test]

@@ -191,6 +191,8 @@ package final class HostApp {
         let syncFiles = SyncFiles(database: database)
         syncLog = syncFiles
         SyncFiles.shared = syncFiles
+        // Scripts that came from another computer name its home folder. Fix them before the stores read the files (`DataFolderPaths`).
+        DataFolderPaths.rewrite(database: database)
         let config = ConfigStore.shared
         let migration = StorageMigration.run(appSupport: Self.legacyAppSupport, defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }
@@ -231,6 +233,9 @@ package final class HostApp {
             session.spawner = spawner
             return session
         }
+        // The server has no pet window. A trick goes to the desktop apps that show the pet, as a `pet.trick` event.
+        api.pet.trickNames = { PetTrick.allCases.map(\.rawValue) }
+        api.pet.tricksPlayOnClients = true
         api.session.serverVersion = Self.releaseVersion(bundle: .main, executableFolder: executableFolder)
         api.attach(sync: database)
         // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.
@@ -381,6 +386,7 @@ package final class HostApp {
         }
         showPairingBubbles(on: bubbleStore)
         raiseBubbles(on: bubbleStore, signals: signals, sessions: sessions, permissions: permissions)
+        wireAutomationReports(permissions: permissions)
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }

@@ -18,6 +18,45 @@ pub enum ServerChoice {
     Remote,
 }
 
+/// The Mac's Pet size setting (`Config.Window.PetSize`): how much of the 192 by 208 sprite cell the pet window covers. The stored names
+/// are the Mac's, and a name this build does not know reads as Medium.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PetSize {
+    Small,
+    Large,
+    // serde needs the catch-all variant last.
+    #[default]
+    #[serde(other)]
+    Medium,
+}
+
+impl PetSize {
+    pub const ALL: [PetSize; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
+
+    /// The share of the sprite cell the pet covers, the same three numbers as the Mac's.
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.48,
+            Self::Medium => 0.6,
+            Self::Large => 0.75,
+        }
+    }
+
+    /// The pet window's width and height in logical pixels.
+    pub fn window(self) -> (f32, f32) {
+        (crate::atlas::CELL_WIDTH as f32 * self.scale(), crate::atlas::CELL_HEIGHT as f32 * self.scale())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopSettings {
     /// Where IronPet runs. None until the person chose, and for an install from before the first-start question.
@@ -64,6 +103,9 @@ pub struct DesktopSettings {
     /// "Show pet on screen" is off. Stored as "off" so the default, shown, needs no field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pet_hidden: bool,
+    /// The Pet size. Kept on this computer, because each computer has its own screen. Medium needs no field.
+    #[serde(default, skip_serializing_if = "is_medium_pet")]
+    pub pet_size: PetSize,
     /// "Keep pet always on top" is off, so other windows cover the pet. Stored as "off" so the default, on, needs no field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pet_below_others: bool,
@@ -139,9 +181,18 @@ pub struct DesktopSettings {
     /// The Inbox's grouping the person picked: `source`, `date` or `none`. None until they pick, which shows By date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_grouping: Option<String>,
+    /// "Send voice notes automatically" is off: a finished voice note lands in the message field. Stored as "off" so the default, on
+    /// (the Mac's `sendAfterDictation`), needs no field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_after_dictation_off: bool,
 }
 
 impl DesktopSettings {
+    /// A finished voice note is sent at once. On unless the person turned it off.
+    pub fn send_after_dictation(&self) -> bool {
+        !self.send_after_dictation_off
+    }
+
     /// The front the last usable answer named, when there was one.
     pub fn remembered_front(&self) -> Option<crate::bundled_server::RememberedFront> {
         Some(crate::bundled_server::RememberedFront {
@@ -159,6 +210,10 @@ impl DesktopSettings {
         self.front_name = front.name.clone();
         self.front_node_id = front.node_id.clone();
     }
+}
+
+fn is_medium_pet(size: &PetSize) -> bool {
+    *size == PetSize::Medium
 }
 
 fn is_medium(size: &TextSize) -> bool {
@@ -231,6 +286,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_pet_sizes_are_the_macs_three_scales_of_the_sprite_cell() {
+        assert_eq!(PetSize::ALL.map(PetSize::scale), [0.48, 0.6, 0.75]);
+        assert_eq!(PetSize::ALL.map(PetSize::label), ["Small", "Medium", "Large"]);
+        let (w, h) = PetSize::Medium.window();
+        assert_eq!((w.round(), h.round()), (115.0, 125.0), "Medium is 0.6 of 192 by 208");
+        assert!(PetSize::Small.window().0 < w && w < PetSize::Large.window().0);
+        assert_eq!(PetSize::default(), PetSize::Medium);
+    }
+
+    #[test]
+    fn pet_size_round_trips_with_the_macs_names_and_an_old_or_unknown_value_reads_as_medium() {
+        for (size, name) in [(PetSize::Small, "small"), (PetSize::Large, "large")] {
+            let text = serde_json::to_string(&DesktopSettings { pet_size: size, ..Default::default() }).unwrap();
+            assert!(text.contains(&format!("\"pet_size\":\"{name}\"")), "{text}");
+            assert_eq!(serde_json::from_str::<DesktopSettings>(&text).unwrap().pet_size, size);
+        }
+        let medium = serde_json::to_string(&DesktopSettings::default()).unwrap();
+        assert!(!medium.contains("pet_size"), "Medium needs no field");
+        assert_eq!(serde_json::from_str::<DesktopSettings>("{}").unwrap().pet_size, PetSize::Medium);
+        assert_eq!(serde_json::from_str::<DesktopSettings>("{\"pet_size\":\"huge\"}").unwrap().pet_size, PetSize::Medium);
+    }
+
+    #[test]
     fn the_remembered_front_port_round_trips_and_an_old_file_without_it_loads() {
         let with = DesktopSettings { front_port: Some(47380), ..Default::default() };
         let text = serde_json::to_string(&with).unwrap();
@@ -239,6 +317,19 @@ mod tests {
         let without = serde_json::to_string(&DesktopSettings::default()).unwrap();
         assert!(!without.contains("front_port"), "no field when there is no port");
         assert_eq!(serde_json::from_str::<DesktopSettings>("{\"sidebar_collapsed\":true}").unwrap().front_port, None);
+    }
+
+    #[test]
+    fn send_voice_notes_automatically_is_on_by_default_and_the_choice_is_kept() {
+        assert!(DesktopSettings::default().send_after_dictation());
+        assert!(serde_json::from_str::<DesktopSettings>("{\"sidebar_collapsed\":true}").unwrap().send_after_dictation());
+        assert!(!serde_json::to_string(&DesktopSettings::default()).unwrap().contains("send_after"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        SettingsStore::new(&path).update(|s| s.send_after_dictation_off = true);
+        assert!(!SettingsStore::new(&path).load().send_after_dictation());
+        SettingsStore::new(&path).update(|s| s.send_after_dictation_off = false);
+        assert!(SettingsStore::new(&path).load().send_after_dictation());
     }
 
     #[test]

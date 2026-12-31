@@ -25,6 +25,24 @@ final class DashboardApprovalCopyTests: XCTestCase {
         XCTAssertEqual(copy.denyLine, "Deny keeps what you approved before. The new capabilities stay off.")
     }
 
+    func testTheCapabilitiesSheetOfADecidedDashboardSaysWhatIsAllowed() {
+        var dashboard = RemoteDashboard(id: "vault", title: "Vault", icon: "lock.shield",
+                                        capabilities: [RemoteDashboardCapability(kind: "run", title: "Run commands", detail: "vault status")])
+        XCTAssertEqual(DashboardCapabilitiesCopy(dashboard).title, "What \"Vault\" may do")
+        XCTAssertEqual(DashboardCapabilitiesCopy(dashboard).status, "All of this is allowed. Ask again to decide once more.")
+        dashboard.hasDenied = true
+        XCTAssertEqual(DashboardCapabilitiesCopy(dashboard).status, "You refused some of this. The rest is allowed. Ask again to decide once more.")
+        dashboard.capabilities = []
+        XCTAssertEqual(DashboardCapabilitiesCopy(dashboard).status, "It asks for nothing.")
+    }
+
+    func testAHostWithoutTheDeniedFlagStillDecodes() throws {
+        let json = #"{"id":"v","title":"V","icon":"star","color":"blue","shows_count":false,"approval":"approved","capabilities":[]}"#
+        let decoded = try JSONDecoder().decode(RemoteDashboard.self, from: Data(json.utf8))
+        XCTAssertFalse(decoded.hasDenied)
+        XCTAssertTrue(decoded.decided)
+    }
+
     func testDecidedBeforeWithNothingNewReadsAsNew() {
         let copy = DashboardApprovalCopy(vault(decided: true, isNew: false), decidedBefore: true)
         XCTAssertFalse(copy.isEdit)

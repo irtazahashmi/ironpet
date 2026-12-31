@@ -389,6 +389,7 @@ impl BrowseView {
         let mut row = ui::view_header("").gap_2().child(
             div()
                 .id("memory-back")
+                .debug_selector(|| "memory-back".to_string())
                 .size(px(22.0))
                 .flex()
                 .items_center()
@@ -447,6 +448,17 @@ impl BrowseView {
         div()
             .id("memory-page")
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                // Esc closes the merge sheet, then goes up one page of the trail, as the Mac's `.cancelAction`.
+                if ui::is_escape(event) {
+                    if this.ui.merge.take().is_none() {
+                        let up = this.trail.len().checked_sub(2);
+                        this.pop_to(up, cx);
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -1153,3 +1165,36 @@ fn primary(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .child(label)
 }
 
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::browse_view::Kind;
+
+    #[gpui::test]
+    fn a_memory_page_has_its_back_arrow_in_the_title_bar_and_esc_goes_up_the_trail(cx: &mut TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| crate::state::AppState::new(tx));
+        let page: ironpet_shell_core::memory::Page = serde_json::from_str(r#"{"id":"p1","type":"person","title":"Maya Chen"}"#).unwrap();
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            let mut view = BrowseView::new(state.clone(), Kind::Memory, window, cx);
+            view.trail = vec![("p1".into(), "Maya Chen".into())];
+            view.page = Some(Ok(page));
+            view
+        });
+        ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        vcx.run_until_parked();
+        let (bar, back) = (vcx.debug_bounds("title-bar").expect("the bar"), vcx.debug_bounds("memory-back").expect("the back arrow"));
+        assert!(bar.contains(&back.origin) && bar.contains(&back.bottom_right()), "the back arrow is in the bar");
+        assert!(back.left() < bar.left() + px(40.0), "at its left edge");
+        let focus = view.read_with(vcx, |view, _| view.focus.clone());
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        vcx.simulate_keystrokes("escape");
+        assert!(view.read_with(vcx, |view, _| view.trail.is_empty()), "Esc went up to the list");
+        ui::set_content_width(0.0);
+    }
+}

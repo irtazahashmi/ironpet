@@ -114,6 +114,42 @@ final class HostKeyImportTests: XCTestCase {
         XCTAssertEqual(try own.get(service: "ironpet.api-keys", account: "openai"), Data("mine".utf8))
     }
 
+    /// The voice store key of the Swift app is what opens the voiceprints in the data the server takes over, so the import carries it,
+    /// from the combined item and from an old item of its own.
+    func testTheImportCarriesTheVoiceprintKeyFromTheCombinedItemAndFromAnOldItem() async throws {
+        XCTAssertTrue(CombinedSecretStore.legacyServices.contains(VoiceStoreKey.service), "the importer lists the voiceprint service")
+        let key = Data(repeating: 42, count: 32)
+        for inCombined in [true, false] {
+            let source = InMemorySecretStore()
+            if inCombined {
+                let swiftCombined = CombinedSecretStore(backing: source, service: Self.swiftService, account: "secrets")
+                try swiftCombined.set(key, service: VoiceStoreKey.service, account: VoiceStoreKey.account)
+            } else {
+                try source.set(key, service: VoiceStoreKey.service, account: VoiceStoreKey.account)
+            }
+            let own = CombinedSecretStore(backing: InMemorySecretStore(), service: Self.serverService, account: "secrets")
+            let importer = HostKeyImport(source: source, sourceService: Self.swiftService, sourceAccount: "secrets",
+                                         legacyServices: CombinedSecretStore.legacyServices,
+                                         destination: own, ownName: "own", resetDestination: {}, isDone: { false }, markDone: {})
+            let report = await offMain { importer.run() }
+            XCTAssertEqual(report.imported, ["\(VoiceStoreKey.service)/\(VoiceStoreKey.account)"], inCombined ? "combined item" : "old item")
+            XCTAssertEqual(try own.get(service: VoiceStoreKey.service, account: VoiceStoreKey.account), key)
+        }
+    }
+
+    /// A key the server made before the import wins, so the voices sealed under the Swift app's key stay unreadable until the user
+    /// enters that key in Settings, Meetings.
+    func testAKeyTheServerAlreadyMadeIsNotReplacedByTheImportedVoiceprintKey() throws {
+        let source = InMemorySecretStore()
+        let swiftCombined = CombinedSecretStore(backing: source, service: Self.swiftService, account: "secrets")
+        try swiftCombined.set(Data(repeating: 1, count: 32), service: VoiceStoreKey.service, account: VoiceStoreKey.account)
+        let own = CombinedSecretStore(backing: InMemorySecretStore(), service: Self.serverService, account: "secrets")
+        try own.set(Data(repeating: 2, count: 32), service: VoiceStoreKey.service, account: VoiceStoreKey.account)
+        let result = try own.merge(try swiftCombined.entries(allowingPrompt: false))
+        XCTAssertEqual(result.kept, ["\(VoiceStoreKey.service)/\(VoiceStoreKey.account)"])
+        XCTAssertEqual(try own.get(service: VoiceStoreKey.service, account: VoiceStoreKey.account), Data(repeating: 2, count: 32))
+    }
+
     func testAStaleLegacyItemOfAKeyTheAppDeletedIsNotImported() async throws {
         let source = InMemorySecretStore()
         let swiftCombined = CombinedSecretStore(backing: source, legacy: source, service: Self.swiftService, account: "secrets")

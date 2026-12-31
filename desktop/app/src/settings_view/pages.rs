@@ -16,6 +16,7 @@ use ironpet_shell_core::prompts::PromptState;
 use ironpet_shell_core::reply_draft_settings;
 use ironpet_shell_core::settings_form::{self, stepper_label};
 use ironpet_shell_core::setup::SettingsTab;
+use ironpet_shell_core::desktop_settings::PetSize;
 use ironpet_shell_core::theme::{TextSize, ThemeChoice};
 use ironpet_shell_core::usage::{self, Range};
 use ironpet_shell_core::writing_style::website_scope;
@@ -311,6 +312,7 @@ impl SettingsView {
             (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let (sc_capture_window, sc_capture_region, sc_copy_version) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let voice_rename = cx.new(|cx| TextInput::new("Name", cx));
+        let stored_voice_key = cx.new(|cx| TextInput::new("Paste the voice key", cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
         for input in [&rule_pattern, &rule_project, &exclude_app] {
@@ -354,6 +356,7 @@ impl SettingsView {
         on_enter(cx, &sc_capture_region, |t, cx| t.save_shortcut(Shortcut::CaptureRegion, cx));
         on_enter(cx, &sc_copy_version, |t, cx| t.save_shortcut(Shortcut::CopyVersion, cx));
         on_enter(cx, &voice_rename, |t, cx| t.commit_voice_rename(cx));
+        on_enter(cx, &stored_voice_key, |t, cx| t.enter_voice_key(cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
         on_enter(cx, &server_link, |t, cx| t.connect_server(cx));
@@ -420,6 +423,7 @@ impl SettingsView {
             shortcut_copy_version: Synced::new(sc_copy_version),
             speaker_names: Default::default(),
             voice_rename,
+            stored_voice_key,
             rule_project,
             server_link,
             new_word,
@@ -754,7 +758,7 @@ impl SettingsView {
             Ok(()) => {
                 let _ = setup.settings.save(&settings);
                 self.shortcut_error = None;
-                self.shortcut_editing = None;
+                self.set_shortcut_editing(None, cx);
                 self.shortcuts_changed(cx);
             }
             Err(e) => self.shortcut_error = Some((shortcut, e)),
@@ -769,7 +773,7 @@ impl SettingsView {
         shortcuts::reset(&mut settings, shortcut);
         let _ = setup.settings.save(&settings);
         self.shortcut_error = None;
-        self.shortcut_editing = None;
+        self.set_shortcut_editing(None, cx);
         self.shortcuts_changed(cx);
         cx.notify();
     }
@@ -782,7 +786,7 @@ impl SettingsView {
         shortcuts::reset_all(&mut settings);
         let _ = setup.settings.save(&settings);
         self.shortcut_error = None;
-        self.shortcut_editing = None;
+        self.set_shortcut_editing(None, cx);
         self.shortcuts_changed(cx);
         cx.notify();
     }
@@ -797,9 +801,45 @@ impl SettingsView {
         });
     }
 
+    /// Starts or ends recording for a field, and tells the loop so it can release the global shortcuts while keys are recorded.
+    pub(super) fn set_shortcut_editing(&mut self, shortcut: Option<Shortcut>, cx: &mut Context<Self>) {
+        self.shortcut_editing = shortcut;
+        let recording = shortcut.is_some();
+        self.state.update(cx, |state, cx| {
+            if state.shortcut_recording != recording {
+                state.shortcut_recording = recording;
+                cx.notify();
+            }
+        });
+    }
+
+    /// A key pressed while a field records. A combination with a modifier is saved at once, Esc cancels, Delete or Backspace turns the
+    /// shortcut off, and any other key (no modifier, or one that cannot be a shortcut) is ignored while recording goes on.
+    pub(super) fn record_shortcut_key(&mut self, shortcut: Shortcut, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        use ironpet_shell_core::hotkey::{Hotkey, KeyNames};
+        let key = &event.keystroke;
+        let m = key.modifiers;
+        let bare = !(m.control || m.alt || m.shift || m.platform);
+        if bare && key.key == "escape" {
+            self.cancel_shortcut_edit(cx);
+            return;
+        }
+        if bare && (key.key == "delete" || key.key == "backspace") {
+            self.shortcut_input(shortcut).input.clone().update(cx, |i, cx| i.set_text("", cx));
+            self.save_shortcut(shortcut, cx);
+            return;
+        }
+        if let Ok(hotkey) = Hotkey::from_press(&key.key, m.control, m.alt, m.shift, m.platform) {
+            let text = hotkey.text(KeyNames::current());
+            self.shortcut_input(shortcut).input.clone().update(cx, |i, cx| i.set_text(&text, cx));
+            self.save_shortcut(shortcut, cx);
+        }
+    }
+
     /// Closes the open field without saving and shows the saved combination again.
     pub(super) fn cancel_shortcut_edit(&mut self, cx: &mut Context<Self>) {
-        if let Some(shortcut) = self.shortcut_editing.take() {
+        if let Some(shortcut) = self.shortcut_editing {
+            self.set_shortcut_editing(None, cx);
             let synced = self.shortcut_input(shortcut);
             let (input, last) = (synced.input.clone(), synced.last.clone());
             input.update(cx, |i, cx| i.set_text(&last, cx));
@@ -816,18 +856,26 @@ impl SettingsView {
         let p = ui::palette();
         let editing = self.shortcut_editing == Some(shortcut);
         let control = if editing {
-            div()
-                .w(px(180.0))
-                .flex()
-                .child(framed(synced.input.clone()))
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        this.cancel_shortcut_edit(cx);
-                    }
+            // The recorder takes the keys. A click anywhere else cancels, as Esc does.
+            div().flex().child(div()
+                .id(id("shortcut-recording", shortcut.title()))
+                .track_focus(&self.shortcut_focus)
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .bg(crate::ui::field_fill())
+                .border_1()
+                .border_color(rgb(p.accent))
+                .text_size(crate::ui::tpx(12.0))
+                .text_color(rgb(p.muted))
+                .child(RECORDING_TEXT)
+                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                    this.record_shortcut_key(shortcut, event, cx);
+                    cx.stop_propagation();
                 }))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.cancel_shortcut_edit(cx))))
         } else {
             let label = shortcut_chip_text(&saved_text, crate::shortcut_status::bound_text(shortcut));
-            let input = synced.input.clone();
             let mut control = div()
                 .flex()
                 .items_center()
@@ -835,6 +883,7 @@ impl SettingsView {
                 .child(
                     div()
                         .id(id("shortcut-chip", shortcut.title()))
+                        .debug_selector(move || format!("shortcut-chip-{}", shortcut.title()))
                         .px_3()
                         .py_1()
                         .rounded_md()
@@ -843,9 +892,9 @@ impl SettingsView {
                         .cursor_pointer()
                         .child(label)
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.shortcut_editing = Some(shortcut);
+                            this.set_shortcut_editing(Some(shortcut), cx);
                             this.shortcut_error = None;
-                            input.update(cx, |i, cx| i.focus(window, cx));
+                            window.focus(&this.shortcut_focus, cx);
                             cx.notify();
                         })),
                 )
@@ -2212,6 +2261,14 @@ impl SettingsView {
                 })),
             )),
         }
+        let pet_size = self.state.read(cx).pet_size;
+        let pet_sizes: Vec<(String, String)> = PetSize::ALL.iter().map(|s| (s.label().to_string(), s.label().to_string())).collect();
+        let pet_size_select = self.select(SharedString::from("select-pet-size"), pet_size.label(), pet_sizes, pet_shown, cx, |this, label, cx| {
+            if let Some(size) = PetSize::ALL.into_iter().find(|s| s.label() == label) {
+                this.state.update(cx, |state, cx| state.set_pet_size(size, cx));
+            }
+        });
+        app.push(line("Pet size", None, pet_size_select));
         app.push(self.toggle_row("welcomeBack.enabled", cx));
         sections.push(group(Some("App"), app, Some(self.welcome_back_note())));
         sections.push(self.updates_group(cx));
@@ -3858,7 +3915,7 @@ impl SettingsView {
                     let mut key_row = div()
                         .flex()
                         .gap_2()
-                        .child(framed(self.inputs.voice_key.clone()))
+                        .child(framed(self.inputs.stored_voice_key.clone()))
                         .child(
                             button("save-voice-key", "Save", p.text)
                                 .on_click(cx.listener(|this, _, _, cx| this.save_voice_key(cx))),
@@ -4184,6 +4241,31 @@ impl SettingsView {
         self.voice_renaming = None;
     }
 
+    /// "Copy voice key": the host sends the key over the authenticated connection and it goes on this computer's clipboard.
+    fn copy_voice_key(&mut self, cx: &mut Context<Self>) {
+        self.run_pages(cx, |pages, client| match pages.meetings.voice_key(client) {
+            Ok(key) => {
+                pages.meetings.error = None;
+                Effect::CopyText(key)
+            }
+            Err(e) => {
+                pages.meetings.error = Some(e);
+                Effect::None
+            }
+        });
+    }
+
+    /// "Enter voice key": sends what was pasted. The host opens the voices it fits and answers the new state.
+    fn enter_voice_key(&mut self, cx: &mut Context<Self>) {
+        let key = self.inputs.stored_voice_key.read(cx).text().trim().to_string();
+        if key.is_empty() {
+            return;
+        }
+        self.run_pages(cx, move |pages, client| {
+            if pages.meetings.act(client, &MeetingAction::EnterVoiceKey(key)) { Effect::VoiceKeyTaken } else { Effect::None }
+        });
+    }
+
     fn press_forget_all_voices(&mut self, cx: &mut Context<Self>) {
         if !self.voices_confirm {
             self.voices_confirm = true;
@@ -4313,6 +4395,29 @@ impl SettingsView {
                         }))),
                 );
             }
+            if state.unreadable_voices > 0 {
+                let mut note = div().py_2().flex().flex_col().gap_1().child(muted(meeting_page::unreadable_note(state.unreadable_voices))).child(muted(meeting_page::KEY_STEPS));
+                note = note.child(
+                    div().flex().gap_2().child(
+                        button("voice-key-enter", "Enter voice key", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            this.voice_key_open = !this.voice_key_open;
+                            cx.notify();
+                        })),
+                    ),
+                );
+                rows.push(note);
+                if self.voice_key_open {
+                    rows.push(
+                        div()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().child(framed(self.inputs.stored_voice_key.clone())))
+                            .child(button("voice-key-open", "Open voices", p.text).on_click(cx.listener(|this, _, _, cx| this.enter_voice_key(cx)))),
+                    );
+                }
+            }
             for voice in &state.voices {
                 let (rename_id, forget_id, name) = (voice.id.clone(), voice.id.clone(), voice.name.clone());
                 let renaming = self.voice_renaming.as_deref() == Some(voice.id.as_str());
@@ -4344,6 +4449,15 @@ impl SettingsView {
             if let Some(error) = &model.error {
                 rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(error.clone()));
             }
+            if state.has_voice_file || !state.voices.is_empty() {
+                rows.push(
+                    div().py_2().flex().child(
+                        button("voice-key-copy", "Copy voice key", p.text)
+                            .tooltip(ui::tooltip("Copies the key that opens the stored voices, to enter it on another computer."))
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_voice_key(cx))),
+                    ),
+                );
+            }
             let any = !state.voices.is_empty() || state.has_voice_file;
             let mut forget = button("forget-all-voices", "Forget all voices", if any { p.bad } else { p.muted });
             if any {
@@ -4357,7 +4471,15 @@ impl SettingsView {
                         .items_center()
                         .gap_2()
                         .py_2()
-                        .child(div().flex_1().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_page::FORGET_ALL_TITLE))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_page::FORGET_ALL_TITLE))
+                                .child(muted(meeting_page::forget_all_message(state.unreadable_voices))),
+                        )
                         .child(button("forget-all-go", "Forget all voices", p.bad).on_click(cx.listener(|this, _, _, cx| this.press_forget_all_voices(cx))))
                         .child(button("forget-all-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
                             this.voices_confirm = false;
@@ -4988,7 +5110,14 @@ pub(super) fn shortcut_chip_text(saved_text: &str, bound: Option<String>) -> Str
     }
 }
 
+/// What a recording field says until a combination is pressed. The Mac's wording.
+const RECORDING_TEXT: &str = "Type shortcut\u{2026}";
+
 fn chip_text(text: &str) -> String {
+    // A combination shows as the system writes it: the Mac's symbols, or `Alt+Space`.
+    if let Ok(hotkey) = ironpet_shell_core::hotkey::Hotkey::parse(text) {
+        return hotkey.display(ironpet_shell_core::hotkey::KeyNames::current());
+    }
     if !cfg!(target_os = "macos") {
         return text.to_string();
     }

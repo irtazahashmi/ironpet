@@ -47,6 +47,29 @@ package enum SyncSeal {
         return opened
     }
 
+    /// Seals every value of the change log that is sealed under `old` and not openable under `new` again under `new`. It reads
+    /// `sync_changes` and `sync_versions`, which hold voiceprints and word list terms. Answers how many word list terms it changed.
+    /// A value `new` opens already is left alone. Call it inside a `Database.write`.
+    package static func rekey(_ db: Database.Connection, from old: SymmetricKey, to new: SymmetricKey) throws -> Int {
+        var terms = 0
+        func again(_ type: String, _ field: String, _ json: String) -> String? {
+            guard covers(type, field), isSealed(json), (try? open(json, key: new)) == nil, let plain = try? open(json, key: old) else { return nil }
+            return try? seal(plain, key: new)
+        }
+        for row in (try? db.rows("SELECT id, record_type, field, value FROM sync_changes")) ?? [] {
+            guard let id = row[0] as? String, let type = row[1] as? String, let field = row[2] as? String, let value = row[3] as? String,
+                  let sealed = again(type, field, value) else { continue }
+            try db.execute("UPDATE sync_changes SET value = ? WHERE id = ?", [sealed, id])
+        }
+        for row in (try? db.rows("SELECT record_type, record_id, field, value FROM sync_versions")) ?? [] {
+            guard let type = row[0] as? String, let record = row[1] as? String, let field = row[2] as? String, let value = row[3] as? String,
+                  let sealed = again(type, field, value) else { continue }
+            try db.execute("UPDATE sync_versions SET value = ? WHERE record_type = ? AND record_id = ? AND field = ?", [sealed, type, record, field])
+            if type == SyncLog.wordTerm { terms += 1 }
+        }
+        return terms
+    }
+
     private static func isSealed(_ json: String) -> Bool {
         (SyncLog.value(json) as? String)?.hasPrefix(prefix) == true
     }

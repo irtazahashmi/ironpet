@@ -27,7 +27,7 @@ impl ActionsView {
             return;
         };
         let client = Arc::clone(&setup.client);
-        let task = cx.background_spawn(async move { client.perform_trick(name).map_err(|e| e.to_string()) });
+        let task = cx.background_spawn(async move { client.perform_trick(name).map_err(|e| ironpet_shell_core::tricks::error_text(&e)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -110,5 +110,108 @@ impl Render for ActionsView {
                     .children(self.notice.clone().map(|n| div().text_sm().text_color(rgb(p.bad)).child(n))),
             )
             .child(ui::pinned(ui::view_header("Actions")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+    use std::sync::Arc;
+
+    use gpui::TestAppContext;
+    use ironpet_shell_core::client::Client;
+    use ironpet_shell_core::desktop_settings::SettingsStore;
+
+    use super::*;
+    use crate::state::Setup;
+
+    /// A host that answers every request with `status` and `body`, and records the request lines.
+    fn host(status: &'static str, content_type: &'static str, body: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut length = 0usize;
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut rest = vec![0u8; length];
+                std::io::Read::read_exact(&mut reader, &mut rest).unwrap();
+                log.lock().unwrap().push(line.trim_end().to_string());
+                let head = format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let mut out = stream;
+                out.write_all(head.as_bytes()).unwrap();
+                out.write_all(&body).unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    fn view(cx: &mut TestAppContext, url: &str, dir: &std::path::Path) -> gpui::WindowHandle<ActionsView> {
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.join("s.json"))),
+                host_name: "Studio".into(),
+            });
+            state
+        });
+        cx.add_window(|_, cx| ActionsView::new(state.clone(), cx))
+    }
+
+    fn wait(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the host did not answer in time");
+    }
+
+    #[gpui::test]
+    fn a_trick_the_host_refuses_for_no_shown_pet_says_how_to_turn_the_pet_on(cx: &mut TestAppContext) {
+        let body = br#"{"error":{"code":"no_pet_shown","message":"No pet is showing."}}"#.to_vec();
+        let (url, seen) = host("409 Conflict", "application/json", body);
+        let dir = tempfile::tempdir().unwrap();
+        let window = view(cx, &url, dir.path());
+        window.update(cx, |v, _, cx| v.perform("wave", cx)).unwrap();
+        wait(cx, |cx| window.read_with(cx, |v, _| v.notice.is_some()).unwrap());
+        assert_eq!(
+            window.read_with(cx, |v, _| v.notice.clone()).unwrap().as_deref(),
+            Some("No pet is showing. Turn on Show pet in Settings > General.")
+        );
+        assert!(seen.lock().unwrap()[0].starts_with("POST /v1/pet/tricks/wave"));
+    }
+
+    #[gpui::test]
+    fn a_trick_the_host_accepts_shows_no_notice(cx: &mut TestAppContext) {
+        let (url, _seen) = host("200 OK", "application/json", b"{}".to_vec());
+        let dir = tempfile::tempdir().unwrap();
+        let window = view(cx, &url, dir.path());
+        window.update(cx, |v, _, cx| {
+            v.notice = Some("old".into());
+            v.perform("wave", cx)
+        }).unwrap();
+        wait(cx, |cx| window.read_with(cx, |v, _| v.notice.is_none()).unwrap());
     }
 }

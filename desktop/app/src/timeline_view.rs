@@ -285,6 +285,18 @@ impl TimelineView {
         );
     }
 
+    /// Back to the list of days.
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        self.model.close();
+        self.menu = false;
+        cx.notify();
+    }
+
+    /// A section of the open day on a bordered panel, as the automation details draw theirs, with its title in small caps above.
+    fn panel(title: Option<String>, rows: gpui::Div) -> gpui::Div {
+        div().flex_none().flex().flex_col().gap_2().children(title.map(ui::panel_title)).child(ui::panel_card().child(rows))
+    }
+
     fn summarise_menu(&self, day: Option<&str>, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let mut ranges: Vec<Range> = day.map(|d| Range::Day(d.to_string())).into_iter().collect();
@@ -292,6 +304,7 @@ impl TimelineView {
         let busy = self.model.summarising;
         let trigger = div()
                     .id("summarise")
+                    .debug_selector(|| "summarise".to_string())
                     .flex()
                     .items_center()
                     .gap_1p5()
@@ -520,70 +533,56 @@ impl Render for TimelineView {
                 .gap_2()
                 .pt(ui::under_header(0.0));
             let write_day = day.clone();
-            page = page.child(
-                div()
-                    .id("back")
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .text_size(crate::ui::tpx(12.0))
-                    .text_color(rgb(p.muted))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(rgb(p.text)))
-                    .child(gpui::svg().path("icons/chevron-left.svg").size(px(11.0)).text_color(rgb(p.muted)))
-                    .child("Timeline")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.model.close();
-                        this.menu = false;
-                        cx.notify();
-                    })),
+            let write_again = div()
+                .id("write-again")
+                .debug_selector(|| "write-again".to_string())
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .h(px(24.0))
+                .px_1p5()
+                .rounded_md()
+                .cursor_pointer()
+                .text_size(crate::ui::tpx(12.0))
+                .text_color(rgb(p.muted))
+                .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
+                .child(gpui::svg().path("icons/refresh.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                .child("Write again")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(day) = write_day.clone() {
+                        this.write_again(day, cx);
+                    }
+                }));
+            let header = ui::detail_header(
+                "Timeline",
+                cx.listener(|this, _, _, cx| this.go_back(cx)),
+                vec![self.summarise_menu(day.as_deref(), cx).into_any_element(), write_again.into_any_element()],
             );
-            page = page.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().text_size(crate::ui::tpx(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
-                    .child(self.summarise_menu(day.as_deref(), cx))
-                    .child(
-                        div()
-                            .id("write-again")
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .h(px(24.0))
-                            .px_1p5()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .text_size(crate::ui::tpx(12.0))
-                            .text_color(rgb(p.muted))
-                            .hover(|s| s.bg(gpui::rgba((p.field_hover << 8) | 0x88)))
-                            .child(gpui::svg().path("icons/refresh.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                            .child("Write again")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(day) = write_day.clone() {
-                                    this.write_again(day, cx);
-                                }
-                            })),
-                    ),
-            );
+            page = page.child(div().text_size(crate::ui::tpx(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)));
             match entry {
                 Err(reason) => {
                     let text = if self.model.loading_detail() { "Loading".to_string() } else { reason };
                     page = page.child(div().text_sm().text_color(rgb(p.muted)).child(SharedString::from(text)));
                 }
                 Ok(detail) => {
-                    page = page.child(blocks_view_sized(&detail.blocks, window, &format!("day-{}", detail.day), Look { base: 13.0, headings: Headings::Flat(13.0) }).gap_2());
+                    for (ix, section) in timeline::sections(&detail.blocks).into_iter().enumerate() {
+                        let body = blocks_view_sized(&section.blocks, window, &format!("day-{}-{ix}", detail.day), Look { base: 13.0, headings: Headings::Flat(13.0) }).gap_2();
+                        page = page.child(Self::panel(section.title, div().px_3().py_2().child(body)).debug_selector(move || format!("timeline-panel-{ix}")));
+                    }
                     if !detail.times.is_empty() {
-                        page = page
-                            .child(group_title("Time per project"))
-                            .child(div().text_sm().whitespace_normal().child(SharedString::from(detail.times.join(" \u{b7} "))));
+                        page = page.child(
+                            Self::panel(
+                                Some("Time per project".into()),
+                                div().px_3().py_2().text_sm().whitespace_normal().child(SharedString::from(detail.times.join(" \u{b7} "))),
+                            )
+                            .debug_selector(|| "timeline-times".to_string()),
+                        );
                     }
                     if !detail.links.is_empty() {
-                        page = page.child(group_title("Links"));
+                        let mut links = div().flex().flex_col().gap_1().px_3().py_2();
                         for (ix, link) in detail.links.iter().enumerate() {
                             let url = link.url.clone();
-                            page = page.child(
+                            links = links.child(
                                 div()
                                     .id(("link", ix))
                                     .text_sm()
@@ -593,6 +592,7 @@ impl Render for TimelineView {
                                     .child(SharedString::from(format!("{}  {}", link.title, link.host))),
                             );
                         }
+                        page = page.child(Self::panel(Some("Links".into()), links));
                     }
                     page = page.child(
                         div().pt_2().text_xs().text_color(rgb(p.muted)).child(SharedString::from(detail.footer)),
@@ -606,7 +606,7 @@ impl Render for TimelineView {
                 .flex()
                 .flex_col()
                 .child(page)
-                .child(ui::pinned(ui::view_header("Timeline")))
+                .child(ui::pinned(header))
                 .into_any_element()
         } else {
             let cards = self.model.cards(&today);
@@ -670,6 +670,10 @@ impl Render for TimelineView {
                 if event.keystroke.key == "escape" && (std::mem::take(&mut this.jump) || std::mem::take(&mut this.menu)) {
                     cx.stop_propagation();
                     cx.notify();
+                } else if ui::is_escape(event) && this.model.open_day().is_some() {
+                    // With no menu open, Esc goes back to the list of days.
+                    this.go_back(cx);
+                    cx.stop_propagation();
                 }
             }))
             .size_full()
@@ -693,7 +697,51 @@ impl Render for TimelineView {
     }
 }
 
-fn group_title(text: &'static str) -> gpui::Div {
-    ui::group_title(text)
-}
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
 
+    use gpui::TestAppContext;
+    use ironpet_shell_core::timeline::{Day, DayList, TimelineModel};
+
+    use super::*;
+
+    #[gpui::test]
+    fn an_open_day_has_its_back_arrow_and_actions_in_the_title_bar_and_its_sections_in_panels(cx: &mut TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        let day = Day {
+            day: "2026-12-03".into(),
+            body: "**IronPet**\n\n- Fixed the picker\n\n**Herdr**\n\nPaired on the plan\n".into(),
+            times: vec![ironpet_shell_core::timeline::Time { name: "ironpet".into(), minutes: 130, label: "2 h 10 m".into() }],
+            ..Day::default()
+        };
+        let (view, vcx) = cx.add_window_view(|_, cx| {
+            let mut view = TimelineView::new(state.clone(), cx);
+            view.model = TimelineModel::with_list(DayList { enabled: true, days: vec![] });
+            view.model.open("2026-12-03");
+            view.model.apply_entry("2026-12-03", Ok(day));
+            view.offset_secs = Some(0);
+            view
+        });
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        vcx.run_until_parked();
+        ui::assert_detail_header(vcx, &["summarise", "write-again"]);
+        // Each project section and Time per project are panels, one under the other.
+        let (first, second, times) = (
+            vcx.debug_bounds("timeline-panel-0").expect("IronPet is a panel"),
+            vcx.debug_bounds("timeline-panel-1").expect("Herdr is a panel"),
+            vcx.debug_bounds("timeline-times").expect("Time per project is a panel"),
+        );
+        assert!(vcx.debug_bounds("timeline-panel-2").is_none(), "two headings, two panels");
+        assert!(first.bottom() < second.top() && second.bottom() < times.top(), "the panels stack in order");
+        assert_eq!(first.size.width, second.size.width, "and are as wide as each other");
+        // Esc goes back to the list.
+        let focus = view.read_with(vcx, |view, _| view.focus.clone());
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        vcx.simulate_keystrokes("escape");
+        assert!(view.read_with(vcx, |view, _| view.model.open_day().is_none()), "Esc went back");
+        crate::ui::set_content_width(0.0);
+    }
+}

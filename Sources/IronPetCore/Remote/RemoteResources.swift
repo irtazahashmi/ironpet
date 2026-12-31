@@ -40,9 +40,20 @@ package struct RemoteResources {
         return (pet, sprite?.sha256, background?.sha256)
     }
 
-    package func trick(_ name: String) throws -> [String: Any] {
-        try api.pet.perform(PerformTrickRequest(name: name))
+    package func trick(_ name: String, agentId: String? = nil) throws -> [String: Any] {
+        do {
+            try api.pet.perform(PerformTrickRequest(name: name, agentId: agentId))
+        } catch let error as PetAPI.NoPetShown {
+            throw RemoteFailure(status: 409, code: "no_pet_shown", message: error.localizedDescription)
+        }
         return RemoteWire.object(RemoteTrickResult(performed: name))
+    }
+
+    /// The desktop app says it shows the pet, or that it does not (`POST /v1/pet/shown`). The server plays a trick on a pet only when
+    /// an app shows it.
+    package func petShown(_ shown: Bool, agents: [String]?) -> [String: Any] {
+        api.pet.setShown(device: device, agents: agents?.isEmpty == false ? agents! : [AgentOwner.defaultID], shown: shown)
+        return ["shown": shown]
     }
 
     // MARK: Bubbles

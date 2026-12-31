@@ -47,7 +47,7 @@ use crate::chat_view::ChatView;
 use crate::dashboards_view::DashboardsView;
 use crate::main_window::{MainView, Screens};
 use crate::onboarding_view::OnboardingView;
-use crate::pet_view::{PetView, PET_HEIGHT, PET_WIDTH};
+use crate::pet_view::PetView;
 use crate::screen_view::ScreenView;
 use crate::settings_view::SettingsView;
 use crate::state::AppState;
@@ -295,6 +295,8 @@ fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), Str
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChatCase {
     Files,
+    /// A reply with pictures of files on the server: one shown, one refused as a key file and one too large, and a file link.
+    ServerFiles,
     Empty,
     Streaming,
     Done,
@@ -365,6 +367,19 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
             ];
             (all, false, None)
         }
+        ChatCase::ServerFiles => (
+            vec![
+                dated(item("1", "user", 1, "show me the glass mockup and the other files")),
+                dated(item(
+                    "2",
+                    "assistant",
+                    2,
+                    "Here is the mockup.\n\n![glass mockup](/Users/x/glass.png)\n\nThe key file is refused.\n\n![deploy key](/Users/x/.ssh/id_ed25519.png)\n\nThe recording is too large.\n\n![screen recording](/Users/x/big.png)\n\nOpen [the notes](/Users/x/notes.md) for the rest.",
+                )),
+            ],
+            false,
+            None,
+        ),
         ChatCase::Streaming => {
             let mut all = first.to_vec();
             all.push(tool("5", 6, "Edit", true, "src/auth/login.ts"));
@@ -1331,6 +1346,20 @@ impl Render for CallOfferPreview {
         div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).child(
             div().w(px(crate::call_offer_view::WIDTH)).child(crate::call_offer_view::card(&self.card, |_, _, _| {})),
         )
+    }
+}
+
+/// The card beside the pet, on the desktop colour the pill previews use.
+struct PetBubblePreview {
+    light: bool,
+    state: gpui::Entity<AppState>,
+    windows: std::rc::Rc<std::cell::RefCell<crate::windows::Windows>>,
+}
+
+impl Render for PetBubblePreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::set_mode(if self.light { ironpet_shell_core::theme::Mode::Light } else { ironpet_shell_core::theme::Mode::Dark });
+        div().size_full().flex().items_center().justify_center().bg(rgb(0x5b6b7a)).children(crate::pet_bubble::card_for(&self.state, &self.windows, cx))
     }
 }
 
@@ -2487,7 +2516,7 @@ fn sample_models_page(case: PagesCase) -> ironpet_shell_core::models_page::Model
         text: turbo.delete_confirmation.clone().unwrap_or_default(),
     });
     let line = server.then(|| "In use: the speech server at http://studio.local:8000/v1".to_string());
-    let group = |id: &str, title: &str, footer: &str, in_use: Option<String>, rows: Vec<PageRow>| PageGroup { id: id.into(), title: title.into(), in_use_text: in_use, footer: footer.into(), rows };
+    let group = |id: &str, title: &str, footer: &str, in_use: Option<String>, rows: Vec<PageRow>| PageGroup { id: id.into(), title: title.into(), in_use_text: in_use, footer: footer.into(), rows, use_tooltip: Some(match id { "speechToText" => "Use this model to turn speech into text".to_string(), "textToSpeech" => "Use this model to read replies aloud".to_string(), _ => "Use this model to label speakers".to_string() }) };
     ModelsPageModel {
         state: Some(PageState {
             supported: true,
@@ -2497,7 +2526,7 @@ fn sample_models_page(case: PagesCase) -> ironpet_shell_core::models_page::Model
                 group(
                     "speechToText",
                     "Speech to text",
-                    "Dictation, voice notes, voice mode and meetings share one speech-to-text model. The wake word and the desktop agent always use Parakeet. Deleting the model you use turns these off until you download it again or pick another.",
+                    "Voice input (dictation, voice notes, voice mode and meetings) uses the speech-to-text model you chose, and works without Parakeet. The wake word, the desktop agent and live text need Parakeet. Deleting the model you use turns voice input off until you download it again or pick another.",
                     line.clone(),
                     vec![parakeet, turbo, large],
                 ),
@@ -2552,6 +2581,7 @@ fn sample_meetings(case: PagesCase) -> ironpet_shell_core::meeting_page::Meeting
             names: vec!["Sam Lee".into(), "Samira Khan".into(), "Pat Doyle".into()],
             voices: if recording { vec![voice("v1", "Sam Lee", 1260.0), voice("v2", "Pat Doyle", 420.0)] } else { Vec::new() },
             voices_locked: false,
+            unreadable_voices: if case == PagesCase::MeetingsUnreadable { 3 } else { 0 },
             has_voice_file: recording,
             can_regenerate_summary: recording,
             regenerating_summary: false,
@@ -2705,8 +2735,8 @@ enum PanelCase {
     Transcript(u8),
     /// The Notifications screen: 0 the list, 1 empty, 2 the open notification, 3 the Type menu, 4 the Source menu.
     Notifications(u8),
-    /// What waits for the person on this computer: 0 one pairing request (the banner), 1 a pairing request, two approvals and an automation
-    /// (the banner with "3 more"), 2 the same on the Notifications screen (the Waiting group).
+    /// What waits for the person on this computer: 0 one pairing request, 1 a pairing request, two approvals and an automation (the main window has no
+    /// band for them now), 2 the same on the Notifications screen (the Waiting group), 3 a long approval from an agent and one more.
     Waiting(u8),
     /// A memory page open: 0 a person, 1 a project, 2 About me.
     MemoryPage(u8),
@@ -2729,6 +2759,8 @@ enum PanelCase {
     ChatFileShown,
     /// A chat with two pictures drawn and a file chip.
     ChatPictures,
+    /// Pictures of files on the server in a reply, one of them refused.
+    ChatServerImages,
     /// The chat's options popover.
     ChatPopover,
     /// The background work list open with its first row open.
@@ -2749,6 +2781,10 @@ enum PanelCase {
     ChatVoiceRecording,
     /// A host that has no voice, whose words show on the status line.
     ChatVoiceUnavailable,
+    /// A host that can speak, with an empty field: the voice mode button.
+    ChatVoiceModeButton,
+    /// Voice mode running: the End voice mode capsule.
+    ChatVoiceModeOn,
     /// Three pets on: the sidebar lists a row for each, one answering and one with an approval waiting.
     PetRows,
     /// The Timeline with today's entry open.
@@ -2763,6 +2799,8 @@ enum PanelCase {
     DashboardPopover(u8),
     /// A dashboard that asks to run a command, open.
     DashboardApproval,
+    /// What an approved dashboard may do, with Ask again.
+    DashboardCapabilities,
     /// A dashboard with Tabs, More, Range and a row that scrolls sideways.
     DashboardComponents,
     /// A dashboard with a table that fits and one that scrolls sideways.
@@ -2801,6 +2839,8 @@ enum PagesCase {
     ServerMoveFailed,
     /// The Keyboard shortcuts page with a changed row, an Off row and a system warning.
     Shortcuts,
+    /// The Keyboard shortcuts page while the Voice note field records keys.
+    ShortcutsRecording,
     /// A pet's details with the image gallery: the first pet, a second pet, and a second pet with the Describe field open.
     PetImagesFirst,
     PetImagesSecond,
@@ -2810,6 +2850,8 @@ enum PagesCase {
     /// Settings, Meetings, with the server on another computer: the group "On this computer" with its switch off and Start refused, and on.
     MeetingsHereOff,
     MeetingsHereOn,
+    /// Meetings with three voices from another computer that this one cannot read: the note, the steps and Enter voice key.
+    MeetingsUnreadable,
     /// Permissions on a Mac with the server on this computer: the group "Server on this computer" with the four folder rows.
     ServerFolders,
     /// Permissions with both groups off, reached by a web address, and another connection having taken the channel.
@@ -2876,6 +2918,10 @@ enum PagesCase {
     MeetingsBottom,
     /// General scrolled to its Shortcuts group.
     GeneralShortcuts,
+    /// General scrolled to the App group, which holds Pet size.
+    GeneralApp,
+    /// General scrolled to the Chat background group, whose swatches show the doodle tile scaled down.
+    GeneralBackground,
     /// A host without screen capture or meeting recording (the Windows and Linux host).
     NoCapture,
     /// The Forget Everything question is open on the Memory tab.
@@ -3010,7 +3056,7 @@ const AGENTS_SCROLL: f32 = 820.0;
 const SESSIONS_SCROLL: f32 = 1400.0;
 
 /// The Inbox preview with nothing special open: By date, as the Mac shows it first.
-const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None, scrolled: None, calendar: None, labels_menu: false, details_title: None };
+const PC: crate::tasks_view::PreviewCase = crate::tasks_view::PreviewCase { group_by: None, details: None, adding: None, hover: None, due_menu: None, resolved_open: false, ticked: None, scrolled: None, calendar: None, labels_menu: false, details_title: None, panel_labels: false };
 
 const SHOTS: &[Shot] = &[
     Shot {
@@ -3084,6 +3130,20 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::Waiting(2),
     },
     Shot {
+        name: "main-waiting-group-long",
+        item: NavItem::Notifications,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::Waiting(3),
+    },
+    Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
         settings_open: false,
@@ -3138,6 +3198,20 @@ const SHOTS: &[Shot] = &[
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::BackgroundList,
+    },
+    Shot {
+        name: "main-chat-server-files",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::ServerFiles),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatServerImages,
     },
     Shot {
         name: "main-chat-files",
@@ -3420,6 +3494,48 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::ChatVoiceUnavailable,
     },
     Shot {
+        name: "main-chat-voice-mode-button",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceModeButton,
+    },
+    Shot {
+        name: "main-chat-voice-mode-text",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Typing),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceModeButton,
+    },
+    Shot {
+        name: "main-chat-voice-mode-on",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceModeOn,
+    },
+    Shot {
         name: "main-chat-collapsed",
         item: NavItem::Chat,
         settings_open: false,
@@ -3511,6 +3627,20 @@ const SHOTS: &[Shot] = &[
         onboarding_step: None,
         chat: None,
         inbox: Some(crate::tasks_view::PreviewCase { labels_menu: true, ..PC }),
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-tasks-details-labels",
+        item: NavItem::Tasks,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: Some(crate::tasks_view::PreviewCase { details: Some("t1"), panel_labels: true, ..PC }),
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::General,
@@ -4159,6 +4289,48 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::GeneralShortcuts,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-app",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::GeneralApp,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-background",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::GeneralBackground,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-shortcuts-recording",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Shortcuts,
+        pages: PagesCase::ShortcutsRecording,
         panel: PanelCase::None,
     },
     Shot {
@@ -4988,6 +5160,20 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-meetings-unreadable-voices",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Meetings,
+        pages: PagesCase::MeetingsUnreadable,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-usage",
         item: NavItem::Chat,
         settings_open: true,
@@ -5646,6 +5832,20 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::DashboardApproval,
     },
     Shot {
+        name: "main-dashboard-capabilities",
+        item: NavItem::Dashboards,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardCapabilities,
+    },
+    Shot {
         name: "main-actions",
         item: NavItem::Actions,
         settings_open: false,
@@ -6124,6 +6324,36 @@ fn sample_waiting(count: usize) -> ironpet_shell_core::waiting::Waiting {
     waiting
 }
 
+/// A long approval that an agent made: a body of seven lines, so the card shows four and "Show details", with one more bubble waiting.
+fn sample_waiting_long() -> ironpet_shell_core::waiting::Waiting {
+    use ironpet_shell_core::models::{Bubble, BubbleAction};
+    let action = |id: &str, title: &str, style: Option<&str>| BubbleAction { id: id.into(), title: title.into(), style: style.map(String::from) };
+    let long = Bubble {
+        id: "automation:a7".into(),
+        title: "Nightly cleanup needs approval".into(),
+        subtitle: Some("Created by an agent (claude)".into()),
+        body: Some(
+            "cd ~/Projects/ironpet && git fetch --all --prune\nfor branch in $(git branch --merged main | grep -v main); do\n  git branch -d \"$branch\"\ndone\nrm -rf build .build/debug/Intermediates\nfind ~/.ironpet/logs -mtime +14 -delete\necho cleanup finished"
+                .into(),
+        ),
+        lines: vec![],
+        notification_id: None,
+        agent_id: None,
+        actions: vec![action("button:0", "Approve", Some("primary")), action("button:1", "Reject", Some("destructive"))],
+    };
+    let older = Bubble {
+        id: "approval:t1".into(),
+        title: "Allow Bash?".into(),
+        subtitle: None,
+        body: Some("swift test".into()),
+        lines: vec![],
+        notification_id: None,
+        agent_id: None,
+        actions: vec![action("allow", "Allow", Some("primary")), action("deny", "Deny", None)],
+    };
+    ironpet_shell_core::waiting::Waiting::from_lists(&[older, long], &[], true)
+}
+
 /// Three pets on, as the host lists them: Ghost, Bunny answering, and a pet with a long name that waits for an approval.
 fn apply_sample_pets(state: &mut AppState, cx: &mut gpui::Context<AppState>) {
     let pets: Vec<ironpet_shell_core::pet_records::PetRecord> = [
@@ -6348,7 +6578,12 @@ fn open_shot(
         state.update(cx, |s, cx| apply_sample_pets(s, cx));
     }
     if let PanelCase::Waiting(case) = shot.panel {
-        state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(if case == 0 { 1 } else { 4 })), cx));
+        let waiting = match case {
+            0 => sample_waiting(1),
+            3 => sample_waiting_long(),
+            _ => sample_waiting(4),
+        };
+        state.update(cx, |s, cx| s.apply(Update::Waiting(waiting), cx));
     }
     let mut opts = if shot.onboarding_step.is_some() {
         options(900.0, 640.0, false)
@@ -6389,6 +6624,7 @@ fn open_shot(
                     PanelCase::ChatScreenAsk => view.preview_screen_ask(cx),
                     PanelCase::ChatFileShown => view.preview_file_shown(),
                     PanelCase::ChatPictures => view.preview_pictures(),
+                    PanelCase::ChatServerImages => view.preview_server_images(),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
                     PanelCase::BackgroundList => view.preview_background(&["toolu_1"], cx),
                     PanelCase::ChatSelection => view.preview_selection("a1", (&[0], 10), (&[5], 19)),
@@ -6399,6 +6635,8 @@ fn open_shot(
                     PanelCase::ChatReading => view.preview_reading("a1"),
                     PanelCase::ChatVoiceRecording => view.preview_voice(true),
                     PanelCase::ChatVoiceUnavailable => view.preview_voice(false),
+                    PanelCase::ChatVoiceModeButton => view.preview_voice_mode(false),
+                    PanelCase::ChatVoiceModeOn => view.preview_voice_mode(true),
                     _ => {}
                 }
                 view
@@ -6460,6 +6698,15 @@ fn open_shot(
                 let open = match panel {
                     PanelCase::DashboardView | PanelCase::DashboardPopover(_) => Some(("demo-dash-work", release)),
                     PanelCase::DashboardApproval => Some(("demo-dash-work", focus)),
+                    PanelCase::DashboardCapabilities => {
+                        let mut approved = focus.clone();
+                        approved.dashboard.approval = "approved".into();
+                        approved.dashboard.pending_tokens.clear();
+                        for capability in &mut approved.dashboard.capabilities {
+                            capability.is_new = false;
+                        }
+                        Some(("demo-dash-work", approved))
+                    }
                     PanelCase::DashboardComponents => {
                         let work = list.iter().find(|d| d.id == "demo-dash-work").cloned().unwrap_or_default();
                         Some(("demo-dash-work", sample_components_view(work)))
@@ -6477,6 +6724,9 @@ fn open_shot(
                 let mut view = DashboardsView::for_preview(state.clone(), list, open, cx);
                 if matches!(panel, PanelCase::DashboardTerminal) {
                     view.preview_terminal("0.2", SAMPLE_TERMINAL_OUTPUT.as_bytes(), 76, 11, cx);
+                }
+                if matches!(panel, PanelCase::DashboardCapabilities) {
+                    view.preview_popover(3, cx);
                 }
                 if let PanelCase::DashboardPopover(n) = panel {
                     view.preview_popover(n + 1, cx);
@@ -6523,6 +6773,10 @@ fn open_shot(
                 view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
                     PagesCase::Shortcuts => view.preview_shortcuts(cx),
+                    PagesCase::ShortcutsRecording => {
+                        view.preview_shortcuts(cx);
+                        view.preview_shortcut_recording(ironpet_shell_core::shortcuts::Shortcut::Voice, cx);
+                    }
                     PagesCase::PetImagesFirst => view.preview_pet_images("pet-1", 0, false, None, cx),
                     PagesCase::PetImagesSecond => view.preview_pet_images("pet-2", 4, true, None, cx),
                     PagesCase::PetImagesBuild => view.preview_pet_images("pet-2", 4, true, Some("a red fox with a scarf"), cx),
@@ -6540,6 +6794,7 @@ fn open_shot(
                         view.preview_meetings_here("Studio", true, None);
                         view.preview_scroll(380.0);
                     }
+                    PagesCase::MeetingsUnreadable => view.preview_scroll(760.0),
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);
@@ -6770,6 +7025,8 @@ fn open_shot(
                     PagesCase::ConnectCategory => view.preview_scroll(120.0),
                     PagesCase::MeetingsBottom => view.preview_scroll(900.0),
                     PagesCase::GeneralShortcuts => view.preview_scroll(700.0),
+                    PagesCase::GeneralApp => view.preview_scroll(1500.0),
+                    PagesCase::GeneralBackground => view.preview_scroll(350.0),
                     PagesCase::VoicePicker => view.preview_scroll(1300.0),
                     PagesCase::VoicePickerAdd => view.preview_scroll(2000.0),
                     PagesCase::WritingDraft => {
@@ -6982,9 +7239,32 @@ pub fn run(dir: PathBuf) {
             let sample_host = host.clone();
             let state = sample_state(cx, host, lists.clone(), ChatCase::Done, theme);
             state.update(cx, |s, cx| s.apply(Update::Waiting(sample_waiting(2)), cx));
-            let pet = cx.open_window(options(PET_WIDTH, PET_HEIGHT, true), {
+            let (pet_width, pet_height) = ironpet_shell_core::desktop_settings::PetSize::Medium.window();
+            let pet = cx.open_window(options(pet_width, pet_height, true), {
                 let state = state.clone();
                 move |_, cx| cx.new(|cx| PetView::new(state, |_, _| {}, cx))
+            });
+            // The pet at the other two sizes, each with its own state so the badge scales with it.
+            let sized_pets: Vec<_> = [
+                ("pet-small", ironpet_shell_core::desktop_settings::PetSize::Small),
+                ("pet-large", ironpet_shell_core::desktop_settings::PetSize::Large),
+            ]
+            .into_iter()
+            .map(|(name, size)| {
+                let own = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+                own.update(cx, |s, cx| {
+                    s.apply(Update::Waiting(sample_waiting(2)), cx);
+                    s.pet_size = size;
+                });
+                let (w, h) = size.window();
+                (name, cx.open_window(options(w, h, true), move |_, cx| cx.new(|cx| PetView::new(own, |_, _| {}, cx))))
+            })
+            .collect();
+            // The pet's right-click menu with the Actions submenu open.
+            let (pet_menu_w, pet_menu_h) = crate::pet_menu::preview_size(&state, cx);
+            let pet_menu = cx.open_window(options(pet_menu_w, pet_menu_h, true), {
+                let state = state.clone();
+                move |_, cx| crate::pet_menu::preview(&state, cx)
             });
             let menu = cx.open_window(options(220.0, 250.0, false), |_, cx| {
                 cx.new(|_| MenuPreview { pet_visible: true, waiting: 2 })
@@ -7081,6 +7361,24 @@ pub fn run(dir: PathBuf) {
                 .into_iter()
                 .map(|(name, card)| {
                     (name, cx.open_window(options(crate::call_offer_view::WIDTH + 40.0, crate::call_offer_view::HEIGHT + 60.0, false), move |_, cx| cx.new(|_| CallOfferPreview { light: theme == ThemeChoice::Light, card })))
+                })
+                .collect();
+            let bubble_windows: Vec<_> = [("pet-bubble", false, false), ("pet-bubble-long", true, false), ("pet-bubble-long-details", true, true)]
+                .into_iter()
+                .map(|(name, long, expanded)| {
+                    let bubble_state = sample_state(cx, sample_host.clone(), lists.clone(), ChatCase::Done, theme);
+                    let waiting = if long { sample_waiting_long() } else { sample_waiting(2) };
+                    let tall = if long { 330.0 } else { 150.0 };
+                    bubble_state.update(cx, |s, cx| {
+                        s.apply(Update::Waiting(waiting), cx);
+                        if expanded {
+                            s.waiting_expanded.insert("automation:a7".into());
+                        }
+                    });
+                    let windows = std::rc::Rc::new(std::cell::RefCell::new(crate::windows::Windows::default()));
+                    (name, cx.open_window(options(crate::pet_bubble::CARD_WIDTH + 60.0, tall + if expanded { 80.0 } else { 0.0 }, false), move |_, cx| {
+                        cx.new(|_| PetBubblePreview { light: theme == ThemeChoice::Light, state: bubble_state, windows })
+                    }))
                 })
                 .collect();
             let prompt_state: ironpet_shell_core::meeting_page::MeetingState = serde_json::from_value(serde_json::json!({
@@ -7229,11 +7527,36 @@ pub fn run(dir: PathBuf) {
                     ("tray-menu".into(), shoot(cx, menu)),
                     ("notifications".into(), shoot(cx, toast)),
                 ];
+                match pet_menu.await {
+                    Ok(handle) => images.push(("pet-menu".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the pet menu window did not open: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                for (name, task) in sized_pets {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
                 match speaker_prompt.await {
                     Ok(handle) => images.push(("speaker-prompt".into(), shoot(cx, handle))),
                     Err(e) => {
                         eprintln!("ironpet: the speaker prompt window did not open: {e}");
                         std::process::exit(1);
+                    }
+                }
+                for (name, task) in bubble_windows {
+                    match task.await {
+                        Ok(handle) => images.push((name.into(), shoot(cx, handle))),
+                        Err(e) => {
+                            eprintln!("ironpet: the {name} window did not open: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 for (name, task) in call_offers {

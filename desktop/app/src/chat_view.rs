@@ -10,6 +10,7 @@ use gpui::{
     ScrollHandle, SharedString, StyledText, Window, Bounds, point, size,
 };
 use ironpet_shell_core::chat_files;
+use ironpet_shell_core::composer_action::ComposerAction;
 use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState, ReplyTo};
 use ironpet_shell_core::models::ItemReply;
 use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
@@ -41,7 +42,7 @@ mod selection_tests;
 
 pub(crate) use tools::spinner;
 pub(crate) use markdown::{blocks_view, blocks_view_sized, styled, Headings, Look};
-use markdown::{blocks_view_selectable, Select};
+use markdown::{blocks_view_selectable, Images, Select, ServerImage};
 
 actions!(chat_transcript, [CopySelection, SelectAllText, ClearSelection]);
 
@@ -233,6 +234,8 @@ pub struct ChatView {
     shown: Option<String>,
     /// The pictures of the transcript by message id.
     pictures: HashMap<String, Picture>,
+    /// The pictures of files on the server that replies show, by path.
+    server_images: Images,
     /// The background work list: open or not, which rows are open, the clock.
     background: background::BackgroundUi,
     /// What each piece of message text registered in the last frame, and the selection over them.
@@ -328,6 +331,7 @@ impl ChatView {
             voice: voice::VoiceState::new(),
             shown: None,
             pictures: HashMap::new(),
+            server_images: Images::default(),
             background: Default::default(),
             select: selectable_text::shared(),
             transcript_focus: cx.focus_handle(),
@@ -415,6 +419,35 @@ impl ChatView {
                 self.pictures.insert(picture_key(None, id), Picture::Ready(picture));
             }
         }
+    }
+
+    /// Puts a picture of a file on the server in the cache, or the refusal when there is none, for tests.
+    #[cfg(test)]
+    pub(crate) fn preview_server_images_for_test(&mut self, path: &str, picture: Option<image::RgbaImage>) {
+        let image = match picture {
+            Some(rgba) => ServerImage::Ready(std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(rgba)]))),
+            None => ServerImage::Failed("the Mac does not send keys or .env files to the phone".to_string()),
+        };
+        self.server_images.borrow_mut().insert(path.to_string(), image);
+    }
+
+    /// The pictures of the `ServerFiles` preview reply: the first is shown, the second is a key file the server refuses and the third is
+    /// over the size limit.
+    #[cfg(feature = "previews")]
+    pub fn preview_server_images(&mut self) {
+        let mut img = image::RgbaImage::new(640, 400);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let f = (x + y) as f32 / 1040.0;
+            *px = image::Rgba([(150.0 + 80.0 * f) as u8, (190.0 + 40.0 * f) as u8, (240.0 - 30.0 * f) as u8, 255]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).expect("a PNG");
+        let mut images = self.server_images.borrow_mut();
+        if let Some(picture) = crate::dashboards_view::decode_picture_to(&png.into_inner(), None) {
+            images.insert("/Users/x/glass.png".to_string(), ServerImage::Ready(picture));
+        }
+        images.insert("/Users/x/.ssh/id_ed25519.png".to_string(), ServerImage::Failed("the Mac does not send keys or .env files to the phone".to_string()));
+        images.insert("/Users/x/big.png".to_string(), ServerImage::Failed("The file is larger than 20 MB.".to_string()));
     }
 
     /// A view with the line the chat shows after a file was shown in its folder, for previews.
@@ -536,6 +569,15 @@ impl ChatView {
     #[cfg(feature = "previews")]
     pub fn preview_reading(&mut self, message: &str) {
         self.voice.preview_speech(Some(message));
+    }
+
+    /// A host that can speak, and with `on` voice mode running, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_voice_mode(&mut self, on: bool) {
+        self.voice.preview_speech(None);
+        if on {
+            self.voice.start_conversation_for_test();
+        }
     }
 
     /// A quote above the composer, for previews.
@@ -941,6 +983,64 @@ impl ChatView {
         );
     }
 
+    /// Asks the host for the first picture of a reply that names a file on the server and is not loaded yet. One at a time, because the
+    /// host refuses a burst of requests; the draw after an answer asks for the next one.
+    fn load_server_images(&mut self, rows: &[Row], cx: &mut Context<Self>) {
+        use ironpet_shell_core::where_is::{file_error_text, image_source, ImageSource, MAX_IMAGE_BYTES};
+        if self.server_images.borrow().values().any(|i| matches!(i, ServerImage::Loading)) {
+            return;
+        }
+        let next = rows.iter().rev().find_map(|row| match row {
+            Row::Assistant { blocks, .. } => blocks.iter().rev().find_map(|block| match block {
+                Block::Image { path, .. } if !self.server_images.borrow().contains_key(path) => Some(path.clone()),
+                _ => None,
+            }),
+            _ => None,
+        });
+        let Some(path) = next else { return };
+        let Some(same) = self.state.read(cx).setup.as_ref().map(|s| s.same_computer()) else { return };
+        let Some(source) = image_source(&path, same) else { return };
+        self.server_images.borrow_mut().insert(path.clone(), ServerImage::Loading);
+        let asked = path.clone();
+        self.on_host(
+            cx,
+            move |client| {
+                let bytes = match source {
+                    ImageSource::Local(local) => match std::fs::metadata(&local) {
+                        Ok(meta) if meta.len() > MAX_IMAGE_BYTES => Err(format!("The file is larger than {} MB.", MAX_IMAGE_BYTES / (1024 * 1024))),
+                        Ok(_) => std::fs::read(&local).map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    },
+                    ImageSource::Fetch(_) => {
+                        let mut tries = 0;
+                        loop {
+                            match client.file_preview(&asked, MAX_IMAGE_BYTES) {
+                                Ok(bytes) => break Ok(bytes),
+                                Err(e) => match picture_retry(&e, tries) {
+                                    Some(wait) => {
+                                        tries += 1;
+                                        std::thread::sleep(wait);
+                                    }
+                                    None => break Err(file_error_text(&e)),
+                                },
+                            }
+                        }
+                    }
+                };
+                bytes.and_then(|bytes| {
+                    crate::dashboards_view::decode_picture_to(&bytes, Some(1_120)).ok_or_else(|| "This file is not a picture ironpet can show.".to_string())
+                })
+            },
+            move |this, result, _| {
+                let image = match result {
+                    Ok(picture) => ServerImage::Ready(picture),
+                    Err(reason) => ServerImage::Failed(reason),
+                };
+                this.server_images.borrow_mut().insert(path, image);
+            },
+        );
+    }
+
     /// A picture or a file of a message, on the right as the message is. A click opens it in the system's app.
     fn attachment_row(&self, id: &str, name: &str, is_image: bool, time: Option<String>, cx: &Context<Self>) -> gpui::Div {
         let p = ui::palette();
@@ -1008,39 +1108,73 @@ impl ChatView {
         }
     }
 
-    /// The button in the field's bottom right corner: send, or stop while the pet answers and nothing is typed.
-    fn send_button(&self, has_text: bool, running: bool, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let p = ui::palette();
-        let stops = running && !has_text;
-        let offered = self.state.read(cx).offers_server_actions() || stops;
+    /// What the capsule at the field's trailing corner does now. The Mac's rules, shared with the iPhone (`ComposerAction`).
+    pub(crate) fn composer_action(&self, has_text: bool, running: bool) -> ComposerAction {
+        // The voice bar replaces the field, so a draft left over cannot hide the End capsule.
+        ComposerAction::current(has_text && !self.voice.in_conversation(), running, self.voice.can_speak(), self.voice.in_conversation(), !self.voice.dictation_busy())
+    }
+
+    /// The width the capsules take at the field's trailing edge, so the text wraps before them.
+    fn capsule_room(action: ComposerAction) -> f32 {
+        if action == ComposerAction::StopAndEndVoiceMode { 2.0 * 33.0 + 4.0 + 5.0 + 3.0 } else { 36.0 }
+    }
+
+    /// One capsule, 33 by 24 points, as the Mac's `capsuleButton`.
+    fn capsule(id: &'static str, fill: gpui::Rgba, icon: &'static str, colour: u32, enabled: bool) -> gpui::Stateful<gpui::Div> {
         div()
-            .id("send")
-            .when(!offered, |d| d.opacity(0.4).cursor_default())
-            .absolute()
-            .right(px(5.0))
-            .bottom(px(5.0))
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .flex_none()
             .w(px(33.0))
             .h(px(24.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(12.0))
-            .when(offered, |d| d.cursor_pointer())
-            .bg(if stops { rgb(p.bad) } else if has_text { rgb(p.accent) } else { ui::hover_fill() })
-            .child(if stops {
-                div().size(px(9.0)).rounded(px(2.0)).bg(rgb(p.on_accent)).into_any_element()
+            .bg(fill)
+            .when(enabled, |d| d.cursor_pointer())
+            .child(if icon == "stop" {
+                div().size(px(9.0)).rounded(px(2.0)).bg(rgb(colour)).into_any_element()
             } else {
-                let colour = if has_text { p.on_accent } else { p.muted };
-                gpui::svg().path("icons/arrow-up.svg").size(px(14.0)).text_color(rgb(colour)).into_any_element()
+                gpui::svg().path(icon).size(px(14.0)).text_color(rgb(colour)).into_any_element()
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+    }
+
+    fn send_button(&self, has_text: bool, running: bool, cx: &Context<Self>) -> gpui::Div {
+        let p = ui::palette();
+        let action = self.composer_action(has_text, running);
+        // A client with no server to talk to shows Send dimmed, as before the capsules.
+        let offered = self.state.read(cx).offers_server_actions();
+        let bad = rgb(p.bad);
+        let tip = action.help(running);
+        let stop = || {
+            Self::capsule("stop", bad, "stop", p.on_accent, true).tooltip(ui::tooltip("Stop")).on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                if stops {
-                    this.state.read(cx).stop();
-                } else {
-                    this.submit(cx);
-                }
+                this.state.read(cx).stop();
             }))
+        };
+        let end_voice = |icon: &'static str| {
+            Self::capsule("voice-mode", bad, icon, p.on_accent, true).tooltip(ui::tooltip("End voice mode")).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.end_conversation(cx);
+            }))
+        };
+        let row = div().absolute().right(px(5.0)).bottom(px(5.0)).flex().gap(px(4.0));
+        match action {
+            ComposerAction::Stop => row.child(stop()),
+            ComposerAction::Send => row.child(Self::capsule("send", rgb(p.accent), "icons/arrow-up.svg", p.on_accent, true).when(!offered, |d| d.opacity(0.4).cursor_default()).tooltip(ui::tooltip(tip)).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.submit(cx);
+            }))),
+            ComposerAction::StartVoiceMode => row.child(Self::capsule("voice-mode", ui::voice_mode_fill(), "icons/audio-lines.svg", p.text, true).tooltip(ui::tooltip(tip)).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.start_conversation(cx);
+            }))),
+            ComposerAction::EndVoiceMode => row.child(end_voice("stop")),
+            ComposerAction::StopAndEndVoiceMode => row.child(stop()).child(end_voice("icons/audio-lines.svg")),
+            ComposerAction::VoiceModeBusy => row.child(Self::capsule("voice-mode", ui::voice_mode_fill(), "icons/audio-lines.svg", p.muted, false).tooltip(ui::tooltip(tip))),
+            ComposerAction::SendDisabled => row.child(Self::capsule("send", ui::voice_mode_fill(), "icons/arrow-up.svg", p.muted, false).tooltip(ui::tooltip(tip))),
+        }
     }
 
     /// Escape stops the running turn. Everything else a field needs goes through `TextInput`.
@@ -1125,7 +1259,11 @@ impl ChatView {
             (select.release(event.position), select.opener.clone())
         };
         if let Some(url) = url {
-            opener(&url);
+            // A path on the server's computer opens on this one only as a copy, or directly when the server is here.
+            match ironpet_shell_core::where_is::server_file(&url) {
+                Some(path) => self.state.update(cx, |state, cx| state.open_server_path(&path, false, cx)),
+                None => opener(&url),
+            }
         }
         cx.notify();
     }
@@ -1746,6 +1884,31 @@ impl ChatView {
                             .children(detail.map(ui::muted)),
                     );
                 }
+                // The Mac's second card keeps this row after Mode: the switch, and what it does under it.
+                let auto_send = self.state.read(cx).send_after_dictation;
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_h(px(28.0))
+                                .px_2p5()
+                                .rounded(px(7.0))
+                                .bg(crate::ui::popover_picker())
+                                .text_size(crate::ui::tpx(13.0))
+                                .child(div().flex_1().min_w_0().truncate().child("Send voice notes automatically"))
+                                .child(ui::switch("send-after-dictation", auto_send, true).debug_selector(|| "send-after-dictation".to_string()).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.update(cx, |state, cx| state.set_send_after_dictation(!auto_send, cx));
+                                    cx.notify();
+                                }))),
+                        )
+                        .child(ui::muted(ironpet_shell_core::chat_options::SEND_AFTER_DICTATION_HELP).whitespace_normal()),
+                );
                 if let Some(note) = options.locked_note() {
                     panel = panel.child(ui::muted(note));
                 }
@@ -1860,7 +2023,7 @@ impl Render for ChatView {
         let p = ui::palette();
         // The pieces of text register again as the frame is prepainted.
         self.select.borrow_mut().begin_frame();
-        let selectable = Select { state: self.select.clone(), view: cx.entity().downgrade(), copied: self.copied.clone() };
+        let selectable = Select { state: self.select.clone(), view: cx.entity().downgrade(), copied: self.copied.clone(), images: self.server_images.clone() };
         let (rows, approvals, title, status, runtime_card, typing) = {
             let state = self.state.read(cx);
             let chat = state.chat();
@@ -1919,6 +2082,7 @@ impl Render for ChatView {
         let voice_bar = self.voice_bar();
         let background = self.shown_background(cx);
         self.load_pictures(&rows, cx);
+        self.load_server_images(&rows, cx);
         self.load_owner(&rows, cx);
 
         let mut transcript = div()
@@ -1932,6 +2096,8 @@ impl Render for ChatView {
             .absolute()
             .size_full()
             .overflow_y_scroll()
+            // A sideways swipe over the messages must not scroll them up or down.
+            .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             // The title bar floats over the messages, so the first row starts below it and scrolls up under it.
             .pt(crate::ui::under_header(12.0))
@@ -2164,7 +2330,7 @@ impl Render for ChatView {
                                 field.child(div().flex_none().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
                             })
                             // The field stays while a recording covers it, so it keeps the keyboard and Escape cancels.
-                            .child(div().min_w_0().pr(px(36.0)).debug_selector(|| "composer-text".to_string()).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
+                            .child(div().min_w_0().pr(px(Self::capsule_room(self.composer_action(has_text, running)))).debug_selector(|| "composer-text".to_string()).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
                             .map(|field| match voice_bar {
                                 Some(bar) => field.child(bar.absolute().left(px(4.0)).right(px(6.0)).bottom(px(3.0))),
                                 None => field.child(self.send_button(has_text, running, cx)),
@@ -2456,6 +2622,71 @@ mod tests {
         assert!(composer.size.width < bar.size.width);
         assert_eq!(transcript.top(), bar.top(), "the messages scroll under the bar");
         crate::ui::set_content_width(0.0);
+    }
+
+    /// A chat holding one reply with a table of `columns` columns and a code block with a long line, in a 700 px window.
+    fn with_wide_blocks(cx: &mut TestAppContext, columns: usize) -> (gpui::WindowHandle<ChatView>, VisualTestContext) {
+        let header = (0..columns).map(|c| format!("column number {c}")).collect::<Vec<_>>().join(" | ");
+        let rule = (0..columns).map(|_| "---").collect::<Vec<_>>().join(" | ");
+        let row = (0..columns).map(|c| format!("a longish cell value {c}")).collect::<Vec<_>>().join(" | ");
+        let text = format!("| {header} |\n| {rule} |\n| {row} |\n\n```\n{}\n```\n", "let long_line = call(argument_one, argument_two, argument_three, argument_four, argument_five, argument_six);");
+        let snapshot: ironpet_shell_core::models::ChatSnapshot = serde_json::from_value(
+            serde_json::json!({ "items": [{"id": "m1", "kind": "assistant", "text": text}] }),
+        )
+        .unwrap();
+        let (commands, _received) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        state.update(cx, |state, _| state.pets.apply_snapshot(&None, snapshot));
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(gpui::size(px(700.0), px(200.0)));
+        vcx.run_until_parked();
+        (window, vcx)
+    }
+
+    fn wheel(vcx: &mut VisualTestContext, over: gpui::Point<Pixels>, delta: gpui::Point<Pixels>, shift: bool) {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: over,
+            delta: gpui::ScrollDelta::Pixels(delta),
+            modifiers: Modifiers { shift, ..Modifiers::none() },
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_wide_table_and_code_block_scroll_sideways_and_vertical_scrolls_move_the_chat(cx: &mut TestAppContext) {
+        let (window, mut vcx) = with_wide_blocks(cx, 8);
+        for key in ["chat-m1-b0-table", "chat-m1-b1-code"] {
+            let block = markdown::scroll_handle(key);
+            assert!(block.max_offset().x > px(0.0), "{key} has something to scroll, its range is {:?}", block.max_offset());
+            let over = block.bounds().center();
+            let chat = window.update(&mut vcx, |v, _, _| v.scroll.clone()).unwrap();
+            let (x0, y0) = (block.offset().x, chat.offset().y);
+            wheel(&mut vcx, over, point(px(-40.0), px(0.0)), false);
+            assert!(block.offset().x < x0, "{key} scrolls sideways for a sideways swipe");
+            assert_eq!(chat.offset().y, y0, "{key}: a sideways swipe does not move the chat");
+            let x1 = block.offset().x;
+            // The chat opens at its end, so scrolling up (a positive delta) is what moves it.
+            wheel(&mut vcx, over, point(px(0.0), px(30.0)), false);
+            assert_eq!(block.offset().x, x1, "{key}: a vertical scroll leaves the block");
+            assert!(chat.offset().y > y0, "{key}: a vertical scroll over the block moves the whole chat");
+            let y1 = chat.offset().y;
+            let over = block.bounds().center();
+            wheel(&mut vcx, over, point(px(0.0), px(-30.0)), true);
+            assert!(block.offset().x < x1, "{key}: Shift with a vertical scroll moves the block sideways");
+            assert_eq!(chat.offset().y, y1, "{key}: and the chat stays");
+        }
+    }
+
+    #[gpui::test]
+    fn a_table_that_fits_is_as_wide_as_its_content(cx: &mut TestAppContext) {
+        let (_window, _vcx) = with_wide_blocks(cx, 1);
+        let table = markdown::scroll_handle("chat-m1-b0-table");
+        assert_eq!(table.max_offset().x, px(0.0), "nothing to scroll");
+        // A table that fits fills the reply's column. This is the width it had before the sideways scroll change (470.5 px at 700 px).
+        assert_eq!(table.bounds().size.width, px(470.5));
     }
 
     fn centre(bounds: gpui::Bounds<Pixels>) -> gpui::Point<Pixels> {

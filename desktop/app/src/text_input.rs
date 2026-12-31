@@ -23,7 +23,6 @@ use unicode_segmentation::UnicodeSegmentation;
 /// How long the caret stays on, and then off.
 const BLINK: Duration = Duration::from_millis(530);
 const CARET_WIDTH: f32 = 1.5;
-const CARET_COLOUR: u32 = 0xe0e0e0;
 const PLACEHOLDER_COLOUR: u32 = 0x85807e;
 const SELECTION_COLOUR: u32 = 0x0a6cf066;
 /// What a masked field shows for each character.
@@ -1320,7 +1319,7 @@ impl TextElement {
                         bounds.origin + at,
                         size(px(CARET_WIDTH), line_height),
                     ),
-                    rgb(CARET_COLOUR),
+                    rgb(crate::ui::caret_colour_for(crate::ui::mode())),
                 )
             });
             (Vec::new(), quad)
@@ -1514,7 +1513,7 @@ impl Element for TextElement {
                         point(bounds.left() + caret_x - scroll_x, bounds.top()),
                         size(px(CARET_WIDTH), bounds.size.height),
                     ),
-                    rgb(CARET_COLOUR),
+                    rgb(crate::ui::caret_colour_for(crate::ui::mode())),
                 )
             });
             (Vec::new(), quad)

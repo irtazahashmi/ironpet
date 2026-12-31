@@ -57,8 +57,23 @@ struct Panel {
     notes: Entity<TextInput>,
     label: Entity<TextInput>,
     due_menu: bool,
+    /// The label picker under the Labels row is open. The `label` input is its search field.
     adding_label: bool,
+    /// The labels this panel just sent and when, shown until the list shows them or a few seconds pass.
+    sent_labels: Option<(std::time::Instant, Vec<String>)>,
 }
+
+/// The labels to show for an item: the ones just sent while the list still has the item's old labels, otherwise the list's.
+fn effective_labels(sent: Option<&(std::time::Instant, Vec<String>)>, listed: &[String]) -> Vec<String> {
+    match sent {
+        // Until the list shows what was sent, or a few seconds pass (the host may have refused the edit).
+        Some((at, new)) if new != listed && at.elapsed() < LABELS_PENDING => new.clone(),
+        _ => listed.to_vec(),
+    }
+}
+
+/// How long the labels just sent stay on screen while the list has not shown them yet.
+const LABELS_PENDING: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct TasksView {
     state: Entity<AppState>,
@@ -121,6 +136,8 @@ pub struct PreviewCase {
     pub labels_menu: bool,
     /// The open details panel shows this title instead of the item's.
     pub details_title: Option<&'static str>,
+    /// The open details panel shows its label picker.
+    pub panel_labels: bool,
 }
 
 impl TasksView {
@@ -214,6 +231,9 @@ impl TasksView {
             if let (Some(title), Some(panel)) = (case.details_title, view.panel.as_ref()) {
                 panel.title.update(cx, |input, cx| input.set_text(title, cx));
             }
+        }
+        if let (true, Some(panel)) = (case.panel_labels, view.panel.as_mut()) {
+            panel.adding_label = true;
         }
         view.due_row = case.due_menu.map(str::to_string);
         view.scroll_to = case.scrolled;
@@ -344,6 +364,11 @@ impl TasksView {
                 panel.due_menu = false;
             }
             true
+        } else if self.panel.as_ref().is_some_and(|p| p.adding_label) {
+            if let Some(panel) = self.panel.as_mut() {
+                panel.adding_label = false;
+            }
+            true
         } else if self.add_label_open {
             self.add_label_open = false;
             true
@@ -406,7 +431,8 @@ impl TasksView {
         };
         let title = field(&task.title, "Title", false, cx);
         let notes = field(&task.notes, "Add a description", true, cx);
-        let label = cx.new(|cx| TextInput::new("Add a label", cx));
+        let label = cx.new(|cx| TextInput::new("Find or create a label", cx));
+        cx.observe(&label, |_, _, cx| cx.notify()).detach();
         for input in [&title, &notes] {
             cx.subscribe(input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Submit) {
@@ -418,11 +444,11 @@ impl TasksView {
         cx.subscribe(&label, |this, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Submit) {
                 let text = input.update(cx, |input, cx| input.take_text(cx));
-                this.add_panel_labels(&text, cx);
+                this.submit_panel_label(&text, cx);
             }
         })
         .detach();
-        self.panel = Some(Panel { id: task.id, title, notes, label, due_menu: false, adding_label: false });
+        self.panel = Some(Panel { id: task.id, title, notes, label, due_menu: false, adding_label: false, sent_labels: None });
         self.due_row = None;
         self.menu = None;
         cx.notify();
@@ -445,32 +471,49 @@ impl TasksView {
             title: panel.title.read(cx).text().trim().to_string(),
             notes: panel.notes.read(cx).text().trim().to_string(),
             due: task.due.clone().unwrap_or_default(),
-            labels: task.labels.clone(),
+            labels: effective_labels(panel.sent_labels.as_ref(), &task.labels),
         };
         if edit.is_valid() && (edit.title != task.title || edit.notes != task.notes.trim()) {
             self.state.read(cx).edit_task(&task.id, edit);
         }
     }
 
-    fn add_panel_labels(&mut self, text: &str, cx: &mut Context<Self>) {
+    /// Sends the open item's labels as `labels` and shows them at once, until the next list arrives. Every change starts from what is
+    /// shown, so two quick clicks on different labels both stick.
+    fn set_panel_labels(&mut self, labels: Vec<String>, cx: &mut Context<Self>) {
         let Some(panel) = &self.panel else { return };
-        let Some(task) = self.state.read(cx).tasks.tasks().iter().find(|t| t.id == panel.id).cloned() else { return };
+        let Some(task) = self.state.read(cx).tasks.shown().into_iter().find(|t| t.id == panel.id) else { return };
         let mut edit = TaskEdit::from_task(&task);
-        edit.labels.extend(TaskEdit::parse_labels(text));
-        edit.labels = TaskEdit::parse_labels(&edit.labels.join(","));
+        edit.labels = labels.clone();
         self.state.read(cx).edit_task(&task.id, edit);
         if let Some(panel) = self.panel.as_mut() {
-            panel.adding_label = false;
+            panel.sent_labels = Some((std::time::Instant::now(), labels));
         }
         cx.notify();
     }
 
-    fn remove_panel_label(&mut self, label: &str, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else { return };
-        let Some(task) = self.state.read(cx).tasks.tasks().iter().find(|t| t.id == panel.id).cloned() else { return };
-        let mut edit = TaskEdit::from_task(&task);
-        edit.labels.retain(|l| !l.eq_ignore_ascii_case(label));
-        self.state.read(cx).edit_task(&task.id, edit);
+    /// The labels the open item shows now.
+    fn panel_labels(&self, cx: &App) -> Vec<String> {
+        let Some(panel) = &self.panel else { return Vec::new() };
+        let listed = self.state.read(cx).tasks.shown().into_iter().find(|t| t.id == panel.id).map(|t| t.labels).unwrap_or_default();
+        effective_labels(panel.sent_labels.as_ref(), &listed)
+    }
+
+    /// A click on a label of the picker or on a chip: adds it, or takes it off.
+    fn toggle_panel_label(&mut self, label: &str, cx: &mut Context<Self>) {
+        let next = inbox::toggle_label(&self.panel_labels(cx), label);
+        self.set_panel_labels(next, cx);
+    }
+
+    /// Enter in the search field: makes the label that was typed, or toggles the one of that name.
+    fn submit_panel_label(&mut self, text: &str, cx: &mut Context<Self>) {
+        let typed = inbox::clean_label(text);
+        if typed.is_empty() {
+            return;
+        }
+        let current = self.panel_labels(cx);
+        let existing = inbox::all_labels(&self.state.read(cx).tasks.shown()).into_iter().chain(current).find(|l| l.eq_ignore_ascii_case(&typed));
+        self.toggle_panel_label(existing.as_deref().unwrap_or(&typed), cx);
     }
 
     // Pieces of the screen.
@@ -539,6 +582,108 @@ impl TasksView {
             .text_size(crate::ui::tpx(11.0))
             .text_color(rgb(ui::palette().chip_text))
             .child(label)
+    }
+
+    /// A label on an item, as the Mac's `Chip`: 11.5 pt semibold, 9 by 3 padding, a capsule of the accent at 18%.
+    fn label_chip(&self, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+        let p = ui::palette();
+        div()
+            .id("label-chip")
+            .flex_none()
+            .px(px(9.0))
+            .py(px(3.0))
+            .rounded_full()
+            .bg(gpui::rgba((p.accent << 8) | 0x2e))
+            .text_size(crate::ui::tpx(11.5))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(p.text))
+            .child(label.into())
+    }
+
+    /// The picker under an item's Labels row: a search field, every label with a check mark for the ones the item has, and "Create".
+    fn label_picker(&self, current: &[String], cx: &mut Context<Self>) -> gpui::AnyElement {
+        let p = ui::palette();
+        let Some(panel) = &self.panel else { return div().into_any_element() };
+        let typed = panel.label.read(cx).text().to_string();
+        let mut all = inbox::all_labels(&self.state.read(cx).tasks.shown());
+        for label in current {
+            if !all.iter().any(|l| l.eq_ignore_ascii_case(label)) {
+                all.push(label.clone());
+            }
+        }
+        all.sort_by_key(|l| l.to_lowercase());
+        let create = inbox::label_to_create(&all, &typed);
+        let mut list = div().id("panel-labels-list").max_h(px(200.0)).overflow_y_scroll().flex().flex_col();
+        for (ix, label) in inbox::label_choices(&all, &typed).into_iter().enumerate() {
+            let on = current.iter().any(|l| l.eq_ignore_ascii_case(&label));
+            let name = label.clone();
+            let press = Self::act(cx, move |this, _, cx| this.toggle_panel_label(&name, cx));
+            list = list.child(Self::pressable(
+                div()
+                    .id(("panel-labels-option", ix))
+                    .debug_selector(move || format!("panel-labels-option-{ix}"))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(28.0))
+                    .px_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ui::field_hover_fill()))
+                    .role(gpui::Role::Button)
+                    .aria_label(if on { format!("{label}, on this item") } else { label.clone() })
+                    .text_size(crate::ui::tpx(13.0))
+                    .child(div().size(px(14.0)).flex_none().when(on, |d| d.child(gpui::svg().path("icons/check.svg").size(px(14.0)).text_color(rgb(p.accent)))))
+                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label))),
+                press,
+            ));
+        }
+        if let Some(new) = create {
+            let name = new.clone();
+            let press = Self::act(cx, move |this, _, cx| {
+                this.toggle_panel_label(&name, cx);
+                if let Some(panel) = this.panel.as_ref() {
+                    panel.label.update(cx, |input, cx| {
+                        input.take_text(cx);
+                    });
+                }
+            });
+            list = list.child(Self::pressable(
+                div()
+                    .id("panel-labels-create")
+                    .debug_selector(|| "panel-labels-create".to_string())
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(28.0))
+                    .px_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ui::field_hover_fill()))
+                    .role(gpui::Role::Button)
+                    .text_size(crate::ui::tpx(13.0))
+                    .text_color(rgb(p.accent))
+                    .child(gpui::svg().path("icons/plus.svg").size(px(14.0)).flex_none().text_color(rgb(p.accent)))
+                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(format!("Create \"{new}\"")))),
+                press,
+            ));
+        }
+        div()
+            .id("panel-labels-menu")
+            .debug_selector(|| "panel-labels-menu".to_string())
+            .w(px(240.0))
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .p_2()
+            .rounded(px(10.0))
+            .bg(ui::popover_bg())
+            .border_1()
+            .border_color(ui::popover_edge())
+            .shadow_lg()
+            .child(Self::field(&panel.label))
+            .child(list)
+            .into_any_element()
     }
 
     /// A small button such as Open, Focus or one of the form's choices.
@@ -678,6 +823,7 @@ impl TasksView {
         let details = Self::act(cx, move |this, _, cx| this.open_details(&details_id, cx));
         let mut row = div()
             .id(("task", ix))
+            .debug_selector(move || format!("task-row-{ix}"))
             .flex_none()
             .flex()
             .items_center()
@@ -1318,12 +1464,13 @@ impl TasksView {
             .justify_end();
         let mut card = div().flex_none().flex().flex_col().rounded(px(10.0)).bg(ui::card_fill());
         card = card.child(row("icons/calendar.svg", "Due").child(if ticked { div().flex_1().into_any_element() } else { due_cell.into_any_element() }));
+        let shown_labels = effective_labels(panel.sent_labels.as_ref(), &task.labels);
         let mut labels = div().flex_1().flex().flex_wrap().items_center().justify_end().gap_1p5();
-        for (ix, label) in task.labels.iter().enumerate() {
+        for (ix, label) in shown_labels.iter().enumerate() {
             let name = label.clone();
-            let press = Self::act(cx, move |this, _, cx| this.remove_panel_label(&name, cx));
+            let press = Self::act(cx, move |this, _, cx| this.toggle_panel_label(&name, cx));
             labels = labels.child(Self::pressable(
-                Self::small_button(("panel-label", ix), format!("{label} \u{d7}"), false).h(px(20.0)).aria_label(format!("Remove the label {label}")),
+                self.label_chip(label.clone()).id(("panel-label", ix)).debug_selector(move || format!("panel-label-{ix}")).cursor_pointer().role(gpui::Role::Button).aria_label(format!("Remove the label {label}")),
                 press,
             ));
         }
@@ -1337,21 +1484,28 @@ impl TasksView {
                 }
                 cx.notify();
             });
-            labels = labels.child(Self::pressable(
+            let close = Self::act(cx, |this, _, cx| {
+                if let Some(panel) = this.panel.as_mut() {
+                    panel.adding_label = false;
+                }
+                cx.notify();
+            });
+            let add_text = if shown_labels.is_empty() { "Add a label" } else { "Add" };
+            let trigger = Self::pressable(
                 div()
                     .id("panel-add-label")
+                    .debug_selector(|| "panel-add-label".to_string())
                     .text_color(rgb(p.accent))
                     .cursor_pointer()
                     .role(gpui::Role::Button)
                     .aria_label("Add a label")
-                    .child("Add a label"),
+                    .child(add_text),
                 toggle,
-            ));
+            );
+            let menu = panel.adding_label.then(|| self.label_picker(&shown_labels, cx));
+            labels = labels.child(ui::dropdown("panel-labels-overlay", trigger, ui::Edge::Right, menu, move |window, app| close(window, app)).flex_none());
         }
         card = card.child(divider()).child(row("icons/tag.svg", "Labels").child(labels));
-        if panel.adding_label && !ticked {
-            card = card.child(div().px_3().pb_2().child(Self::field(&panel.label)));
-        }
         if let Some(url) = inbox::open_url(task).map(str::to_string) {
             let open = Self::act(cx, move |_, _, _| open_in_browser(&url));
             card = card.child(divider()).child(row("icons/arrow-up-right.svg", "Source").child(
@@ -1519,6 +1673,20 @@ impl TasksView {
             _ => f32::from(window.viewport_size().width),
         };
         ironpet_shell_core::tasks::clamp_panel_width(self.panel_drag.map_or(self.panel_width, |d| d.width), total)
+    }
+
+    /// The width of the pane the list draws in: the area beside the sidebar less the details panel when it is open. The list's side
+    /// padding comes from this, so the list keeps its column beside the panel.
+    fn list_pane_width(&self, window: &Window) -> f32 {
+        let total = match ui::content_width() {
+            w if w > 0.0 => w,
+            _ => f32::from(window.viewport_size().width),
+        };
+        if self.panel.is_some() {
+            total - self.shown_panel_width(window)
+        } else {
+            total
+        }
     }
 
     /// The pointer moved during a drag of the panel's edge: the panel grows as the pointer goes left.
@@ -1723,7 +1891,7 @@ impl Render for TasksView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(ui::gutter(12.0))
+            .px(ui::gutter_in(self.list_pane_width(window), 768.0, 12.0))
             // The title bar floats over the list, so the first row starts below it and scrolls up under it.
             .pt(ui::under_header(12.0))
             .pb_4()
@@ -1928,7 +2096,18 @@ fn local_offset() -> i32 {
 
 #[cfg(test)]
 mod gone_tests {
-    use super::open_item_is_gone;
+    use super::{effective_labels, open_item_is_gone};
+
+    #[test]
+    fn labels_just_sent_stay_until_the_list_shows_them_even_when_an_older_list_arrives() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let sent = (std::time::Instant::now(), l(&["a", "b"]));
+        assert_eq!(effective_labels(Some(&sent), &l(&["a"])), l(&["a", "b"]), "a list for the first click arrived: b stays");
+        assert_eq!(effective_labels(Some(&sent), &l(&["a", "b"])), l(&["a", "b"]));
+        assert_eq!(effective_labels(None, &l(&["a"])), l(&["a"]));
+        let old = (std::time::Instant::now() - std::time::Duration::from_secs(6), l(&["a", "b"]));
+        assert_eq!(effective_labels(Some(&old), &l(&["a"])), l(&["a"]), "a refused edit stops showing after a few seconds");
+    }
 
     #[test]
     fn an_open_item_that_left_the_list_closes_its_page() {
@@ -1990,6 +2169,29 @@ mod view_tests {
         crate::ui::set_content_width(0.0);
     }
 
+    /// With the details panel open on a 1,400 px window the list keeps its column: its width follows the list pane, not the window.
+    #[gpui::test]
+    fn the_inbox_list_keeps_its_width_beside_the_details_panel(cx: &mut TestAppContext) {
+        let (view, _state, _rx, vcx) = view(cx);
+        crate::ui::set_content_width(1400.0);
+        vcx.simulate_resize(gpui::size(px(1400.0), px(700.0)));
+        view.update(vcx, |view, cx| {
+            view.panel_width = 500.0;
+            view.open_details("t1", cx);
+        });
+        vcx.run_until_parked();
+        let (list, panel) = (vcx.debug_bounds("task-list").unwrap(), vcx.debug_bounds("task-panel").unwrap());
+        let pane = f32::from(panel.left());
+        assert_eq!(pane, 900.0, "the pane is the window less the 500 px panel");
+        // The scroll area is the pane wide; its padding leaves the 768 px column. The first row shows the width.
+        let row = vcx.debug_bounds("task-row-0").expect("a row is drawn");
+        assert!(f32::from(row.size.width) >= (pane - 32.0).min(768.0), "the list is {:?} wide in a {pane} px pane", row.size.width);
+        assert_eq!(list.size.width, px(pane));
+        // The old rule took the padding from the window and left about 200 px.
+        assert_eq!(ui::gutter_in(pane, 768.0, 12.0), px(66.0));
+        crate::ui::set_content_width(0.0);
+    }
+
     #[gpui::test]
     fn the_date_button_changes_the_due_day_without_opening_the_details(cx: &mut TestAppContext) {
         let (view, _state, rx, vcx) = view(cx);
@@ -2040,6 +2242,92 @@ mod view_tests {
         assert_eq!(edits.len(), 1);
         let TaskCommand::Edit(id, edit) = &edits[0] else { panic!("{edits:?}") };
         assert_eq!((id.as_str(), edit.title.as_str(), edit.notes.as_str()), ("t2", "Call the bank today", "About the card"));
+    }
+
+    /// The view with two items that have labels: t1 has "work" and "finance", t2 has "home".
+    fn labelled_view(cx: &mut TestAppContext) -> (Entity<TasksView>, Receiver<Command>, &mut gpui::VisualTestContext) {
+        let (view, state, rx, vcx) = view(cx);
+        let tasks: Vec<Task> = vec![
+            serde_json::from_str(r#"{"id":"t1","title":"Reply to Sam","labels":["work","finance"],"created":"2026-12-13T11:00:00Z"}"#).unwrap(),
+            serde_json::from_str(r#"{"id":"t2","title":"Call the bank","labels":["home"],"created":"2026-12-13T10:00:00Z"}"#).unwrap(),
+        ];
+        state.update(vcx, |state, cx| state.apply(Update::Tasks(TasksOutcome::loaded(tasks)), cx));
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        view.update(vcx, |view, cx| view.open_details("t1", cx));
+        vcx.run_until_parked();
+        (view, rx, vcx)
+    }
+
+    fn edited_labels(rx: &Receiver<Command>) -> Vec<Vec<String>> {
+        sent(rx).into_iter().filter_map(|c| if let TaskCommand::Edit(_, edit) = c { Some(edit.labels) } else { None }).collect()
+    }
+
+    #[gpui::test]
+    fn the_labels_row_shows_chips_and_an_add_link_that_opens_a_floating_picker_with_check_marks(cx: &mut TestAppContext) {
+        let (view, _rx, vcx) = labelled_view(cx);
+        assert!(vcx.debug_bounds("panel-label-0").is_some() && vcx.debug_bounds("panel-label-1").is_some(), "both labels are chips");
+        assert!(vcx.debug_bounds("panel-label-2").is_none());
+        let (add, due, panel) = (vcx.debug_bounds("panel-add-label").expect("the Add link"), vcx.debug_bounds("panel-due").unwrap(), vcx.debug_bounds("task-panel").unwrap());
+        click(vcx, "panel-add-label");
+        let menu = vcx.debug_bounds("panel-labels-menu").expect("the picker opens");
+        assert!(menu.top() >= add.bottom(), "it hangs below the row: {menu:?} under {add:?}");
+        assert_eq!(vcx.debug_bounds("panel-due"), Some(due), "it floats: nothing in the panel moved");
+        assert_eq!(vcx.debug_bounds("task-panel"), Some(panel));
+        // Every label of the inbox is listed, sorted: finance, home, work. The item has finance and work.
+        for name in ["panel-labels-option-0", "panel-labels-option-1", "panel-labels-option-2"] {
+            assert!(vcx.debug_bounds(name).is_some(), "{name}");
+        }
+        assert!(vcx.debug_bounds("panel-labels-option-3").is_none());
+        let on = view.read_with(vcx, |view, cx| view.panel_labels(cx));
+        assert_eq!(on, ["work", "finance"]);
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn clicking_labels_toggles_them_at_once_and_two_quick_clicks_both_stick(cx: &mut TestAppContext) {
+        let (view, rx, vcx) = labelled_view(cx);
+        click(vcx, "panel-add-label");
+        click(vcx, "panel-labels-option-0"); // finance: off
+        assert_eq!(view.read_with(vcx, |view, cx| view.panel_labels(cx)), ["work"], "the chips changed before the server answered");
+        click(vcx, "panel-labels-option-1"); // home: on, with no list in between
+        assert_eq!(view.read_with(vcx, |view, cx| view.panel_labels(cx)), ["work", "home"]);
+        assert_eq!(edited_labels(&rx), [vec!["work".to_string()], vec!["work".to_string(), "home".to_string()]]);
+        assert!(vcx.debug_bounds("panel-label-1").is_some(), "the chips redrew");
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn typing_filters_the_picker_and_create_adds_a_new_label(cx: &mut TestAppContext) {
+        let (view, rx, vcx) = labelled_view(cx);
+        click(vcx, "panel-add-label");
+        view.update(vcx, |view, cx| view.panel.as_ref().unwrap().label.update(cx, |input, cx| input.set_text("hom", cx)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("panel-labels-option-0").is_some() && vcx.debug_bounds("panel-labels-option-1").is_none(), "only home matches");
+        assert!(vcx.debug_bounds("panel-labels-create").is_some(), "hom is not a label yet");
+        view.update(vcx, |view, cx| view.panel.as_ref().unwrap().label.update(cx, |input, cx| input.set_text("errands", cx)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("panel-labels-option-0").is_none(), "nothing matches");
+        click(vcx, "panel-labels-create");
+        assert_eq!(edited_labels(&rx), [vec!["work".to_string(), "finance".to_string(), "errands".to_string()]]);
+        assert_eq!(view.read_with(vcx, |view, cx| view.panel_labels(cx)), ["work", "finance", "errands"]);
+        crate::ui::set_content_width(0.0);
+    }
+
+    #[gpui::test]
+    fn escape_and_a_click_outside_close_the_label_picker_and_escape_keeps_the_panel(cx: &mut TestAppContext) {
+        let (view, _rx, vcx) = labelled_view(cx);
+        click(vcx, "panel-add-label");
+        assert!(vcx.debug_bounds("panel-labels-menu").is_some());
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("panel-labels-menu").is_none(), "Esc closed the picker");
+        assert!(view.read_with(vcx, |view, _| view.panel.is_some()), "and left the panel open");
+        click(vcx, "panel-add-label");
+        assert!(vcx.debug_bounds("panel-labels-menu").is_some());
+        vcx.simulate_click(gpui::point(px(100.0), px(600.0)), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("panel-labels-menu").is_none(), "a click outside closed the picker");
+        crate::ui::set_content_width(0.0);
     }
 
     #[gpui::test]

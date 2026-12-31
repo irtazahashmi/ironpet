@@ -1,11 +1,11 @@
 //! What waits for the person on the server's own computer: the bubbles with buttons (a phone's pairing request, a chat tool approval,
-//! a desktop-control approval) and the automations that wait for Approve. The app draws them as a banner in the main window, as a
+//! a desktop-control approval) and the automations that wait for Approve. The app draws the newest bubble as a card beside the pet, the rest as a
 //! group in the Notifications screen, as a count on the pet and as a count in the tray menu. The Mac's `BubblePanel` is the reference
 //! for the text, the order of the buttons and which bubble comes first.
 
 use crate::client::{Client, ClientError};
 use crate::models::{Automation, Bubble};
-use crate::notify::{bubble_button, bubble_text, NotifyButton, Press};
+use crate::notify::{bubble_button, ButtonStyle, NotifyButton, Press};
 
 /// What kind of thing waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,19 +20,53 @@ pub struct Item {
     pub id: String,
     pub kind: Kind,
     pub title: String,
-    pub text: String,
+    /// Who made it, or what it is about. One line.
+    pub subtitle: String,
+    /// What it runs or says. Up to `BODY_LINES` lines until the person asks for the details.
+    pub body: String,
     pub buttons: Vec<NotifyButton>,
 }
 
-/// The first line of the banner and what it says about the rest.
+/// The Mac's `BubbleView.standard`: the title is at most 2 lines, the subtitle 1 and the body 4. "Show details" gives the whole body.
+pub const TITLE_LINES: usize = 2;
+pub const SUBTITLE_LINES: usize = 1;
+pub const BODY_LINES: usize = 4;
+/// What a card shows when a bubble has no title.
+pub const UNTITLED: &str = "Needs your answer";
+
+impl Item {
+    /// The title of the card. A bubble with no title (an automation that printed one word) still shows a title, so the word never
+    /// stands alone as the card's text.
+    pub fn card_title(&self) -> &str {
+        if self.title.trim().is_empty() { UNTITLED } else { self.title.trim() }
+    }
+
+    /// How many lines `body` takes at `chars_per_line` characters, counting its own line breaks.
+    pub fn body_lines(&self, chars_per_line: usize) -> usize {
+        let per = chars_per_line.max(1);
+        self.body.lines().map(|line| line.chars().count().div_ceil(per).max(1)).sum()
+    }
+
+    /// The body as the collapsed card shows it: its first `BODY_LINES` lines. A line that wraps is clamped by the card as well.
+    pub fn body_preview(&self) -> String {
+        self.body.lines().take(BODY_LINES).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Whether "Show details" has more to show than the card does.
+    pub fn has_more_body(&self, chars_per_line: usize) -> bool {
+        self.body_lines(chars_per_line) > BODY_LINES
+    }
+}
+
+/// The compact card for the newest bubble with buttons, and what it says about the rest.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Banner {
+pub struct Card {
     pub item: Item,
     /// How many other things wait.
     pub more: usize,
 }
 
-impl Banner {
+impl Card {
     /// "N more" when other things wait, for the link that opens the Notifications screen.
     pub fn more_label(&self) -> Option<String> {
         (self.more > 0).then(|| format!("{} more", self.more))
@@ -58,7 +92,8 @@ impl Waiting {
                 id: b.id.clone(),
                 kind: Kind::Bubble,
                 title: b.title.trim().to_string(),
-                text: bubble_text(b),
+                subtitle: b.subtitle.as_deref().map(str::trim).unwrap_or_default().to_string(),
+                body: bubble_body(b),
                 buttons: b.actions.iter().map(|a| bubble_button(&b.id, a)).collect(),
             })
             .collect();
@@ -84,11 +119,37 @@ impl Waiting {
         self.items.is_empty()
     }
 
-    /// The newest bubble with buttons, and how many other things wait. Nothing when no bubble waits: an approval is in the
-    /// Notifications screen's group, and its count is on the pet and the tray.
-    pub fn banner(&self) -> Option<Banner> {
+    /// The card beside the pet: the newest bubble with buttons, and how many other things wait. Nothing when the pet is hidden, because
+    /// the card sits beside it; the item is still in the Notifications group and in the sidebar's count. Nothing when no bubble
+    /// waits: an approval is in the group, and its count is on the pet and the tray.
+    pub fn card(&self, pet_shown: bool) -> Option<Card> {
+        if !pet_shown {
+            return None;
+        }
         let item = self.items.iter().find(|i| i.kind == Kind::Bubble)?.clone();
-        Some(Banner { more: self.items.len() - 1, item })
+        Some(Card { more: self.items.len() - 1, item })
+    }
+}
+
+/// The body of a bubble: its body text and its lines, without the subtitle, which the card shows on its own line.
+fn bubble_body(bubble: &Bubble) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for text in bubble.body.as_deref().into_iter().chain(bubble.lines.iter().map(String::as_str)) {
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    parts.join("\n")
+}
+
+/// "Created by an agent (claude)" for `agent:claude`, "Created by a phone" for `remote:phone`, nothing for the person's own.
+fn created_by_line(created_by: &str) -> String {
+    match created_by.split_once(':') {
+        Some(("agent", name)) => format!("Created by an agent ({name})"),
+        Some(("remote", _)) => "Created by a phone".to_string(),
+        _ if created_by.is_empty() || created_by == "user" => String::new(),
+        _ => format!("Created by {created_by}"),
     }
 }
 
@@ -99,10 +160,11 @@ fn approval_item(automation: &Automation) -> Item {
         id: automation.id.clone(),
         kind: Kind::Approval,
         title: format!("{name} needs approval"),
-        text: if automation.trigger.is_empty() { String::new() } else { automation.trigger.clone() },
+        subtitle: created_by_line(&automation.created_by),
+        body: automation.trigger.trim().to_string(),
         buttons: vec![
-            NotifyButton { label: "Approve".into(), press: Press::Approve(automation.id.clone()) },
-            NotifyButton { label: "Reject".into(), press: Press::Reject(automation.id.clone()) },
+            NotifyButton { label: "Approve".into(), press: Press::Approve(automation.id.clone()), style: ButtonStyle::Primary },
+            NotifyButton { label: "Reject".into(), press: Press::Reject(automation.id.clone()), style: ButtonStyle::Destructive },
         ],
     }
 }
@@ -234,41 +296,85 @@ mod tests {
     }
 
     #[test]
-    fn a_pairing_request_is_the_banner_with_allow_and_deny() {
+    fn a_pairing_request_is_the_card_with_allow_and_deny() {
         let fake = Fake::new(vec![pairing()], vec![], true);
         let waiting = read(&fake).unwrap();
-        let banner = waiting.banner().unwrap();
-        assert_eq!(banner.item.title, "Allow Ann's phone to connect to Desk?");
-        assert_eq!(banner.item.text, "Check the name on the phone.");
-        assert_eq!(banner.item.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Allow", "Deny"]);
-        assert_eq!(banner.more_label(), None);
+        let card = waiting.card(true).unwrap();
+        assert_eq!(card.item.title, "Allow Ann's phone to connect to Desk?");
+        assert_eq!(card.item.subtitle, "Check the name on the phone.");
+        assert_eq!(card.item.body, "");
+        assert_eq!(card.item.buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>(), ["Allow", "Deny"]);
+        assert_eq!(card.more_label(), None);
     }
 
     #[test]
-    fn a_press_calls_the_action_once_reads_again_and_the_banner_goes() {
+    fn the_card_carries_each_buttons_style_and_the_line_limits_are_the_macs() {
+        let mut ask = bubble("a", "Allow ls?", vec![action("allow", "Allow"), action("deny", "Deny"), action("later", "Later")]);
+        ask.actions[0].style = Some("primary".into());
+        ask.actions[1].style = Some("destructive".into());
+        let card = Waiting::from_lists(&[ask], &[], true).card(true).unwrap();
+        let styles: Vec<_> = card.item.buttons.iter().map(|b| b.style).collect();
+        assert_eq!(styles, [ButtonStyle::Primary, ButtonStyle::Destructive, ButtonStyle::Normal]);
+        assert_eq!((TITLE_LINES, SUBTITLE_LINES, BODY_LINES), (2, 1, 4));
+    }
+
+    #[test]
+    fn show_details_is_offered_only_for_a_body_longer_than_four_lines() {
+        let mut item = Waiting::from_lists(&[pairing()], &[], true).items.remove(0);
+        item.body = "one\ntwo\nthree\nfour".into();
+        assert!(!item.has_more_body(40));
+        item.body = "one\ntwo\nthree\nfour\nfive".into();
+        assert!(item.has_more_body(40));
+        assert_eq!(item.body_preview(), "one\ntwo\nthree\nfour", "the card shows four lines");
+        item.body = "x".repeat(40 * 4 + 1);
+        assert_eq!(item.body_lines(40), 5, "a long line wraps");
+        assert!(item.has_more_body(40));
+    }
+
+    #[test]
+    fn a_one_word_body_never_stands_alone_as_the_cards_text() {
+        // An automation that printed "ok": the bubble's title is the automation's name, the word is the body.
+        let named = Bubble { body: Some("ok".into()), ..bubble("automation:a1", "Job a1 needs approval", vec![action("button:0", "Approve")]) };
+        let card = Waiting::from_lists(&[named], &[], true).card(true).unwrap();
+        assert_eq!((card.item.card_title(), card.item.body.as_str()), ("Job a1 needs approval", "ok"));
+        // A bubble with no title shows the fallback title and the word under it.
+        let bare = Bubble { body: Some("ok".into()), ..bubble("automation:a2", "  ", vec![action("button:0", "Approve")]) };
+        let card = Waiting::from_lists(&[bare], &[], true).card(true).unwrap();
+        assert_eq!((card.item.card_title(), card.item.body.as_str()), (UNTITLED, "ok"));
+    }
+
+    #[test]
+    fn a_hidden_pet_has_no_card_but_the_item_still_waits() {
+        let waiting = Waiting::from_lists(&[pairing()], &[], true);
+        assert_eq!(waiting.card(false), None);
+        assert_eq!(waiting.count(), 1, "it is still in the Notifications group and the sidebar's count");
+    }
+
+    #[test]
+    fn a_press_calls_the_action_once_reads_again_and_the_card_goes() {
         let fake = Fake::new(vec![pairing()], vec![], true);
         let waiting = read(&fake).unwrap();
-        let allow = waiting.banner().unwrap().item.buttons[0].press.clone();
+        let allow = waiting.card(true).unwrap().item.buttons[0].press.clone();
         let reads_before = *fake.reads.borrow();
         let (sent, after) = press_and_read(&fake, &allow);
         assert!(sent.is_ok());
         assert_eq!(*fake.pressed.borrow(), vec![Press::Bubble { bubble: "remote-pairing:p1".into(), action: "allow".into() }]);
         assert_eq!(*fake.reads.borrow(), reads_before + 1, "the list is read again after the press");
         let after = after.unwrap();
-        assert_eq!(after.banner(), None);
+        assert_eq!(after.card(true), None);
         assert_eq!(after.count(), 0);
     }
 
     #[test]
-    fn the_newest_bubble_with_buttons_is_the_banner_and_the_rest_count_as_more() {
+    fn the_newest_bubble_with_buttons_is_the_card_and_the_rest_count_as_more() {
         let older = bubble("a", "Allow ls?", vec![action("allow", "Allow"), action("deny", "Deny")]);
         let info = bubble("i", "Build finished", vec![]);
         let newest = bubble("c", "Allow desktop control?", vec![action("allow", "Allow"), action("deny", "Deny")]);
         let waiting = Waiting::from_lists(&[older, info, newest], &[automation("a1", Some("pending"))], true);
-        let banner = waiting.banner().unwrap();
-        assert_eq!(banner.item.id, "c");
-        assert_eq!(banner.more, 2, "the older bubble and the automation");
-        assert_eq!(banner.more_label().as_deref(), Some("2 more"));
+        let card = waiting.card(true).unwrap();
+        assert_eq!(card.item.id, "c");
+        assert_eq!(card.more, 2, "the older bubble and the automation");
+        assert_eq!(card.more_label().as_deref(), Some("2 more"));
         assert_eq!(waiting.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["c", "a", "a1"]);
     }
 
@@ -296,7 +402,10 @@ mod tests {
         let item = &waiting.items[0];
         assert_eq!((item.kind, item.title.as_str()), (Kind::Approval, "Job a1 needs approval"));
         assert_eq!(item.buttons.iter().map(|b| b.press.clone()).collect::<Vec<_>>(), [Press::Approve("a1".into()), Press::Reject("a1".into())]);
-        assert_eq!(waiting.banner(), None, "an approval is in the group, not the banner");
+        assert_eq!(waiting.card(true), None, "an approval is in the group, not beside the pet");
+        assert_eq!(item.subtitle, "Created by a phone");
+        assert_eq!(item.body, "every 10 minutes");
+        assert_eq!(item.buttons.iter().map(|b| b.style).collect::<Vec<_>>(), [ButtonStyle::Primary, ButtonStyle::Destructive]);
         let (sent, _) = press_and_read(&fake, &item.buttons[0].press);
         assert!(sent.is_ok());
         assert_eq!(*fake.pressed.borrow(), vec![Press::Approve("a1".into())]);
@@ -315,7 +424,7 @@ mod tests {
         let fake = Fake::new(vec![bubble("remote-pairing:p1", "Allow Ann's phone?", vec![])], vec![automation("a1", Some("pending"))], false);
         let waiting = read(&fake).unwrap();
         assert_eq!(waiting, Waiting::default());
-        assert_eq!(waiting.banner(), None);
+        assert_eq!(waiting.card(true), None);
         assert_eq!(waiting.count(), 0);
     }
 
@@ -336,7 +445,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_bubble_the_host_raises_shows_where_it_belongs() {
-        // With buttons: the banner and the group. Ids and button ids are the ones `BubbleBuilders` gives.
+        // With buttons: the card and the group. Ids and button ids are the ones `BubbleBuilders` gives.
         let chat = bubble("approval:6F1D", "Ghost wants to: run ls", vec![action("allow", "Allow"), action("deny", "Deny")]);
         let desktop = bubble("desktop-approval:7A2B", "press Return in Notes", vec![action("button:0", "Approve"), action("button:1", "Reject")]);
         let automation = bubble("automation:a1", "Watch the PR needs approval", vec![action("button:0", "Approve"), action("button:1", "Reject")]);

@@ -179,33 +179,12 @@ fn outcome_colour(outcome: &str) -> u32 {
 
 /// A group of rows on one rounded card.
 fn card() -> gpui::Div {
-    let p = ui::palette();
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(ui::divider())
-        .bg(gpui::rgba((p.field_bg << 8) | 0x66))
-        .overflow_hidden()
+    ui::panel_card()
 }
 
 /// The small caps title bar above a card.
 fn bar(title: &'static str) -> gpui::Div {
-    let p = ui::palette();
-    div()
-        .flex_none()
-        .h(px(22.0))
-        .px_3()
-        .flex()
-        .items_center()
-        .rounded_md()
-        .bg(gpui::rgba((p.field_bg << 8) | 0x55))
-        .text_size(crate::ui::tpx(11.0))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(rgb(p.muted))
-        .child(title)
+    ui::panel_title(title)
 }
 
 /// A small grey button, as the Mac draws the ones inside a card.
@@ -486,6 +465,32 @@ impl AutomationsView {
                 }))
             })
             .into_any_element();
+        let header = ui::detail_header(
+            "Automations",
+            cx.listener(|this, _, _, cx| this.back(cx)),
+            vec![
+                small_button("d-logs", "Show logs...", p.text).on_click(cx.listener(move |this, _, _, cx| this.open_logs(None, cx))).into_any_element(),
+            ]
+            .into_iter()
+            .chain(row.action.is_some().then(|| {
+                small_button("d-run", "Run now", p.text)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.state.read(cx).run_automation_now(&run_id);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }))
+            .chain([
+                small_button("d-edit", "Edit...", p.text)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_edit(edit_id.clone(), edit_name.clone(), cx)))
+                    .into_any_element(),
+                small_button("d-delete", if confirming { "Press again to delete" } else { "Delete" }, if confirming { p.bad } else { p.text })
+                    .debug_selector(|| "d-delete".to_string())
+                    .on_click(cx.listener(move |this, _, _, cx| this.delete(delete_id.clone(), cx)))
+                    .into_any_element(),
+            ])
+            .collect(),
+        );
         div()
             .relative()
             .flex_1()
@@ -501,23 +506,7 @@ impl AutomationsView {
                     .flex_col()
                     .gap_2()
                     .child(
-                        div()
-                            .id("back")
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .px_3()
-                            .h(px(28.0))
-                            .text_size(crate::ui::tpx(12.0))
-                            .text_color(rgb(p.muted))
-                            .cursor_pointer()
-                            .child(icon("icons/chevron-left.svg", 12.0, p.muted))
-                            .child("Automations")
-                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                    )
-                    .child(
-                        div().px_3().child(
+                        div().px_3().mt_3().child(
                             card().p_3().gap_2().child(
                                 div().flex().child(
                                     div()
@@ -550,26 +539,6 @@ impl AutomationsView {
                                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_id.clone()))
                                     })),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap_1p5()
-                                    .child(small_button("d-logs", "Show logs...", p.text).on_click(cx.listener(move |this, _, _, cx| this.open_logs(None, cx))))
-                                    .when(row.action.is_some(), |r| {
-                                        r.child(small_button("d-run", "Run now", p.text).on_click(cx.listener(move |this, _, _, cx| {
-                                            this.state.read(cx).run_automation_now(&run_id);
-                                            cx.notify();
-                                        })))
-                                    })
-                                    .child(small_button("d-edit", "Edit...", p.text).on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_edit(edit_id.clone(), edit_name.clone(), cx)
-                                    })))
-                                    .child(
-                                        small_button("d-delete", if confirming { "Press again to delete" } else { "Delete" }, if confirming { p.bad } else { p.text })
-                                            .on_click(cx.listener(move |this, _, _, cx| this.delete(delete_id.clone(), cx))),
-                                    ),
-                            ),
                         ),
                     )
                     .child(
@@ -583,7 +552,7 @@ impl AutomationsView {
                         ),
                     ),
             )
-            .child(ui::pinned(ui::view_header("Automations")))
+            .child(ui::pinned(header))
             .into_any_element()
     }
 
@@ -703,21 +672,6 @@ impl AutomationsView {
                     .flex_col()
                     .gap_2()
                     .child(
-                        div()
-                            .id("back")
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .h(px(22.0))
-                            .text_size(crate::ui::tpx(12.0))
-                            .text_color(rgb(p.muted))
-                            .cursor_pointer()
-                            .child(icon("icons/chevron-left.svg", 12.0, p.muted))
-                            .child(if self.log_only.is_some() { "Back" } else { "Automations" })
-                            .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                    )
-                    .child(
                         card().p_2().flex_row().items_center().gap_3().child(div().text_size(crate::ui::tpx(13.0)).child("Automation")).child(
                             div()
                                 .flex()
@@ -754,23 +708,6 @@ impl AutomationsView {
                                     cx.notify();
                                 })),
                         )
-                        .child(div().flex_1())
-                        .child(small_button("logs-refresh", "Refresh", p.text).on_click(cx.listener(|this, _, _, cx| {
-                            let only = this.log_only.clone();
-                            this.open_logs(only, cx);
-                        })))
-                        .child(small_button("logs-clear", "Clear", p.text).on_click(cx.listener(|this, _, _, cx| {
-                            let only = this.log_only.clone();
-                            this.on_host(
-                                cx,
-                                move |client| client.clear_automation_logs(only.as_deref()).map_err(|e| e.to_string()),
-                                |this, result, cx| {
-                                    this.notice = result.err();
-                                    let only = this.log_only.clone();
-                                    this.open_logs(only, cx);
-                                },
-                            );
-                        }))),
                     )
                     .child(
                         div()
@@ -783,7 +720,33 @@ impl AutomationsView {
                     )
                     .child(div().flex_none().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.muted)).child("Logs older than 14 days are deleted. Change this under Automations in the ironpet window on the host.")),
             )
-            .child(ui::pinned(ui::view_header("Automations")))
+            .child(ui::pinned(ui::detail_header(
+                "Automations",
+                cx.listener(|this, _, _, cx| this.back(cx)),
+                vec![
+                    small_button("logs-refresh", "Refresh", p.text)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let only = this.log_only.clone();
+                            this.open_logs(only, cx);
+                        }))
+                        .into_any_element(),
+                    small_button("logs-clear", "Clear", p.text)
+                        .debug_selector(|| "logs-clear".to_string())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let only = this.log_only.clone();
+                            this.on_host(
+                                cx,
+                                move |client| client.clear_automation_logs(only.as_deref()).map_err(|e| e.to_string()),
+                                |this, result, cx| {
+                                    this.notice = result.err();
+                                    let only = this.log_only.clone();
+                                    this.open_logs(only, cx);
+                                },
+                            );
+                        }))
+                        .into_any_element(),
+                ],
+            )))
             .into_any_element()
     }
 }
@@ -816,6 +779,10 @@ impl Render for AutomationsView {
                 if event.keystroke.key == "escape" && this.menu.take().is_some() {
                     cx.stop_propagation();
                     cx.notify();
+                } else if ui::is_escape(event) && matches!(this.panel, editor::Panel::None) && (this.logs || this.detail.is_some()) {
+                    // On a detail page with nothing open over it, Esc goes back.
+                    this.back(cx);
+                    cx.stop_propagation();
                 }
             }))
             .relative()
@@ -832,5 +799,54 @@ impl Render for AutomationsView {
                     ui::dialog_scrim().child(sheet),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use gpui::TestAppContext;
+    use ironpet_shell_core::automations::AutomationsOutcome;
+    use ironpet_shell_core::models::Automation;
+
+    use super::*;
+    use crate::backend::Update;
+
+    fn open_view(cx: &mut TestAppContext) -> (Entity<AutomationsView>, &mut gpui::VisualTestContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        let automation: Automation = serde_json::from_str(r#"{"id":"a1","name":"Morning brief","enabled":true,"trigger":"daily at 09:00","action":"bubble","created_by":"user"}"#).unwrap();
+        state.update(cx, |state, cx| {
+            state.apply(
+                Update::Automations(AutomationsOutcome { automations: Ok(vec![automation]), change_error: None, log: None, on_server_computer: true }),
+                cx,
+            )
+        });
+        let (view, vcx) = cx.add_window_view(|window, cx| {
+            let mut view = AutomationsView::new(state.clone(), window, cx);
+            view.detail = Some("a1".into());
+            view
+        });
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        vcx.run_until_parked();
+        (view, vcx)
+    }
+
+    #[gpui::test]
+    fn the_details_and_the_logs_have_their_back_arrow_and_actions_in_the_title_bar_and_esc_goes_back(cx: &mut TestAppContext) {
+        let (view, vcx) = open_view(cx);
+        ui::assert_detail_header(vcx, &["d-delete"]);
+        let focus = view.read_with(vcx, |view, _| view.focus.clone());
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        view.update(vcx, |view, cx| view.open_logs(Some("a1".into()), cx));
+        vcx.run_until_parked();
+        ui::assert_detail_header(vcx, &["logs-clear"]);
+        vcx.simulate_keystrokes("escape");
+        assert!(view.read_with(vcx, |view, _| !view.logs && view.detail.is_some()), "Esc went from the logs to the details");
+        vcx.simulate_keystrokes("escape");
+        assert!(view.read_with(vcx, |view, _| view.detail.is_none()), "and from the details to the list");
+        crate::ui::set_content_width(0.0);
     }
 }

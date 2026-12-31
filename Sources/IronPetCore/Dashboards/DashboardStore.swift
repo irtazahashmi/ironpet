@@ -553,6 +553,23 @@ package final class DashboardStore {
     /// Whether the user was ever asked about this dashboard. False for a new one, which is what makes the sheet read "Add dashboard".
     package func wasDecided(_ id: String) -> Bool { approvals[id] != nil }
 
+    /// Whether the user refused something this dashboard declares.
+    package func hasDenied(_ id: String) -> Bool {
+        guard let dashboard = dashboard(id) else { return false }
+        return !dashboard.manifest.capabilities.tokens.intersection(approvals[id]?.denied ?? []).isEmpty
+    }
+
+    /// Forgets every decision on the dashboard, so it asks again as a new one does. The script stops running what it needs until the
+    /// user approves.
+    package func resetApproval(_ id: String) throws {
+        guard dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        approvals[id] = nil
+        writeApprovals()
+        changes.send()
+        viewSignals.send(id)
+        events?.publish(.dashboardsChanged, id: id)
+    }
+
     /// What a script may do: declared and approved. A capability a script gains by an edit is not in it until the user approves it.
     package func allowed(_ id: String) -> Set<String> {
         guard let dashboard = dashboard(id) else { return [] }

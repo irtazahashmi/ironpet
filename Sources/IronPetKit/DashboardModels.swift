@@ -195,6 +195,24 @@ public struct DashboardApprovalCopy: Equatable, Sendable {
     }
 }
 
+/// The words of the Capabilities sheet of a dashboard nothing waits on: what it may do and whether that is allowed. The desktop app
+/// uses the same words.
+public struct DashboardCapabilitiesCopy: Equatable, Sendable {
+    public let title: String
+    public let status: String
+
+    public init(_ dashboard: RemoteDashboard) {
+        title = "What \"\(dashboard.title)\" may do"
+        if dashboard.capabilities.isEmpty {
+            status = "It asks for nothing."
+        } else if dashboard.hasDenied {
+            status = "You refused some of this. The rest is allowed. Ask again to decide once more."
+        } else {
+            status = "All of this is allowed. Ask again to decide once more."
+        }
+    }
+}
+
 /// A dashboard in the list: what the sidebar row or the More tab shows.
 public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
@@ -219,9 +237,12 @@ public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Senda
     public var host: String?
     /// The host's name for a viewer's notice. Nil when this Mac is the host or does not know the name.
     public var hostName: String?
+    /// The user refused at least one capability this dashboard declares. Absent from a Mac older than the field.
+    public var hasDenied: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, title, icon, color, count, approval, capabilities, decided, host
+        case hasDenied = "has_denied"
         case showsCount = "shows_count"
         case pendingTokens = "pending_tokens"
         case hostName = "host_name"
@@ -229,7 +250,8 @@ public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Senda
 
     public init(id: String, title: String, icon: String, color: String = "blue", showsCount: Bool = false, count: Int? = nil,
                 approval: String = "approved", capabilities: [RemoteDashboardCapability] = [], pendingTokens: [String] = [], decided: Bool = true,
-                host: String? = nil, hostName: String? = nil) {
+                host: String? = nil, hostName: String? = nil, hasDenied: Bool = false) {
+        self.hasDenied = hasDenied
         self.id = id; self.title = title; self.icon = icon; self.color = color; self.showsCount = showsCount; self.count = count
         self.approval = approval; self.capabilities = capabilities; self.pendingTokens = pendingTokens; self.decided = decided
         self.host = host; self.hostName = hostName
@@ -250,6 +272,7 @@ public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Senda
         decided = try c.decodeIfPresent(Bool.self, forKey: .decided) ?? true
         host = try c.decodeIfPresent(String.self, forKey: .host)
         hostName = try c.decodeIfPresent(String.self, forKey: .hostName)
+        hasDenied = try c.decodeIfPresent(Bool.self, forKey: .hasDenied) ?? false
     }
 
     /// The phone may offer Approve and Deny: something is pending and the Mac sent the list to decide on.

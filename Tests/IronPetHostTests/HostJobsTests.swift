@@ -266,6 +266,9 @@ final class HostJobsTests: XCTestCase {
         try answer(#"{"items":[{"title":"Never filed \#(marker)"}]}"#)
         let app = try await startHost()
         let ownNode = try XCTUnwrap(NodeIdentity.nodeID(in: app.database))
+        // A host this server does not know would be ignored, so the other computer is a known peer.
+        try SyncPeerStore(database: app.database).recordSuccess(
+            SyncPeerRecord(nodeID: "node_00000000000000ee", name: "Other Mac", kind: .mac, direction: .inbound, deviceID: "dev-other"), at: Date())
         try app.database.write { try JobHost.record($0, node: "node_00000000000000ee") }
         defer { _ = try? app.database.write { try JobHost.record($0, node: ownNode) } }
         XCTAssertFalse(app.api.runsJobs)

@@ -182,6 +182,29 @@ final class DashboardTests: XCTestCase {
     }
 
     // S3: until the user approves, the command does not run.
+    /// #1377 S7: an approved command that is an absolute path with no file behind it answers with `<path> does not exist` and never starts.
+    func testAMissingAbsoluteCommandSaysItDoesNotExist() async throws {
+        let ran = Counter()
+        let host = DashboardRuntime.Host(run: { _, _, _ in ran.value += 1; return CommandResult(code: 0, stdout: "ran") })
+        let missing = "/Users/olduser/.ironpet/scripts/claude-usage.sh"
+        let script = "export default { view() { const r = ironpet.run(\"\(missing)\", []); return Column([Text(String(r.error))]); } };"
+        let out = try await DashboardRuntime.render(script: script, data: [:], allowed: ["run:\(missing)"], host: host)
+        XCTAssertEqual(out.root.children?.first?.text, "\(missing) does not exist")
+        XCTAssertEqual(ran.value, 0)
+        let present = try Self.makeExistingFile()
+        defer { try? FileManager.default.removeItem(atPath: present) }
+        let there = try await DashboardRuntime.render(script: script.replacingOccurrences(of: missing, with: present.replacingOccurrences(of: "\\", with: "\\\\")), data: [:], allowed: ["run:\(present)"], host: host)
+        XCTAssertEqual(there.root.children?.first?.text, "null", "a file that exists runs as before")
+        XCTAssertEqual(ran.value, 1)
+    }
+
+    /// A file that exists on every platform, since `/bin/echo` and `/bin/sh` do not exist on Windows.
+    static func makeExistingFile() throws -> String {
+        let path = NSTemporaryDirectory() + "ironpet-dashboard-cmd-\(UUID().uuidString)"
+        try Data().write(to: URL(fileURLWithPath: path))
+        return path
+    }
+
     func testACommandDoesNotRunUntilItIsApproved() async throws {
         let ran = Counter()
         let host = DashboardRuntime.Host(run: { command, args, _ in
@@ -327,6 +350,33 @@ final class DashboardTests: XCTestCase {
         try store.deny("work")
         XCTAssertEqual(store.undecided("work"), [])
         XCTAssertEqual(store.allowed("work"), ["run:gh pr list", "prompt"], "a denial keeps what was approved before")
+    }
+
+    // Item 9: "Ask again" puts an approved or denied dashboard back to waiting, as a new one is.
+    func testAskAgainPutsAnApprovedDashboardBackToPendingAndSurvivesARestart() throws {
+        let store = makeStore()
+        try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(run: ["gh pr list"], prompt: true)), script: countScript)
+        try store.approve("work")
+        XCTAssertEqual(store.undecided("work"), [])
+        XCTAssertTrue(store.wasDecided("work"))
+        try store.resetApproval("work")
+        XCTAssertEqual(store.undecided("work"), ["run:gh pr list", "prompt"])
+        XCTAssertFalse(store.wasDecided("work"), "it reads \"Add\" again, as a new dashboard does")
+        XCTAssertEqual(store.allowed("work"), [], "nothing runs before the next decision")
+        BackgroundIO.waitForAll()
+        XCTAssertEqual(makeStore().undecided("work"), ["run:gh pr list", "prompt"])
+        XCTAssertThrowsError(try store.resetApproval("missing"))
+    }
+
+    func testADenialIsReportedAndAskAgainClearsIt() throws {
+        let store = makeStore()
+        try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(prompt: true)), script: countScript)
+        XCTAssertFalse(store.hasDenied("work"))
+        try store.deny("work")
+        XCTAssertTrue(store.hasDenied("work"))
+        try store.resetApproval("work")
+        XCTAssertFalse(store.hasDenied("work"))
+        XCTAssertEqual(store.undecided("work"), ["prompt"])
     }
 
     func testApprovalsSurviveARestartAndAreNotInTheDashboardFolder() throws {
@@ -759,15 +809,17 @@ final class DashboardTests: XCTestCase {
     // S2: Approve adds only the refused command, and the same click then runs.
     func testAllowingARefusedCommandApprovesOnlyThatCommand() async throws {
         let ran = Counter()
+        let command = try Self.makeExistingFile()
+        defer { try? FileManager.default.removeItem(atPath: command) }
         let api = makeAPI(host: DashboardRuntime.Host(run: { _, _, _ in ran.value += 1; return CommandResult(code: 0, stdout: "") }))
-        let script = "export default { view() { return Column([Button({ label: 'Go', onClick: () => ironpet.run('/usr/bin/open', ['fabrik://x']) })]); } };"
+        let script = "export default { view() { return Column([Button({ label: 'Go', onClick: () => ironpet.run(\(String(reflecting: command)), ['fabrik://x']) })]); } };"
         try api.create(CreateDashboardRequest(title: "Work", capabilities: .init(prompt: true), script: script))
         let view = try await api.view("work")
         let action = try XCTUnwrap(view.root?.children?.first?.action)
         let refused = try await api.click(DashboardClickRequest(id: "work", handler: action))
         let error = DashboardClickError(message: try XCTUnwrap(refused.error))
         let need = try XCTUnwrap(error.need)
-        XCTAssertEqual(need.value, "/usr/bin/open fabrik://x")
+        XCTAssertEqual(need.value, "\(command) fabrik://x")
         XCTAssertEqual(ran.value, 0)
         try api.allow("work", need)
         XCTAssertEqual(api.list().first?.capabilities.first { $0.kind == "run" }?.isNew, false)
@@ -775,7 +827,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertNil(again.error)
         XCTAssertEqual(ran.value, 1)
         let store = makeStore()
-        XCTAssertEqual(store.allowed("work"), ["run:/usr/bin/open fabrik://x"])
+        XCTAssertEqual(store.allowed("work"), ["run:\(command) fabrik://x"])
         XCTAssertEqual(store.undecided("work"), ["prompt"], "the prompt capability the dashboard declared is still undecided")
     }
 

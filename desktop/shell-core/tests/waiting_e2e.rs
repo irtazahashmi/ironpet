@@ -118,11 +118,11 @@ fn a_valid_code_pairs_a_desktop_app_without_allow_and_the_paired_notice_removes_
     wait_for_line(&second, "paired Second PC");
 
     // S7: the paired notice is in the list with Remove, for this app and for the second one.
-    let banner = waiting::read(&client).unwrap().banner().expect("the paired notice shows");
+    let banner = waiting::read(&client).unwrap().card(true).expect("the paired notice shows");
     assert!(banner.item.title.contains("Second PC paired with"), "{}", banner.item.title);
     let labels: Vec<_> = banner.item.buttons.iter().map(|b| b.label.as_str()).collect();
     assert_eq!(labels, ["Remove"]);
-    let seen_by_far = waiting::read(&far_client).unwrap().banner().expect("an app with Full control sees it too");
+    let seen_by_far = waiting::read(&far_client).unwrap().card(true).expect("an app with Full control sees it too");
     assert_eq!(seen_by_far.item.id, banner.item.id);
 
     // Remove signs the device out: its next call is 401.
@@ -158,7 +158,7 @@ fn a_pairing_request_without_a_code_still_waits_for_allow() {
     });
     let started = Instant::now();
     let banner = loop {
-        if let Some(banner) = waiting::read(&client).unwrap().banner() {
+        if let Some(banner) = waiting::read(&client).unwrap().card(true) {
             break banner;
         }
         assert!(started.elapsed() < Duration::from_secs(20), "the pairing request never showed in the waiting list: bubbles {:?}", client.bubbles());
@@ -193,10 +193,10 @@ fn host_with_stub(work: &std::path::Path) -> (Host, Client) {
     (host, Client::for_pairing(&me))
 }
 
-fn wait_for_banner(client: &Client) -> waiting::Banner {
+fn wait_for_banner(client: &Client) -> waiting::Card {
     let started = Instant::now();
     loop {
-        if let Some(banner) = waiting::read(client).unwrap().banner() {
+        if let Some(banner) = waiting::read(client).unwrap().card(true) {
             return banner;
         }
         assert!(started.elapsed() < Duration::from_secs(30), "no approval bubble appeared");

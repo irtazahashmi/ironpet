@@ -394,8 +394,14 @@ impl Client {
     }
 
     pub fn perform_trick(&self, name: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/pet/tricks/{name}"), json!({}))
+        self.post::<serde_json::Value>(&format!("/v1/pet/tricks/{}", path_segment(name)), json!({}))
             .map(|_| ())
+    }
+
+    /// `POST /v1/pet/shown`: tells the host whether this app shows the pet. A host with no pet window plays a trick only on an app that
+    /// does, and forgets the answer when the event socket closes, so the app says it again after every connect.
+    pub fn report_pet_shown(&self, shown: bool) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/pet/shown", json!({ "shown": shown })).map(|_| ())
     }
 
     // Tasks. The host calls them inbox items and keeps the route name `suggestions`.
@@ -824,7 +830,14 @@ impl Client {
             A::RenameVoice { id, name } => self.patch(&format!("/v1/settings/meetings/voices/{}", path_segment(id)), json!({ "name": name })),
             A::ForgetVoice(id) => self.delete(&format!("/v1/settings/meetings/voices/{}", path_segment(id))),
             A::ForgetAllVoices => self.post("/v1/settings/meetings/voices/forget-all", json!({ "confirm": true })),
+            A::EnterVoiceKey(key) => self.put("/v1/settings/meetings/voice-key", json!({ "key": key })),
         }
+    }
+
+    /// `GET /v1/settings/meetings/voice-key`: the key that seals the stored voices, for "Copy voice key". Never logged.
+    pub fn meeting_voice_key(&self) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.get("/v1/settings/meetings/voice-key")?;
+        answer.get("key").and_then(|k| k.as_str()).map(str::to_string).ok_or_else(|| ClientError::Decode("the host sent no voice key".into()))
     }
 
     /// `GET /v1/settings/meetings/speakers/:id/clip`: the WAV of a few seconds of the voice.
@@ -1804,6 +1817,24 @@ impl Client {
             .map_err(|e| ClientError::Transport(e.to_string()))?;
         if bytes.len() as u64 > CAP {
             return Err(ClientError::Transport("the file is larger than 64 MiB".to_string()));
+        }
+        Ok(bytes)
+    }
+
+    /// `GET /v1/files/preview?path=`: a file of the server's computer, as the phone reads one. The host refuses keys, `.env` files, files
+    /// in `.ironpet`, folders and pictures over `max` bytes, and says why. An image the host cut short is an error too.
+    pub fn file_preview(&self, path: &str, max: u64) -> Result<Vec<u8>, ClientError> {
+        let response = self.read(&crate::where_is::preview_route(path))?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), max + 1), &mut bytes)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        if bytes.len() as u64 > max {
+            return Err(ClientError::Api {
+                status: 413,
+                code: "too_large".to_string(),
+                message: format!("The file is larger than {} MB.", max / (1024 * 1024)),
+                retry_after: None,
+            });
         }
         Ok(bytes)
     }
@@ -3124,6 +3155,8 @@ mod tests {
             (200, state),
             (200, state),
             (200, state),
+            (200, state),
+            (200, r#"{"key":"a2V5"}"#),
             (200, r#"{"wav":"AQID","seconds":1.0}"#),
             (503, r#"{"error":{"code":"unavailable","message":"Meeting recording is not available on this host"}}"#),
         ]);
@@ -3136,9 +3169,11 @@ mod tests {
             A::RenameVoice { id: "v 1".into(), name: "Sam Lee".into() },
             A::ForgetVoice("v 1".into()),
             A::ForgetAllVoices,
+            A::EnterVoiceKey("a2V5".into()),
         ] {
             assert_eq!(client.meeting_action(&action).unwrap().keep_recordings, "7");
         }
+        assert_eq!(client.meeting_voice_key().unwrap(), "a2V5");
         assert_eq!(client.meeting_clip(2).unwrap(), vec![1, 2, 3]);
         assert_eq!(host_message(&client.meeting_state().unwrap_err()), "Meeting recording is not available on this host");
         let seen = fake.seen.lock().unwrap();
@@ -3153,6 +3188,8 @@ mod tests {
                 "PATCH /v1/settings/meetings/voices/v%201 HTTP/1.1",
                 "DELETE /v1/settings/meetings/voices/v%201 HTTP/1.1",
                 "POST /v1/settings/meetings/voices/forget-all HTTP/1.1",
+                "PUT /v1/settings/meetings/voice-key HTTP/1.1",
+                "GET /v1/settings/meetings/voice-key HTTP/1.1",
                 "GET /v1/settings/meetings/speakers/2/clip HTTP/1.1",
                 "GET /v1/settings/meetings HTTP/1.1",
             ]
@@ -3160,6 +3197,7 @@ mod tests {
         assert_eq!(seen[0].body, r#"{"value":"7"}"#);
         assert_eq!(seen[2].body, r#"{"dismiss":true,"mixed":true}"#);
         assert_eq!(seen[6].body, r#"{"confirm":true}"#);
+        assert_eq!(seen[7].body, r#"{"key":"a2V5"}"#);
     }
 
     #[test]

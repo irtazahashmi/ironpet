@@ -7,7 +7,29 @@ import SwiftUI
 /// Owns the floating panel and maps session state to the pet's mood.
 @MainActor
 final class PetController: NSObject {
-    static let scale: CGFloat = 0.6
+    /// The share of the sprite cell the pet covers, from Settings > General > Pet size. Medium is 0.6.
+    static var scale: CGFloat { CGFloat(ConfigStore.shared.config.window.resolvedPetSize.scale) }
+
+    /// The pet window's size at the current Pet size setting.
+    static func windowSize(scale: CGFloat? = nil) -> CGSize {
+        let scale = scale ?? Self.scale
+        return CGSize(width: Atlas.cell.width * scale, height: Atlas.cell.height * scale)
+    }
+
+    /// The frame after a size change: the new size, with the bottom-right corner where it was, which is the corner nearest the Dock.
+    static func resizedFrame(_ frame: CGRect, to size: CGSize) -> CGRect {
+        CGRect(x: frame.maxX - size.width, y: frame.minY, width: size.width, height: size.height)
+    }
+
+    /// Takes the Pet size setting: resizes the window and its view in place, and saves where the pet now stands.
+    func applySize() {
+        let size = Self.windowSize()
+        guard panel.frame.size != size else { return }
+        panel.setFrame(Self.resizedFrame(panel.frame, to: size), display: true)
+        view.setFrameSize(size)
+        view.needsDisplay = true
+        saveOrigin()
+    }
     static let sleepAfter: TimeInterval = 10 * 60
     /// The agent this pet belongs to. Agent 1 keeps the saved position and sprite it always had.
     let agentID: String
@@ -131,7 +153,7 @@ final class PetController: NSObject {
         self.signals = signals
         self.agentID = agentID
         self.spritePath = sprite
-        let size = CGSize(width: Atlas.cell.width * Self.scale, height: Atlas.cell.height * Self.scale)
+        let size = Self.windowSize()
         let isDefault = agentID == AgentOwner.defaultID
         let view = PetView(atlas: isDefault ? Atlas.loadDefault() : Atlas.loadDefault(sprite: sprite), size: size)
         let panel = NSPanel(contentRect: CGRect(origin: Self.savedOrigin(size: size, agentID: agentID, offsetX: offsetX), size: size),
@@ -537,28 +559,8 @@ final class PetController: NSObject {
 
     // MARK: Tricks
 
-    /// Things Ghost does on request, from the right-click "Actions" menu.
-    enum Trick: String, CaseIterable {
-        case wave = "Wave", jump = "Jump", dance = "Dance", zoomies = "Zoomies"
-        case stretch = "Stretch", drink = "Drink water", code = "Write some code"
-        case ask = "Look curious", sulk = "Sulk", nap = "Take a nap", speak = "Say something"
-
-        var symbol: String {
-            switch self {
-            case .wave: return "hand.wave.fill"
-            case .jump: return "arrow.up.circle.fill"
-            case .dance: return "music.note"
-            case .zoomies: return "hare.fill"
-            case .stretch: return "figure.flexibility"
-            case .drink: return "drop.fill"
-            case .code: return "laptopcomputer"
-            case .ask: return "questionmark.circle.fill"
-            case .sulk: return "cloud.rain.fill"
-            case .nap: return "moon.zzz.fill"
-            case .speak: return "text.bubble.fill"
-            }
-        }
-    }
+    /// Things Ghost does on request, from the right-click "Actions" menu. The names are `PetTrick`, which the server shares.
+    typealias Trick = PetTrick
 
     private static let sayings = [
         "Winter is coming. So is your deploy.",
@@ -697,5 +699,23 @@ struct WindowHost {
         WindowHost(model: main.windowModel, isVisible: { main.isWindowVisible }, show: { section in
             if section == nil || section == .chat { openChat(agent) } else { main.showWindow(section) }
         })
+    }
+}
+
+extension PetTrick {
+    var symbol: String {
+        switch self {
+        case .wave: return "hand.wave.fill"
+        case .jump: return "arrow.up.circle.fill"
+        case .dance: return "music.note"
+        case .zoomies: return "hare.fill"
+        case .stretch: return "figure.flexibility"
+        case .drink: return "drop.fill"
+        case .code: return "laptopcomputer"
+        case .ask: return "questionmark.circle.fill"
+        case .sulk: return "cloud.rain.fill"
+        case .nap: return "moon.zzz.fill"
+        case .speak: return "text.bubble.fill"
+        }
     }
 }

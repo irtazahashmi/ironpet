@@ -39,10 +39,20 @@ package enum ModelGroup: String, CaseIterable, Equatable {
         }
     }
 
+    /// The tooltip of the Use button of a row in this group.
+    package func useTooltip(catalog: ModelsCatalog) -> String {
+        switch self {
+        case .speechToText:
+            catalog == .mac ? "Use for dictation, voice notes, voice mode and meetings" : "Use for dictation, voice notes, voice mode, meetings and the desktop agent"
+        case .textToSpeech: "Use for spoken replies"
+        case .speakerLabels: "Use for speaker labels"
+        }
+    }
+
     /// The line under the group, which the Mac and the desktop app both show.
     package var footer: String {
         switch self {
-        case .speechToText: "Dictation, voice notes, voice mode and meetings share one speech-to-text model. The wake word and the desktop agent always use Parakeet. Deleting the model you use turns these off until you download it again or pick another."
+        case .speechToText: "Voice input (dictation, voice notes, voice mode and meetings) uses the speech-to-text model you chose, and works without Parakeet. The wake word, the desktop agent and live text need Parakeet. Deleting the model you use turns voice input off until you download it again or pick another."
         case .textToSpeech: "Spoken replies use the model marked in use. Picking another model keeps the first one on disk."
         case .speakerLabels: "Splits the other side of a call into speakers. Turn it on under Meetings."
         }
@@ -124,6 +134,9 @@ package struct ModelsPageGroup: Identifiable, Equatable {
     package var id: String { group.rawValue }
     package var title: String { group.title }
     package var footer: String { catalog == .mac ? group.footer : group.hostFooter }
+    /// What the Use button says when the pointer rests on it. A Windows or Linux server also names the desktop agent, which transcribes
+    /// with the model picked here.
+    package var useTooltip: String { group.useTooltip(catalog: catalog) }
 }
 
 /// What Settings → Models lists, built from plain values so a test needs no model files. The Mac app maps its download states into

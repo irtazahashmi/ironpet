@@ -50,9 +50,17 @@ package final class OnDeviceSpeech: @unchecked Sendable {
         set { lock.withLock { registered = newValue } }
     }
 
-    /// The engine when the models are ready. Throws `notSetUp` otherwise, so a request never silently goes to a server.
+    /// Why there is no engine, said by the owner of the models. `notSetUp` until one says better.
+    package var missing: OnDeviceSpeechError {
+        get { lock.withLock { missingReason } }
+        set { lock.withLock { missingReason = newValue } }
+    }
+
+    private var missingReason = OnDeviceSpeechError.notSetUp
+
+    /// The engine when the models are ready. Throws `missing` (`notSetUp` by default) otherwise, so a request never silently goes to a server.
     package func requireEngine() throws -> OnDeviceSpeechEngine {
-        guard let engine else { throw OnDeviceSpeechError.notSetUp }
+        guard let engine else { throw missing }
         return engine
     }
 }

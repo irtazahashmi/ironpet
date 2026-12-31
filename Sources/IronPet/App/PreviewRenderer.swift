@@ -119,6 +119,7 @@ enum PreviewRenderer {
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(Form { SpeakerSettings(meetings: nil) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers" + suffix, scheme: scheme)
                 render(Form { SpeakerSettings(meetings: nil, previewLocked: true) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers-locked" + suffix, scheme: scheme)
+                render(Form { SpeakerSettings(meetings: nil, previewUnreadable: 3) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers-unreadable" + suffix, scheme: scheme)
             }
             return
         }
@@ -808,6 +809,9 @@ enum PreviewRenderer {
                 render(SettingsView(model: settingsModel).frame(height: 600), to: dir, "settings-window-\(tab)" + suffix, scheme: scheme)
             }
         }
+        // General at full height, so the App section with Pet size shows.
+        settingsModel.tab = "general"
+        render(SettingsView(model: settingsModel).frame(height: 2100), to: dir, "settings-window-general-tall", scheme: .dark)
         // The detail pages of Screen, Transcripts and Automations, and the automation log window, as cards.
         let slackCapture = capturesStore.recent(limit: 50).first
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
@@ -1857,6 +1861,7 @@ enum PreviewRenderer {
                    to: dir, "dashboard-password-sheet-\(suffix)", scheme: scheme)
         }
         render(DashboardApprovalSheet(dashboard: work, decidedBefore: true, onApprove: {}, onDeny: {}).panel(), to: dir, "dashboard-approval")
+        render(DashboardCapabilitiesSheet(dashboard: work, onAskAgain: {}, onClose: {}).panel(), to: dir, "dashboard-capabilities")
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
             model.open(dashboard: "work")

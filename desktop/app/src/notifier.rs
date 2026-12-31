@@ -12,7 +12,7 @@ use crate::signal::Tx;
 pub type Notifier = Arc<dyn Fn(NotificationRequest) + Send + Sync>;
 
 /// The notifier of bubbles and approvals, behind the "Show system notifications" switch. The flag is read when each announcement
-/// arrives, so a change applies without a restart. With the switch off nothing reaches `inner`: what waits still shows in the banner,
+/// arrives, so a change applies without a restart. With the switch off nothing reaches `inner`: what waits still shows in the card beside the pet,
 /// the Notifications page and the count. The update notices and the `notify` tool do not go through this.
 pub fn gated(inner: Notifier, off: Arc<std::sync::atomic::AtomicBool>) -> Notifier {
     Arc::new(move |request: NotificationRequest| {

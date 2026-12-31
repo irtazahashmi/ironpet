@@ -60,6 +60,12 @@ package struct RemoteDashboards {
         return try summary(id)
     }
 
+    /// "Ask again": the dashboard waits for a decision as if it were new.
+    package func resetApproval(_ id: String) throws -> [String: Any] {
+        try api.dashboards.resetApproval(id)
+        return try summary(id)
+    }
+
     /// The decision of the local desktop app on a dashboard another Mac runs: the host saves it. A phone's decision on such a
     /// dashboard is refused by `approve`. Without `relay` this is `approve`.
     package func decide(_ id: String, _ body: [String: Any], approving: Bool) async throws -> [String: Any] {

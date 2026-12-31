@@ -119,7 +119,8 @@ impl NavItem {
             Target::Tasks => Some(Self::Tasks),
             Target::Automations => Some(Self::Automations),
             Target::Notifications => Some(Self::Notifications),
-            Target::Integrations | Target::DesktopAgent => None,
+            Target::Agents => Some(Self::Agents),
+            Target::Integrations | Target::DesktopAgent | Target::Settings => None,
         }
     }
 

@@ -831,6 +831,15 @@ package final class MeetingsAPI {
 
     package func forgetAllVoices() { recorder.voiceStore.forgetAll() }
 
+    /// How many stored voices of this embedding model this computer cannot read because their key stayed on another computer.
+    package var unreadableVoices: Int { recorder.voiceStore.unreadableCount }
+
+    /// The voice key as text for "Copy voice key". Nil while the key is not loaded. The caller puts it on a clipboard and never logs it.
+    package func voiceKeyText() -> String? { recorder.voiceStore.exportKey() }
+
+    /// "Enter voice key": opens the voices of another computer with its key.
+    package func enterVoiceKey(_ text: String) -> VoiceStore.EnterKeyResult { recorder.voiceStore.enterKey(text) }
+
     // MARK: The recording panel
 
     package var phase: MeetingPhase { recorder.phase }

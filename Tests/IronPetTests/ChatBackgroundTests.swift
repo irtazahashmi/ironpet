@@ -82,7 +82,7 @@ final class ChatBackgroundTests: XCTestCase {
 
     func testBuiltInsHaveUniqueIDsAndAPlainGradient() {
         XCTAssertEqual(Set(ChatBackground.builtIns.map(\.id)).count, ChatBackground.builtIns.count)
-        XCTAssertTrue(ChatBackground.builtIns.contains { $0.doodles.isEmpty })
+        XCTAssertTrue(ChatBackground.builtIns.contains { !$0.hasDoodles })
         XCTAssertGreaterThanOrEqual(ChatBackground.builtIns.count, 4)
     }
 
@@ -91,7 +91,7 @@ final class ChatBackgroundTests: XCTestCase {
         XCTAssertEqual(ChatBackground.builtIns.map(\.id), ChatBackgrounds.builtIns.map(\.id))
         XCTAssertEqual(ChatBackground.builtIns.map(\.light.0), ChatBackgrounds.builtIns.map(\.light.0))
         XCTAssertEqual(ChatBackground.builtIns.map(\.dark.1), ChatBackgrounds.builtIns.map(\.dark.1))
-        XCTAssertEqual(ChatBackground.builtIns.map { $0.doodles.count }, ChatBackgrounds.builtIns.map { $0.doodles.count })
+        XCTAssertEqual(ChatBackground.builtIns.map(\.hasDoodles), ChatBackgrounds.builtIns.map(\.hasDoodles))
         XCTAssertEqual(ChatBackground.defaultID, ChatBackgrounds.defaultID)
         XCTAssertEqual(ChatBackground.customID, ChatBackgrounds.customID)
     }
@@ -112,6 +112,32 @@ final class ChatBackgroundTests: XCTestCase {
                 if let keep, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                     try png.write(to: keep.appendingPathComponent("mac-\(id)-\(scheme == .dark ? "dark" : "light").png"))
                 }
+            }
+        }
+    }
+
+    /// The picker row of Settings: every built-in as a 76 by 52 pt swatch at 0.45, the way `SettingsWindow` draws it. With
+    /// `IRONPET_BACKGROUND_RENDERS` set, the PNGs are kept.
+    @MainActor
+    func testThePickerSwatchesRenderInLightAndDark() throws {
+        let keep = ProcessInfo.processInfo.environment["IRONPET_BACKGROUND_RENDERS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let keep { try FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true) }
+        for scheme in [ColorScheme.light, .dark] {
+            let row = HStack(spacing: 12) {
+                ForEach(ChatBackground.builtIns.map(\.id), id: \.self) { id in
+                    ChatBackgroundView(id: id, scale: 0.45).frame(width: 76, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
+                }
+            }
+            .padding(12).background(scheme == .dark ? Color(white: 0.17) : Color(white: 0.95))
+            .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: row)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage, "\(scheme)")
+            XCTAssertGreaterThan(image.size.width, 300)
+            if let keep, let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try png.write(to: keep.appendingPathComponent("mac-picker-\(scheme == .dark ? "dark" : "light").png"))
             }
         }
     }

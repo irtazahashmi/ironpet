@@ -335,7 +335,7 @@ impl NotificationsView {
                     })),
             )
             .child(ui::search_box(self.search.clone()));
-        let mut waiting = crate::waiting_view::group(&self.state.read(cx).waiting, &self.state);
+        let mut waiting = crate::waiting_view::group(self.state.read(cx), &self.state);
         let body: AnyElement = match &self.list {
             None => div().flex_1().flex().items_center().justify_center().child(ui::muted("Loading")).into_any_element(),
             Some(Err(e)) => div().p_4().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
@@ -413,7 +413,7 @@ impl NotificationsView {
             .relative()
             .flex()
             .flex_col()
-            .children(waiting.map(|group| div().pt(ui::under_header(0.0)).child(group)))
+            .children(waiting.map(|group| div().px(ui::gutter(16.0)).pt(ui::under_header(0.0)).child(group)))
             .child(body)
             .child(ui::pinned(header))
             .into_any_element()
@@ -425,19 +425,13 @@ impl NotificationsView {
             Some(Ok(l)) => l.types.clone(),
             _ => vec![],
         };
-        let back = ui::view_header("").gap_2().child(
-            div()
-                .id("notifications-back")
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .cursor_pointer()
-                .child(gpui::svg().path("icons/chevron-left.svg").size(px(12.0)).text_color(rgb(p.muted)))
-                .child(div().text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child("Notifications"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open = None;
-                    cx.notify();
-                })),
+        let back = ui::detail_header(
+            "Notifications",
+            cx.listener(|this, _, _, cx| {
+                this.open = None;
+                cx.notify();
+            }),
+            Vec::new(),
         );
         let offset = {
             use chrono::Offset;
@@ -539,7 +533,12 @@ impl gpui::Render for NotificationsView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 // Esc closes an open filter list and nothing else.
-                if event.keystroke.key == "escape" && this.menu.take().is_some() {
+                if ui::is_escape(event) && this.menu.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if ui::is_escape(event) && this.open.is_some() {
+                    // On a notification, Esc goes back to the list.
+                    this.open = None;
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -548,3 +547,32 @@ impl gpui::Render for NotificationsView {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    #[gpui::test]
+    fn an_open_notification_has_a_pinned_header_with_a_back_arrow_and_esc_goes_back(cx: &mut TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        let detail: Detail = serde_json::from_str(r#"{"notification":{"id":"n1","title":"Build finished","type":"bubble","source":"agent","created":"2026-12-14T09:00:00Z"}}"#).unwrap();
+        let (view, vcx) = cx.add_window_view(|_, cx| {
+            let mut view = NotificationsView::new(state.clone(), cx);
+            view.open = Some(("n1".into(), Some(Ok(detail))));
+            view
+        });
+        crate::ui::set_content_width(1000.0);
+        vcx.simulate_resize(gpui::size(px(1000.0), px(700.0)));
+        vcx.run_until_parked();
+        ui::assert_detail_header(vcx, &[]);
+        let focus = view.read_with(vcx, |view, _| view.focus.clone());
+        vcx.update(|window, cx| window.focus(&focus, cx));
+        vcx.simulate_keystrokes("escape");
+        assert!(view.read_with(vcx, |view, _| view.open.is_none()), "Esc went back to the list");
+        crate::ui::set_content_width(0.0);
+    }
+}

@@ -10,18 +10,22 @@ use ironpet_shell_core::atlas::AtlasRow;
 
 use crate::state::AppState;
 
-pub const PET_WIDTH: f32 = 144.0;
-pub const PET_HEIGHT: f32 = 156.0;
+/// The badge's size and its distance from the corner at Medium (the 0.6 scale). Every size multiplies them by `scale / 0.6`, so the
+/// badge keeps its place on the pet's corner.
+const BADGE_DIAMETER: f32 = 18.0;
+const BADGE_INSET: f32 = 4.0;
 /// How far the pointer travels with the button down before a press is a drag and not a click.
 const DRAG_DISTANCE: f32 = 4.0;
 
 type ClickHandler = Box<dyn Fn(&mut Window, &mut gpui::App)>;
+type MenuHandler = Box<dyn Fn(&mut Window, Point<Pixels>, &mut gpui::App)>;
 
 pub struct PetView {
     state: Entity<AppState>,
     started: Instant,
     pressed_at: Option<Point<Pixels>>,
     on_click: ClickHandler,
+    on_context_menu: Option<MenuHandler>,
     /// The timer for the next frame change. A new render replaces it.
     next_frame: Option<gpui::Task<()>>,
 }
@@ -38,8 +42,15 @@ impl PetView {
             started: Instant::now(),
             pressed_at: None,
             on_click: Box::new(on_click),
+            on_context_menu: None,
             next_frame: None,
         }
+    }
+
+    /// What a right-click on the pet does, given where the click was in the pet window.
+    pub fn on_context_menu(mut self, handler: impl Fn(&mut Window, Point<Pixels>, &mut gpui::App) + 'static) -> Self {
+        self.on_context_menu = Some(Box::new(handler));
+        self
     }
 
     fn row_for(mood: &str) -> AtlasRow {
@@ -57,6 +68,8 @@ impl PetView {
 impl Render for PetView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
+        let (pet_width, pet_height) = state.pet_size.window();
+        let k = state.pet_size.scale() / ironpet_shell_core::desktop_settings::PetSize::Medium.scale();
         let row = state
             .pet
             .as_ref()
@@ -64,20 +77,39 @@ impl Render for PetView {
             .unwrap_or_else(AtlasRow::idle);
         let waiting = state.waiting.count();
         let state_badge = state.pet.as_ref().and_then(|p| p.badge_label().map(|label| (label, p.mood != "done")));
-        let elapsed = self.started.elapsed().as_secs_f64();
+        let mut elapsed = self.started.elapsed().as_secs_f64();
+        // A trick from a `pet.trick` event plays its rows from their first frame, then the pet goes back to its mood.
+        let mut row = row;
+        let mut trick_left = None;
+        let mut playing = false;
+        if let Some(trick) = &state.trick {
+            let since = trick.started.elapsed().as_secs_f64();
+            if let Some((step, into)) = ironpet_shell_core::tricks::step_at(&trick.steps, since) {
+                playing = true;
+                row = step.row.clone();
+                elapsed = into;
+                trick_left = Some((step.seconds - into).max(0.0));
+            }
+        }
         let mut until_next = None;
         let frame = state.sheet.as_ref().and_then(|sheet| {
-            let frames = sheet
-                .frames(&row)
-                .or_else(|| sheet.frames(&AtlasRow::idle()))?;
+            // A sheet without the Mac's drinking and stretching rows plays waving for them, as the Mac does for a Codex sheet.
+            let missing = if playing { AtlasRow::waving() } else { AtlasRow::idle() };
+            let frames = sheet.frames(&row).or_else(|| sheet.frames(&missing)).or_else(|| sheet.frames(&AtlasRow::idle()))?;
             let row = if sheet.frames(&row).is_some() {
                 row.clone()
+            } else if sheet.frames(&missing).is_some() {
+                missing
             } else {
                 AtlasRow::idle()
             };
             until_next = row.seconds_until_next_frame(elapsed);
             frames.get(row.frame_at(elapsed)).cloned()
         });
+        // The next step starts, or the trick ends, at the end of the step.
+        if let Some(left) = trick_left {
+            until_next = Some(until_next.map_or(left, |next| next.min(left)) + 0.001);
+        }
         // Draw again when the frame changes, not at every display refresh: a sheet frame lasts 120 to 280 ms.
         self.next_frame = until_next.map(|seconds| {
             cx.spawn(async move |this, cx| {
@@ -97,6 +129,14 @@ impl Render for PetView {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, _| {
                     this.pressed_at = Some(event.position);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    if let Some(open) = &this.on_context_menu {
+                        open(window, event.position, cx);
+                    }
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
@@ -119,7 +159,7 @@ impl Render for PetView {
         // The host's badge, or the count of what waits for the person when the host has none.
         let badge = state_badge.or_else(|| (waiting > 0).then(|| (waiting.to_string(), true)));
         let body = match frame {
-            Some(frame) => body.child(img(frame).w(px(PET_WIDTH)).h(px(PET_HEIGHT))),
+            Some(frame) => body.child(img(frame).w(px(pet_width)).h(px(pet_height))),
             None => body,
         };
         // The count of sessions that wait for the user, as the Mac pet's badge: a red dot at the pet's top right.
@@ -128,18 +168,19 @@ impl Render for PetView {
                 let colour = if urgent { 0xE5484D } else { 0x30A46C };
                 body.relative().child(
                     div()
+                        .debug_selector(|| "pet-badge".to_string())
                         .absolute()
-                        .top(px(4.0))
-                        .right(px(4.0))
-                        .min_w(px(18.0))
-                        .h(px(18.0))
+                        .top(px(BADGE_INSET * k))
+                        .right(px(BADGE_INSET * k))
+                        .min_w(px(BADGE_DIAMETER * k))
+                        .h(px(BADGE_DIAMETER * k))
                         .px_1()
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded_full()
                         .bg(rgb(colour))
-                        .text_size(px(11.0))
+                        .text_size(px(11.0 * k))
                         .text_color(rgb(0xFFFFFF))
                         .child(SharedString::from(label)),
                 )

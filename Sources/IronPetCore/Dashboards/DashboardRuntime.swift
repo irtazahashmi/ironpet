@@ -583,6 +583,11 @@ package enum DashboardRuntime {
                     return .failure(Failure(message: "the dashboard may not run \"\(line)\": it is not an approved command"))
                 }
                 let timeout = min(max(1, (object["timeoutSeconds"] as? Double) ?? 30), remaining)
+                // An absolute path with no file behind it says so, instead of the system's "could not start" text.
+                if command.hasPrefix("/"), !FileManager.default.fileExists(atPath: command) {
+                    return .success(["code": NSNull(), "stdout": "", "stderr": "", "timedOut": false, "truncated": false,
+                                     "error": "\(command) does not exist"] as [String: Any])
+                }
                 let result: CommandResult
                 if let handle = object["stdin"] {
                     guard let id = handle as? String else { return .failure(Failure(message: "stdin takes the password a SecureField gave its onSubmit")) }
