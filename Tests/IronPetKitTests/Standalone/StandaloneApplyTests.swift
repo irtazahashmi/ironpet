@@ -298,13 +298,13 @@ final class StandaloneApplyTests: XCTestCase {
         XCTAssertEqual(kept, [], "neither is in the phone's log")
     }
 
-    /// Migration 662: a phone that logged voices and word terms before this version loses their rows, which are sealed under a key it no
+    /// Migration 665: a phone that logged voices and word terms before this version loses their rows, which are sealed under a key it no
     /// longer has. Without it, the next push would throw on them.
     func testAPhoneThatLoggedVoicesAndWordTermsDropsThemAtTheNextOpen() throws {
         let directory = try newDirectory()
         do {
             let old = try Database(path: directory.appendingPathComponent(StandaloneDatabase.fileName),
-                                   migrations: StandaloneDatabase.migrations.filter { $0.version < 662 })
+                                   migrations: StandaloneDatabase.migrations.filter { $0.version < 665 })
             try old.write { db in
                 for (index, type) in [SyncLog.voice, SyncLog.wordTerm, SyncLog.inboxItem].enumerated() {
                     try db.execute("""

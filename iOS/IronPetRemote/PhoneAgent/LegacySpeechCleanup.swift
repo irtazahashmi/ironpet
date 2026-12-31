@@ -3,7 +3,7 @@ import Foundation
 /// Removes what the phone's own speech left behind: the downloaded models, the learned voices and their Keychain key, and the choices
 /// of the voice settings. The server does the speech now. It runs once.
 enum LegacySpeechCleanup {
-    /// The Keychain service of the key that encrypted the phone's voices (`VoiceKeychain`, now gone).
+    /// The Keychain service of the key that encrypted the phone's voices.
     static let keychainService = "dev.ironpet.remote.voiceprints"
     /// Folders under Application Support: FluidAudio's models (Parakeet, Kokoro, speaker labels, Supertonic) and the two Whisper stores.
     static let folders = ["FluidAudio/Models", "IronPet/WhisperKit", "IronPet/WhisperKit-large-v3"]

@@ -110,7 +110,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
         },
         // The phone no longer keeps voices or a word list. Their rows in the log are sealed under a key the phone dropped, so a push
         // that read them would throw `SyncSeal.Unavailable` on every run. The Mac and the server keep their own.
-        .init(662, "phone: the voices and the word list leave the change log") { db in
+        .init(665, "phone: the voices and the word list leave the change log") { db in
             try db.script("""
                 DELETE FROM sync_changes WHERE record_type IN ('voice', 'word_term');
                 DELETE FROM sync_versions WHERE record_type IN ('voice', 'word_term');
