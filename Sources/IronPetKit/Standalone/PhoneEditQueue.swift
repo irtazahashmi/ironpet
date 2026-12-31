@@ -37,8 +37,7 @@ public struct PhoneEdit: Codable, Equatable, Sendable {
 /// The edits waiting for the server, in the order the user made them. One JSON list in a file of the app's own storage, written
 /// atomically, so a relaunch finds every edit that was not sent. The file belongs to one pairing: a list written for another
 /// pairing counts as empty, so a phone paired with a new server starts with an empty queue.
-// @unchecked Sendable: every read and write of `edits` and the file holds `lock`.
-public final class PhoneEditQueue: @unchecked Sendable {
+public final class PhoneEditQueue: @unchecked Sendable { // @unchecked Sendable: every read and write of `edits` and the file holds `lock`.
     private struct Stored: Codable {
         var pairing: String
         var edits: [PhoneEdit]
@@ -98,6 +97,28 @@ public final class PhoneEditQueue: @unchecked Sendable {
             guard let index = edits.firstIndex(where: { $0.id == id }) else { return }
             edit(&edits[index])
         }
+    }
+
+    /// Changes the first entry that matches, in one step under the lock. False when none is waiting, as when it was sent meanwhile.
+    public func replaceFirst(where match: (PhoneEdit) -> Bool, _ edit: (inout PhoneEdit) -> Void) -> Bool {
+        var found = false
+        change { edits in
+            guard let index = edits.firstIndex(where: match) else { return }
+            edit(&edits[index])
+            found = true
+        }
+        return found
+    }
+
+    /// Takes off the first entry that matches, in one step under the lock. False when none is waiting.
+    public func removeFirst(where match: (PhoneEdit) -> Bool) -> Bool {
+        var found = false
+        change { edits in
+            guard let index = edits.firstIndex(where: match) else { return }
+            edits.remove(at: index)
+            found = true
+        }
+        return found
     }
 
     private func change(_ body: (inout [PhoneEdit]) -> Void) {

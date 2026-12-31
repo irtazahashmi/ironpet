@@ -37,6 +37,8 @@ final class StandaloneSync {
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var running: Task<Void, Never>?
     @ObservationIgnored private var again = false
+    /// Counts started runs, so a run that was stopped or replaced does not end the state of the run after it.
+    @ObservationIgnored private var runID = 0
     @ObservationIgnored private var knownEdits = 0
     @ObservationIgnored private var audioRun: Task<Void, Never>?
 
@@ -66,6 +68,8 @@ final class StandaloneSync {
 
     /// Makes the queue follow the pairing the phone has now.
     func followPairing() {
+        running?.cancel(); running = nil
+        runID += 1
         queue.use(pairing: Self.key(model?.server))
         knownEdits = queue.count
         refreshWaiting()
@@ -132,6 +136,7 @@ final class StandaloneSync {
         timer?.cancel(); timer = nil
         pending?.cancel(); pending = nil
         running?.cancel(); running = nil
+        runID += 1
         audioRun?.cancel(); audioRun = nil
         again = false
     }
@@ -142,18 +147,21 @@ final class StandaloneSync {
         guard running == nil else { again = true; return }
         queue.use(pairing: Self.key(server))
         let (database, queue, edits) = (database, queue, edits)
+        runID += 1
+        let id = runID
         running = Task { [weak self] in
             let client = IronPetClient(endpoint: server.endpoint, token: server.token)
             let work = Task.detached { () -> Result<PhoneSync.Report, any Error> in
                 do { return .success(try await PhoneSync.run(database: database, client: client, queue: queue, edits: edits)) } catch { return .failure(error) }
             }
             let result = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-            self?.finish(result, server: server, client: client)
+            self?.finish(result, server: server, client: client, run: id)
         }
     }
 
-    private func finish(_ result: Result<PhoneSync.Report, any Error>, server: PairedDevice, client: IronPetClient) {
-        guard started else { return }
+    private func finish(_ result: Result<PhoneSync.Report, any Error>, server: PairedDevice, client: IronPetClient, run: Int) {
+        // A run that was stopped, or made stale by a new pairing, ends without touching the state of the run that replaced it.
+        guard started, run == runID else { return }
         running = nil
         var node = server.nodeID
         switch result {
@@ -235,7 +243,7 @@ final class StandaloneSync {
         revision += 1
     }
 
-    /// The user removed the server: the pairing goes and the server is asked to forget this phone. What was pulled stays.
+    /// The user removed the server: the pairing goes, and `AppModel.forget` asks the server to forget this phone. What was pulled stays.
     func remove(deviceID: String) async {
         model?.forget(deviceID: deviceID)
         followPairing()
@@ -266,7 +274,7 @@ struct DeviceRow: Identifiable, Equatable {
         }
     }
 
-    /// The list while no sync runs: this phone, then each Mac in the Keychain. The phone talks to one Mac at a time and keeps no sync state, so
+    /// The list while no sync runs: this phone, then the paired server. The phone talks to one server and keeps no sync state, so
     /// only that Mac has a status, from the last answer it gave.
     static func remoteRows(thisDevice: String, pairings: PairedDevices, currentReachable: Bool?) -> [DeviceRow] {
         var rows = [DeviceRow(id: thisDeviceID, name: thisDevice, kind: .phone, status: SyncPeerState.reachable.label(), trailing: "This device")]

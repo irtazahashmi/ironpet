@@ -174,9 +174,7 @@ public final class PhoneEdits: @unchecked Sendable {
         }
         guard changed else { return }
         // A note added here and not sent yet is still the add: it carries the new text.
-        if let waiting = queue.pending.first(where: { $0.kind == .addNote && $0.target == ref }) {
-            queue.replace(id: waiting.id) { $0.text = text }
-        } else {
+        if !queue.replaceFirst(where: { $0.kind == .addNote && $0.target == ref }, { $0.text = text }) {
             var edit = PhoneEdit(kind: .editNote, target: ref)
             edit.text = text
             queue.append(edit)
@@ -206,9 +204,7 @@ public final class PhoneEdits: @unchecked Sendable {
             try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE ref = ?", [at, ref])
         }
         // A note added here and not sent yet needs no request at all.
-        if let waiting = queue.pending.first(where: { $0.kind == .addNote && $0.target == ref }) {
-            queue.remove(id: waiting.id)
-        } else {
+        if !queue.removeFirst(where: { $0.kind == .addNote && $0.target == ref }) {
             queue.append(PhoneEdit(kind: .forgetNote, target: ref))
         }
     }
@@ -245,6 +241,8 @@ public final class PhoneEdits: @unchecked Sendable {
             case .addTask: try database.write { try $0.execute("DELETE FROM standalone_inbox WHERE id = ?", [edit.target]) }
             case .reopenTask:
                 try database.write { try $0.execute("DELETE FROM standalone_inbox WHERE id = ?", [InboxReopen.id(after: edit.target)]) }
+                // The old row left Resolved today when the phone reopened it; the log has the server's state.
+                try restore(inbox: [edit.target])
             case .changeTask, .doneTask, .removeTask: try restore(inbox: [edit.target])
             case .addNote: forgetOptimistic(claim: edit.target)
             case .editNote, .pinNote, .forgetNote: try restore(claims: [edit.target])

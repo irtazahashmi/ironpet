@@ -133,6 +133,28 @@ final class OneServerTests: XCTestCase {
         XCTAssertEqual(a.count("POST /v1/memory/facts"), 0)
     }
 
+    /// S2: offline, add a task, complete another and add a note. All three show at once, survive a restart, and the count says 3.
+    func testThreeOfflineEditsShowAtOnceAndSurviveARestartWithACountOfThree() async throws {
+        a.stop()
+        let agent = agent()
+        try await agent.inbox.deliver(QueuedInboxItem(id: "inbox_bbbbbbbbbbbb", title: "Existing task"))
+        let page = try XCTUnwrap(agent.memory.write(title: "Anna", body: "Leads the Oslo team."))
+        let model = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        _ = try sync.edits.addTask(InboxForm(title: "Buy milk"))
+        try sync.edits.markDone(id: "inbox_bbbbbbbbbbbb")
+        try sync.edits.addNote("Likes tea.", toPage: page)
+        try await waitUntil { sync.waiting == 3 }
+
+        let again = StandaloneSync(model: model, database: agent.database, directory: directory)
+        XCTAssertEqual(again.waiting, 3, "the count survives a restart")
+        let source = LocalInboxSource(database: agent.database, edits: again.edits)
+        let open = await source.items()
+        XCTAssertEqual(open.map(\.title), ["Buy milk"], "the new task shows and the finished one is out of the open list")
+        let memory = LocalMemorySource(memory: agent.memory, edits: again.edits)
+        XCTAssertTrue(memory.page(page)?.facts.map(\.text).contains("Likes tea.") == true)
+    }
+
     /// S7: a phone paired by the old build, with an old `standalone.db` and several pairings, keeps its current pairing with no re-pair,
     /// loses the old database, and pulls into a fresh cache from an empty vector. It sends no node id and no push.
     func testAnOldPairingAndDatabaseUpdateWithoutPairingAgain() async throws {

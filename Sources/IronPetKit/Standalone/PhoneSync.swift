@@ -4,7 +4,7 @@ import Foundation
 /// cache. The phone pushes no change log and sends no node id.
 ///
 /// A queued edit is sent once. A 4xx answer means the server decided: the entry is dropped with a log line, and the cache goes back
-/// to what the server has. A network error or a 5xx stops the run and leaves the entry for the next run. The pull happens only when the
+/// to what the server has. A network error, a 5xx, 401, 408 or 429 stops the run and leaves the entry for the next run. The pull happens only when the
 /// queue is empty, so it never replaces a row the user changed and the server has not heard about.
 public enum PhoneSync {
     public struct Report: Equatable, Sendable {
@@ -21,7 +21,7 @@ public enum PhoneSync {
         public var pullDone = false
     }
 
-    /// Runs once. Throws on the first network error, 5xx or 401; what was sent and applied until then stays.
+    /// Runs once. Throws on the first network error, 5xx, 401, 408 or 429; what was sent and applied until then stays.
     /// `limit` is the page size to ask for (nil lets the server choose).
     public static func run(database: StandaloneDatabase, client: IronPetClient, queue: PhoneEditQueue, edits: PhoneEdits, limit: Int? = nil,
                            log: @Sendable (String) -> Void = { NSLog("ironpet: %@", $0) }) async throws -> Report {
@@ -31,7 +31,7 @@ public enum PhoneSync {
             do {
                 try await send(edit, client: client, edits: edits)
                 report.sent += 1
-            } catch let ClientError.api(status, _, message) where (400..<500).contains(status) && status != 401 {
+            } catch let ClientError.api(status, _, message) where (400..<500).contains(status) && ![401, 408, 429].contains(status) {
                 log("the server refused a queued edit (\(edit.kind.rawValue) \(edit.target), \(status): \(message)); it is dropped")
                 edits.revert(edit)
                 report.dropped += 1
