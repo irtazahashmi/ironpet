@@ -152,6 +152,8 @@ package final class HostApp {
     private let agentToken: String
     /// The host's secret store: the peer tokens of the sync clients are in it, next to the voice key and the Composio account.
     package let secretStore: any SecretStore
+    /// The change log of the files (threads, meetings, dashboards). `SyncFiles.shared` while this host runs.
+    private let syncLog: SyncFiles
     /// The saved API keys (Settings, API keys). Their values are in `secretStore`, and the features read them through this list.
     package let apiKeys: APIKeys
     /// Drafts replies for a window another computer read (`POST /v1/reply-draft/compose`). The Mac's capture extension gives it the capture store.
@@ -183,6 +185,12 @@ package final class HostApp {
         WritingStyleStore.shared = writingStyle
         ThreadStore.database = database
         MeetingStore.database = database
+        // The change log of the files, as in the Mac app. It is set before `DashboardStore()` below, whose `assignHosts` reads the node
+        // id from it, and the dashboard views, threads and meetings the host saves are logged for the phones that sync. The catch-up of
+        // files saved before this launch is not scheduled here.
+        let syncFiles = SyncFiles(database: database)
+        syncLog = syncFiles
+        SyncFiles.shared = syncFiles
         let config = ConfigStore.shared
         let migration = StorageMigration.run(appSupport: Self.legacyAppSupport, defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }
@@ -551,6 +559,7 @@ package final class HostApp {
     deinit {
         if ThreadStore.database === database { ThreadStore.database = nil }
         if MeetingStore.database === database { MeetingStore.database = nil }
+        if SyncFiles.shared === syncLog { SyncFiles.shared = nil }
     }
 
     /// Ends the polls of the automations file and the dashboard folders, which the host's stores start when they open.
@@ -581,6 +590,8 @@ package final class HostApp {
         await Task.detached { groups.stopAll() }.value
         if ThreadStore.database === database { ThreadStore.database = nil }
         if MeetingStore.database === database { MeetingStore.database = nil }
+        syncLog.waitForDashboardViews()
+        if SyncFiles.shared === syncLog { SyncFiles.shared = nil }
     }
 
     /// A link that pairs a client with this host, with a new single-use code, over plain HTTP on 127.0.0.1. Nil while it does not listen.
