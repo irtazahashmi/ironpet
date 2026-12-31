@@ -272,6 +272,25 @@ def sparkle_dirs(bundle_id, home):
             os.path.join(lib, "HTTPStorages", bundle_id), os.path.join(lib, "Preferences", bundle_id + ".plist")]
 
 
+SPARKLE_STATE_KEYS = ("SULastCheckTime", "SUSkippedVersion")  # SUConstants.m: SULastCheckTimeKey, SUSkippedMinorVersionKey
+FEED_WAIT = 120  # seconds Sparkle gets to read the feed before the script names the click
+FEED_WAIT_AFTER_HINT = 300  # seconds it keeps waiting for the feed after that line
+ARCHIVE_WAIT = 300
+CLICK_HINT = ("Sparkle has not checked yet. In IronPet Desktop, open Settings > General and press Check now, "
+              "then Install Update in Sparkle's window.")
+
+
+def sparkle_reset_commands(bundle_id):
+    """The `defaults delete` commands that make Sparkle 2 see no earlier check (a last check of distantPast), so the scheduled check
+    fires at once. Only Sparkle's own keys are deleted, never the whole domain."""
+    return [["defaults", "delete", bundle_id, key] for key in SPARKLE_STATE_KEYS]
+
+
+def sparkle_keys(defaults_output):
+    """The SU* lines of `defaults read <bundle id>` output."""
+    return [line.strip() for line in defaults_output.splitlines() if line.strip().startswith("SU")]
+
+
 def access_log_paths(log_text):
     """The request paths of the feed server's access log lines."""
     return re.findall(r'"GET (\S+) HTTP', log_text)
@@ -432,6 +451,8 @@ class Signed:
         finally:
             run_cmd(["osascript", "-e", f'tell application id "{self.real_id}" to quit'])
             run_cmd(["defaults", "delete", self.real_id, "SUFeedURL"])
+            for argv in sparkle_reset_commands(self.real_id):
+                run_cmd(argv)
             if self.httpd:
                 self.httpd.shutdown()
             shutil.rmtree(self.tmp, ignore_errors=True)
@@ -460,6 +481,9 @@ class Signed:
         write_feed(feed, os.path.join(feed, os.path.basename(self.args.new)), self.args.key_file, f"http://127.0.0.1:{self.port}")
         self.httpd = serve(feed, self.port, os.path.join(self.tmp, "access.log"))
         run_cmd(["defaults", "write", self.real_id, "SUFeedURL", f"http://127.0.0.1:{self.port}/appcast-desktop.xml"])
+        # An account that opened the old build before has a recent SULastCheckTime, and Sparkle then waits out its 24 hour interval.
+        for argv in sparkle_reset_commands(self.real_id):
+            run_cmd(argv)  # a key that is not set makes `defaults delete` fail, which is fine
 
     def first_run(self):
         # A new account asks "where does IronPet run" before it starts the server. The answer is written first, as the made-up config
@@ -477,8 +501,20 @@ class Signed:
         sc.expect(sc.wait(new_code, 120), "the server printed no pairing code")
         self.token = self.pair_made_up_device(new_code())
         log = os.path.join(self.tmp, "access.log")
-        sc.expect(sc.wait(lambda: "/appcast-desktop.xml" in open(log).read(), 120), "Sparkle did not read the feed")
-        sc.expect(sc.wait(lambda: any(p.endswith(".zip") for p in access_log_paths(open(log).read())), 300), "Sparkle did not download the archive")
+        self.wait_for_sparkle(log)
+
+    def wait_for_sparkle(self, log):
+        def read_feed():
+            return "/appcast-desktop.xml" in open(log).read()
+        read = sc.wait(read_feed, FEED_WAIT)
+        if not read:
+            print(CLICK_HINT)
+            _, state = run_cmd(["defaults", "read", self.real_id])
+            print("Sparkle's state in ai.ironpet.desktop's defaults:\n  " + "\n  ".join(sparkle_keys(state) or ["(no SU keys)"]))
+            read = sc.wait(read_feed, FEED_WAIT_AFTER_HINT)
+        sc.expect(read, "Sparkle did not read the feed")
+        sc.expect(sc.wait(lambda: any(p.endswith(".zip") for p in access_log_paths(open(log).read())), ARCHIVE_WAIT),
+                  "Sparkle did not download the archive")
 
     def quit_and_install(self):
         run_cmd(["osascript", "-e", f'tell application id "{self.real_id}" to quit'])
