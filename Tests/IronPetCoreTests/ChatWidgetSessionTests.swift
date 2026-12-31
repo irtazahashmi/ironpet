@@ -12,7 +12,8 @@ final class ChatWidgetSessionTests: XCTestCase {
     private var deliver: [(AgentEvent) -> Void] = []
     private var threads: URL!
     private var previousThreads: URL!
-    private let thread = "widget-thread"
+    /// The thread the chat minted when the first message was sent.
+    private var thread = "widget-thread"
     private let script = "export default { view(ctx) { return Column([Stat({label: 'Total', value: String(ctx.data.total)})]); } }"
     private let sortScript = """
     export default { view(ctx) {
@@ -48,6 +49,7 @@ final class ChatWidgetSessionTests: XCTestCase {
         XCTAssertEqual(chat.submitLocal("show me totals", files: [], reply: nil), .sent)
         for _ in 0..<200 where deliver.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
         let send = try XCTUnwrap(deliver.last, "the turn did not start")
+        thread = try XCTUnwrap(chat.threadID, "sending a message names the thread")
         send(.session(thread))
     }
 
@@ -358,6 +360,7 @@ final class ChatWidgetSessionTests: XCTestCase {
         let origin = ChatOrigin.telegram(chat: 1)
         XCTAssertEqual(api.chatSession.submit("totals?", from: origin), .sent)
         for _ in 0..<200 where deliver.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        thread = try XCTUnwrap(chat.threadID)
         deliver.last?(.session(thread))
         _ = try await show().get()
         finishTurn()

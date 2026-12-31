@@ -1,6 +1,6 @@
 import Foundation
 
-/// A saved quick-chat thread. `id` is the agent's ACP session id and `workspace` its cwd, so a thread reopens with
+/// A saved quick-chat thread. `id` is the agent's first ACP session id (or a minted UUID when the agent never started one) and `workspace` its cwd, so a thread reopens with
 /// `session/load`. Threads saved before ACP have no `agent` and are skipped.
 package struct ChatThread: Codable, Identifiable {
     package init(
@@ -62,7 +62,8 @@ package struct ChatThread: Codable, Identifiable {
     package var voice: Bool? = nil
 
     /// The agent session the thread runs on now. Nil means `id`, which is how a thread saved before rollover existed
-    /// (and any thread that never rolled over) stores it. `id` itself never changes, so memory search hits stay valid.
+    /// (and any thread that never rolled over) stores it. `id` itself never changes, so memory search hits stay valid. An empty
+    /// string means the agent has not started a session yet: the thread's `id` was minted when its first message was sent.
     package var session: String? = nil
     /// Agent sessions the thread left at a rollover, oldest first. Their transcripts are deleted after the retention period.
     package var previousSessions: [String]? = nil
@@ -107,7 +108,10 @@ package struct ChatThread: Codable, Identifiable {
     package var isAutomationRun: Bool { automation != nil }
 
     /// The agent session id this thread resumes, or nil when a rollover left it waiting for a fresh session.
-    package var activeSession: String? { session ?? (handoff == nil ? id : nil) }
+    package var activeSession: String? {
+        if let session { return session.isEmpty ? nil : session }
+        return handoff == nil ? id : nil
+    }
 }
 
 extension ChatThread {

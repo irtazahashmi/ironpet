@@ -322,6 +322,8 @@ final class TelegramTests: XCTestCase {
             await MainActor.run { emit(.finished(error: nil)) }
         }
         session.submitLocal("busy", files: [], reply: nil)
+        let thread = session.threadID
+        XCTAssertNotNil(thread, "sending a message names the thread")
         for _ in 0..<50 where release == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
         session.isVisible = false
         let before = session.items.map(\.id)
@@ -332,7 +334,7 @@ final class TelegramTests: XCTestCase {
         XCTAssertEqual(session.items.map(\.id), before)
         session.cancel(from: .telegram(chat: 10))
         XCTAssertEqual(session.items.map(\.id), before)
-        XCTAssertEqual(session.threadID, "thread-1")
+        XCTAssertEqual(session.threadID, thread)
         XCTAssertFalse(log.contains { $0.hasPrefix("chat cleared") || $0.hasPrefix("thread ") })
         release?.resume()
     }

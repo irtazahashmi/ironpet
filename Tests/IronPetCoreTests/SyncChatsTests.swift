@@ -263,20 +263,21 @@ final class SyncChatsTests: XCTestCase {
         let end = Date().addingTimeInterval(5)
         while deliver.isEmpty, Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
         let send = try XCTUnwrap(deliver.first)
-        send(.session("live"))
+        let live = try XCTUnwrap(session.threadID)
+        send(.session(live))
         send(.assistant("Hello"))
         // The agent names its session again mid-turn, which saves the thread while the reply streams.
-        send(.session("live"))
+        send(.session(live))
         session.threadSaver.flush()
         a.files.wait()
         let reply = try XCTUnwrap(session.items.last { if case .assistant = $0.kind { true } else { false } })
-        XCTAssertTrue(try chatChanges(a.database, node: a.node, id: "live").filter { $0.entry == reply.id.uuidString }.isEmpty)
+        XCTAssertTrue(try chatChanges(a.database, node: a.node, id: live).filter { $0.entry == reply.id.uuidString }.isEmpty)
 
         send(.assistant(" world"))
         send(.finished(error: nil))
         session.threadSaver.flush()
         a.files.wait()
-        let appends = try chatChanges(a.database, node: a.node, id: "live").filter { $0.entry == reply.id.uuidString }
+        let appends = try chatChanges(a.database, node: a.node, id: live).filter { $0.entry == reply.id.uuidString }
         XCTAssertEqual(appends.count, 1)
         XCTAssertTrue(appends.first?.value.contains("Hello world") == true)
     }

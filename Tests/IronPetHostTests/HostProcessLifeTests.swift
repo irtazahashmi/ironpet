@@ -70,8 +70,8 @@ final class HostProcessLifeTests: XCTestCase {
         return holder.port
     }
 
-    private func start(_ root: URL, port: Int, tick: String = "30") async throws -> HostProcess {
-        let path = root.appendingPathComponent("bin").path + ":" + LoginShell.processPath()
+    private func start(_ root: URL, port: Int, tick: String = "30", agentInstalled: Bool = true) async throws -> HostProcess {
+        let path = agentInstalled ? root.appendingPathComponent("bin").path + ":" + LoginShell.processPath() : "/usr/bin:/bin"
         let host = try HostProcess(root: root.appendingPathComponent("data"), arguments: ["--port", String(port), "--auto-allow"],
                                    environment: ["IRONPET_LOGIN_PATH": path, "IRONPET_AUTOMATION_TICK": tick])
         hosts.append(host)
@@ -198,6 +198,30 @@ final class HostProcessLifeTests: XCTestCase {
         let again = try await runCount(client, id)
         XCTAssertEqual(again, 1)
         _ = second
+    }
+
+    /// #1380: a message the chat showed when the agent never started a session (it is not installed) is still there after a SIGKILL.
+    func testAMessageToAnAgentThatIsNotInstalledSurvivesAKilledHost() async throws {
+        let root = try newRoot()
+        let port = try freePort()
+        let first = try await start(root, port: port, agentInstalled: false)
+        let client = try await pair(first, port: port)
+        let sent = try await client.call("POST", "/v1/chat/current/messages", ["text": "hello from the lost chat", "client_id": UUID().uuidString])
+        XCTAssertTrue((200..<300).contains(sent.status), "\(sent)")
+        var before: [String] = []
+        for _ in 0..<150 where !before.contains(where: { $0.contains("not found") }) {
+            before = Self.itemTexts(try await client.call("GET", "/v1/chat/current").json)
+            if !before.contains(where: { $0.contains("not found") }) { try await Task.sleep(nanoseconds: 200_000_000) }
+        }
+        XCTAssertTrue(before.contains("hello from the lost chat"), "\(before)")
+        XCTAssertTrue(before.contains(where: { $0.contains("not found") }), "\(before)")
+        // Past the saver's delay, then no quit handler runs.
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        first.kill9()
+
+        _ = try await start(root, port: port, agentInstalled: false)
+        let after = try await client.call("GET", "/v1/chat/current")
+        XCTAssertEqual(Self.itemTexts(after.json), before)
     }
 
     private func runCount(_ client: Client, _ id: String) async throws -> Int {
