@@ -306,9 +306,12 @@ package enum RuntimeArchive {
         #if canImport(Darwin)
         try run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path], spawner: spawner)
         #elseif os(Windows)
-        // Windows 10 and later ship bsdtar as tar.exe, which also unpacks zip files.
+        // Windows 10 and later ship bsdtar as tar.exe, which also unpacks zip files. It is taken from System32: a GNU tar earlier on
+        // PATH (Git for Windows) reads "C:" in a path as a host name and fails.
         try fm.createDirectory(at: unpacked, withIntermediateDirectories: true)
-        try run("tar.exe", ["-xf", zip.path, "-C", unpacked.path] + (onlyMember ? [member] : []), spawner: spawner)
+        let systemRoot = ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows"
+        let system32Tar = systemRoot + "\\System32\\tar.exe"
+        try run(fm.fileExists(atPath: system32Tar) ? system32Tar : "tar.exe", ["-xf", zip.path, "-C", unpacked.path] + (onlyMember ? [member] : []), spawner: spawner)
         #else
         try run("/usr/bin/unzip", ["-q", zip.path, "-d", unpacked.path], spawner: spawner)
         #endif
