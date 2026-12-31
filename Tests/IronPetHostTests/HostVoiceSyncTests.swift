@@ -10,8 +10,7 @@ final class HostVoiceSyncTests: XCTestCase {
     private var host: HostApp?
     private var addedTerms: [String] = []
     /// `Paths.root` is fixed for the process, so every host here opens the same database. One secret store keeps the voice key the same,
-    /// or a log sealed by an earlier test's host could not be opened by the next.
-    /// Every host test in this process that logs a voice or a word term uses this store: the log keeps them sealed under its key, and a
+    /// or a log sealed by an earlier test's host could not be opened by the next. Every host test in this process that logs a voice or a word term uses this store: the log keeps them sealed under its key, and a
     /// host with another key could not open them.
     static let secrets = InMemorySecretStore()
 
@@ -44,7 +43,10 @@ final class HostVoiceSyncTests: XCTestCase {
 
     private func poll(_ timeout: TimeInterval = 15, _ condition: @MainActor () throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
-        while try !condition(), Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        while try !condition() {
+            if Date() >= deadline { XCTFail("The condition did not hold within \(timeout) s."); return }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
     }
 
     private func page(_ app: HostApp) throws -> [Change] {
@@ -88,10 +90,14 @@ final class HostVoiceSyncTests: XCTestCase {
     func testASealedVoiceRowStoredBeforeTheHostStartsIsServedOnceTheKeyLoads() async throws {
         let first = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Voice sync host", autoAllowPairing: true), secrets: Self.secrets)
         try await first.start()
+        host = first
         let firstStore = try XCTUnwrap(first.api.meetings.regenerator.voiceStore)
         try await poll { firstStore.keyReady() }
         let voice = try XCTUnwrap(firstStore.enroll(name: "Bo", embedding: (0..<192).map { Float($0 % 5) / 5 + 0.2 }, seconds: 20))
+        // Only the stored voice stays: the log forgets it, so the second host has to log it again once its key loads.
+        try Self.dropRowsSealedByOtherHosts(first)
         await first.stop()
+        host = nil
         AgentRegistry.live = nil
 
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Voice sync host", autoAllowPairing: true), secrets: Self.secrets)
@@ -99,6 +105,7 @@ final class HostVoiceSyncTests: XCTestCase {
         host = app
         let store = try XCTUnwrap(app.api.meetings.regenerator.voiceStore)
         try await poll { store.keyReady() }
+        try await poll { ((try? self.page(app)) ?? []).contains { $0.recordID == voice.id } }
         let changes = try page(app)
         XCTAssertTrue(changes.contains { $0.recordType == SyncLog.voice && $0.recordID == voice.id && $0.field == SyncLog.voiceCentroid }, "\(changes.count) changes")
     }

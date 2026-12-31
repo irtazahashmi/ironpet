@@ -111,7 +111,8 @@ final class HostSyncTests: XCTestCase {
         try HostVoiceSyncTests.dropRowsSealedByOtherHosts(app)
         // A page that holds a sealed voice or word term cannot be read before the voice key has loaded, and the loop then waits for its
         // next round. A host that has voices syncs after the key is in, so the tests wait for it too.
-        if let voices = app.api.meetings.regenerator.voiceStore as VoiceStore? { try await poll { voices.keyReady() } }
+        let voices = app.api.meetings.regenerator.voiceStore
+        try await poll { voices.keyReady() }
         return app
     }
 
