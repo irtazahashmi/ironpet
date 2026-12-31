@@ -26,8 +26,10 @@ final class ACPRuntimeTests: XCTestCase {
         let zip = dir.appendingPathComponent(asset)
         let process = Process()
         #if os(Windows)
-        // Windows 10 and later ship bsdtar as tar.exe, which also writes zip files.
-        process.executableURL = URL(fileURLWithPath: "tar.exe")
+        // Windows 10 and later ship bsdtar as tar.exe, which also writes zip files. The full path is used because a bare name is not
+        // searched on PATH here, and a GNU tar from Git for Windows earlier on PATH cannot write a zip.
+        let systemRoot = ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows"
+        process.executableURL = URL(fileURLWithPath: systemRoot + "\\System32\\tar.exe")
         process.arguments = ["-a", "-c", "-f", zip.path, "-C", source.deletingLastPathComponent().path, folder]
         #else
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
