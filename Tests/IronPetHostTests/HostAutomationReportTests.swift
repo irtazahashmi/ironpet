@@ -150,7 +150,7 @@ final class HostAutomationReportTests: XCTestCase {
         XCTAssertEqual(notices(app, "daily").count, 1, "history: \(history(app, "daily") ?? "none")")
         XCTAssertTrue(notices(app, "daily")[0].contains("The week had 4 merges."))
         XCTAssertNotEqual(history(app, "daily"), "no agent")
-        let started = spawner.recorded.filter { $0.executable.hasSuffix("cursor-agent") || $0.executable.hasSuffix("cursor-agent.exe") }
+        let started = spawner.recorded.filter { let name = $0.executable.lowercased(); return name.hasSuffix("cursor-agent") || name.hasSuffix("cursor-agent.exe") }
         XCTAssertFalse(started.isEmpty, "the run starts the automation's agent through the host's spawner: \(spawner.recorded.map(\.executable))")
         // The agent is told the model and the allowed tools over the protocol, not on its command line.
         let requests = (try? String(contentsOf: requestLog, encoding: .utf8)) ?? ""
