@@ -322,6 +322,9 @@ impl AppState {
         spoken: bool,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.offers_server_actions() {
+            return false;
+        }
         let agent = self.pets.selected_agent();
         let chat = &mut self.pets.slot(&agent).chat;
         let began = if spoken { chat.begin_spoken(text, new_client_id(), files, reply) } else { chat.begin_reply(text, new_client_id(), files, reply) };
@@ -381,6 +384,13 @@ impl AppState {
         crate::phone::remember_host(&pairing.base_url);
         let _ = self.commands.send(Command::UsePairing(Box::new(pairing.clone())));
         cx.notify();
+    }
+
+    /// Whether the controls that change the server's data are offered: sending in chat, changing a task or an automation, dashboard
+    /// actions and Settings writes. False while the server is out of reach, throttled or the app is not paired, which is when
+    /// `connection_notice` has a line to show. The controls come back when the connection does, with no restart.
+    pub fn offers_server_actions(&self) -> bool {
+        self.connection_notice().is_none()
     }
 
     /// The line that says the host is out of reach or the app is not paired, for the windows that list the host's data.
@@ -481,12 +491,18 @@ impl AppState {
 
     /// Sends a new item from the Add a task form.
     pub fn add_task(&self, new: NewTask) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self.commands.send(Command::Tasks(TaskCommand::Add(new)));
     }
 
     /// Ticks an open item at once: the host is told now, and the row stays in its place, crossed out. Nothing waits for the person to
     /// leave the Inbox, so a quit never loses a tick.
     pub fn tick_task(&mut self, id: &str) {
+        if !self.offers_server_actions() {
+            return;
+        }
         if self.tasks.tick(id) {
             let _ = self.commands.send(Command::Tasks(TaskCommand::Complete(id.to_string())));
         }
@@ -494,6 +510,9 @@ impl AppState {
 
     /// Makes an item ticked in this visit open again.
     pub fn reopen_task(&self, id: &str) {
+        if !self.offers_server_actions() {
+            return;
+        }
         if self.tasks.is_ticked(id) {
             let _ = self.commands.send(Command::Tasks(TaskCommand::Reopen(id.to_string())));
         }
@@ -501,6 +520,9 @@ impl AppState {
 
     /// Changes only the due date: `None` clears it, otherwise `yyyy-MM-dd`.
     pub fn set_task_due(&self, id: &str, due: Option<String>) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self.commands.send(Command::Tasks(TaskCommand::SetDue(id.to_string(), due)));
     }
 
@@ -536,18 +558,27 @@ impl AppState {
     }
 
     pub fn delete_task(&self, id: &str) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self
             .commands
             .send(Command::Tasks(TaskCommand::Delete(id.to_string())));
     }
 
     pub fn edit_task(&self, id: &str, edit: TaskEdit) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self
             .commands
             .send(Command::Tasks(TaskCommand::Edit(id.to_string(), edit)));
     }
 
     pub fn set_automation_enabled(&self, id: &str, enabled: bool) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self
             .commands
             .send(Command::Automations(AutomationCommand::SetEnabled {
@@ -558,14 +589,23 @@ impl AppState {
 
     /// Approve on an automation that waits. Only the app on the server's own computer shows the button.
     pub fn approve_automation(&self, id: &str) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self.commands.send(Command::Automations(AutomationCommand::Approve(id.to_string())));
     }
 
     pub fn reject_automation(&self, id: &str) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self.commands.send(Command::Automations(AutomationCommand::Reject(id.to_string())));
     }
 
     pub fn run_automation_now(&self, id: &str) {
+        if !self.offers_server_actions() {
+            return;
+        }
         let _ = self
             .commands
             .send(Command::Automations(AutomationCommand::RunNow(id.to_string())));
@@ -701,6 +741,27 @@ mod tests {
             state.apply(Update::Connection { online: true, detail: None }, cx);
             assert_eq!(state.connection_notice(), None);
             assert_eq!(state.open_tasks(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn the_controls_that_need_the_server_go_while_it_is_unreachable_and_come_back_with_it(cx: &mut gpui::TestAppContext) {
+        let (tx, rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        state.update(cx, |state, cx| {
+            assert!(state.offers_server_actions());
+            state.apply(Update::Connection { online: false, detail: Some("connection refused".into()) }, cx);
+            assert!(!state.offers_server_actions());
+            // A chat send and a task change send nothing, and the draft is kept.
+            assert!(!state.send("hello", Vec::new(), None, cx));
+            state.add_task(NewTask { title: "Call the bank".into(), ..Default::default() });
+            state.delete_task("t1");
+            state.run_automation_now("a1");
+            assert!(rx.try_recv().is_err());
+            state.apply(Update::Connection { online: true, detail: None }, cx);
+            assert!(state.offers_server_actions());
+            state.delete_task("t1");
+            assert!(matches!(rx.try_recv(), Ok(Command::Tasks(TaskCommand::Delete(id))) if id == "t1"));
         });
     }
 
