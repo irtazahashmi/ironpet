@@ -75,7 +75,7 @@ package struct DeviceToolTarget {
 }
 
 /// The tools of the other devices, offered to this Mac's agent through ironpet's MCP, named by device, for example
-/// `macbook_pro__files_read` or `iphone__calendar_events`. 
+/// `macbook_pro__files_read` or `iphone__calendar_events`.
 ///
 /// Reachability decides the list. Every `tools/list` asks each device again and shows the tools of the ones that answered within
 /// `listTimeout`. A call asks the one device for its list first, so a device that dropped fails at once with "not reachable", and

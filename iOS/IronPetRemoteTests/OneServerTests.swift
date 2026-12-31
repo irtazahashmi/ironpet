@@ -218,7 +218,7 @@ final class OneServerTests: XCTestCase {
 
     // MARK: S7
 
-    /// S7: a chat of a leaving computer is read-only, and the phone agent's computer tools and the tool channel use the server only.
+    /// S7: a chat of a leaving computer is read-only, and the tool channel uses the server only.
     func testALeavingComputerIsReadOnlyAndTheToolsUseTheServerOnly() throws {
         let store = try storeWithBoth()
         let model = AppModel(store: store, resumeDefaults: defaults)

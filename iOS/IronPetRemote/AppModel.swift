@@ -6,10 +6,10 @@ import Observation
 @MainActor @Observable
 final class AppModel {
     enum Phase: Equatable {
-        /// No computer is paired. The tabs run on the phone's own data, and Settings pairs one at any time.
+        /// No server is paired. The app shows the pairing screen and "Try the demo", nothing else.
         case unpaired
         case paired(PairedDevice)
-        /// The tabs run against `demo`, a sample Mac inside the app. It lives in memory only, so a relaunch shows the phone's own tabs again.
+        /// The tabs run against `demo`, a sample Mac inside the app. It lives in memory only, so a relaunch shows the pairing screen again.
         case demo
     }
 
