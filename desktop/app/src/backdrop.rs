@@ -58,15 +58,15 @@ thread_local! {
     static TILES: RefCell<HashMap<(u32, u32, u32, i32, i32), Path>> = RefCell::new(HashMap::new());
 }
 
-/// Draws the doodle tile over `bounds`, one copy per 512 pt tile (times `scale`). The tile before the first one is drawn too, because
-/// its doodles reach over the edge.
+/// Draws the doodle tile over `bounds`, one copy per 512 pt tile (times `scale`). The tiles before the first one and after the last one are drawn
+/// too, because their doodles reach over the edge into view.
 fn paint_doodles(ink: u32, opacity: f32, scale: f32, bounds: Bounds<Pixels>, window: &mut Window) {
     let colour = rgba((ink << 8) | (opacity * 255.0).round() as u32);
     let tile = SIZE * scale;
     let rows = (f32::from(bounds.size.height) / tile).ceil() as i32;
     let cols = (f32::from(bounds.size.width) / tile).ceil() as i32;
-    for row in -1..rows {
-        for col in -1..cols {
+    for row in -1..=rows {
+        for col in -1..=cols {
             let key = (scale.to_bits(), f32::from(bounds.origin.x).to_bits(), f32::from(bounds.origin.y).to_bits(), col, row);
             let cached = TILES.with(|t| t.borrow().get(&key).cloned());
             let path = match cached {

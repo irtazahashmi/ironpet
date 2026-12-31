@@ -116,13 +116,13 @@ public struct BuiltInBackgroundView: View, Equatable {
                          with: .linearGradient(Gradient(colors: [Self.color(colors.0), Self.color(colors.1)]),
                                                startPoint: .zero, endPoint: CGPoint(x: size.width * 0.4, y: size.height)))
             guard hasDoodles else { return }
-            // One tile, built once, repeated across the area. The tile before the first one is drawn too, because its doodles
-            // reach over the edge.
+            // One tile, built once, repeated across the area. The tiles before the first one and after the last one are drawn
+            // too, because their doodles reach over the edge into view.
             let tile = CGFloat(ChatDoodleTile.size) * scale
             let path = Self.tilePath(scale: scale)
             let style = StrokeStyle(lineWidth: ChatDoodleTile.lineWidth * max(scale, 0.6), lineCap: .round, lineJoin: .round)
-            for row in -1..<Int((size.height / tile).rounded(.up)) {
-                for col in -1..<Int((size.width / tile).rounded(.up)) {
+            for row in -1...Int((size.height / tile).rounded(.up)) {
+                for col in -1...Int((size.width / tile).rounded(.up)) {
                     let moved = path.applying(CGAffineTransform(translationX: CGFloat(col) * tile, y: CGFloat(row) * tile))
                     context.stroke(moved, with: .color(ink), style: style)
                 }
