@@ -280,4 +280,45 @@ final class StandaloneApplyTests: XCTestCase {
         let database = StandaloneDatabase(directory: directory)
         XCTAssertThrowsError(try database.apply([fromMac(SyncLog.inboxItem, "inbox_1", "title", .set, #""Call""#)]))
     }
+
+    /// S10e of #1392: the server's pull has voices and word terms, and the phone keeps neither. A page with them applies, without
+    /// `SyncSeal.Unavailable`, and the rest of the page lands.
+    func testAPageWithAVoiceAndAWordTermIsAppliedWithoutThemAndTheRestLands() async throws {
+        let database = try phone()
+        let batch = [fromMac(SyncLog.voice, "voice_1", SyncLog.voiceCentroid, .set, "[0.1,0.2,0.3]"),
+                     fromMac(SyncLog.voice, "voice_1", "name", .set, #""Ana""#),
+                     fromMac(SyncLog.inboxItem, "inbox_1", "title", .set, #""Call Anna""#),
+                     fromMac(SyncLog.wordTerm, "langfuse", WordTerms.field, .set, #"{"term":"Langfuse","misheard":[],"source":"user","updated":1}"#)]
+
+        XCTAssertEqual(try database.apply(batch), 1, "only the inbox item won")
+
+        let items = try await LocalInboxRemote(database: database).items()
+        XCTAssertEqual(items.map(\.title), ["Call Anna"])
+        let kept = try database.changes().filter { [SyncLog.voice, SyncLog.wordTerm].contains($0.recordType) }
+        XCTAssertEqual(kept, [], "neither is in the phone's log")
+    }
+
+    /// Migration 665: a phone that logged voices and word terms before this version loses their rows, which are sealed under a key it no
+    /// longer has. Without it, the next push would throw on them.
+    func testAPhoneThatLoggedVoicesAndWordTermsDropsThemAtTheNextOpen() throws {
+        let directory = try newDirectory()
+        do {
+            let old = try Database(path: directory.appendingPathComponent(StandaloneDatabase.fileName),
+                                   migrations: StandaloneDatabase.migrations.filter { $0.version < 665 })
+            try old.write { db in
+                for (index, type) in [SyncLog.voice, SyncLog.wordTerm, SyncLog.inboxItem].enumerated() {
+                    try db.execute("""
+                        INSERT INTO sync_changes(id, node_id, sequence, record_type, record_id, field, op, entry, value, version, agent_id, at)
+                        VALUES(?, 'node_00000000000000bb', ?, ?, 'r', 'f', 'set', NULL, '"v"', '1800000000000-0-node_00000000000000bb', NULL, 1)
+                        """, ["node_00000000000000bb:\(index + 1)", Int64(index + 1), type])
+                    try db.execute("INSERT INTO sync_versions(record_type, record_id, field, version, value) VALUES(?, 'r', 'f', 'v', '\"v\"')", [type])
+                }
+            }
+        }
+        let database = StandaloneDatabase(directory: directory)
+        let logged = try database.database.read { try $0.rows("SELECT record_type FROM sync_changes") }.compactMap { $0[0] as? String }
+        XCTAssertEqual(logged, [SyncLog.inboxItem])
+        let versions = try database.database.read { try $0.rows("SELECT record_type FROM sync_versions") }.compactMap { $0[0] as? String }
+        XCTAssertEqual(versions, [SyncLog.inboxItem])
+    }
 }

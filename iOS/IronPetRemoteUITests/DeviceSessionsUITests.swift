@@ -16,8 +16,8 @@ final class DeviceSessionsUITests: XCTestCase {
         add(attachment)
     }
 
-    /// Opens the Chats list from the menu of the screen that shows: the shared chat screen of a phone session, or the read-only view of
-    /// another device's session.
+    /// Opens the Chats list from the menu of the screen that shows: the shared chat screen of the server's chat, or the read-only view
+    /// of another device's session.
     private func openChats(_ app: XCUIApplication) {
         let shared = element(app, "chat-more-button"), readOnly = element(app, "standalone-menu")
         // One poll for either screen. Waiting 15 s for the shared chat screen first cost the full 15 s whenever a read-only view was open.
@@ -31,7 +31,7 @@ final class DeviceSessionsUITests: XCTestCase {
     }
 
     /// Scenarios 2, 3 and 4 of the brief: the list labels each device's open chat, and a
-    /// session of an unreachable or unpaired Mac is read-only with its notice; New chat starts a phone session.
+    /// session of an unreachable or unpaired Mac is read-only with its notice; New chat goes back to the server's chat.
     func testTheChatsListAndAReadOnlySession() {
         let app = XCUIApplication()
         app.launchArguments = ["--preview-sessions", "--preview-mac-unreachable"]
@@ -40,7 +40,6 @@ final class DeviceSessionsUITests: XCTestCase {
         XCTAssertTrue(element(app, "session-th-1").appears(timeout: 5))
         XCTAssertTrue(element(app, "session-th-1").label.contains("MacBook Pro"), "Mac A's open chat carries its name")
         XCTAssertFalse(element(app, "session-mac-a-old").label.contains("MacBook Pro"), "an older session of Mac A does not")
-        XCTAssertTrue(element(app, "session-phone-1").exists)
         XCTAssertTrue(element(app, "session-mac-b-1").exists)
         screenshot(app, "01a-chats")
 
@@ -57,7 +56,7 @@ final class DeviceSessionsUITests: XCTestCase {
 
         element(app, "session-new-chat").tap()
         XCTAssertTrue(element(app, "session-notice").vanishes(timeout: 5))
-        XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 5), "New chat starts a phone session in the shared chat screen")
+        XCTAssertTrue(app.textViews["chat-input"].appears(timeout: 5), "New chat goes back to the server's own chat")
     }
 
     /// Scenario 1 of the brief: a session of a reachable Mac opens as a chat with that Mac. A message goes into the session by id and the

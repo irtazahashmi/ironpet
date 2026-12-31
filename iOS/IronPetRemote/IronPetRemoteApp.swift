@@ -18,14 +18,17 @@ struct IronPetRemoteApp: App {
             FileOutboxStore.removeAll()
             // Older builds kept the voice button mode between launches. Drop the saved value.
             UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
-            // The phone's own setup, data and keys start empty too.
-            for key in [StandaloneSettings.routingKey, StandaloneSettings.progressKey, StandaloneSettings.answersKey, StandaloneSettings.petKey, StandaloneSettings.petNameKey] { UserDefaults.standard.removeObject(forKey: key) }
-            for provider in AgentProvider.allCases { KeychainAgentKeyStore().removeKey(for: provider) }
-            UserDefaults.standard.removeObject(forKey: PhoneVoiceSettingsStore.key)
+            // The phone's own data starts empty too, and a build that still holds an old agent's keys loses them.
+            for key in [StandaloneSettings.petKey, StandaloneSettings.petNameKey, LegacyAgentCleanup.doneKey, LegacySpeechCleanup.doneKey] { UserDefaults.standard.removeObject(forKey: key) }
             StandaloneAgentModel.removeFiles()
-            for key in [PhoneAgentSettings.providerKey, PhoneAgentSettings.modelKey, StandaloneSettings.phoneAgentKey] { UserDefaults.standard.removeObject(forKey: key) }
         }
         #endif
+        // The requests to forget this phone that a removed Mac had not answered are not kept any more.
+        store.removeLegacyForgets()
+        // Keys and choices of the agent that used to run on the phone go once, whatever the pairing is.
+        LegacyAgentCleanup.run()
+        // The speech models and the voice key of the phone's own voice go the same way.
+        LegacySpeechCleanup.run()
         let model = AppModel(store: store)
         let phone = PhoneCore(model: model)
         _model = State(initialValue: model)
@@ -53,8 +56,8 @@ struct IronPetRemoteApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--preview-devices") {
-                DevicesPreview().preferredColorScheme(Self.forcedScheme)
+            if ProcessInfo.processInfo.arguments.contains("--preview-server") {
+                ServerSectionPreview().preferredColorScheme(Self.forcedScheme)
             } else if ProcessInfo.processInfo.arguments.contains("--preview-sessions") {
                 SessionsPreview().preferredColorScheme(Self.forcedScheme)
             } else {
@@ -69,7 +72,7 @@ struct IronPetRemoteApp: App {
 
 struct RootView: View {
     let model: AppModel
-    /// The agent on the phone, its sync and its voice. One for the app, so the phone's sessions and data are the same behind every tab.
+    /// The phone's data, its sync and its voice. One for the app, so the phone's sessions and data are the same behind every tab.
     let phone: PhoneCore
     @Environment(\.scenePhase) private var scenePhase
 
@@ -78,12 +81,13 @@ struct RootView: View {
         self.phone = phone
     }
 
-    /// The tabs a phase shows. Only the demo gets the sample Mac's live-read tabs: a paired or an unpaired phone shows `AppTabs`.
-    enum Tabs: Equatable { case app, demo }
+    /// What a phase shows. A phone with no server shows the pairing screen and nothing else. Only the demo gets the sample Mac's live-read tabs.
+    enum Tabs: Equatable { case pairing, app, demo }
 
     static func tabs(for phase: AppModel.Phase) -> Tabs {
         switch phase {
-        case .unpaired, .paired: .app
+        case .unpaired: .pairing
+        case .paired: .app
         case .demo: .demo
         }
     }
@@ -91,35 +95,36 @@ struct RootView: View {
     var body: some View {
         Group {
             switch Self.tabs(for: model.phase) {
-            case .app:
-                // The same tabs paired or not. The Mac's live screens join them while a Mac is paired. A new token means a new Mac
-                // connection, so the identity follows the token. A Mac found at a new address (`MacRediscoverer`) also gets a new
-                // connection, because the live screens hold the client they were built with.
-                AppTabs(model: model, phone: phone, pairing: model.device)
-                    .id("\(model.device?.token ?? "")|\(model.device?.endpoint.baseURL.absoluteString ?? "")")
+            case .pairing:
+                UnpairedView(app: model)
                     .sheet(item: Binding(get: { model.problem }, set: { model.problem = $0 })) { problem in
                         ProblemSheet(problem: problem) { model.problem = nil }
                     }
+            case .app:
+                // A new token means a new Mac connection, so the identity follows the token. A Mac found at a new address
+                // (`MacRediscoverer`) also gets a new connection, because the live screens hold the client they were built with.
+                if let device = model.device {
+                    AppTabs(model: model, phone: phone, pairing: device)
+                        .id("\(device.token)|\(device.endpoint.baseURL.absoluteString)")
+                }
             case .demo:
                 if let demo = model.demo { DemoTabs(model: model, demo: demo).id(demo.host) }
             }
         }
-        // The phone syncs its data with each paired Mac: when the app opens and each time it comes back to the front. The loop also runs
-        // every 60 s and shortly after each change made on the phone. The demo's sample Mac syncs nothing.
+        // The phone sends its edits to its server and pulls what changed there: when the app opens and each time it comes back to the
+        // front. A run also happens every 60 s and shortly after each edit. The demo's sample Mac syncs nothing.
         // The tool channels follow the same rule, so a Mac reaches the phone's tools only while the app is in front.
-        .onAppear {
-            phone.sync.start(); phone.toolLinks.start()
-            // A launch in the background for the Action button shows the view too. The model load (CoreML compile) would run beside the
-            // intent before its Live Activity shows, and the system ends the process (#964). The change to .active loads them later.
-            if scenePhase == .active { phone.voice.warmModels() }
-        }
+        .onAppear { phone.sync.start(); phone.toolLinks.start() }
         .onDisappear { phone.sync.stop(); phone.toolLinks.stop() }
-        // A Mac paired or removed in Settings, or a token renewed, gets its loop started or stopped here.
-        .onChange(of: model.syncDevices) { _, devices in phone.sync.follow(devices); phone.toolLinks.follow(model.server.map { [$0] } ?? []) }
+        // A server paired or removed in Settings, or a token renewed, starts the next run against it with its own queue.
+        .onChange(of: model.server) { _, server in
+            phone.sync.followPairing()
+            phone.toolLinks.follow(server.map { [$0] } ?? [])
+            phone.sync.syncNow()
+        }
         .onChange(of: scenePhase) { _, next in
-            phone.voice.sceneChanged("\(next)")
             switch next {
-            case .active: phone.sync.start(); phone.toolLinks.start(); phone.voice.warmModels()
+            case .active: phone.sync.start(); phone.toolLinks.start()
             case .background:
                 phone.sync.stop(); phone.toolLinks.stop()
                 BackgroundFlush.application.flush()

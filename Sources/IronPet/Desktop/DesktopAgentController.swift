@@ -665,6 +665,7 @@ final class DesktopAgentController {
         warmMic()
         // With Desktop control on, the speech model loads in the background at launch. This never opens the mic.
         guard !liveReady, !liveWarming, config().desktopControl.enabled,
+              OnDeviceVoiceModels.shared.transcriptionReady,
               let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
         liveWarming = true
         OnDeviceVoiceModels.shared.desktopPreparing = true

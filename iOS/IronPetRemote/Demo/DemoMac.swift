@@ -24,7 +24,7 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
     var baseURL: URL { URL(string: "https://\(host)")! }
     /// Where the demo's tabs keep files (the pet's sheet, meeting queues). `shutdown` deletes it.
     let folder: URL
-    /// The phone agent's provider and model while the demo runs. `shutdown` deletes the domain.
+    /// The defaults the demo's screens read while it runs. `shutdown` deletes the domain.
     static let defaultsSuite = "dev.ironpet.demo"
     let defaults: UserDefaults
     /// How long the agent "thinks" before a reply starts, and the pause between streamed pieces. Tests shorten them.

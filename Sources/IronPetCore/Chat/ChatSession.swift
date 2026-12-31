@@ -563,7 +563,10 @@ package final class ChatSession {
     package var quietReply: (String) -> [String]? = { _ in nil }
     private var turnOrigin: ChatOrigin?
 
-    /// The IronPet thread. It is the first agent session's id and never changes, so memory search hits stay valid.
+    /// The IronPet thread. It is the first agent session's id and never changes, so memory search hits stay valid. A chat whose
+    /// agent has not started a session yet (the agent is not installed, or failed to start) gets a new lowercase UUID string
+    /// when its first message is sent, so the message is saved. That id then stays the thread's id, and the agent's first
+    /// session is recorded as the thread's `session`.
     package private(set) var threadID: String? {
         didSet {
             if let openThreads {
@@ -1205,7 +1208,8 @@ package final class ChatSession {
             thread.job = earlier.job
             thread.voice = earlier.voice
         }
-        thread.session = agentSessionID == threadID ? nil : agentSessionID
+        // An empty session marks a thread whose agent has not started one (`ChatThread.activeSession`).
+        thread.session = agentSessionID == threadID ? nil : agentSessionID ?? (pendingHandoff == nil ? "" : nil)
         thread.previousSessions = previousSessions.isEmpty ? nil : previousSessions
         thread.handoff = pendingHandoff
         // The reply still streaming is logged once, with its final text, by the save at the end of the turn.
@@ -1365,6 +1369,11 @@ package final class ChatSession {
             var user = Item(id: itemID ?? UUID(), kind: .user(prompt), origin: origin, reply: reply, selection: selection, sender: sender, handover: handover)
             user.answeredBy = answeringModelName(modelForTurn)
             items.append(user)
+            // The agent may fail before it names a session, and the message must survive that and a hard stop of the server.
+            if threadID == nil {
+                threadID = UUID().uuidString.lowercased()
+                saveThread()
+            }
         }
         // The first turn of every new agent session carries the memory notes. Building them and recalling the memories for this message read
         // the memory store, so `run` does both off the main actor after the message is on screen. What they need from this actor is taken here.
@@ -2046,24 +2055,35 @@ package final class ChatSession {
         run(turn)
     }
 
-    /// The user allowed the one-time Bun download.
+    /// Shows the download offer for `name`, as when an adapter finds no runtime.
+    package func offerRuntime(for name: String) { runtimeOffer = name }
+
+    /// The setups the Install button runs. Tests replace them.
+    package var claudeSetup: ClaudeAgentSetup = .shared
+    package var builtinSetup: BuiltinAgentSetup = .shared
+
+    /// The user allowed the one-time runtime download (Node.js on Windows, Bun elsewhere).
     package func installRuntime() {
         guard runtimeOffer != nil, !installingRuntime else { return }
         installingRuntime = true
         Task {
             defer { installingRuntime = false }
             if agent.builtin {
-                // A failure stays on the card with its reason and a retry button, so the user can retry or pick another agent.
-                if await BuiltinAgentSetup.shared.install() {
+                // The offer stays after a failure, so Install works again, and the chat shows the reason.
+                if await builtinSetup.install() {
                     runtimeOffer = nil
                     retryAfterFix()
+                } else if case .failed(let why) = builtinSetup.state {
+                    reportInstallFailure(why)
                 }
                 return
             }
             if agent.id == ClaudeAgent.id {
-                if await ClaudeAgentSetup.shared.install() {
+                if await claudeSetup.install() {
                     runtimeOffer = nil
                     retryAfterFix()
+                } else if case .failed(let why) = claudeSetup.state {
+                    reportInstallFailure(why)
                 }
                 return
             }
@@ -2075,8 +2095,14 @@ package final class ChatSession {
                 runtimeOffer = nil
                 items.append(Item(kind: .error(error.localizedDescription)))
                 state = .failed
+                saveThread()
             }
         }
+    }
+
+    private func reportInstallFailure(_ why: String) {
+        NSLog("ironpet: installing the runtime for \(agent.name) failed: \(why)")
+        items.append(Item(kind: .error(why)))
     }
 
     package func declineRuntime() {
@@ -2085,6 +2111,7 @@ package final class ChatSession {
             BuiltinAgentSetup.shared.dismissFailure()
             items.append(Item(kind: .error("The built-in agent is not downloaded. Pick another agent, or send again to download it.")))
             state = .failed
+            saveThread()
             return
         }
         if agent.id == ClaudeAgent.id {
@@ -2094,10 +2121,12 @@ package final class ChatSession {
                 : "Claude Code needs Node 22 or newer, or the Bun download. Install Node, then send again."
             items.append(Item(kind: .error(message)))
             state = .failed
+            saveThread()
             return
         }
         items.append(Item(kind: .error("\(agent.name) needs Node 22 or newer, or the Bun download. Install Node, then send again.")))
         state = .failed
+        saveThread()
     }
 
     package func signIn(_ method: AuthMethod, inTerminal: Bool = false) {
@@ -2196,6 +2225,7 @@ package final class ChatSession {
             signInOptions = methods
             items.append(Item(kind: .error("\(agent.name) needs you to sign in.")))
             state = .failed
+            saveThread()
             let message = "\(agent.name) needs you to sign in on \(ThisMachine.phrase())."
             finishTurn(error: message)
             restoreQueue(reason: message)

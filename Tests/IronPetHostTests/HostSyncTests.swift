@@ -11,7 +11,8 @@ import XCTest
 /// A secret store that can be locked: a read without a prompt then throws `interactionNeeded`, as the Keychain does after an update
 /// changed the app's signature. It counts the reads that were allowed to show a dialog.
 private final class LockableSecrets: SecretStore, @unchecked Sendable {
-    private let inner = InMemorySecretStore()
+    /// The store every host test that touches voices shares, so the voice key is the same in each (see `HostVoiceSyncTests.secrets`).
+    private let inner = HostVoiceSyncTests.secrets
     private let lock = NSLock()
     private var isLocked = false
     private var prompted = 0
@@ -107,6 +108,11 @@ final class HostSyncTests: XCTestCase {
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Sync host", autoAllowPairing: true), secrets: secrets)
         try await app.start()
         host = app
+        try HostVoiceSyncTests.dropRowsSealedByOtherHosts(app)
+        // A page that holds a sealed voice or word term cannot be read before the voice key has loaded, and the loop then waits for its
+        // next round. A host that has voices syncs after the key is in, so the tests wait for it too.
+        let voices = app.api.meetings.regenerator.voiceStore
+        try await poll { voices.keyReady() }
         return app
     }
 
@@ -150,9 +156,25 @@ final class HostSyncTests: XCTestCase {
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    /// #1391: `POST /v1/sync/changes` over HTTP passes a sealed voice row, because the host attaches `SyncVoices` and opens it with its key.
+    func testTheSyncRouteAnswersPastASealedVoiceOfTheHost() async throws {
+        let app = try await startHost(secrets: HostVoiceSyncTests.secrets)
+        let store = try XCTUnwrap(app.api.meetings.regenerator.voiceStore)
+        try await poll { store.keyReady() }
+        XCTAssertNotNil(store.enroll(name: "Ana", embedding: (0..<192).map { Float($0 % 7) / 7 + 0.1 }, seconds: 20))
+        defer { store.forgetAll() }
+        let paired = try await PairingFlow(link: try XCTUnwrap(app.pairingLink()), deviceName: "Sync phone \(UUID().uuidString.prefix(6))",
+                                           nodeID: nil, kind: .windows, pollInterval: .milliseconds(50)).run()
+        let client = IronPetClient(endpoint: paired.endpoint, token: paired.token)
+        let page = try await client.syncChanges(since: [:], limit: 1000)
+        let centroid = try XCTUnwrap(page.changes.first { $0.recordType == SyncLog.voice && $0.field == SyncLog.voiceCentroid })
+        XCTAssertFalse(centroid.value.isEmpty)
+        XCTAssertNotEqual(centroid.value, "null")
+    }
+
     /// S1: a task added on either server shows up on the other.
     func testATaskAddedOnEitherServerReachesTheOther() async throws {
-        let app = try await startHost(secrets: InMemorySecretStore())
+        let app = try await startHost(secrets: HostVoiceSyncTests.secrets)
         let node = try await startPeer()
         suggest(app.api, "Reply to Maya", key: "a")
         suggest(node.api, "Book the venue", key: "b")
@@ -209,7 +231,7 @@ final class HostSyncTests: XCTestCase {
 
     /// S3: while the host is stopped nothing syncs, and the first round after it starts brings what waited.
     func testNothingSyncsWhileTheServerIsStoppedAndTheNextRoundSucceedsAfterItStarts() async throws {
-        let app = try await startHost(secrets: InMemorySecretStore())
+        let app = try await startHost(secrets: HostVoiceSyncTests.secrets)
         let node = try await startPeer()
         _ = try await pairHost(app, to: node)
         let clients = try XCTUnwrap(app.api.syncClients)

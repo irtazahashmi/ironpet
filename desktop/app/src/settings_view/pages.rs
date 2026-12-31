@@ -83,8 +83,6 @@ const AUTO_APPROVE_NOTE: &str = "Scripts a pet writes can run shell commands wit
 const AUTO_FIX_NOTE: &str = "When a poll, script, shell command or prompt fails, ironpet sends the error to the current chat and asks your pet to fix it with the automation tools. Changes to a command, script or prompt still wait for your Approve. At most one request per automation every 6 hours, and only after it has run fine since the last one.";
 const REMOTE_NOTE: &str = "Off by default. When on, this app listens on the address you pick below over HTTPS, so a phone can pair with the host. A paired device with its own token can read and change your Inbox, and anything else that reaches the port is refused without one. On a public Wi-Fi, others on that network can reach the pairing endpoint, so keep it off there. Turning it off closes the port and every open connection, and paired devices stay paired. Phones can reach the host only while this app runs.";
 const PAIR_CODE_NOTE: &str = "A phone that cannot scan shows six digits while it waits. Type them here and the phone gets its Allow request.";
-const PAIR_MAC_NOTE: &str = "On the other Mac, open Settings, Devices, press Copy pairing link and paste it here. The other Mac then shows an Allow request.";
-const JOB_HOST_NOTE: &str = "The inbox scan, inbox review, memory digest and writing style learning run on one machine. The others take the choice with their next sync.";
 const WEEKLY_REVIEW_NOTE: &str = "Once a week your agent reads the time ledger and what screen capture saw, finds the routines that cost the most time, and posts one report to the chat with a way to make each one faster. The agent can only read: it cannot change files, tasks or automations, or send anything. The report stays on the host.";
 const PROJECT_RULES_NOTE: &str = "The first matching rule files the time under that project. An address pattern such as github.com/acme/* counts every page under it as the project. An app name or bundle id counts everything in that app. Agents read the result with time_report and group_by project.";
 const FIXED_KEY_NOTE: &str = "Typing key, can't be changed";
@@ -321,7 +319,6 @@ impl SettingsView {
             cx.observe(input, |_, _, cx| cx.notify()).detach();
         }
         let pair_code = cx.new(|cx| TextInput::new("123456 or the link on the phone", cx));
-        let pair_link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
         let server_link = cx.new(|cx| TextInput::new("ironpet://pair?\u{2026}", cx));
         let speech_model = plain("mlx-community/Kokoro-82M-bf16", cx);
         let speech_voice = plain("am_puck", cx);
@@ -362,7 +359,6 @@ impl SettingsView {
         on_enter(cx, &stored_voice_key, |t, cx| t.enter_voice_key(cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
-        on_enter(cx, &pair_link, |t, cx| t.submit_pair_link(cx));
         on_enter(cx, &server_link, |t, cx| t.connect_server(cx));
         on_enter(cx, &machine_name, |t, cx| t.save_text("remote.machineName", cx));
         on_enter(cx, &remote_custom, |t, cx| t.save_custom_address(cx));
@@ -429,7 +425,6 @@ impl SettingsView {
             voice_rename,
             stored_voice_key,
             rule_project,
-            pair_link,
             server_link,
             new_word,
             new_misheard,
@@ -1319,27 +1314,6 @@ impl SettingsView {
         });
     }
 
-    fn submit_pair_link(&mut self, cx: &mut Context<Self>) {
-        let link = self.inputs.pair_link.read(cx).text().to_string();
-        if link.trim().is_empty() {
-            return;
-        }
-        self.pairing_busy = true;
-        self.pages.devices.pair_note = Some((true, "Waiting for the other Mac. Press Allow there.".into()));
-        cx.notify();
-        self.run_pages(cx, move |pages, client| {
-            pages.devices.pair_mac(client, &link);
-            Effect::PairDone
-        });
-    }
-
-    fn pick_job_host(&mut self, node: String, cx: &mut Context<Self>) {
-        self.run_pages(cx, move |pages, client| {
-            pages.devices.pick_job_host(client, &node);
-            Effect::None
-        });
-    }
-
     fn revoke_device(&mut self, id: String, cx: &mut Context<Self>) {
         self.run_pages(cx, move |pages, client| {
             pages.devices.revoke(client, &id);
@@ -1436,28 +1410,7 @@ impl SettingsView {
         if rows.is_empty() {
             rows.push(muted(NO_DEVICES).py_2());
         }
-        // Pair with another Mac and Pair with a code: a row with its help and a button that opens the field.
-        let busy = self.pairing_busy;
-        rows.push(self.pair_action_row(
-            "Pair with another Mac",
-            PAIR_MAC_NOTE,
-            "Pair\u{2026}",
-            self.pair_mac_open,
-            "pair-mac-open",
-            self.inputs.pair_link.clone(),
-            "pair-mac-go",
-            if busy { "Waiting\u{2026}" } else { "Pair" },
-            cx,
-            |this, cx| {
-                this.pair_mac_open = !this.pair_mac_open;
-                cx.notify();
-            },
-            |this, cx| {
-                if !this.pairing_busy {
-                    this.submit_pair_link(cx)
-                }
-            },
-        ));
+        // Pair with a code: a row with its help and a button that opens the field.
         rows.push(self.pair_action_row(
             "Pair with a code",
             PAIR_CODE_NOTE,
@@ -1509,13 +1462,10 @@ impl SettingsView {
         }
         let machine = self.pages.form.text("remote.machineName").filter(|n| !n.trim().is_empty()).unwrap_or("this PC").to_string();
         sections.push(group_with(Some(format!("Devices paired with {machine}").into()), rows, Some(SCREEN_TEXT_HELP.to_string())));
-        if let Some(group) = self.job_host_group(cx) {
-            sections.push(group);
-        }
         sections
     }
 
-    /// One row of "Pair with ...": the title with its help, a button that opens the field, and the field with its own button.
+    /// One row of "Pair with a code": the title with its help, a button that opens the field, and the field with its own button.
     #[allow(clippy::too_many_arguments)]
     fn pair_action_row(
         &self,
@@ -1551,25 +1501,6 @@ impl SettingsView {
             );
         }
         row
-    }
-
-    /// Background jobs: which machine runs the inbox scan, memory digest and the like. Hidden when the host has no choices.
-    fn job_host_group(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let p = ui::palette();
-        let hosts = match self.pages.devices.job_hosts.as_ref()? {
-            Ok(hosts) => hosts,
-            Err(message) => return Some(group(Some("Background jobs"), vec![muted(message.clone()).py_2()], None)),
-        };
-        let chosen = hosts.choices.iter().find(|c| c.host).map(|c| c.node.clone()).unwrap_or_default();
-        let options: Vec<(String, String)> = hosts
-            .choices
-            .iter()
-            .map(|c| (c.node.clone(), if c.this_mac { format!("{} (this PC)", c.name) } else { c.name.clone() }))
-            .collect();
-        let picker = self.select(SharedString::from("select-job-host"), &chosen, options, true, cx, |this, node, cx| this.pick_job_host(node, cx));
-        let status = if hosts.runs_jobs { "This PC runs them." } else { "Another machine runs them." };
-        let _ = p;
-        Some(group(Some("Background jobs"), vec![line("Run on", None, picker), muted(status).py_1()], Some(JOB_HOST_NOTE.to_string())))
     }
 
     /// Pair this PC: the name, the address phones use, and the QR code with its buttons.
@@ -2847,6 +2778,13 @@ impl SettingsView {
 
     pub(super) fn toggle(&mut self, key: &'static str, cx: &mut Context<Self>) {
         self.local_error = None;
+        // Turning Screen capture or Desktop control on asks macOS now, while the person is at the page. The value is read before the
+        // write, which runs on another context. Each ask happens once per run of the app and only while not allowed.
+        let asks = ironpet_shell_core::desktop_agent_settings::permission_asks(key, !self.pages.form.bool(key));
+        let service = ironpet_shell_core::device_tools::service::global();
+        for ask in asks {
+            service.ask_for(*ask);
+        }
         self.run_pages(cx, move |pages, client| {
             pages.form.toggle(client, key);
             Effect::None

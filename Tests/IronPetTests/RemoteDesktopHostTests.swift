@@ -1179,7 +1179,7 @@ final class RemoteDesktopActionTests: XCTestCase {
     }
 
     func testEveryActionRefusesOtherDevices() async throws {
-        for (method, path) in [("POST", "/v1/memory/facts"), ("GET", "/v1/memory/export"), ("POST", "/v1/memory/forget-all"), ("POST", "/v1/journal/clear"), ("POST", "/v1/memory/cleanup"), ("GET", "/v1/memory/pages/x/details"), ("POST", "/v1/memory/pages/x/rename"), ("POST", "/v1/memory/pages/x/merge"), ("POST", "/v1/memory/facts/x/edit"), ("POST", "/v1/memory/user/remove"), ("POST", "/v1/memory/cleanup/apply"), ("POST", "/v1/memory/cleanup/skip"),
+        for (method, path) in [("GET", "/v1/memory/export"), ("POST", "/v1/memory/forget-all"), ("POST", "/v1/journal/clear"), ("POST", "/v1/memory/cleanup"), ("GET", "/v1/memory/pages/x/details"), ("POST", "/v1/memory/pages/x/rename"), ("POST", "/v1/memory/pages/x/merge"), ("POST", "/v1/memory/user/remove"), ("POST", "/v1/memory/cleanup/apply"), ("POST", "/v1/memory/cleanup/skip"),
                                ("POST", "/v1/screen/captures/delete"), ("POST", "/v1/screen/resume"), ("POST", "/v1/inbox/review"), ("POST", "/v1/settings/voice-test")] {
             let reply = try await call(method, path, as: phone, method == "POST" ? ["confirm": true, "page": "me", "text": "x"] : nil)
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
@@ -1196,6 +1196,25 @@ final class RemoteDesktopActionTests: XCTestCase {
         let export = try await call("GET", "/v1/memory/export", as: desktop)
         let files = try XCTUnwrap(export.json["files"] as? [[String: Any]])
         XCTAssertTrue(files.contains { ($0["name"] as? String) == "me.md" && ($0["content"] as? String)?.contains("weekdays, 9 to 6") == true }, "\(files)")
+    }
+
+    func testAPhoneAddsAndEditsANoteAndARepeatedAddWithTheSameIDAddsOne() async throws {
+        let id = "claim_0123456789ab"
+        let first = try await call("POST", "/v1/memory/facts", as: phone, ["page": "me", "text": "Likes oat milk", "id": id])
+        XCTAssertEqual(first.status, 200, String(decoding: first.data, as: UTF8.self))
+        let again = try await call("POST", "/v1/memory/facts", as: phone, ["page": "me", "text": "Likes oat milk", "id": id])
+        XCTAssertEqual(again.status, 200, String(decoding: again.data, as: UTF8.self))
+        XCTAssertEqual(again.json["ref"] as? String, first.json["ref"] as? String)
+        let bad = try await call("POST", "/v1/memory/facts", as: phone, ["page": "me", "text": "Other", "id": "inbox_0123456789ab"])
+        XCTAssertEqual(bad.status, 400)
+        let ref = try XCTUnwrap(first.json["ref"] as? String)
+        let edited = try await call("POST", "/v1/memory/facts/\(ref)/edit", as: phone, ["text": "Likes soy milk"])
+        XCTAssertEqual(edited.status, 200, String(decoding: edited.data, as: UTF8.self))
+        XCTAssertEqual(edited.json["text"] as? String, "Likes soy milk")
+        let export = try await call("GET", "/v1/memory/export", as: desktop)
+        let files = try XCTUnwrap(export.json["files"] as? [[String: Any]])
+        let content = try XCTUnwrap(files.first { ($0["name"] as? String) == "me.md" }?["content"] as? String)
+        XCTAssertEqual(content.components(separatedBy: "milk").count - 1, 1, content)
     }
 
     func testTheCleanupProposesAndOnlyTheDesktopApprovesWhatItFound() async throws {

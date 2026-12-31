@@ -157,12 +157,6 @@ pub trait PagesHost {
     fn devices_short_code(&self, _code: &str) -> Result<(bool, String), String> {
         Err("Pairing is not available on this host.".into())
     }
-    fn devices_pair_mac(&self, _link: &str) -> Result<String, String> {
-        Err("Syncing with another Mac is not available on this host.".into())
-    }
-    fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
-        Err("The background jobs host is not available on this host.".into())
-    }
     /// The bundled skills and their state on the server's computer. `Ok(None)` is a server that has no such route.
     fn skills(&self) -> Result<Option<crate::skills::SkillsList>, String> {
         Ok(None)
@@ -175,9 +169,6 @@ pub trait PagesHost {
     }
     fn set_skills_auto_update(&self, _on: bool) -> Result<crate::skills::SkillsList, String> {
         Err("Skills are not available on this host.".into())
-    }
-    fn set_job_host(&self, _node: &str) -> Result<crate::devices::JobHosts, String> {
-        Err("The background jobs host is not available on this host.".into())
     }
     /// Where sessions open and which agents are watched. `Ok(None)` is a server that is too old to know the route.
     fn session_settings(&self) -> Result<Option<crate::watch_sessions::SessionSettings>, String> {
@@ -515,12 +506,6 @@ impl PagesHost for Client {
     fn devices_short_code(&self, code: &str) -> Result<(bool, String), String> {
         Client::devices_short_code(self, code).map_err(|e| host_message(&e))
     }
-    fn devices_pair_mac(&self, link: &str) -> Result<String, String> {
-        Client::devices_pair_mac(self, link).map_err(|e| host_message(&e))
-    }
-    fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
-        Client::job_host(self).map_err(|e| host_message(&e))
-    }
     fn skills(&self) -> Result<Option<crate::skills::SkillsList>, String> {
         Client::skills(self).map_err(|e| host_message(&e))
     }
@@ -532,9 +517,6 @@ impl PagesHost for Client {
     }
     fn set_skills_auto_update(&self, on: bool) -> Result<crate::skills::SkillsList, String> {
         Client::set_skills_auto_update(self, on).map_err(|e| host_message(&e))
-    }
-    fn set_job_host(&self, node: &str) -> Result<crate::devices::JobHosts, String> {
-        Client::set_job_host(self, node).map_err(|e| host_message(&e))
     }
     fn session_settings(&self) -> Result<Option<crate::watch_sessions::SessionSettings>, String> {
         Client::session_settings(self).map_err(|e| host_message(&e))
@@ -818,10 +800,7 @@ impl PagesModel {
                 self.connections.load_catalog(host);
             }
             SettingsTab::Usage => self.usage.load(host),
-            SettingsTab::Devices => {
-                self.devices.load(host);
-                self.devices.load_job_hosts(host);
-            }
+            SettingsTab::Devices => self.devices.load(host),
             SettingsTab::Integrations => {
                 self.form.load(host);
                 self.telegram.load(host);

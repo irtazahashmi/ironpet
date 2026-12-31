@@ -124,7 +124,7 @@ final class DeviceSessionsTests: XCTestCase {
 
     /// Mockup 01a: the list holds the phone's sessions and Mac A's, newest first, and each device's open chat names its device.
     func testTheChatsListHoldsEveryDevicesSessionsWithTheirLabels() throws {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         agent.chats.save(StoredConversation(id: "mine", updated: Date(timeIntervalSince1970: 1_700_000_000), messages: [.init(role: .user, text: "Plan coupons")]))
         _ = try agent.database.apply(macSession("mac-open", title: "Fix outbox delete flake", items: [("u1", "user", "Why does it flake?")], current: true)
                                      + macSession("mac-old", title: "Review PR comments", items: [("u2", "user", "Group them")], wall: 1_600_000_000_000))
@@ -143,7 +143,7 @@ final class DeviceSessionsTests: XCTestCase {
 
     /// Decision 8: the phone deletes only its own sessions. A Mac session stays, and nothing of it is logged.
     func testOnlyThePhonesOwnSessionsCanBeDeleted() throws {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         agent.chats.save(StoredConversation(id: "mine", messages: [.init(role: .user, text: "Hi")]))
         _ = try agent.database.apply(macSession("mac-1", title: "From the Mac", items: [("u1", "user", "Hello")]))
         let logged = try agent.database.changes().count
@@ -155,21 +155,17 @@ final class DeviceSessionsTests: XCTestCase {
         XCTAssertTrue(try agent.database.changes().contains { $0.recordID == "mine" && $0.op == .delete }, "the delete reaches the Macs")
     }
 
-    /// Opening a Mac session shows it beside the phone's own chat, which stays as it was; New chat leaves it for a phone session.
-    func testOpeningAMacSessionKeepsThePhonesOwnChat() throws {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
-        agent.chats.save(StoredConversation(id: "mine", messages: [.init(role: .user, text: "Hi")]))
-        agent.open(sessionID: "mine")
+    /// Opening a Mac session shows it read-only, and closing it leaves the session screen.
+    func testOpeningAMacSessionShowsItAndClosingLeavesIt() throws {
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         _ = try agent.database.apply(macSession("mac-1", title: "From the Mac", items: [("u1", "user", "Hello"), ("s1", "screenshot", "/tmp/shot.png")]))
         agent.open(sessionID: "mac-1")
         XCTAssertEqual(agent.syncedSession?.id, "mac-1")
         XCTAssertEqual(agent.syncedSession?.messages.last?.image, SyncedImage(node: mac, session: "mac-1", item: "s1"),
                        "the screenshot stays on the Mac; the line names it")
-        XCTAssertEqual(agent.messages.map(\.text), ["Hi"])
         XCTAssertEqual(agent.chats.agentID(of: "mac-1"), "agent_default")
-        agent.newConversation()
+        agent.closeSyncedSession()
         XCTAssertNil(agent.syncedSession)
-        XCTAssertTrue(agent.messages.isEmpty)
     }
 
     // MARK: Chatting in a Mac session

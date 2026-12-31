@@ -42,7 +42,7 @@ final class DashboardsOfflineTests: XCTestCase {
 
     /// A phone that has synced one dashboard, with the view the Mac last rendered.
     private func syncedPhone(view: DashboardNode?) throws -> StandaloneAgentModel {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         var batch = [change("work", "title", #""Work""#), change("work", "icon", #""chart.bar""#), change("work", "color", #""green""#),
                      change("work", "count", "false")]
         if let view {

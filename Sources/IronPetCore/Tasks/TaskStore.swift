@@ -354,7 +354,7 @@ package final class TaskStore {
     /// The one path every draft takes. `scope` is the automation id or `agent:<kind>` the draft's id belongs to, nil for meetings.
     /// `agentID` is the agent the change log names as the writer.
     private func file(_ drafts: [TaskSuggestion.Draft], origin: TaskSuggestion.Origin, scope: String?, sourceRef: String?, kind: TaskSource,
-                      ref: String, agentID: AgentID? = .default) -> [SuggestFiling] {
+                      ref: String, agentID: AgentID? = .default, fixedID: String? = nil) -> [SuggestFiling] {
         // Compared by `ActionItems.normalized`, so a regenerated summary that words an item with another case, spacing or
         // closing full stop does not offer it a second time.
         let time = now()
@@ -434,7 +434,7 @@ package final class TaskStore {
                 continue
             }
             // A random id, so two devices that file the same title never pick the same id. Items from before keep their slug ids.
-            let id = RecordID.make(.inbox, taken: { taken.contains($0) })
+            let id = fixedID.flatMap { taken.contains($0) ? nil : $0 } ?? RecordID.make(.inbox, taken: { taken.contains($0) })
             taken.insert(id)
             let waitingOn = draft.waitingOn.flatMap { try? TaskValidator.waitingOn(String($0.prefix(TaskValidator.maxWaitingOn))) }
             let reference: [String: Any]
@@ -743,13 +743,18 @@ package final class TaskStore {
     /// Adds an item the user typed in the app. It goes through the same path as an agent's item, so the title must not already be in
     /// the inbox, and the change log names no agent.
     @discardableResult
-    package func addByHand(title: String, notes: String = "", due: String? = nil, labels: [String] = []) throws -> TaskSuggestion {
+    package func addByHand(title: String, notes: String = "", due: String? = nil, labels: [String] = [], id: String? = nil) throws -> TaskSuggestion {
+        if let id {
+            guard RecordID.parse(id)?.kind == .inbox else { throw TaskError(message: "id must look like inbox_ followed by hex digits") }
+            // A client that sends the same id again gets the item it made, so a retried delivery adds nothing.
+            if let existing = suggestions.first(where: { $0.id == id }) { return existing }
+        }
         let draft = TaskSuggestion.Draft(key: "user:\(UUID().uuidString)", title: try TaskValidator.title(title),
                                          due: try Self.validDue(due, keeping: nil), notes: try TaskValidator.notes(notes),
                                          labels: InboxLabels.clean(labels))
         let reason = TaskRef.text(["ref": "inbox", "reason": "Added by hand in the Inbox"]) ?? ""
         let filing = file([draft], origin: .automation(id: Self.userScope, name: "You"), scope: Self.userScope, sourceRef: reason, kind: .user,
-                          ref: "inbox", agentID: nil).first
+                          ref: "inbox", agentID: nil, fixedID: id).first
         switch filing?.change {
         case .added: if let item = filing?.item { return item }
         case .ignored(let why): throw TaskError(message: "Nothing was added: \(why)")

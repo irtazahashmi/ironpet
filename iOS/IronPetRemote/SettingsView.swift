@@ -7,9 +7,6 @@ struct SettingsView: View {
     let client: IronPetClient
     @State private var device: RemoteDevice?
     @State private var confirming = false
-    /// Whether the Mac in use answered: true once it did, false when it did not, nil while asking.
-    @State private var reachable: Bool?
-    @State private var pairing = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -31,13 +28,7 @@ struct SettingsView: View {
                 guard app.phase != .demo else { return }
                 do {
                     device = try await client.device()
-                    reachable = true
-                } catch ClientError.unauthorized { app.handleUnauthorized() } catch { reachable = false }
-            }
-            .sheet(isPresented: $pairing) {
-                // Read without opening the standalone database for writing, so pairing stores nothing.
-                PairDeviceSheet(nodeID: { StandaloneDatabase.existingNodeID(in: StandaloneAgentModel.defaultDirectory) },
-                                paired: { app.completePairing($0) })
+                } catch ClientError.unauthorized { app.handleUnauthorized() } catch {}
             }
         }
     }
@@ -52,11 +43,6 @@ struct SettingsView: View {
                 LabeledContent("Address", value: client.endpoint.baseURL.absoluteString)
                 LabeledContent("Certificate", value: client.endpoint.pin == nil ? "Standard validation" : "Pinned")
             }
-            // The phone is paired with one computer. Pairing another asks first and replaces it.
-            PairedDevicesSection(rows: DeviceRow.remoteRows(thisDevice: device?.name ?? PhoneDeviceName().current, pairings: app.pairings, currentReachable: reachable),
-                                 serverName: app.server?.displayName,
-                                 remove: { id in app.forget(deviceID: id) },
-                                 pair: { pairing = true })
             Section {
                 Button("Unpair this device", role: .destructive) { confirming = true }.accessibilityIdentifier("unpair-button")
             } footer: {

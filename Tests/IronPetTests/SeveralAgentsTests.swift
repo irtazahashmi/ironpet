@@ -77,6 +77,10 @@ final class SeveralAgentsTests: XCTestCase {
 
     // MARK: S2, no mixing
 
+    /// The thread each chat minted when its first message was sent. The agent's session id is whatever it names, here the same.
+    private var threadA: String { api.chats.session(for: nil)?.threadID ?? "no-thread-a" }
+    private var threadB: String { api.chats.session(for: agentB.id)?.threadID ?? "no-thread-b" }
+
     func testTwoAgentsHoldConversationsAtTheSameTimeWithoutMixingMessagesSessionsOrThreads() async throws {
         let toA = try await api.chat(for: nil).send(SendChatRequest(text: "question for A"))
         let toB = try await api.chat(for: agentB.id).send(SendChatRequest(text: "question for B"))
@@ -90,8 +94,8 @@ final class SeveralAgentsTests: XCTestCase {
         XCTAssertFalse(turns[agentB.id]?.first?.prompt.contains("question for A") == true)
 
         // Both are mid-turn at once. Replies arrive interleaved.
-        deliver[agentB.id]?[0](.session("thread-b"))
-        deliver[AgentOwner.defaultID]?[0](.session("thread-a"))
+        deliver[agentB.id]?[0](.session(threadB))
+        deliver[AgentOwner.defaultID]?[0](.session(threadA))
         deliver[agentB.id]?[0](.assistant("answer from B"))
         deliver[AgentOwner.defaultID]?[0](.assistant("answer from A"))
         deliver[agentB.id]?[0](.finished(error: nil))
@@ -108,8 +112,8 @@ final class SeveralAgentsTests: XCTestCase {
 
         let aThreads = try await api.chat.threads(agentId: nil)
         let bThreads = try await api.chat.threads(agentId: agentB.id)
-        XCTAssertEqual(aThreads.map(\.id), ["thread-a"])
-        XCTAssertEqual(bThreads.map(\.id), ["thread-b"])
+        XCTAssertEqual(aThreads.map(\.id), [threadA])
+        XCTAssertEqual(bThreads.map(\.id), [threadB])
         XCTAssertEqual(bThreads.first?.agentId, agentB.id)
         XCTAssertEqual(Set(aThreads.map(\.id)).intersection(bThreads.map(\.id)), [])
     }
@@ -118,17 +122,17 @@ final class SeveralAgentsTests: XCTestCase {
         _ = try await api.chat(for: agentB.id).send(SendChatRequest(text: "hi B"))
         _ = try await api.chat(for: nil).send(SendChatRequest(text: "hi A"))
         await settle()
-        deliver[agentB.id]?[0](.session("thread-b"))
+        deliver[agentB.id]?[0](.session(threadB))
         deliver[agentB.id]?[0](.finished(error: nil))
-        deliver[AgentOwner.defaultID]?[0](.session("thread-a"))
+        deliver[AgentOwner.defaultID]?[0](.session(threadA))
         deliver[AgentOwner.defaultID]?[0](.finished(error: nil))
         await settle()
 
         func ids(_ response: [String: Any]) -> [String] { (response["result"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String } }
         let listA = try await rpc("chat.threads")
         let listB = try await rpc("chat.threads", ["agentId": agentB.id])
-        XCTAssertEqual(ids(listA), ["thread-a"])
-        XCTAssertEqual(ids(listB), ["thread-b"])
+        XCTAssertEqual(ids(listA), [threadA])
+        XCTAssertEqual(ids(listB), [threadB])
 
         // The MCP tool lists the same disjoint threads.
         func mcpIDs(_ agent: String) async throws -> [String] {
@@ -137,8 +141,8 @@ final class SeveralAgentsTests: XCTestCase {
         }
         let mcpA = try await mcpIDs(AgentOwner.defaultID)
         let mcpB = try await mcpIDs(agentB.id)
-        XCTAssertEqual(mcpA, ["thread-a"])
-        XCTAssertEqual(mcpB, ["thread-b"])
+        XCTAssertEqual(mcpA, [threadA])
+        XCTAssertEqual(mcpB, [threadB])
 
         let snapshotB = try await rpc("chat.snapshot", ["agentId": agentB.id])
         let result = try XCTUnwrap(snapshotB["result"] as? [String: Any])
@@ -216,12 +220,13 @@ final class SeveralAgentsTests: XCTestCase {
     func testDisablingAnAgentStopsItsChatAndKeepsItsHistoryOnDisk() async throws {
         _ = try await api.chat(for: agentB.id).send(SendChatRequest(text: "remember this"))
         await settle()
-        deliver[agentB.id]?[0](.session("thread-b"))
+        let threadB = self.threadB
+        deliver[agentB.id]?[0](.session(threadB))
         deliver[agentB.id]?[0](.assistant("noted"))
         deliver[agentB.id]?[0](.finished(error: nil))
         await settle()
         let before = try await api.chat.threads(agentId: agentB.id)
-        XCTAssertEqual(before.map(\.id), ["thread-b"])
+        XCTAssertEqual(before.map(\.id), [threadB])
 
         try registry.update(agentB.id, AgentRecordPatch(enabled: false))
         supervisor.reconcile()
@@ -230,14 +235,14 @@ final class SeveralAgentsTests: XCTestCase {
         XCTAssertThrowsError(try api.chat(for: agentB.id)) { XCTAssertEqual(($0 as? APIError)?.code, .unavailable) }
         XCTAssertFalse(AgentPetSet.slots(for: registry.list()).contains { $0.agentID == agentB.id }, "no pet to show")
         let whileOff = try await api.chat.threads(agentId: agentB.id)
-        XCTAssertEqual(whileOff.map(\.id), ["thread-b"], "its threads stay on disk and stay listed by agent")
-        XCTAssertNotNil(ThreadStore.load("thread-b"))
+        XCTAssertEqual(whileOff.map(\.id), [threadB], "its threads stay on disk and stay listed by agent")
+        XCTAssertNotNil(ThreadStore.load(threadB))
 
         try registry.update(agentB.id, AgentRecordPatch(enabled: true))
         supervisor.reconcile()
         XCTAssertNotNil(supervisor.running[agentB.id])
         let again = try await api.chat(for: agentB.id).threads()
-        XCTAssertEqual(again.map(\.id), ["thread-b"], "enabling it lists its previous threads again")
+        XCTAssertEqual(again.map(\.id), [threadB], "enabling it lists its previous threads again")
     }
 
     func testAnAgentsAutomationsStayWhenItIsDisabled() async throws {

@@ -60,7 +60,6 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
     private var laptop: Mac!
     private var phone: StandaloneDatabase!
     private var phoneAudio: PhoneMeetingAudio!
-    private var phoneVoices: StandaloneVoices!
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUp() async throws {
@@ -72,8 +71,6 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
         try FileManager.default.createDirectory(at: phoneDirectory, withIntermediateDirectories: true)
         phone = StandaloneDatabase(directory: phoneDirectory)
         phoneAudio = PhoneMeetingAudio(directory: phoneDirectory.appendingPathComponent("audio", isDirectory: true), database: phone)
-        let key = Data(SymmetricKey(size: .bits256).withUnsafeBytes { Array($0) })
-        phoneVoices = StandaloneVoices(database: phone, url: phoneDirectory.appendingPathComponent("standalone-voices.enc"), key: { key })
         // Studio is the job host, and both other devices know it.
         let studioNode = studio.node
         try studio.database.write { try JobHost.record($0, node: studioNode) }
@@ -215,33 +212,34 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
         XCTAssertEqual(again.fetched + again.absent, 0, "a meeting whose audio is here is not asked for again")
     }
 
-    // MARK: S1 (#763), speaker voices synced and used on the phone
+    // MARK: S1 (#763), speaker voices synced between the Macs. The phone keeps none and its sync skips them.
 
-    func testAVoiceNamedOnALaptopLabelsThatPersonOnThePhoneAndTheOtherWayRound() async throws {
+    func testAVoiceNamedOnALaptopLabelsThatPersonOnStudioAndTheOtherWayRound() async throws {
         let ana = try XCTUnwrap(laptop.voices.enroll(name: "Ana", embedding: embedding(3), seconds: 20, now: t0))
-        phoneVoices.store.enroll(name: "Ben", embedding: embedding(7), seconds: 12, now: t0)
+        studio.voices.enroll(name: "Ben", embedding: embedding(7), seconds: 12, now: t0)
         try settle()
 
         XCTAssertEqual(studio.voices.voices().map(\.name).sorted(), ["Ana", "Ben"], "Studio holds both")
         XCTAssertEqual(laptop.voices.voices().map(\.name).sorted(), ["Ana", "Ben"])
-        let onPhone = try XCTUnwrap(phoneVoices.store.voices().first { $0.name == "Ana" })
-        XCTAssertEqual(onPhone.id, ana.id)
-        XCTAssertEqual(onPhone.centroid, ana.centroid, "the voiceprint arrives bit for bit, through Studio")
+        let onStudio = try XCTUnwrap(studio.voices.voices().first { $0.name == "Ana" })
+        XCTAssertEqual(onStudio.id, ana.id)
+        XCTAssertEqual(onStudio.centroid, ana.centroid, "the voiceprint arrives bit for bit")
 
-        // The phone transcribes a meeting where someone close to Ana's voiceprint speaks.
         var table = MeetingSpeakerTable()
         let speaker = ChunkSpeaker(localId: "x", embedding: embedding(3, tilt: 0.05), turns: [0...10])
-        let assigned = table.link(ChunkDiarization(speakers: [speaker]), chunkURL: dir, store: phoneVoices.store.candidates)
+        let assigned = table.link(ChunkDiarization(speakers: [speaker]), chunkURL: dir, store: studio.voices.candidates)
         XCTAssertEqual(table.speaker(try XCTUnwrap(assigned["x"]))?.displayName, "Ana")
         guard case .known(_, let name, _) = SpeakerMatcher.match(embedding(7, tilt: 0.02), against: laptop.voices.candidates) else {
-            return XCTFail("Laptop should recognise Ben, named on the phone")
+            return XCTFail("Laptop should recognise Ben, named on Studio")
         }
         XCTAssertEqual(name, "Ben")
 
         // A device that forgets everyone takes the voices off the others.
         laptop.voices.forgetAll()
         try settle()
-        XCTAssertTrue(phoneVoices.store.voices().isEmpty && studio.voices.voices().isEmpty, "the delete reaches every device")
+        XCTAssertTrue(studio.voices.voices().isEmpty, "the delete reaches Studio")
+        // The phone applied every page without voices, and kept none.
+        XCTAssertEqual(try phone.changes().filter { $0.recordType == SyncLog.voice }, [], "the phone skips the voices of its pages")
     }
 
     // MARK: S1 (#765), Keep recordings deletes only audio and syncs its setting
@@ -297,12 +295,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
     }
 
     func testAPhoneMeetingIsProcessedOnceOnTheHostWhateverTheDevicesSync() async throws {
-        // The phone has no model it needs, so "this phone" hands over to the job host.
-        let missing = MeetingProcessingSetting.Models(speechToText: true, diarizer: false, speakerEmbedding: true, summariser: false)
-        let setting = MeetingProcessingSetting(chosen: .thisPhone, models: missing, hostName: "Studio")
-        XCTAssertEqual(setting.effective, .jobHost, "the meeting goes to Studio")
-        XCTAssertEqual(MeetingProcessingSetting.waitingNotice(hostName: "Studio", reachable: false), "Waiting for Studio to make the transcript.")
-
+        // The phone does no speech, so its meeting goes to the job host.
         let store = LocalMeetingStore(database: phone)
         store.save(phoneMeeting(id: "rec-1"))
         try settle()

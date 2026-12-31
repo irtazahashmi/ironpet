@@ -1143,6 +1143,8 @@ impl ChatView {
     fn send_button(&self, has_text: bool, running: bool, cx: &Context<Self>) -> gpui::Div {
         let p = ui::palette();
         let action = self.composer_action(has_text, running);
+        // A client with no server to talk to shows Send dimmed, as before the capsules.
+        let offered = self.state.read(cx).offers_server_actions();
         let bad = rgb(p.bad);
         let tip = action.help(running);
         let stop = || {
@@ -1160,7 +1162,7 @@ impl ChatView {
         let row = div().absolute().right(px(5.0)).bottom(px(5.0)).flex().gap(px(4.0));
         match action {
             ComposerAction::Stop => row.child(stop()),
-            ComposerAction::Send => row.child(Self::capsule("send", rgb(p.accent), "icons/arrow-up.svg", p.on_accent, true).tooltip(ui::tooltip(tip)).on_click(cx.listener(|this, _, _, cx| {
+            ComposerAction::Send => row.child(Self::capsule("send", rgb(p.accent), "icons/arrow-up.svg", p.on_accent, true).when(!offered, |d| d.opacity(0.4).cursor_default()).tooltip(ui::tooltip(tip)).on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.submit(cx);
             }))),

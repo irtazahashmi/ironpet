@@ -389,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let voiceModels = OnDeviceVoiceModels.shared
         voiceModels.engineReady = { WakeWordController.shared.speechModelReady() }
         // The models object registers the engine while it is made, before this closure exists, so the wake word is told here.
-        if OnDeviceSpeech.shared.engine != nil { WakeWordController.shared.speechModelReady() }
+        if voiceModels.transcriptionReady { WakeWordController.shared.speechModelReady() }
         warmOnDeviceVoice()
 
         announcer.openSession = { [weak self] id in self?.openSession(id) }

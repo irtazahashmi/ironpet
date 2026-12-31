@@ -26,8 +26,8 @@ public enum PhoneToolWire {
     }
 }
 
-/// Answers the Mac's requests with the phone's own tools. The tools run exactly as for the phone's agent, behind the same iOS
-/// permission prompts, so a refusal comes back as the tool's answer. A call for a tool the phone does not have is an error.
+/// Answers the Mac's requests with the phone's own tools. The tools run behind the iOS permission prompts, so a refusal
+/// comes back as the tool's answer. A call for a tool the phone does not have is an error.
 public final class PhoneToolHost: Sendable {
     private let tools: @Sendable () async -> [any AgentTool]
 

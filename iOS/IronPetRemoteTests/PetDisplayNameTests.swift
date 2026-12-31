@@ -53,24 +53,14 @@ final class PetDisplayNameTests: XCTestCase {
         XCTAssertEqual(PetDisplayName.sentNotice(PetDisplayName.unnamed), "Sent to your pet. The answer is in the chat on your Mac.")
     }
 
-    /// S4: a rename reaches the screens through `recordedPetName`, which the tabs read when they draw.
-    func testTheRecordedNameFollowsARenameOnThePhone() {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
-        XCTAssertNil(agent.recordedPetName, "no device logged a pet yet")
-        agent.choosePet(id: "mochi", name: "Mochi")
-        XCTAssertEqual(agent.recordedPetName, "Mochi")
-        agent.choosePet(id: "mochi", name: "Pip")
-        XCTAssertEqual(agent.recordedPetName, "Pip")
-    }
-
     /// S4: a rename that a sync brought from the Mac replaces the name after the merge.
     func testTheRecordedNameFollowsARenameFromTheMac() {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         agent.database.setPet(SyncedPet(id: "mochi", name: "Mochi"))
-        agent.mergeLegacyPet()
+        agent.refreshPet()
         XCTAssertEqual(agent.recordedPetName, "Mochi")
         agent.database.setPet(SyncedPet(id: "mochi", name: "Pip"))
-        agent.mergeLegacyPet()
+        agent.refreshPet()
         XCTAssertEqual(agent.recordedPetName, "Pip")
     }
 }

@@ -65,7 +65,7 @@ A code works once.
 
 An iPhone pairs over HTTPS and pins the server's certificate. The phone front, `ironpet-front`, does the TLS part. The desktop app starts it while **Settings, Devices, Remote API** is on, ends TLS with the server's certificate and forwards the traffic to the server on `127.0.0.1`. The server never listens on the network. The phone port is in the table above.
 
-The front keeps running when you quit the app, so a phone still reaches the server. **Quit and stop the server** stops it too. The front announces itself on the local network as `_ironpet._tcp`, with the computer's name, so the iPhone lists this computer under **Pair a computer** and finds it again after its address changes. The announcement holds the name, the port and the server's node id, and nothing secret. The iPhone still needs your approval on the server. On a Mac, macOS asks once whether the app may use the local network.
+The front keeps running when you quit the app, so a phone still reaches the server. **Quit and stop the server** stops it too. The front announces itself on the local network as `_ironpet._tcp`, with the computer's name, so the iPhone lists this computer under **Pair with another server** and finds it again after its address changes. The announcement holds the name, the port and the server's node id, and nothing secret. The iPhone still needs your approval on the server. On a Mac, macOS asks once whether the app may use the local network.
 
 To pair a phone, give the app the pairing link the host printed. It prints the link for the phone, with this computer's address, the phone port and the certificate's fingerprint:
 
@@ -88,7 +88,7 @@ The desktop app on the same computer as the host can change its settings, prompt
 
 ## Agents
 
-The host starts agent CLIs the way the Mac app does, through ACP. It finds them on `PATH`, including `.exe` and `.cmd` files, and it does not read a login shell. Claude Code and Codex need Node 22 or newer, because ironpet drives them through its bundled adapters. The host tries every `node` on `PATH` in order and uses the first that is new enough. When there is none, the chat of a paired Windows app offers to download Node.js (`node-v24.22.1-win-x64.zip` from nodejs.org, 38 MB, 94 MB once unpacked). The host checks the download against the published SHA-256 and keeps only `node.exe` in its `runtime` folder.
+The host starts agent CLIs the way the Mac app does, through ACP. It finds them on `PATH`, including `.exe` and `.cmd` files, and it does not read a login shell. Claude Code and Codex need Node 22 or newer, because ironpet drives them through its bundled adapters. The host tries every `node` on `PATH` in order and uses the first that is new enough. When there is none, the chat of a paired Windows app offers to download Node.js (`node-v24.22.1-win-x64.zip` from nodejs.org, 38 MB, 94 MB once unpacked). The host checks the download against the published SHA-256 and keeps only `node.exe` in its `runtime` folder. When a step fails, the chat shows the reason, the Install button stays, and `host.err.log` gets a line.
 
 ### Composio tools
 

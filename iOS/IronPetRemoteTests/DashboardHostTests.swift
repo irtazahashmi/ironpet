@@ -42,7 +42,7 @@ final class DashboardHostTests: XCTestCase {
 
     /// A phone that synced one dashboard hosted on `hostNode`, with the view that Mac last logged and the name that Mac gave itself.
     private func syncedPhone() throws -> StandaloneAgentModel {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         let view = String(data: try JSONEncoder().encode(tree("Build is green")), encoding: .utf8) ?? ""
         try agent.database.apply([
             change(hostNode, "work", "title", #""Work""#), change(hostNode, "work", "icon", #""chart.bar""#), change(hostNode, "work", "color", #""green""#),
@@ -55,23 +55,6 @@ final class DashboardHostTests: XCTestCase {
 
     private func pairing(_ server: MockIronPetServer, node: String, name: String) -> PairedDevice {
         PairedDevice(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, deviceID: "dev-\(node)", nodeID: node, name: name)
-    }
-
-    /// A server that moved to a new computer keeps its node id, so the phone holds two pairings with it (#1389).
-    func testTwoPairingsWithTheSameNodePickTheCurrentOneElseTheLast() {
-        let old = pairing(MockIronPetServer(), node: "node-host", name: "Old Mac")
-        var current = pairing(MockIronPetServer(), node: "node-host", name: "New Mac")
-        current = PairedDevice(endpoint: current.endpoint, token: current.token, deviceID: "dev-current", nodeID: "node-host", name: "New Mac")
-        let other = pairing(MockIronPetServer(), node: "node-other", name: "Other")
-        let route = { (current: String?, list: [PairedDevice]) in DashboardHostRoute.resolve(host: "node-host", hostName: nil, pairings: list, current: current) }
-        // The current pairing wins whatever its place.
-        XCTAssertEqual(route("dev-current", [current, old, other]), .direct(current))
-        XCTAssertEqual(route(old.deviceID, [old, current]), .direct(old))
-        // Without a current pairing among them, the last one.
-        XCTAssertEqual(route("dev-node-other", [old, current, other]), .direct(current))
-        XCTAssertEqual(route(nil, [old, current]), .direct(current))
-        // One matching pairing: nothing changes.
-        XCTAssertEqual(route("dev-current", [other, old]), .direct(old))
     }
 
     // MARK: S5

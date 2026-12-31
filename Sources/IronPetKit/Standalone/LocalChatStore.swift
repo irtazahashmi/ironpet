@@ -38,7 +38,7 @@ public struct StoredChatMessage: Codable, Equatable, Sendable {
     }
 }
 
-/// A conversation with the phone's agent.
+/// A conversation as the phone keeps it: one of a computer's sessions it synced.
 public struct StoredConversation: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var updated: Date
@@ -58,17 +58,6 @@ public struct StoredConversation: Codable, Equatable, Identifiable, Sendable {
         if let syncedTitle, !syncedTitle.isEmpty { return syncedTitle }
         let first = messages.first { $0.role == .user }?.text ?? "New conversation"
         return first.count > 60 ? String(first.prefix(60)) + "…" : first
-    }
-
-    /// What the model sees on the next turn. Tool calls are not kept, so the model gets the words of both sides.
-    public var turns: [AgentTurn] {
-        messages.compactMap { message in
-            switch message.role {
-            case .user: return .user(message.text)
-            case .assistant: return message.text.isEmpty ? nil : .assistant(text: message.text, calls: [])
-            case .tool, .error: return nil
-            }
-        }
     }
 }
 
@@ -131,17 +120,6 @@ public final class LocalChatStore: @unchecked Sendable {
     /// reads that agent's chat on the Mac while it chats in the session (sync step 4d).
     public func agentID(of id: String) -> String? {
         read("read a chat's agent", nil) { db in try SyncLog.chat(db, id)?.text("agent_id") }
-    }
-
-    /// What the model sees on the next turn: `StoredConversation.turns` with the photos of each user line put back.
-    public func turns(of conversation: StoredConversation) -> [AgentTurn] {
-        conversation.messages.compactMap { message in
-            switch message.role {
-            case .user: return .user(message.text, images: message.photoCount > 0 ? photos(of: message.id) : [])
-            case .assistant: return message.text.isEmpty ? nil : .assistant(text: message.text, calls: [])
-            case .tool, .error: return nil
-            }
-        }
     }
 
     /// The photos kept for the line `messageID`, in the order they were attached.

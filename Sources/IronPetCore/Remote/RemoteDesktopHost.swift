@@ -1162,19 +1162,6 @@ package struct RemoteDesktopHost {
         return memory
     }
 
-    /// `POST /v1/memory/facts` with `{page, text}`: the Mac's own way to add a fact to a page (`me` is the user's page).
-    package func addFact(_ body: [String: Any]) throws -> [String: Any] {
-        try requireDesktop()
-        guard let page = (body["page"] as? String)?.trimmingCharacters(in: .whitespaces), !page.isEmpty, page.count <= 200,
-              let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 2000 else {
-            throw RemoteFailure.invalid("page and text are required")
-        }
-        switch try memory().addClaim(text, to: page) {
-        case .success(let claim): return ["ref": claim.ref, "page": claim.entity, "text": claim.text]
-        case .failure(let failure): throw RemoteFailure.invalid(failure.message)
-        }
-    }
-
     // MARK: Notifications
 
     /// `GET /v1/notifications?type=&source=`: the Mac's Notifications section. `{notifications: [{id, created, source, type, title, summary, read,
@@ -1453,20 +1440,6 @@ package struct RemoteDesktopHost {
         let detail = try pageDetail(ref)
         switch try memory().mergePages(others, into: detail.entity.id) {
         case .success(let merge): return ["kept": merge.kept.ref, "facts": merge.facts, "merged": merge.merged.map { ["name": $0.name, "facts": $0.facts, "links": $0.links] }]
-        case .failure(let failure): throw RemoteFailure.invalid(failure.message)
-        }
-    }
-
-    /// `POST /v1/memory/facts/:ref/edit` with `{text}`: replaces one fact's text.
-    package func editMemoryFact(_ ref: String, _ body: [String: Any]) throws -> [String: Any] {
-        try requireDesktop()
-        guard let text = (body["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 2000 else {
-            throw RemoteFailure.invalid("text is required")
-        }
-        let memory = try memory()
-        guard let claim = memory.claim(ref: ref) else { throw RemoteFailure(status: 404, code: APIError.Code.notFound.rawValue, message: "no fact with that id") }
-        switch memory.editClaim(claim.id, to: text) {
-        case .success(let edited): return ["ref": edited.ref, "text": edited.text]
         case .failure(let failure): throw RemoteFailure.invalid(failure.message)
         }
     }

@@ -45,7 +45,7 @@ final class AgentsOfflineTests: XCTestCase {
         let name = "agents-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         let batch = changes("s-needs", status: "needs_input", label: "Needs input", workspace: "demo-app", detail: "Allow npm test?")
             + changes("s-done", status: "done", label: "Done", workspace: "docs")
             + changes("s-other", status: "running", label: "Running", workspace: "elsewhere", node: "node_00000000000000bb")

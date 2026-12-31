@@ -250,6 +250,12 @@ impl SettingsView {
     }
 
     fn press_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        // The button asks macOS first. Each ask happens once per run of the app and only while the permission is not allowed.
+        let service = ironpet_shell_core::device_tools::service::global();
+        let mut asked = false;
+        for ask in notice.asks() {
+            asked |= service.ask_for(*ask);
+        }
         match notice {
             // The switch is the same one the Screen page has. The server applies it at once.
             Notice::DesktopControlOff => self.run_pages(cx, |pages, client| {
@@ -260,7 +266,8 @@ impl SettingsView {
                 da::turn_on_voice(&mut pages.form, client);
                 Effect::None
             }),
-            Notice::Permission(line) if !line.url.is_empty() => crate::paste::open_system_settings(line.url),
+            // A line opens System Settings only when macOS was not asked just now: the second press, or after an earlier ask.
+            Notice::Permission(line) if !asked && !line.url.is_empty() => crate::paste::open_system_settings(line.url),
             Notice::Permission(_) => {}
         }
     }

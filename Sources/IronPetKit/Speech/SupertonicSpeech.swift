@@ -30,7 +30,7 @@ public enum SupertonicModelStore {
     public static func isDownloaded() -> Bool {
         let fileManager = FileManager.default
         guard requiredFiles.allSatisfy({ fileManager.fileExists(atPath: folder.appendingPathComponent($0).path) }) else { return false }
-        return FluidSpeechModelProvider.directoryBytes(folder) >= SpeechModelCatalog.model(.supertonic3).estimatedBytes / 2
+        return WhisperDownloadCleanup.directoryBytes(folder) >= SpeechModelCatalog.model(.supertonic3).estimatedBytes / 2
     }
 
     public static func download(progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -47,7 +47,7 @@ public enum SupertonicModelStore {
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
     }
 
-    public static func bytesOnDisk() -> Int64 { FluidSpeechModelProvider.directoryBytes(folder) }
+    public static func bytesOnDisk() -> Int64 { WhisperDownloadCleanup.directoryBytes(folder) }
 }
 
 /// The language tag Supertonic wants with every text. It describes the text it is given and never changes which model speaks. When the

@@ -110,13 +110,15 @@ final class SyncNudgeTests: XCTestCase {
         XCTAssertEqual(syncs, 1)
     }
 
-    /// The nudge reaches the Mac's loop through `StandaloneSync`, and a Mac with no loop is ignored.
-    func testSyncNowIgnoresAMacWithNoLoop() {
+    /// The nudge asks `StandaloneSync` for a run, and a phone with no server ignores it.
+    func testSyncNowIgnoresAPhoneWithNoServer() {
         let name = "nudge-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults),
-                                         directory: FileManager.default.temporaryDirectory.appendingPathComponent(name))
-        let sync = StandaloneSync(model: AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults), database: agent.database)
-        sync.syncNow(deviceID: "nobody")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let sync = StandaloneSync(model: AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults), database: agent.database, directory: directory)
+        sync.syncNow()
+        XCTAssertEqual(sync.revision, 0)
+        try? FileManager.default.removeItem(at: directory)
     }
 }

@@ -26,6 +26,21 @@ final class MemoryClientTests: XCTestCase {
         XCTAssertTrue(sent.query.contains("filter=people") && sent.query.contains("q=maya"))
     }
 
+    func testANoteIsAddedOnceForOneClientIDAndEdited() async throws {
+        let id = "claim_0123456789ab"
+        let first = try await client().addMemoryNote(page: "page_4e91b0", text: "Prefers short answers", id: id)
+        let second = try await client().addMemoryNote(page: "page_4e91b0", text: "Prefers short answers", id: id)
+        XCTAssertEqual([first.ref, second.ref], [id, id])
+        let sent = try XCTUnwrap(server.requests.last { $0.line == "POST /v1/memory/facts" })
+        XCTAssertEqual(sent.json["id"] as? String, id)
+        let page = try await client().memoryPage(id: "page_4e91b0")
+        XCTAssertEqual(page.facts.filter { $0.id == id }.count, 1)
+        let edited = try await client().editMemoryNote(ref: id, text: "Prefers long answers")
+        XCTAssertEqual(edited.text, "Prefers long answers")
+        let after = try await client().memoryPage(id: "page_4e91b0")
+        XCTAssertEqual(after.facts.first { $0.id == id }?.text, "Prefers long answers")
+    }
+
     func testAPageDecodesAndFollowingALinkReadsTheNextPage() async throws {
         let page = try await client().memoryPage(id: "page_4e91b0")
         XCTAssertEqual(page.title, "Lighthouse")

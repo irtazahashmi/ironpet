@@ -16,9 +16,6 @@ class ChatSwipeReplyUITests: XCTestCase {
 
     override func tearDown() { server.stop() }
 
-    /// The chat the steps run on. A subclass sets `.phone`.
-    var surface: ChatSurface { .mac }
-    func bubbleID(_ id: String) -> String { surface == .phone ? PhoneChatFixture.uuid(id) : id }
 
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -46,7 +43,6 @@ class ChatSwipeReplyUITests: XCTestCase {
             RemoteChatItem(id: "m-3", kind: "assistant", date: Date(), text: Self.blocks),
         ]
         server.chat.state = "done"
-        if surface == .phone { app.launchPhoneSession(items: server.chat.items); return }
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
@@ -70,7 +66,7 @@ class ChatSwipeReplyUITests: XCTestCase {
 
     func testARightSwipeStartsAReplyAndAShortOneDoesNot() {
         openChat()
-        let bubble = app.staticTexts["bubble-\(bubbleID("m-2"))"]
+        let bubble = app.staticTexts["bubble-\("m-2")"]
         XCTAssertTrue(bubble.appears(timeout: 20))
         attach("swipe-1-before")
 
@@ -98,8 +94,8 @@ class ChatSwipeReplyUITests: XCTestCase {
     /// The two sideways scroll views of the reply that holds a code block and a table, code first. They are the scroll views inside the
     /// reply's bubble, found by the bubble's identifier.
     private func blocks() -> (code: XCUIElement, table: XCUIElement) {
-        let bubble = app.descendants(matching: .any)["bubble-\(bubbleID("m-3"))"].firstMatch
-        XCTAssertTrue(bubble.appears(timeout: 20), "bubble-\(bubbleID("m-3"))")
+        let bubble = app.descendants(matching: .any)["bubble-\("m-3")"].firstMatch
+        XCTAssertTrue(bubble.appears(timeout: 20), "bubble-\("m-3")")
         scrollUntilHittable(bubble, in: app.descendants(matching: .any)["transcript"].firstMatch)
         let scrollViews = bubble.scrollViews
         XCTAssertEqual(scrollViews.count, 2, "a code block and a table in the reply: \(bubble.debugDescription)")
@@ -126,9 +122,8 @@ class ChatSwipeReplyUITests: XCTestCase {
     }
 
     func testTheEdgeSwipeStillGoesBack() throws {
-        if surface == .phone { throw XCTSkip("opens the Mac's chat threads") }
         openChat()
-        let bubble = app.staticTexts["bubble-\(bubbleID("m-2"))"]
+        let bubble = app.staticTexts["bubble-\("m-2")"]
         XCTAssertTrue(bubble.appears(timeout: 20))
         // From the screen edge on a message of the open chat, nothing is a reply.
         let window = app.windows.firstMatch
@@ -139,7 +134,7 @@ class ChatSwipeReplyUITests: XCTestCase {
         // And on a pushed screen the edge swipe goes back. Settings is pushed from the More list.
         app.tabBars.buttons["More"].tap()
         app.buttons["more-settings"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["standalone-settings"].appears(timeout: 10) || app.navigationBars["Settings"].appears(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Settings"].appears(timeout: 10))
         let sheet = app.windows.firstMatch
         sheet.coordinate(withNormalizedOffset: CGVector(dx: 2 / sheet.frame.width, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))

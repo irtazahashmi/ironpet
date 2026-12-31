@@ -19,6 +19,13 @@ extension HostApp {
         voices.keyReady = { keys.isLoaded }
         voices.keyProvider = keys
         regenerator.voiceStore = voices
+        // Named voices and word terms sync to the paired devices sealed under the voice key. The key loads in the background, and the
+        // catch-up logs what the log lacks once it has.
+        let sync = SyncVoices(database: database, store: voices, catchUp: false)
+        keys.didLoad = {
+            sync.catchUp()
+            Task { @MainActor in VoiceVocabulary.shared.wordList.catchUp() }
+        }
         keys.warm(allowingPrompt: false)
     }
 

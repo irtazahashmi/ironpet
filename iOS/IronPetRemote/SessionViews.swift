@@ -20,7 +20,7 @@ struct SessionCaption: View {
     }
 }
 
-/// Why a session of another device is read-only here, above the input (mockup 03), with New chat when the phone can start one.
+/// Why a session of another device is read-only here, above the input (mockup 03), with New chat to go back to the server's own chat.
 struct SessionNotice: View {
     var text: String
     var symbol: String

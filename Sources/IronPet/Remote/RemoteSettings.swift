@@ -418,7 +418,7 @@ struct PairCodeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Pair with a code").font(.headline)
-            Text("On the phone, open Settings › Devices › Pair a computer, and choose Enter an address. Type the code it shows, or paste its link.")
+            Text("On the phone, open Settings › Server › Pair with another server, and choose Enter an address. Type the code it shows, or paste its link.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Code or link", text: $input, prompt: Text("ABCD-EFGH"))
                 .textFieldStyle(.roundedBorder)

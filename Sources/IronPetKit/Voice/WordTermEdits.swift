@@ -1,6 +1,6 @@
 import Foundation
 
-/// The edits of the word list, shared by the Mac's `WordListStore` and the phone's `PhoneWordList` so both spell a change the same way.
+/// The edits of the word list, used by the Mac's `WordListStore`.
 /// Each function returns the entry to write and touches no database. `WordTerms.replace` and `WordTerms.delete` do that.
 extension WordTerms {
     /// The entry an add writes: the term with its forms, or the entry of `terms` that has the same spelling (ignoring case) with the forms

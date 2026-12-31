@@ -143,17 +143,6 @@ final class TranscriptCleanupTests: XCTestCase {
         XCTAssertEqual(DictationLanguage.allCases.count, 25)
     }
 
-    func testVoiceSettingsDefaultAndRoundTripTheFillerSetting() throws {
-        XCTAssertTrue(PhoneVoiceSettings().removeFillerWords)
-        var settings = PhoneVoiceSettings()
-        settings.removeFillerWords = false
-        let decoded = try JSONDecoder().decode(PhoneVoiceSettings.self, from: JSONEncoder().encode(settings))
-        XCTAssertFalse(decoded.removeFillerWords)
-        let old = try JSONDecoder().decode(PhoneVoiceSettings.self, from: Data(#"{"spokenReplies":false}"#.utf8))
-        XCTAssertTrue(old.removeFillerWords, "a stored value from before the setting keeps the default")
-        XCTAssertFalse(old.spokenReplies)
-    }
-
     func testHasWordsIsFalseForSoundsOnly() {
         for text in ["", " ", ".", "um", "Um.", "uh, um", "ähm", "euh", "eee", "hmm"] {
             XCTAssertFalse(TranscriptCleanup.hasWords(text), "\"\(text)\" has no real word")

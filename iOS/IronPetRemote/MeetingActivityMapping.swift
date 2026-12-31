@@ -2,7 +2,7 @@ import Foundation
 
 /// What a room recording knows that its Live Activity shows. `MeetingActivityMapping` is the one place that turns it into content.
 struct MeetingActivitySnapshot: Equatable {
-    enum Stage: Equatable { case recording, saving, queued, transcribingOnPhone, sentToMac, saved, failed }
+    enum Stage: Equatable { case recording, saving, queued, sentToMac, saved, failed }
 
     var stage = Stage.recording
     /// Why the microphone stopped. Nil while it records.
@@ -25,7 +25,6 @@ enum MeetingActivityMapping {
             return Content(phase: .recording, level: VoiceActivityMapping.step(s.level))
         case .saving: return Content(phase: .saving)
         case .queued: return Content(phase: .queued)
-        case .transcribingOnPhone: return Content(phase: .transcribingOnPhone)
         case .sentToMac: return Content(phase: .sentToMac)
         case .saved: return Content(phase: .saved)
         case .failed: return Content(phase: .failed, detail: s.failure)

@@ -52,125 +52,6 @@ final class OnDeviceVoiceModelsTests: XCTestCase {
         XCTAssertEqual(models.downloadCount, 2, "a ready model is not downloaded again")
     }
 
-    /// A models object with a real (unloaded) engine, so registration is observable. Whatever a test registers is removed after it.
-    private func modelsWithEngine(files: Box) -> OnDeviceVoiceModels {
-        addTeardownBlock { OnDeviceSpeech.shared.engine = nil; OnDeviceSpeech.shared.missing = .notSetUp }
-        OnDeviceSpeech.shared.engine = nil
-        return OnDeviceVoiceModels(
-            defaults: defaults(), engine: FluidSpeechEngine(),
-            download: { kind, _ in files.present.insert(kind) },
-            filesPresent: { files.present.contains($0) },
-            deleteFiles: { files.present.remove($0) },
-            bytesOnDisk: { files.present.contains($0) ? 1_000 : 0 })
-    }
-
-    /// S3: Kokoro and Whisper Large v3 are enough for voice input. Parakeet stays what the wake word needs, so it is not told to start.
-    func testVoiceInputRunsWithoutParakeet() async {
-        let files = Box()
-        let models = modelsWithEngine(files: files)
-        var wakeWordStarts = 0
-        models.engineReady = { wakeWordStarts += 1 }
-        models.download(.speech)
-        await models.waitForDownloads()
-        XCTAssertFalse(models.voiceInputReady, "no speech-to-text model yet")
-        XCTAssertNil(OnDeviceSpeech.shared.engine)
-        XCTAssertEqual(OnDeviceSpeech.shared.missing, .needsTranscriptionModel)
-        XCTAssertThrowsError(try OnDeviceSpeech.shared.requireEngine()) { XCTAssertEqual($0 as? OnDeviceSpeechError, .needsTranscriptionModel) }
-        models.download(.whisperLargeV3)
-        await models.waitForDownloads()
-        XCTAssertTrue(models.voiceInputReady)
-        XCTAssertFalse(models.isReady, "the wake word and onboarding still wait for Parakeet")
-        XCTAssertFalse(models.parakeetReady)
-        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
-        XCTAssertEqual(wakeWordStarts, 0)
-        models.download(.transcription)
-        await models.waitForDownloads()
-        XCTAssertTrue(models.isReady)
-        XCTAssertEqual(wakeWordStarts, 1, "the wake word starts once Parakeet is there")
-    }
-
-    /// Removing the last speech-to-text model, or Kokoro, takes the engine away. Removing Parakeet while Whisper is there does not.
-    func testTheEngineGoesWhenTheLastSpeechToTextModelOrKokoroGoes() async {
-        let files = Box()
-        let models = modelsWithEngine(files: files)
-        models.downloadAll()
-        models.download(.whisperLargeV3)
-        await models.waitForDownloads()
-        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
-        await models.remove(.transcription)
-        XCTAssertNotNil(OnDeviceSpeech.shared.engine, "Whisper Large v3 still transcribes")
-        await models.removeWhisperLargeV3()
-        XCTAssertNil(OnDeviceSpeech.shared.engine)
-        XCTAssertEqual(OnDeviceSpeech.shared.missing, .needsTranscriptionModel)
-        models.download(.whisper)
-        await models.waitForDownloads()
-        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
-        await models.remove(.speech)
-        XCTAssertNil(OnDeviceSpeech.shared.engine)
-        XCTAssertEqual(OnDeviceSpeech.shared.missing, .notSetUp)
-    }
-
-    /// S3: Kokoro and Whisper Large v3 downloaded, Parakeet not, Whisper chosen: the voice route's `Transcriber` returns the engine's text.
-    func testTranscriberReturnsTextFromWhisperWhenParakeetIsAbsent() async throws {
-        let files = Box()
-        let models = modelsWithEngine(files: files)
-        models.download(.speech)
-        models.download(.whisperLargeV3)
-        await models.waitForDownloads()
-        XCTAssertFalse(models.parakeetReady)
-        // The models object registered its real engine; a fake one stands in for the Core ML model behind the same registration.
-        final class Recorder: @unchecked Sendable { var models: [SpeechModelID] = [] }
-        let recorder = Recorder()
-        struct Fake: OnDeviceSpeechEngine {
-            let recorder: Recorder
-            func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
-                recorder.models.append(model)
-                return [TimedSegment(start: 0, end: 1, text: "hello from whisper")]
-            }
-            func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data { Data() }
-        }
-        XCTAssertNotNil(OnDeviceSpeech.shared.engine, "voice input is ready without Parakeet")
-        OnDeviceSpeech.shared.engine = Fake(recorder: recorder)
-        let wav = WAV.encode((0..<16_000).map { Int16(truncatingIfNeeded: ($0 % 50) * 300) })
-        let text = try await Transcriber(baseURL: "", model: "", apiKey: nil, timeout: 30, onDevice: OnDeviceSpeech.shared, onDeviceModel: .whisperLargeV3).transcribe(wav: wav)
-        XCTAssertEqual(text, "hello from whisper")
-        XCTAssertEqual(recorder.models, [.whisperLargeV3])
-        // Live text is Parakeet only and answers with nothing, not an error, when the engine is not Parakeet's.
-        let live = try await LiveParakeet().transcribe([Float](repeating: 0, count: 16_000))
-        XCTAssertEqual(live, "")
-    }
-
-    /// S4: each missing model has its own message.
-    func testTheErrorsNameTheMissingModel() async {
-        XCTAssertEqual(OnDeviceSpeechError.needsTranscriptionModel.errorDescription,
-                       "Voice input needs a speech-to-text model. Download Whisper Large v3 or Parakeet in Settings > Models.")
-        XCTAssertEqual(OnDeviceSpeechError.needsParakeet(feature: "Live text").errorDescription,
-                       "Live text needs Parakeet. Download it in Settings > Models.")
-        XCTAssertEqual(OnDeviceSpeechError.modelNotDownloaded(model: "Whisper Large v3").errorDescription,
-                       "Whisper Large v3 is not downloaded. Download it in Settings > Models.")
-    }
-
-    /// S4: the engine names the chosen Whisper model when it is not downloaded, and Parakeet's live text names Parakeet.
-    func testTheEngineNamesTheChosenWhisperModelThatIsNotDownloaded() async throws {
-        try XCTSkipIf(WhisperModelStore.largeV3.isDownloaded(), "Whisper Large v3 is on this Mac")
-        do {
-            _ = try await FluidSpeechEngine().transcribe(samples: [Float](repeating: 0, count: 16_000), model: .whisperLargeV3)
-            XCTFail("expected the missing model")
-        } catch {
-            XCTAssertEqual(error as? OnDeviceSpeechError, .modelNotDownloaded(model: SpeechModelCatalog.model(.whisperLargeV3).name))
-        }
-    }
-
-    func testLiveTextNamesParakeetWhenItIsNotDownloaded() async throws {
-        try XCTSkipIf(AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3), "Parakeet is on this Mac")
-        do {
-            _ = try await FluidSpeechEngine().transcribeLive(samples: [Float](repeating: 0, count: 16_000))
-            XCTFail("expected the missing model")
-        } catch {
-            XCTAssertEqual(error as? OnDeviceSpeechError, .needsParakeet(feature: "Live text"))
-        }
-    }
-
     private struct Boom: LocalizedError { var errorDescription: String? { "network down" } }
 
     private func tempRoot() throws -> URL {
@@ -836,5 +717,86 @@ final class ModelsPageModelsTests: XCTestCase {
     func testDesktopAgentStatusDoesNotAskToPickAnotherModel() {
         XCTAssertEqual(FixedModelRow.status(.notDownloaded), "Parakeet TDT 0.6B v3 is not downloaded. Download it in Models.")
         XCTAssertNil(FixedModelRow.status(.ready))
+    }
+}
+
+/// #1383: the engine is registered when Parakeet or Kokoro is on disk, because each engine call checks its own model.
+@MainActor
+final class OnDeviceVoiceEngineRegistrationTests: XCTestCase {
+    private final class Box { var present: Set<OnDeviceVoiceModels.Kind> = [] }
+    private typealias Kind = OnDeviceVoiceModels.Kind
+
+    override func setUp() async throws { OnDeviceSpeech.shared.engine = nil }
+    override func tearDown() async throws { OnDeviceSpeech.shared.engine = nil }
+
+    /// Models whose recorded-ready flags and files match `ready`, with the real engine object (it loads no model until used).
+    private func models(ready: Set<Kind>, files: Box = Box()) -> OnDeviceVoiceModels {
+        let defaults = makeTestDefaults("ironpet.test.ondevice.engine").defaults
+        for kind in ready { defaults.set(true, forKey: "onDeviceVoiceReady." + kind.rawValue) }
+        files.present = ready
+        return OnDeviceVoiceModels(
+            defaults: defaults, engine: FluidSpeechEngine(),
+            download: { kind, _ in files.present.insert(kind) },
+            filesPresent: { files.present.contains($0) },
+            deleteFiles: { files.present.remove($0) },
+            bytesOnDisk: { _ in 0 })
+    }
+
+    func testParakeetAloneRegistersTheEngineButIsNotReady() async {
+        let models = models(ready: [.transcription])
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertFalse(models.isReady)
+    }
+
+    func testKokoroAloneRegistersTheEngineAndNeitherDoesNot() async {
+        _ = models(ready: [.speech])
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        OnDeviceSpeech.shared.engine = nil
+        _ = models(ready: [])
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+    }
+
+    func testEngineStaysWhenKokoroFinishesAndWakeWordStartsOnlyOnce() async {
+        let files = Box()
+        let models = models(ready: [], files: files)
+        var started = 0
+        models.engineReady = { started += 1 }
+        models.download(.transcription)
+        await models.waitForDownloads()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertEqual(started, 1)
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertEqual(started, 1, "Kokoro finishing does not start the wake word again")
+        XCTAssertTrue(models.isReady)
+    }
+
+    func testWakeWordDoesNotStartWhenOnlyKokoroBecomesReady() async {
+        let models = models(ready: [])
+        var started = 0
+        models.engineReady = { started += 1 }
+        models.download(.speech)
+        await models.waitForDownloads()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        XCTAssertEqual(started, 0, "the wake word needs Parakeet")
+    }
+
+    func testRemovingOneModelKeepsTheEngineUntilTheOtherIsGone() async {
+        let models = models(ready: [.transcription, .speech])
+        await models.remove(.transcription)
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine)
+        await models.remove(.speech)
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+    }
+
+    func testRefreshAndFailureFollowTheSameRule() async {
+        let files = Box()
+        let models = models(ready: [.transcription, .speech], files: files)
+        files.present.remove(.transcription)
+        models.refresh()
+        XCTAssertNotNil(OnDeviceSpeech.shared.engine, "Kokoro is still on disk")
+        models.markSpeechFailed("broken")
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 import IronPetKit
 
 /// The word list tools agents see at `POST /mcp`: `word_list_add(term, heard_as)` and `word_list_list`. They work on `WordListStore`,
-/// which logs each change for sync. The phone's agent has the same two tools over its own list (`WordListTools`).
+/// which logs each change for sync.
 @MainActor
 package enum WordListMCP {
     package nonisolated static var tools: [[String: Any]] {

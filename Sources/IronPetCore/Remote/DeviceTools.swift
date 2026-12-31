@@ -75,7 +75,7 @@ package struct DeviceToolTarget {
 }
 
 /// The tools of the other devices, offered to this Mac's agent through ironpet's MCP, named by device, for example
-/// `macbook_pro__files_read` or `iphone__calendar_events`. The names follow the rule the phone's agent uses for a Mac's tools.
+/// `macbook_pro__files_read` or `iphone__calendar_events`.
 ///
 /// Reachability decides the list. Every `tools/list` asks each device again and shows the tools of the ones that answered within
 /// `listTimeout`. A call asks the one device for its list first, so a device that dropped fails at once with "not reachable", and
@@ -83,7 +83,20 @@ package struct DeviceToolTarget {
 /// that needs approval shows on this Mac with "Runs on: <device>" and runs only after Allow.
 @MainActor
 package final class DeviceTools {
-    package static let listTimeout: TimeInterval = MacTools.listTimeout
+    /// How long a device has to list its tools before it counts as out of reach. A device that is on answers in milliseconds.
+    package static let listTimeout: TimeInterval = 4
+
+    /// The name the agent sees for a device's tool, `<prefix>__<tool>`, cut to the 64 characters providers allow.
+    package static func deviceToolName(prefix: String, tool: String) -> String { String("\(prefix)__\(tool)".prefix(64)) }
+
+    /// `macbook_pro` for "MacBook Pro", before any suffix that keeps two prefixes apart.
+    package static func prefixBase(for name: String) -> String {
+        var base = String(name.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "_" })
+        while base.contains("__") { base = base.replacingOccurrences(of: "__", with: "_") }
+        base = base.trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        if base.isEmpty { base = "mac" }
+        return String(base.prefix(24))
+    }
 
     /// Asks the user. `runsOn` is the device's name. Nil means no answer: a decline.
     package typealias Approver = @MainActor (_ title: String, _ detail: String, _ runsOn: String) async -> Bool
@@ -140,7 +153,7 @@ package final class DeviceTools {
             guard let list else { listing.unreachable.append(target.name); continue }
             let shared = nameIsShared(target)
             for tool in list.tools {
-                let name = MacTools.deviceToolName(prefix: prefix, tool: tool.name)
+                let name = DeviceTools.deviceToolName(prefix: prefix, tool: tool.name)
                 listing.tools.append(Self.definition(named: name, device: target.name, shortID: shared ? Self.shortID(target.id) : nil, tool: tool))
                 live[name] = list.node ?? target.id
                 liveNames[name] = target.name
@@ -180,7 +193,7 @@ package final class DeviceTools {
         guard let target = targets().first(where: { $0.id == seen.id }) else { return Self.unreachable(label) }
         guard let list = await Self.list(target, timeout: timeout) else { return Self.unreachable(label) }
         let display = list.name.isEmpty ? target.name : list.name
-        guard let tool = list.tools.first(where: { MacTools.deviceToolName(prefix: seen.prefix, tool: $0.name) == name }) else {
+        guard let tool = list.tools.first(where: { DeviceTools.deviceToolName(prefix: seen.prefix, tool: $0.name) == name }) else {
             return Outcome(result: Self.text("\(display) has no tool \(name)", isError: true))
         }
         var arguments = arguments
@@ -196,7 +209,7 @@ package final class DeviceTools {
         } catch {
             if let shellRunID, Self.isTransportFailure(error) {
                 // The run id is the same on a second send, so a repeat after the connection came back starts nothing twice.
-                let output = MacTools.deviceToolName(prefix: seen.prefix, tool: RemoteShell.shellOutputName)
+                let output = DeviceTools.deviceToolName(prefix: seen.prefix, tool: RemoteShell.shellOutputName)
                 return Outcome(result: Self.text("The connection to \(display) dropped while the command was starting. It may be running there as \(shellRunID). Do not run it again: call \(output) with id \(shellRunID) once \(display) is reachable.", isError: true))
             }
             return Self.failure(error, device: display, tool: tool.name)
@@ -232,9 +245,9 @@ package final class DeviceTools {
     /// Whether another paired device has a name with the same prefix. Counts the connected devices too, since a targets list can name a
     /// device the pairing list does not.
     private func nameIsShared(_ target: DeviceToolTarget) -> Bool {
-        let slug = MacTools.prefixBase(for: target.name)
-        var ids = Set(paired().filter { MacTools.prefixBase(for: $0.name) == slug }.map(\.id))
-        for other in targets() where MacTools.prefixBase(for: other.name) == slug { ids.insert(other.id) }
+        let slug = DeviceTools.prefixBase(for: target.name)
+        var ids = Set(paired().filter { DeviceTools.prefixBase(for: $0.name) == slug }.map(\.id))
+        for other in targets() where DeviceTools.prefixBase(for: other.name) == slug { ids.insert(other.id) }
         ids.insert(target.id)
         return ids.count > 1
     }
@@ -242,7 +255,7 @@ package final class DeviceTools {
     /// A device whose name is unique among all paired devices gets the plain slug. Devices with the same name each get the slug and
     /// four hex digits of their id, so a prefix never depends on which device connected first, and survives a restart.
     private func computePrefix(for target: DeviceToolTarget) -> String {
-        let base = MacTools.prefixBase(for: target.name)
+        let base = DeviceTools.prefixBase(for: target.name)
         var candidate = nameIsShared(target) ? "\(base)_\(Self.shortID(target.id))" : base
         // A rare clash (another kind of device with the same slug, or the same four digits) still gets a unique prefix.
         var count = 2

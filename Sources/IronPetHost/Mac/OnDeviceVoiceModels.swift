@@ -147,8 +147,8 @@ package final class OnDeviceVoiceModels: ObservableObject {
         guard state(kind) == .ready else { return }
         defaults.set(false, forKey: Self.readyKey(kind))
         states[kind] = .failed(message)
-        // Kokoro and the last speech-to-text model are what voice needs, so the failure of either takes the engine away.
-        dropEngineIfNotReady()
+        // The engine stays while the other required model is ready. Supertonic is optional and leaves it in place.
+        if !kind.isOptional { unregisterEngineIfUnusable() }
         try? deleteFiles(kind)
     }
 
@@ -163,22 +163,12 @@ package final class OnDeviceVoiceModels: ObservableObject {
             guard state(kind) == .ready, !filesPresent(kind) else { continue }
             defaults.set(false, forKey: Self.readyKey(kind))
             states[kind] = .notDownloaded
+            if !kind.isOptional { unregisterEngineIfUnusable() }
         }
-        dropEngineIfNotReady()
     }
 
-    /// True when Parakeet and Kokoro are downloaded. The onboarding Voice step waits for this, and the wake word needs it.
+    /// True when both models are downloaded. The onboarding Voice step waits for this.
     package var isReady: Bool { Kind.required.allSatisfy { state($0) == .ready } }
-
-    /// True when Parakeet is downloaded: the wake word, the desktop agent and live text need it. Voice input does not.
-    package var parakeetReady: Bool { state(.transcription) == .ready }
-
-    /// True when voice input can run: Kokoro and at least one speech-to-text model (Parakeet or a Whisper one) are downloaded. The
-    /// engine is registered then. Which model transcribes is the user's choice, passed with each call, and a call whose model is not
-    /// downloaded fails by naming it.
-    package var voiceInputReady: Bool {
-        state(.speech) == .ready && [Kind.transcription, .whisper, .whisperLargeV3].contains { state($0) == .ready }
-    }
 
     package var isDownloading: Bool { Kind.allCases.contains { if case .downloading = state($0) { return true } else { return false } } }
 
@@ -232,7 +222,7 @@ package final class OnDeviceVoiceModels: ObservableObject {
                 }
                 defaults.set(true, forKey: Self.readyKey(kind))
                 states[kind] = .ready
-                registerEngineIfReady()
+                registerEngineIfReady(becameReady: kind)
             } catch is CancellationError {
                 states[kind] = .notDownloaded
             } catch {
@@ -256,7 +246,6 @@ package final class OnDeviceVoiceModels: ObservableObject {
         cancel()
         for task in tasks.values { await task.value }
         OnDeviceSpeech.shared.engine = nil
-        OnDeviceSpeech.shared.missing = .notSetUp
         await engine?.unload()
         for kind in Kind.allCases {
             defaults.set(false, forKey: Self.readyKey(kind))
@@ -278,17 +267,15 @@ package final class OnDeviceVoiceModels: ObservableObject {
 
     /// Deletes one model's files after its loaded copy is dropped. Nothing else changes: the user's choice keeps naming the model, so
     /// the pickers say that no model is set and voice fails with "not set up" until it is downloaded again or another is picked.
-    /// Kokoro and the last speech-to-text model are what voice needs to run, so deleting either also takes the engine away.
+    /// Deleting Parakeet or Kokoro takes the engine away only when the other one is not ready either.
     package func remove(_ kind: Kind) async {
         tasks[kind]?.cancel()
         if let task = tasks[kind] { await task.value }
-        if state(kind) == .ready {
-            states[kind] = .notDownloaded
-            dropEngineIfNotReady()
-        }
         if kind.isOptional {
             if kind.isWhisper { await engine?.unloadTranscribers() } else { await engine?.unloadSpeakers() }
         } else {
+            // Drop the engine before the awaits when no other required model is ready, so a request cannot reload files being deleted.
+            if !Kind.required.contains(where: { $0 != kind && state($0) == .ready }) { OnDeviceSpeech.shared.engine = nil }
             await engine?.unload()
         }
         defaults.set(false, forKey: Self.readyKey(kind))
@@ -298,6 +285,7 @@ package final class OnDeviceVoiceModels: ObservableObject {
         } catch {
             states[kind] = .failed("Could not delete the files: \(error.localizedDescription)")
         }
+        if !kind.isOptional { unregisterEngineIfUnusable() }
     }
 
     /// The row of the engine `model` names.
@@ -360,23 +348,24 @@ package final class OnDeviceVoiceModels: ObservableObject {
         for task in tasks.values { await task.value }
     }
 
-    /// Called when Parakeet and Kokoro are on disk and the engine is registered. The Mac app uses it to start the wake word listener.
+    /// Called when Parakeet becomes ready while the engine is registered. The Mac app uses it to start the wake word listener, which needs Parakeet.
     package var engineReady: (() -> Void)?
 
-    /// Lets `Transcriber` and `Synthesizer` use the models once Kokoro and a speech-to-text model are on disk. The wake word is told
-    /// only when Parakeet is there too.
-    private func registerEngineIfReady() {
-        OnDeviceSpeech.shared.missing = state(.speech) == .ready ? .needsTranscriptionModel : .notSetUp
-        guard voiceInputReady, let engine else { return }
+    /// Whether the engine may be registered: Parakeet or Kokoro is ready. Each engine call checks its own model and throws "not set up" when it is missing.
+    private var hasUsableModel: Bool { Kind.required.contains { state($0) == .ready } }
+
+    /// Lets `Transcriber` and `Synthesizer` use the models that are on disk. `becameReady` is the model whose download just finished.
+    private func registerEngineIfReady(becameReady: Kind? = nil) {
+        guard hasUsableModel, let engine else { return }
         OnDeviceSpeech.shared.engine = engine
-        if isReady { engineReady?() }
+        if becameReady == .transcription { engineReady?() }
     }
 
-    /// Takes the engine away when voice input can no longer run, and says which model is missing for the next request.
-    private func dropEngineIfNotReady() {
-        OnDeviceSpeech.shared.missing = state(.speech) == .ready ? .needsTranscriptionModel : .notSetUp
-        guard !voiceInputReady else { return }
-        OnDeviceSpeech.shared.engine = nil
+    /// Whether Parakeet is ready. The wake word needs it, so it asks this and not whether an engine is registered.
+    package var transcriptionReady: Bool { state(.transcription) == .ready }
+
+    private func unregisterEngineIfUnusable() {
+        if !hasUsableModel { OnDeviceSpeech.shared.engine = nil }
     }
 
     // MARK: FluidAudio

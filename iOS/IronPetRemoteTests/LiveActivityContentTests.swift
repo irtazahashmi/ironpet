@@ -127,7 +127,7 @@ final class LiveActivityContentTests: XCTestCase {
 
     // S1
     func testOnlyTheRecordingPhaseHasTheRecordingLook() {
-        let phases: [MeetingPhase] = [.recording, .interrupted, .saving, .queued, .transcribingOnPhone, .sentToMac, .saved, .failed]
+        let phases: [MeetingPhase] = [.recording, .interrupted, .saving, .queued, .sentToMac, .saved, .failed]
         XCTAssertEqual(phases.filter { $0.tone == .recording }, [.recording])
         XCTAssertEqual(phases.filter { $0.symbol == "record.circle" }, [.recording])
         XCTAssertEqual(phases.filter { $0.tone == .problem }, [.interrupted, .failed])
@@ -146,7 +146,6 @@ final class LiveActivityContentTests: XCTestCase {
         XCTAssertEqual(content { $0.interruption = "A call took the microphone." }, Meeting(phase: .interrupted, detail: "A call took the microphone."))
         XCTAssertEqual(content { $0.stage = .saving }, Meeting(phase: .saving))
         XCTAssertEqual(content { $0.stage = .queued }, Meeting(phase: .queued))
-        XCTAssertEqual(content { $0.stage = .transcribingOnPhone }, Meeting(phase: .transcribingOnPhone))
         XCTAssertEqual(content { $0.stage = .sentToMac }, Meeting(phase: .sentToMac))
         XCTAssertEqual(content { $0.stage = .saved }, Meeting(phase: .saved))
         XCTAssertTrue(Meeting(phase: .recording).recording)
@@ -167,18 +166,5 @@ final class LiveActivityContentTests: XCTestCase {
         rig.throttle.submit(Meeting(phase: .interrupted, level: 2, detail: "A call"))
         rig.advance(1)
         XCTAssertEqual(rig.sent.last?.level, 2, "the held level follows")
-    }
-
-    // S4
-    func testProcessEndsTheActivityOnlyWhenNoRunFollows() {
-        typealias Model = StandaloneMeetingsModel
-        XCTAssertEqual(Model.gate(draining: true, ready: true), .busy, "a run in progress is never cut short")
-        XCTAssertEqual(Model.gate(draining: true, ready: false), .busy)
-        XCTAssertEqual(Model.gate(draining: false, ready: false), .waitingForModel, "no model: the activity ends as queued")
-        XCTAssertEqual(Model.gate(draining: false, ready: true), .run)
-        XCTAssertTrue(Model.followUpRuns(ready: true, pending: true, isRecording: false), "a follow-up run keeps the activity up")
-        XCTAssertFalse(Model.followUpRuns(ready: true, pending: false, isRecording: false))
-        XCTAssertFalse(Model.followUpRuns(ready: true, pending: true, isRecording: true))
-        XCTAssertFalse(Model.followUpRuns(ready: false, pending: true, isRecording: false))
     }
 }

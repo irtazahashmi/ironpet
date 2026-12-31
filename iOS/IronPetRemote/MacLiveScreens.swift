@@ -15,19 +15,20 @@ final class MacLiveScreens {
     /// The Mac's own settings, shown beside the phone's in Settings.
     let settings: PhoneSettingsModel
     let voice: VoiceModel
-    /// Files shared from another app that wait for the Mac, and recordings an earlier version left in the queue. They go out while the Mac answers.
+    /// Files shared from another app that wait for the server, and the recordings this phone made. They go out while the server answers.
     let uploads: MeetingUploadsModel
     private var reconnectTask: Task<Void, Never>?
     private let rediscoverer: MacRediscoverer
-    /// A change event of this Mac asks its sync loop to run now.
+    /// A change event of the server asks for a run now.
     private let nudge: SyncNudge
 
     /// `network` is the phone's own health, the one the strip on the tabs follows, so a read that fails here and a sync that fails say the same thing.
-    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync, database: StandaloneDatabase, node: @escaping () -> String?) {
+    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync, database: StandaloneDatabase, recordings: MeetingRecordingQueue,
+         node: @escaping () -> String?) {
         self.pairing = pairing
         self.network = network
         rediscoverer = MacRediscoverer(model: model)
-        let backend = TabsBackend.paired(pairing)
+        let backend = TabsBackend.paired(pairing, recordings: recordings)
         let client = backend.client
         self.client = client
         let events = backend.events
@@ -44,8 +45,13 @@ final class MacLiveScreens {
         settings = PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         voice = backend.makeVoice()
         let deviceID = pairing.deviceID
-        nudge = SyncNudge(events: events, nudge: { [weak sync] in sync?.syncNow(deviceID: deviceID) })
-        uploads = MeetingUploadsModel(queue: backend.uploads, transport: client, recordings: backend.recordings, recordingTransport: client)
+        nudge = SyncNudge(events: events, nudge: { [weak sync] in sync?.syncNow() })
+        // The Live Activity of a recording follows it to the server.
+        let recorder = MeetingRecorder.shared(for: backend.recordings)
+        let reported = MeetingProcessingReport(transport: client) { [weak recorder] id, stage, final in
+            Task { @MainActor in recorder?.processing(id, stage, final: final) }
+        }
+        uploads = MeetingUploadsModel(queue: backend.uploads, transport: client, recordings: backend.recordings, recordingTransport: reported)
     }
 
     func start() {

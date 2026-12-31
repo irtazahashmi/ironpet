@@ -372,7 +372,7 @@ struct OutgoingLook: Equatable {
     /// Read after the message text by VoiceOver. Empty for a message in flight that has a visible "Transcribing…".
     var accessibilityValue: String {
         switch state {
-        case .waiting: "Waiting to send"
+        case .waiting: transcribing ? WaitingToTranscribe.text : "Waiting to send"
         case .sending, .sent: transcribing ? "" : "Sending"
         case .failed(let reason): "Not sent. \(reason)"
         }

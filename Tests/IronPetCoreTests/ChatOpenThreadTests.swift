@@ -88,4 +88,68 @@ final class ChatOpenThreadTests: XCTestCase {
         XCTAssertEqual(twoAgain.items.count, 2)
         XCTAssertEqual(twoAgain.history.map(\.id), ["agent-two-chat"])
     }
+
+    // MARK: A chat whose agent never started a session (#1380)
+
+    private final class Resumes: @unchecked Sendable { var values: [String?] = [] }
+
+    private func wait(until done: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(5)
+        while !done(), Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
+    }
+
+    private func failingChat(_ resumes: Resumes) -> ChatSession {
+        let chat = ChatSession(restore: false, openThreads: store)
+        chat.workspace = root
+        chat.turnRunner = { turn, emit in
+            resumes.values.append(turn.resume)
+            emit(.finished(error: "cursor-agent was not found"))
+        }
+        return chat
+    }
+
+    func testAMessageIsSavedWhenTheAgentNeverStartsASession() async throws {
+        let chat = failingChat(Resumes())
+        XCTAssertEqual(chat.submitLocal("hello", files: [], reply: nil), .sent)
+        try await wait { chat.state == .failed }
+        chat.threadSaver.flush()
+
+        let id = try XCTUnwrap(store.openThread(agent: AgentOwner.defaultID))
+        XCTAssertEqual(id, chat.threadID)
+        XCTAssertEqual(id, id.lowercased())
+        let saved = try XCTUnwrap(ThreadStore.tail(id))
+        XCTAssertEqual(saved.items.map(\.kind), [.user("hello"), .error("cursor-agent was not found")])
+        XCTAssertEqual(saved.activeSession, nil)
+
+        let restarted = ChatSession(restore: false, openThreads: store)
+        XCTAssertEqual(restarted.items.map(\.kind), [.user("hello"), .error("cursor-agent was not found")])
+    }
+
+    func testARestoredChatWithoutASessionAsksForANewOneAndRecordsIt() async throws {
+        let first = failingChat(Resumes())
+        _ = first.submitLocal("hello", files: [], reply: nil)
+        try await wait { first.state == .failed }
+        first.threadSaver.flush()
+        let minted = try XCTUnwrap(first.threadID)
+
+        let resumes = Resumes()
+        let second = ChatSession(restore: false, openThreads: store)
+        second.workspace = root
+        second.turnRunner = { turn, emit in
+            resumes.values.append(turn.resume)
+            emit(.session("agent-session-1"))
+            emit(.finished(error: nil))
+        }
+        XCTAssertEqual(second.threadID, minted)
+        XCTAssertEqual(second.submitLocal("again", files: [], reply: nil), .sent)
+        try await wait { second.state == .done }
+        second.threadSaver.flush()
+
+        XCTAssertEqual(resumes.values.count, 1)
+        XCTAssertNil(resumes.values[0] ?? nil)
+        XCTAssertEqual(second.threadID, minted)
+        let saved = try XCTUnwrap(ThreadStore.tail(minted))
+        XCTAssertEqual(saved.session, "agent-session-1")
+        XCTAssertEqual(saved.activeSession, "agent-session-1")
+    }
 }

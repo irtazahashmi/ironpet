@@ -6,7 +6,7 @@ import UIKit
 /// The settings the Mac lets the phone change. Where data goes (voice server, Telegram, hooks) and the approval rules stay on the Mac.
 struct PhoneSettingsView: View {
     let model: PhoneSettingsModel
-    /// The agent on this phone, its sync and the app, for the sections that hold the key, the model and the pairings.
+    /// The phone's data, its sync and the app, for the sections that hold the pairings and the voice.
     var phone: (app: AppModel, core: PhoneCore)?
     @Environment(VoiceModel.self) private var voice: VoiceModel?
     @AppStorage(ChatTextSize.storageKey) private var chatTextSize = ChatTextSize.default.rawValue

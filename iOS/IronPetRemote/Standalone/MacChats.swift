@@ -12,11 +12,11 @@ struct MacChatTarget: Equatable {
     var key: String { SessionChats.key(pairing: pairing, agentID: agentID) }
 }
 
-/// One place the Chats list can start a chat: a Mac's chat or agent, or the phone's agent.
+/// One place the Chats list can start a chat: a Mac's chat or one of its agents.
 struct StandaloneChatChoice: Equatable, Identifiable {
     var option: NewChatPlan.Option
-    /// The Mac the choice runs on. Nil for the phone's agent.
-    var mac: PairedDevice?
+    /// The Mac the choice runs on.
+    var mac: PairedDevice
     var id: String { option.id }
 }
 
@@ -30,27 +30,23 @@ final class MacChats {
         var agents: [NewChatPlan.Agent] = []
     }
 
-    /// The Mac chat on screen, or nil while the phone's own chat or a synced session is.
+    /// The Mac chat on screen, or nil while a synced session is.
     private(set) var open: MacChatTarget?
     /// Makes the client for a Mac. Tests pass one that talks to the mock.
     @ObservationIgnored var makeClient: (PairedDevice) -> IronPetClient = { IronPetClient(endpoint: $0.endpoint, token: $0.token) }
 
-    /// The places a new chat can start. Each reachable Mac offers its own chat, or its agents when it runs several, and the phone's agent
-    /// follows when it is on. Two Macs list under their own names.
-    static func choices(macs: [Mac], phoneAgentOn: Bool, phoneName: String, macChatName: String) -> [StandaloneChatChoice] {
+    /// The places a new chat can start. Each reachable Mac offers its own chat, or its agents when it runs several. Two Macs list under
+    /// their own names.
+    static func choices(macs: [Mac], macChatName: String) -> [StandaloneChatChoice] {
         var choices: [StandaloneChatChoice] = []
         for mac in macs {
             let options = NewChatPlan.options(macReachable: mac.reachable, macName: mac.pairing.displayName, macChatName: macChatName,
-                                              macAgents: mac.agents, phoneAgentOn: false, phoneName: phoneName)
+                                              macAgents: mac.agents)
             choices += options.map { option in
                 var option = option
                 option.id = "\(mac.pairing.deviceID)-\(option.id)"
                 return StandaloneChatChoice(option: option, mac: mac.pairing)
             }
-        }
-        if phoneAgentOn {
-            let phone = NewChatPlan.options(macReachable: false, macName: "", macChatName: "", macAgents: [], phoneAgentOn: true, phoneName: phoneName)
-            choices += phone.map { StandaloneChatChoice(option: $0, mac: nil) }
         }
         return choices
     }
@@ -74,6 +70,6 @@ final class MacChats {
         return true
     }
 
-    /// Leaves the Mac chat, for the phone's own chat or a session of the Chats list.
+    /// Leaves the Mac chat, for a session of the Chats list.
     func close() { open = nil }
 }

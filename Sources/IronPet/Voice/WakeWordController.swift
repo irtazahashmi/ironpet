@@ -194,8 +194,8 @@ final class WakeWordController {
     /// The on-device model is the only recognizer that runs before the phrase, so a Mac without it cannot listen.
     private static func speechModelProblem() -> String? {
         guard OnDeviceVoiceModels.isSupported else { return OnDeviceVoiceModels.unsupportedMessage }
-        guard OnDeviceSpeech.shared.engine != nil, OnDeviceVoiceModels.shared.parakeetReady else {
-            return "Listening for the wake phrase needs Parakeet. Download it in Settings > Models."
+        guard OnDeviceVoiceModels.shared.transcriptionReady else {
+            return "Listening for the wake phrase needs the on-device speech model. Download it above."
         }
         return nil
     }

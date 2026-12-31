@@ -52,7 +52,7 @@ final class PetOfflineTests: XCTestCase {
         let name = "pet-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         try agent.database.apply(synced ?? changes(pet()))
         return agent
     }
@@ -85,7 +85,7 @@ final class PetOfflineTests: XCTestCase {
         XCTAssertNotNil(model.atlas, "the sheet comes from the cache, not from the Mac")
         XCTAssertNil(model.lastError, "the screen never asked the Mac")
 
-        let relaunched = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!), directory: directory)
         let again = self.model(relaunched, node: mac)
         await again.reload()
         XCTAssertEqual(again.mood, "needsInput")
@@ -248,7 +248,7 @@ final class PetOfflineTests: XCTestCase {
         let pairing = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x", deviceID: "d1", nodeID: mac, name: "Mac")
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!)
         let phone = PhoneCore(model: model, agent: agent)
-        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, node: { self.mac })
+        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, recordings: agent.recordings, node: { self.mac })
         XCTAssertTrue(live.pet.localOnly)
         XCTAssertNotNil(live.pet.local)
         XCTAssertTrue(live.pet.publishesPresence)

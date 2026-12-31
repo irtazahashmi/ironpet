@@ -478,7 +478,7 @@ final class AlertsModel: SocketModel {
 
     /// The alerts the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
     /// The demo Mac is the only screen left that reads them live.
-    @ObservationIgnored var local: LocalAlerts?
+    @ObservationIgnored var local: PhoneAlerts?
     @ObservationIgnored var localOnly = false
     /// Where Ask Ghost goes: the paired Mac. Nil without one, and then it says a Mac is needed.
     @ObservationIgnored var actions: IronPetClient?

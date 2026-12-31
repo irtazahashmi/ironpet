@@ -2,8 +2,8 @@ import IronPetKit
 import XCTest
 @testable import IronPetRemote
 
-/// #1315: a phone is paired with one computer, its server (`AppModel.server`). Any other pairing is leaving: it gets this phone's last
-/// changes once, retried until it works, and is then removed. Runs against two mock Macs, each with its own node id.
+/// #1392: a phone is paired with one computer, its server (`AppModel.server`). It pulls the server's changes into a cache, queues its
+/// own edits and sends them once. Runs against two mock Macs, each with its own node id.
 @MainActor
 final class OneServerTests: XCTestCase {
     private var a: MockIronPetServer!
@@ -32,15 +32,8 @@ final class OneServerTests: XCTestCase {
         PairedDevice(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, deviceID: id, nodeID: server.macNodeID, name: "Mac \(id)")
     }
 
-    /// A store with B paired first and A last, so A is the server.
-    private func storeWithBoth() throws -> MemoryCredentialStore {
-        let store = MemoryCredentialStore(pairing("b", b))
-        try store.save(pairing("a", a))
-        return store
-    }
-
     private func agent() -> StandaloneAgentModel {
-        StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
     }
 
     private func waitUntil(_ timeout: Double = 20, _ condition: @MainActor () -> Bool) async throws {
@@ -51,178 +44,219 @@ final class OneServerTests: XCTestCase {
         }
     }
 
-    private func phoneChanges(on server: MockIronPetServer, node: String?) -> Int {
-        server.syncLog.all.filter { $0.nodeID == node }.count
-    }
-
-    // MARK: S1, S8
-
-    /// S1: one computer, one loop, no leaving row and nothing removed by a run.
-    func testOnePairingRunsOneLoopForThatComputer() async throws {
+    /// One computer: the run pulls from it, nothing is removed, and the phone sends no node id and no push.
+    func testOnePairingPullsFromThatComputer() async throws {
+        a.suggestions = [RemoteSuggestion(id: "inbox_aaaaaaaaaaaa", title: "Call Anna")]
         let agent = agent()
         let store = MemoryCredentialStore(pairing("a", a))
         let model = AppModel(store: store, resumeDefaults: defaults)
-        let sync = StandaloneSync(model: model, database: agent.database)
-        XCTAssertEqual(sync.loops.deviceIDs, ["a"])
-        XCTAssertEqual(model.syncDevices.map(\.deviceID), ["a"])
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         XCTAssertEqual(model.server?.deviceID, "a")
-        XCTAssertTrue(model.leaving.isEmpty)
         sync.start()
         defer { sync.stop() }
-        try await waitUntil { sync.isReachable(deviceID: "a") && !agent.database.peers.all().isEmpty && sync.health.lastSync != nil }
-        XCTAssertEqual(store.loadAll().devices.map(\.deviceID), ["a"], "the server is never removed by a run")
-        XCTAssertEqual(sync.rows(thisDevice: "iPhone").count, 2)
+        try await waitUntil { sync.isReachable(deviceID: "a") && sync.revision > 0 && sync.lastPulled != nil }
+        let items = try await agent.inbox.items()
+        XCTAssertEqual(items.map(\.title), ["Call Anna"])
+        XCTAssertEqual(store.loadAll().devices.map(\.deviceID), ["a"], "a run never removes the server")
+        XCTAssertEqual(a.count("POST /v1/sync/push"), 0)
+        XCTAssertTrue(a.requests.allSatisfy { $0.headers["x-ironpet-node"] == nil }, "the phone sends no node id")
+        XCTAssertEqual(a.syncLog.all.filter { $0.nodeID != a.macNodeID }.count, 0, "the phone wrote nothing into the server's log")
     }
 
-    /// S8: no computer paired, nothing syncs.
-    func testAnUnpairedPhoneHasNoServerAndNoLoop() {
+    /// S1: after one pull, every tab reads the cache with the server gone, also from a fresh open of the app (new models over the same directory).
+    func testEveryTabShowsTheLastPullWithNoConnection() async throws {
+        a.syncLog.setPetState(RemotePet(name: "Mochi", mood: "idle", badge: 0, tricks: ["Wave"], background: "dusk", accent: "#FF9500", accentDark: "#FF9F0A"),
+                              bubbles: [], spriteHash: nil, backgroundHash: nil)
+        a.syncLog.setToday([RemoteToday(kind: "brief", title: "Morning brief", lines: ["1 alert"], sections: [])])
+        a.syncLog.addMemoryPage(id: "e-oslo", type: "project", name: "Oslo trip", ref: "page_0510a0")
+        a.syncLog.addMemoryFact(page: "e-oslo", ref: "claim-1", text: "Book the ferry on Friday")
+        a.syncLog.addMeeting(ref: "meeting_aa11bb22cc33", title: "Planning sync", transcript: "Ship on Friday.", summary: "Ship on Friday.")
+        a.suggestions = [RemoteSuggestion(id: "inbox_aaaaaaaaaaaa", title: "Call Anna")]
+        let pairing = pairing("a", a)
+        do {
+            let agent = agent()
+            let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
+            let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+            sync.start()
+            try await waitUntil { sync.lastPulled != nil }
+            sync.stop()
+            withExtendedLifetime(model) {}
+        }
+        a.stop()
+
+        let fresh = agent()
+        XCTAssertNotNil(try LocalPet(database: fresh.database, node: { pairing.nodeID }).state())
+        let inbox = await LocalInboxSource(database: fresh.database, edits: .test(fresh.database, in: directory)).items()
+        XCTAssertTrue(inbox.map(\.title).contains("Call Anna"))
+        let memory = LocalMemorySource(memory: fresh.memory, edits: .test(fresh.database, in: directory))
+        XCTAssertEqual(memory.list(filter: .all, query: "ferry").pages.map(\.name), ["Oslo trip"])
+        XCTAssertEqual(LocalMeetingStore(database: fresh.database).meetings().map(\.title), ["Planning sync"])
+        let today = LocalToday(database: fresh.database, node: { pairing.nodeID })
+        XCTAssertEqual(try today.today(kind: "brief")?.title, "Morning brief")
+    }
+
+    /// No computer paired, nothing syncs.
+    func testAnUnpairedPhoneHasNoServerAndSyncsNothing() {
         let agent = agent()
         let model = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults)
-        let sync = StandaloneSync(model: model, database: agent.database)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         XCTAssertNil(model.server)
-        XCTAssertTrue(model.leaving.isEmpty)
-        XCTAssertTrue(model.syncDevices.isEmpty)
-        XCTAssertTrue(sync.loops.deviceIDs.isEmpty)
-    }
-
-    // MARK: S2
-
-    /// S2: a phone with A (current) and B gives B a loop. After B's first successful run B has every change the phone logged, and its
-    /// pairing, row and loop are gone and B is asked to forget the phone. A is untouched.
-    func testALeavingComputerGetsTheChangesThenIsRemoved() async throws {
-        let agent = agent()
-        guard case .delivered = await agent.inbox.add(title: "Call Anna") else { return XCTFail("the local inbox takes the item") }
-        let node = agent.database.nodeID
-        let store = try storeWithBoth()
-        let forgotten = Forgotten()
-        let model = AppModel(store: store, resumeDefaults: defaults) { endpoint, _ in forgotten.tokens.append("\(endpoint.baseURL.port ?? 0)") }
-        let sync = StandaloneSync(model: model, database: agent.database, waitingScopes: { _ in [] })
-        XCTAssertEqual(sync.loops.deviceIDs, ["b", "a"], "the server and the leaving computer each get a loop")
-        XCTAssertEqual(model.leaving.map(\.deviceID), ["b"])
-
+        XCTAssertTrue(sync.pairings.isEmpty)
         sync.start()
-        defer { sync.stop() }
-        try await waitUntil { model.pairings.devices.map(\.deviceID) == ["a"] && sync.loops.deviceIDs == ["a"] && !agent.database.peers.all().contains { $0.deviceID == "b" } }
-        XCTAssertGreaterThan(phoneChanges(on: b, node: node), 0, "B received what the phone logged before launch")
-        XCTAssertTrue(b.syncLog.all.contains { $0.nodeID == node && $0.recordType == "inbox_item" }, "B has the inbox item the phone logged")
-        XCTAssertFalse(agent.database.peers.all().contains { $0.deviceID == "b" }, "B's sync_peers row is gone")
-        XCTAssertTrue(agent.database.peers.all().contains { $0.deviceID == "a" })
-        await model.forgets.settled()
-        XCTAssertEqual(forgotten.tokens, ["\(b.port)"], "B was asked to forget the phone")
-        XCTAssertEqual(model.server?.deviceID, "a")
-        let items = try await agent.inbox.items()
-        XCTAssertEqual(items.map(\.title), ["Call Anna"], "nothing synced to the phone is deleted")
-    }
-
-    // MARK: S3
-
-    /// S3: B cannot be reached. It keeps its pairing and loop, a relaunch (new model and sync on the same store) still has it leaving,
-    /// changes made meanwhile reach A, and when B answers it is removed.
-    func testALeavingComputerThatIsAwayStaysUntilItAnswers() async throws {
-        let agent = agent()
-        let node = agent.database.nodeID
-        let store = try storeWithBoth()
-        b.stop()
-        let first = AppModel(store: store, resumeDefaults: defaults) { _, _ in }
-        let sync = StandaloneSync(model: first, database: agent.database, waitingScopes: { _ in [] })
-        sync.start()
-        try await waitUntil { !sync.isReachable(deviceID: "b") && sync.isReachable(deviceID: "a") }
-        XCTAssertEqual(store.loadAll().devices.map(\.deviceID), ["b", "a"], "B keeps its pairing while it is away")
-        XCTAssertEqual(sync.loops.deviceIDs, ["b", "a"])
         sync.stop()
-
-        guard case .delivered = await agent.inbox.add(title: "Written while B was away") else { return XCTFail("the local inbox takes the item") }
-        let relaunched = AppModel(store: store, resumeDefaults: defaults) { _, _ in }
-        let again = StandaloneSync(model: relaunched, database: agent.database, waitingScopes: { _ in [] })
-        XCTAssertEqual(relaunched.leaving.map(\.deviceID), ["b"], "B is still leaving after a relaunch")
-        XCTAssertEqual(again.loops.deviceIDs, ["b", "a"])
-        again.start()
-        defer { again.stop() }
-        try await waitUntil { self.phoneChanges(on: self.a, node: node) > 0 && !again.isReachable(deviceID: "b") }
-        XCTAssertEqual(store.loadAll().devices.count, 2)
-
-        try b.start()
-        again.syncNow(deviceID: "b")
-        try await waitUntil { relaunched.pairings.devices.map(\.deviceID) == ["a"] }
-        XCTAssertGreaterThan(phoneChanges(on: b, node: node), 0, "B got the changes once it answered")
+        XCTAssertEqual(sync.revision, 0)
     }
 
-    // MARK: S4
-
-    /// S4: a message waits in B's chat outbox. B's successful run does not remove it; the next one after the outbox is empty does.
-    func testALeavingComputerIsRemovedOnlyAfterItsOutboxIsEmpty() async throws {
+    /// S2 and S3: edits made with the server away show at once, count as waiting, survive a relaunch, and go out once the server answers.
+    func testEditsMadeWhileAwayWaitSurviveARelaunchAndGoOutOnce() async throws {
+        a.stop()
         let agent = agent()
-        let node = agent.database.nodeID
-        let store = try storeWithBoth()
-        let waiting = Forgotten()
-        waiting.tokens = ["scope-1"]
-        let model = AppModel(store: store, resumeDefaults: defaults) { _, _ in }
-        let sync = StandaloneSync(model: model, database: agent.database, waitingScopes: { $0.deviceID == "b" ? waiting.tokens : [] })
+        let model = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        _ = try sync.edits.addTask(InboxForm(title: "Buy milk"))
+        let items = await LocalInboxSource(database: agent.database, edits: sync.edits).items()
+        XCTAssertEqual(items.map(\.title), ["Buy milk"], "the edit shows at once")
+        XCTAssertEqual(sync.waiting, 1)
+
+        let again = StandaloneSync(model: model, database: agent.database, directory: directory)
+        XCTAssertEqual(again.waiting, 1, "the queue survives a relaunch")
+
+        try a.start()
+        let moved = PairedDevice(endpoint: ServerEndpoint(baseURL: a.baseURL), token: a.token, deviceID: "a", nodeID: a.macNodeID, name: "Mac a")
+        let live = AppModel(store: MemoryCredentialStore(moved), resumeDefaults: defaults)
+        let third = StandaloneSync(model: live, database: agent.database, directory: directory)
+        third.start()
+        defer { third.stop() }
+        try await waitUntil { third.waiting == 0 && third.revision > 0 }
+        XCTAssertEqual(a.suggestions.filter { $0.title == "Buy milk" }.count, 1)
+        XCTAssertEqual(a.count("POST /v1/memory/facts"), 0)
+    }
+
+    /// S2: offline, add a task, complete another and add a note. All three show at once, survive a restart, and the count says 3.
+    func testThreeOfflineEditsShowAtOnceAndSurviveARestartWithACountOfThree() async throws {
+        a.stop()
+        let agent = agent()
+        try await agent.inbox.deliver(QueuedInboxItem(id: "inbox_bbbbbbbbbbbb", title: "Existing task"))
+        let page = try XCTUnwrap(agent.memory.write(title: "Anna", body: "Leads the Oslo team."))
+        let model = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        _ = try sync.edits.addTask(InboxForm(title: "Buy milk"))
+        try sync.edits.markDone(id: "inbox_bbbbbbbbbbbb")
+        try sync.edits.addNote("Likes tea.", toPage: page)
+        try await waitUntil { sync.waiting == 3 }
+
+        let again = StandaloneSync(model: model, database: agent.database, directory: directory)
+        XCTAssertEqual(again.waiting, 3, "the count survives a restart")
+        let source = LocalInboxSource(database: agent.database, edits: again.edits)
+        let open = await source.items()
+        XCTAssertEqual(open.map(\.title), ["Buy milk"], "the new task shows and the finished one is out of the open list")
+        let memory = LocalMemorySource(memory: agent.memory, edits: again.edits)
+        XCTAssertTrue(memory.page(page)?.facts.map(\.text).contains("Likes tea.") == true)
+    }
+
+    /// S7: a phone paired by the old build, with an old `standalone.db` and several pairings, keeps its current pairing with no re-pair,
+    /// loses the old database, and pulls into a fresh cache from an empty vector. It sends no node id and no push.
+    func testAnOldPairingAndDatabaseUpdateWithoutPairingAgain() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let old = directory.appendingPathComponent(StandaloneDatabase.legacyFileName)
+        try Data("not a database any more".utf8).write(to: old)
+        try Data("wal".utf8).write(to: URL(fileURLWithPath: old.path + "-wal"))
+        let store = MemoryCredentialStore(pairing("b", b))
+        try store.save(pairing("a", a))
+        XCTAssertEqual(store.loadAll().devices.count, 2)
+        a.suggestions = [RemoteSuggestion(id: "inbox_aaaaaaaaaaaa", title: "From the server")]
+
+        let model = AppModel(store: store, resumeDefaults: defaults)
+        XCTAssertEqual(model.phase, .paired(pairing("a", a)), "no re-pair")
+        XCTAssertEqual(store.loadAll().devices, [pairing("a", a)], "the other pairing is dropped")
+        let agent = agent()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "the old database is deleted, not read")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path + "-wal"))
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         sync.start()
         defer { sync.stop() }
-        try await waitUntil { self.phoneChanges(on: self.b, node: node) > 0 }
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(model.pairings.devices.count, 2, "a message still waits for B")
-        XCTAssertEqual(sync.loops.deviceIDs, ["b", "a"])
-
-        waiting.tokens = []
-        sync.syncNow(deviceID: "b")
-        try await waitUntil { model.pairings.devices.map(\.deviceID) == ["a"] }
+        try await waitUntil { sync.lastPulled != nil }
+        let items = try await agent.inbox.items()
+        XCTAssertEqual(items.map(\.title), ["From the server"])
+        XCTAssertEqual(a.count("POST /v1/sync/push"), 0)
+        XCTAssertTrue(a.requests.allSatisfy { $0.headers["x-ironpet-node"] == nil })
+        XCTAssertEqual(b.requests.count, 0, "the dropped pairing is not contacted")
     }
 
-    // MARK: S5
-
-    /// S5: pairing C makes C the server and the tabs switch to it. A stays in the list as leaving until its run.
-    func testPairingANewComputerMakesItTheServerAndTheFirstLeaves() throws {
+    /// Pairing C makes C the server and the tabs switch to it. Nothing stays of A in the Keychain.
+    func testPairingANewComputerReplacesTheServer() throws {
         let c = pairing("c", b)
         let store = MemoryCredentialStore(pairing("a", a))
         let model = AppModel(store: store, resumeDefaults: defaults)
         try model.addPairing(c)
         XCTAssertEqual(model.server?.deviceID, "c")
         XCTAssertEqual(model.phase, .paired(c))
-        XCTAssertEqual(model.pairings.devices.map(\.deviceID), ["a", "c"], "A stays until its last run")
-        XCTAssertEqual(model.leaving.map(\.deviceID), ["a"])
+        XCTAssertEqual(model.pairings.devices.map(\.deviceID), ["c"])
 
         let other = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
         other.completePairing(c)
         XCTAssertEqual(other.server?.deviceID, "c")
-        XCTAssertEqual(other.phase, .paired(c))
-        XCTAssertEqual(other.leaving.map(\.deviceID), ["a"])
+        XCTAssertEqual(other.pairings.devices.map(\.deviceID), ["c"])
     }
 
-    /// S5: a pairing that is not made leaves A the server.
+    /// S6b: pairing B replaces A. A leaves the Keychain, the cache and the queue are emptied, nothing goes to A, and the next pull fills the
+    /// cache from B.
+    func testPairingAnotherServerClearsTheCacheAndTheQueueAndPullsFromTheNewOne() async throws {
+        b.suggestions = [RemoteSuggestion(id: "inbox_bbbbbbbbbbbb", title: "From B")]
+        let store = MemoryCredentialStore(pairing("a", a))
+        let model = AppModel(store: store, resumeDefaults: defaults)
+        let agent = agent()
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        _ = try sync.edits.addTask(InboxForm(title: "Waiting for A"))
+        try await waitUntil { sync.waiting == 1 }
+        let before = try await agent.inbox.items()
+        XCTAssertEqual(before.map(\.title), ["Waiting for A"])
+
+        try sync.add(pairing("b", b))
+        XCTAssertEqual(store.loadAll().devices.map(\.deviceID), ["b"], "the Keychain holds only B")
+        XCTAssertEqual(sync.waiting, 0)
+        XCTAssertEqual(sync.queue.count, 0)
+        let cleared = try await agent.inbox.items()
+        XCTAssertEqual(cleared.map(\.title), [], "the cache of A is gone")
+        defer { sync.stop() }
+        sync.start()
+        try await waitUntil { sync.lastPulled != nil }
+        let items = try await agent.inbox.items()
+        XCTAssertEqual(items.map(\.title), ["From B"])
+        XCTAssertEqual(a.requests.count, 0, "nothing is sent to the old server")
+    }
+
+    /// S6a: the status line of the server row.
+    func testTheServerStatusLine() {
+        let locale = Locale(identifier: "de_DE")
+        let zone = TimeZone(identifier: "UTC")!
+        let morning = Date(timeIntervalSince1970: 7 * 3600 + 52 * 60)
+        func line(_ pulled: Date?, offline: Bool, waiting: Int) -> String {
+            ServerStatus.line(lastPulled: pulled, offline: offline, waiting: waiting, locale: locale, timeZone: zone)
+        }
+        // The leading zero follows the device's 12 or 24 hour setting, so the test takes either.
+        XCTAssertTrue(["Synced 07:52", "Synced 7:52"].contains(line(morning, offline: false, waiting: 0)))
+        XCTAssertEqual(line(morning, offline: true, waiting: 3), "Offline, 3 changes waiting")
+        XCTAssertEqual(line(morning, offline: true, waiting: 1), "Offline, 1 change waiting")
+        XCTAssertEqual(line(nil, offline: true, waiting: 0), "Offline")
+        XCTAssertEqual(line(nil, offline: false, waiting: 0), "Not synced yet")
+        XCTAssertEqual(ServerStatus.line(lastPulled: morning, offline: false, waiting: 0, locale: Locale(identifier: "en_US"), timeZone: zone), "Synced 7:52\u{202F}AM")
+    }
+
+    /// A pairing that is not saved leaves A the server.
     func testAPairingThatFailsLeavesTheServer() {
         let store = FailingStore(pairing("a", a))
         let model = AppModel(store: store, resumeDefaults: defaults)
         XCTAssertThrowsError(try model.addPairing(pairing("c", b)))
         XCTAssertEqual(model.server?.deviceID, "a")
         XCTAssertEqual(model.phase, .paired(pairing("a", a)))
-        XCTAssertTrue(model.leaving.isEmpty)
     }
 
-    // MARK: S6
-
-    /// S6: a leaving row says so, has no "In use" and no trailing label. The server keeps its status.
-    func testALeavingRowSaysItSendsItsLastChanges() throws {
-        let pairings = PairedDevices([pairing("a", a), pairing("b", b)], currentID: "a")
-        let rows = DeviceRow.rows(thisDevice: "iPhone", pairings: pairings, records: [], now: Date())
-        XCTAssertEqual(rows[2].status, "Sends its last changes, then it is removed")
-        XCTAssertNil(rows[2].trailing)
-        XCTAssertEqual(rows[1].status, "Not synced yet")
-
-        let remote = DeviceRow.remoteRows(thisDevice: "iPhone", pairings: pairings, currentReachable: true)
-        XCTAssertEqual(remote.map(\.trailing), ["This device", "In use", nil])
-        XCTAssertEqual(remote[1].status, "Reachable")
-        XCTAssertEqual(remote[2].status, "Sends its last changes, then it is removed")
-    }
-
-    // MARK: S7
-
-    /// S7: a chat of a leaving computer is read-only, and the phone agent's computer tools and the tool channel use the server only.
-    func testALeavingComputerIsReadOnlyAndTheToolsUseTheServerOnly() throws {
-        let store = try storeWithBoth()
-        let model = AppModel(store: store, resumeDefaults: defaults)
-        let sync = StandaloneSync(model: model, database: agent().database)
+    /// The chat of a device other than the server is read-only, and the tool channel uses the server only.
+    func testTheToolsAndTheSessionDevicesUseTheServerOnly() throws {
+        let model = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
+        let agent = agent()
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         let devices = sync.sessionDevices(thisDevice: "iPhone")
         XCTAssertEqual(devices.devices.keys.sorted(), ["node_00000000000000aa"], "built from the server only")
 
@@ -230,26 +264,18 @@ final class OneServerTests: XCTestCase {
                                         named: [SyncedDevice(node: "node_00000000000000bb", name: "Mac b", kind: .mac)], now: Date())
         XCTAssertEqual(named.access(owner: "node_00000000000000bb"), .readOnly("Mac b is not paired with this iPhone. This chat is read-only."))
 
-        let phone = PhoneCore(model: model, agent: agent())
-        XCTAssertEqual(phone.agent.macDevices().map(\.deviceID), ["a"])
+        let phone = PhoneCore(model: model, agent: agent)
         phone.toolLinks.start()
         defer { phone.toolLinks.stop() }
         XCTAssertEqual(phone.toolLinks.openDeviceIDs, ["a"])
     }
 }
 
-private final class Forgotten: @unchecked Sendable {
-    var tokens: [String] = []
-}
-
 /// A store whose save fails, as a full Keychain does.
 private final class FailingStore: CredentialStore {
     var devices: PairedDevices
-    var forgets: [PairedDevice] = []
     init(_ device: PairedDevice) { devices = PairedDevices([device]) }
     func loadAll() -> PairedDevices { devices }
     func saveAll(_ devices: PairedDevices) throws { throw URLError(.cannotWriteToFile) }
     func deleteAll() { devices = PairedDevices() }
-    func loadForgets() -> [PairedDevice] { forgets }
-    func saveForgets(_ list: [PairedDevice]) throws { forgets = list }
 }

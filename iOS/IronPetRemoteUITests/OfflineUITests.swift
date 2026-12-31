@@ -1,9 +1,9 @@
 import IronPetKit
 import XCTest
 
-/// #1315: a paired phone works with its server away. The phone syncs once, the server stops, the app is closed and opened again, and every
-/// tab reads the phone's copy. Tasks added and finished while the server is away show at once, survive another relaunch and reach the
-/// server once when it is back, without a tap. The states of the chat are unit tests (`OneAppModeTests`, `StandaloneMacChatTests`).
+/// #1315, #1392: a paired phone works with its server away. The phone pulls once, the server stops, the app is closed and opened again, and
+/// every tab reads the cache. Tasks added and finished while the server is away show at once, survive another relaunch and reach the
+/// server once as API calls when it is back, without a tap. The states of the chat are unit tests (`OneAppModeTests`, `StandaloneMacChatTests`).
 final class OfflineUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!
@@ -55,15 +55,13 @@ final class OfflineUITests: XCTestCase {
         add(shot)
     }
 
-    /// Changes of this phone in the server's log, by record and field.
-    private func phoneChanges(_ type: String, field: String? = nil) -> [Change] {
-        server.syncLog.all.filter { $0.recordType == type && $0.nodeID != MockIronPetServer.macNode && (field == nil || $0.field == field) }
-    }
+    /// The requests the server saw with this line, such as "POST /v1/suggestions/manual".
+    private func calls(_ line: String) -> Int { server.count(line) }
 
     func testAPairedPhoneWorksWithTheServerAwayAndSyncsBackOnce() {
         server.syncLog.logDevice(name: server.macName)
-        server.syncLog.addInboxItem(id: "s-send", title: "Send the notes to Bo")
-        server.syncLog.addInboxItem(id: "s-water", title: "Water the plants")
+        // The server's own inbox. A pull shows these through the sync page.
+        server.suggestions = [RemoteSuggestion(id: "s-send", title: "Send the notes to Bo"), RemoteSuggestion(id: "s-water", title: "Water the plants")]
         server.syncLog.addMemoryPage(id: "e-oslo", type: "project", name: "Oslo trip", ref: "page_0510a0")
         server.syncLog.addMemoryFact(page: "e-oslo", ref: "claim-ferry", text: "Book the ferry on Friday")
         server.syncLog.addMeeting(ref: "meeting_aa11bb22cc33", title: "Planning sync", transcript: "We agreed to ship on Friday.", summary: "Ship on Friday.")
@@ -146,23 +144,22 @@ final class OfflineUITests: XCTestCase {
         XCTAssertTrue(task("Send the notes to Bo").exists)
         // The visit ended at the relaunch, so the task is no longer an open row with a checkbox. It can show in Resolved today.
         XCTAssertFalse(any("done-s-water").exists, "the finished task is still done")
-        XCTAssertTrue(phoneChanges("inbox_item").isEmpty, "nothing reached the server while it was away")
+        XCTAssertEqual(calls("POST /v1/suggestions/manual"), 0, "nothing reached the server while it was away")
 
-        // S3: the server comes back on the same port. Each change arrives once, within the sync loop's interval of 60 s.
+        // S3: the server comes back on the same port. Each edit arrives once as an API call, within the 60 s timer, without a tap.
         XCTAssertNoThrow(try server.start(), "the server starts again on its port")
         let deadline = Date().addingTimeInterval(120)
-        while Date() < deadline, phoneChanges("inbox_item", field: "title").isEmpty || phoneChanges("inbox_item").filter({ $0.recordID == "s-water" }).isEmpty {
+        while Date() < deadline, calls("POST /v1/suggestions/manual") == 0 || calls("POST /v1/suggestions/s-water/accept") == 0 {
             usleep(1_000_000)
         }
-        let titles = phoneChanges("inbox_item", field: "title")
-        XCTAssertEqual(titles.count, 1, "the new task reached the server once")
-        XCTAssertEqual(titles.first?.value.contains("Call the plumber"), true)
-        let done = phoneChanges("inbox_item").filter { $0.recordID == "s-water" }
-        XCTAssertFalse(done.isEmpty, "the done change reached the server")
-        // A later run has nothing to send, so no change shows twice.
+        XCTAssertEqual(calls("POST /v1/suggestions/manual"), 1, "the new task reached the server once")
+        XCTAssertEqual(calls("POST /v1/suggestions/s-water/accept"), 1, "the done task reached the server once")
+        XCTAssertEqual(calls("POST /v1/sync/push"), 0, "the phone pushes nothing")
+        XCTAssertTrue(server.requests.allSatisfy { $0.headers["x-ironpet-node"] == nil }, "the phone sends no node id")
+        // A later run has nothing to send, so no call shows twice.
         sleep(65)
-        XCTAssertEqual(phoneChanges("inbox_item", field: "title").count, 1, "the new task was not sent again")
-        XCTAssertEqual(phoneChanges("inbox_item").filter { $0.recordID == "s-water" }.count, done.count, "the done change was not sent again")
+        XCTAssertEqual(calls("POST /v1/suggestions/manual"), 1, "the new task was not sent again")
+        XCTAssertEqual(calls("POST /v1/suggestions/s-water/accept"), 1, "the done task was not sent again")
         XCTAssertTrue(any("network-strip").vanishes(timeout: 30), "the strip hides once the server answers")
     }
 }

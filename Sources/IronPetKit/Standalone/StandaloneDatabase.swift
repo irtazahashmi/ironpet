@@ -7,7 +7,10 @@ import Foundation
 /// The phone kept this data in four JSON files before. The first open imports each file once, then renames it to `<name>.imported`.
 // @unchecked Sendable: `Database` serializes every write on its own queue, and nothing else here changes after init.
 public final class StandaloneDatabase: @unchecked Sendable {
-    public static let fileName = "standalone.db"
+    /// The cache of the paired server, `phone-cache.db`. The database an earlier build kept under `legacyFileName` is deleted, not read.
+    public static let fileName = "phone-cache.db"
+    /// The file of the build that kept the phone's own node id and unsent changes.
+    public static let legacyFileName = "standalone.db"
 
     /// The files the phone used before this database, in the order they are imported.
     public static let legacyFiles = [memoryFile, inboxFile, chatsFile, meetingsFile]
@@ -108,6 +111,15 @@ public final class StandaloneDatabase: @unchecked Sendable {
                 """)
             try backfillInbox(db)
         },
+        // The phone no longer keeps voices or a word list. Their rows in the log are sealed under a key the phone dropped, so a push
+        // that read them would throw `SyncSeal.Unavailable` on every run. The Mac and the server keep their own.
+        .init(665, "phone: the voices and the word list leave the change log") { db in
+            try db.script("""
+                DELETE FROM sync_changes WHERE record_type IN ('voice', 'word_term');
+                DELETE FROM sync_versions WHERE record_type IN ('voice', 'word_term');
+                DELETE FROM word_terms;
+                """)
+        },
     ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
@@ -169,10 +181,12 @@ public final class StandaloneDatabase: @unchecked Sendable {
     /// The phone's node id, made by the first open: `node_` and 16 hex digits, as the Mac's.
     public var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
-    /// The node id of the standalone database in `directory`, read without opening it for writing. Nil when the phone never opened
-    /// the database. Pairing sends it, so the Mac knows the phone's node before its first sync.
-    public static func existingNodeID(in directory: URL) -> String? {
-        Database.peek(path: directory.appendingPathComponent(fileName)) { NodeIdentity.nodeID($0) } ?? nil
+    /// Deletes the database of the build before the cache (`standalone.db` and its write-ahead files). Its node id and the changes it had
+    /// not sent are gone with it. Does nothing when there is no such file.
+    public static func removeLegacyDatabase(in directory: URL) {
+        for name in [legacyFileName, legacyFileName + "-wal", legacyFileName + "-shm"] {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     /// Removes the database, its write-ahead log and the imported JSON files, for "erase standalone data". Open stores keep the file open
@@ -180,7 +194,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
     public static func removeFiles(in directory: URL) {
         let contents = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         let imported = contents.filter { name in legacyFiles.contains { name.hasPrefix($0 + importedSuffix) } }
-        for name in [fileName, fileName + "-wal", fileName + "-shm"] + imported {
+        for name in [fileName, fileName + "-wal", fileName + "-shm", legacyFileName, legacyFileName + "-wal", legacyFileName + "-shm"] + imported {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
     }
@@ -265,6 +279,15 @@ public final class StandaloneDatabase: @unchecked Sendable {
 }
 
 extension StandaloneDatabase {
+    /// Empties the cache of the server: every `standalone_` table, the change log and the record versions (so the next pull starts from an
+    /// empty vector) and the peer records. The phone's node id stays. For a phone that pairs with another server.
+    public func clearCache() throws {
+        try database.write { db in
+            let names = try db.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'standalone\\_%' ESCAPE '\\'").compactMap { $0[0] as? String }
+            for name in names + ["sync_changes", "sync_versions", "sync_peers"] { try db.execute("DELETE FROM \"\(name)\"") }
+        }
+    }
+
     /// Every change the phone logged, in order. For tests and for the peer sync of step 2.
     public func changes() throws -> [Change] { try database.read { try SyncLog.changes($0) } }
 }
