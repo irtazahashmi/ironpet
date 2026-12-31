@@ -28,7 +28,12 @@ use ironpet_shell_core::tasks::{run_task_command, TaskCommand, TasksOutcome};
 use crate::notifier::Notifier;
 use crate::signal::Tx;
 
+/// Whether "Show pet on screen" is on, for `Command::ReportPetShown`. `AppState` keeps it in step with its own `pet_shown`.
+pub static PET_SHOWN: AtomicBool = AtomicBool::new(true);
+
 pub enum Command {
+    /// Tells the host whether this app shows the pet (`PET_SHOWN`), so a server with no pet window plays tricks on it.
+    ReportPetShown,
     Send {
         /// The pet's chat, as `ChatRouting::key` names it: none unless two or more pets are on.
         agent: ChatKey,
@@ -177,6 +182,8 @@ fn gather(first: Command, commands: &Receiver<Command>, refresh_at: Instant) -> 
 // An update is sent once and read once, so the size of its largest variant costs nothing worth a Box.
 #[allow(clippy::large_enum_variant)]
 pub enum Update {
+    /// A `pet.trick` event for the pet this app shows: play the trick of that name.
+    PetTrick(String),
     Pet {
         pet: Pet,
         sheet: Option<Arc<Sheet>>,
@@ -359,6 +366,8 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                 let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                 let _ = commands.send(Command::RefreshWaiting);
                 let _ = commands.send(Command::RefreshDesktopAgent);
+                // The host forgets whether this app shows the pet when the socket closes.
+                let _ = commands.send(Command::ReportPetShown);
                 loop {
                     // A stream of a server the app has left must not feed the new one's commands.
                     if stop.load(Ordering::SeqCst) {
@@ -377,11 +386,17 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                             let _ = commands.send(Command::RefreshWaiting);
                             let _ = commands.send(Command::RefreshDesktopAgent);
                         }
-                        Ok(Some(Event::Changed { seq, kind, id, agent_id, part })) => {
+                        Ok(Some(Event::Changed { seq, kind, id, agent_id, part, at })) => {
                             if let Some(epoch) = &epoch {
                                 last = Some((seq, epoch.clone()));
                             }
-                            if kind.starts_with("chat.") {
+                            if kind == "pet.trick" {
+                                // Before the `pet.` refresh below: a trick changes no state to read again.
+                                let now = chrono::Utc::now().timestamp();
+                                if let Some(name) = ironpet_shell_core::tricks::event_trick(&kind, id.as_deref(), agent_id.as_deref(), at.as_deref(), now) {
+                                    let _ = updates.send(Update::PetTrick(name));
+                                }
+                            } else if kind.starts_with("chat.") {
                                 let _ = commands.send(Command::RefreshChatOf(agent_id));
                             } else if kind.starts_with("pet.") || kind == "assets.changed" {
                                 let _ = commands.send(Command::RefreshPet);
@@ -577,6 +592,10 @@ fn run_worker(
                     }
                     // A press changes the automations and what the pet shows, so read both again.
                     restart.commands.send(Command::Automations(AutomationCommand::Refresh)).ok();
+                }
+                Command::ReportPetShown => {
+                    // A host without the route answers 404, and then it plays tricks the old way.
+                    let _ = client.report_pet_shown(PET_SHOWN.load(Ordering::Relaxed));
                 }
                 Command::RefreshWaiting => {
                     if let Ok(waiting) = ironpet_shell_core::waiting::read(&client) {

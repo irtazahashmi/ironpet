@@ -537,28 +537,8 @@ final class PetController: NSObject {
 
     // MARK: Tricks
 
-    /// Things Ghost does on request, from the right-click "Actions" menu.
-    enum Trick: String, CaseIterable {
-        case wave = "Wave", jump = "Jump", dance = "Dance", zoomies = "Zoomies"
-        case stretch = "Stretch", drink = "Drink water", code = "Write some code"
-        case ask = "Look curious", sulk = "Sulk", nap = "Take a nap", speak = "Say something"
-
-        var symbol: String {
-            switch self {
-            case .wave: return "hand.wave.fill"
-            case .jump: return "arrow.up.circle.fill"
-            case .dance: return "music.note"
-            case .zoomies: return "hare.fill"
-            case .stretch: return "figure.flexibility"
-            case .drink: return "drop.fill"
-            case .code: return "laptopcomputer"
-            case .ask: return "questionmark.circle.fill"
-            case .sulk: return "cloud.rain.fill"
-            case .nap: return "moon.zzz.fill"
-            case .speak: return "text.bubble.fill"
-            }
-        }
-    }
+    /// Things Ghost does on request, from the right-click "Actions" menu. The names are `PetTrick`, which the server shares.
+    typealias Trick = PetTrick
 
     private static let sayings = [
         "Winter is coming. So is your deploy.",
@@ -697,5 +677,23 @@ struct WindowHost {
         WindowHost(model: main.windowModel, isVisible: { main.isWindowVisible }, show: { section in
             if section == nil || section == .chat { openChat(agent) } else { main.showWindow(section) }
         })
+    }
+}
+
+extension PetTrick {
+    var symbol: String {
+        switch self {
+        case .wave: return "hand.wave.fill"
+        case .jump: return "arrow.up.circle.fill"
+        case .dance: return "music.note"
+        case .zoomies: return "hare.fill"
+        case .stretch: return "figure.flexibility"
+        case .drink: return "drop.fill"
+        case .code: return "laptopcomputer"
+        case .ask: return "questionmark.circle.fill"
+        case .sulk: return "cloud.rain.fill"
+        case .nap: return "moon.zzz.fill"
+        case .speak: return "text.bubble.fill"
+        }
     }
 }

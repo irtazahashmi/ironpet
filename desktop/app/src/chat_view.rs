@@ -41,7 +41,7 @@ mod selection_tests;
 
 pub(crate) use tools::spinner;
 pub(crate) use markdown::{blocks_view, blocks_view_sized, styled, Headings, Look};
-use markdown::{blocks_view_selectable, Select};
+use markdown::{blocks_view_selectable, Images, Select, ServerImage};
 
 actions!(chat_transcript, [CopySelection, SelectAllText, ClearSelection]);
 
@@ -233,6 +233,8 @@ pub struct ChatView {
     shown: Option<String>,
     /// The pictures of the transcript by message id.
     pictures: HashMap<String, Picture>,
+    /// The pictures of files on the server that replies show, by path.
+    server_images: Images,
     /// The background work list: open or not, which rows are open, the clock.
     background: background::BackgroundUi,
     /// What each piece of message text registered in the last frame, and the selection over them.
@@ -328,6 +330,7 @@ impl ChatView {
             voice: voice::VoiceState::new(),
             shown: None,
             pictures: HashMap::new(),
+            server_images: Images::default(),
             background: Default::default(),
             select: selectable_text::shared(),
             transcript_focus: cx.focus_handle(),
@@ -415,6 +418,35 @@ impl ChatView {
                 self.pictures.insert(picture_key(None, id), Picture::Ready(picture));
             }
         }
+    }
+
+    /// Puts a picture of a file on the server in the cache, or the refusal when there is none, for tests.
+    #[cfg(test)]
+    pub(crate) fn preview_server_images_for_test(&mut self, path: &str, picture: Option<image::RgbaImage>) {
+        let image = match picture {
+            Some(rgba) => ServerImage::Ready(std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(rgba)]))),
+            None => ServerImage::Failed("the Mac does not send keys or .env files to the phone".to_string()),
+        };
+        self.server_images.borrow_mut().insert(path.to_string(), image);
+    }
+
+    /// The pictures of the `ServerFiles` preview reply: the first is shown, the second is a key file the server refuses and the third is
+    /// over the size limit.
+    #[cfg(feature = "previews")]
+    pub fn preview_server_images(&mut self) {
+        let mut img = image::RgbaImage::new(640, 400);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let f = (x + y) as f32 / 1040.0;
+            *px = image::Rgba([(150.0 + 80.0 * f) as u8, (190.0 + 40.0 * f) as u8, (240.0 - 30.0 * f) as u8, 255]);
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).expect("a PNG");
+        let mut images = self.server_images.borrow_mut();
+        if let Some(picture) = crate::dashboards_view::decode_picture_to(&png.into_inner(), None) {
+            images.insert("/Users/x/glass.png".to_string(), ServerImage::Ready(picture));
+        }
+        images.insert("/Users/x/.ssh/id_ed25519.png".to_string(), ServerImage::Failed("the Mac does not send keys or .env files to the phone".to_string()));
+        images.insert("/Users/x/big.png".to_string(), ServerImage::Failed("The file is larger than 20 MB.".to_string()));
     }
 
     /// A view with the line the chat shows after a file was shown in its folder, for previews.
@@ -941,6 +973,64 @@ impl ChatView {
         );
     }
 
+    /// Asks the host for the first picture of a reply that names a file on the server and is not loaded yet. One at a time, because the
+    /// host refuses a burst of requests; the draw after an answer asks for the next one.
+    fn load_server_images(&mut self, rows: &[Row], cx: &mut Context<Self>) {
+        use ironpet_shell_core::where_is::{file_error_text, image_source, ImageSource, MAX_IMAGE_BYTES};
+        if self.server_images.borrow().values().any(|i| matches!(i, ServerImage::Loading)) {
+            return;
+        }
+        let next = rows.iter().rev().find_map(|row| match row {
+            Row::Assistant { blocks, .. } => blocks.iter().rev().find_map(|block| match block {
+                Block::Image { path, .. } if !self.server_images.borrow().contains_key(path) => Some(path.clone()),
+                _ => None,
+            }),
+            _ => None,
+        });
+        let Some(path) = next else { return };
+        let Some(same) = self.state.read(cx).setup.as_ref().map(|s| s.same_computer()) else { return };
+        let Some(source) = image_source(&path, same) else { return };
+        self.server_images.borrow_mut().insert(path.clone(), ServerImage::Loading);
+        let asked = path.clone();
+        self.on_host(
+            cx,
+            move |client| {
+                let bytes = match source {
+                    ImageSource::Local(local) => match std::fs::metadata(&local) {
+                        Ok(meta) if meta.len() > MAX_IMAGE_BYTES => Err(format!("The file is larger than {} MB.", MAX_IMAGE_BYTES / (1024 * 1024))),
+                        Ok(_) => std::fs::read(&local).map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    },
+                    ImageSource::Fetch(_) => {
+                        let mut tries = 0;
+                        loop {
+                            match client.file_preview(&asked, MAX_IMAGE_BYTES) {
+                                Ok(bytes) => break Ok(bytes),
+                                Err(e) => match picture_retry(&e, tries) {
+                                    Some(wait) => {
+                                        tries += 1;
+                                        std::thread::sleep(wait);
+                                    }
+                                    None => break Err(file_error_text(&e)),
+                                },
+                            }
+                        }
+                    }
+                };
+                bytes.and_then(|bytes| {
+                    crate::dashboards_view::decode_picture_to(&bytes, Some(1_120)).ok_or_else(|| "This file is not a picture ironpet can show.".to_string())
+                })
+            },
+            move |this, result, _| {
+                let image = match result {
+                    Ok(picture) => ServerImage::Ready(picture),
+                    Err(reason) => ServerImage::Failed(reason),
+                };
+                this.server_images.borrow_mut().insert(path, image);
+            },
+        );
+    }
+
     /// A picture or a file of a message, on the right as the message is. A click opens it in the system's app.
     fn attachment_row(&self, id: &str, name: &str, is_image: bool, time: Option<String>, cx: &Context<Self>) -> gpui::Div {
         let p = ui::palette();
@@ -1123,7 +1213,11 @@ impl ChatView {
             (select.release(event.position), select.opener.clone())
         };
         if let Some(url) = url {
-            opener(&url);
+            // A path on the server's computer opens on this one only as a copy, or directly when the server is here.
+            match ironpet_shell_core::where_is::server_file(&url) {
+                Some(path) => self.state.update(cx, |state, cx| state.open_server_path(&path, false, cx)),
+                None => opener(&url),
+            }
         }
         cx.notify();
     }
@@ -1858,7 +1952,7 @@ impl Render for ChatView {
         let p = ui::palette();
         // The pieces of text register again as the frame is prepainted.
         self.select.borrow_mut().begin_frame();
-        let selectable = Select { state: self.select.clone(), view: cx.entity().downgrade(), copied: self.copied.clone() };
+        let selectable = Select { state: self.select.clone(), view: cx.entity().downgrade(), copied: self.copied.clone(), images: self.server_images.clone() };
         let (rows, approvals, title, status, runtime_card, typing) = {
             let state = self.state.read(cx);
             let chat = state.chat();
@@ -1917,6 +2011,7 @@ impl Render for ChatView {
         let voice_bar = self.voice_bar();
         let background = self.shown_background(cx);
         self.load_pictures(&rows, cx);
+        self.load_server_images(&rows, cx);
         self.load_owner(&rows, cx);
 
         let mut transcript = div()

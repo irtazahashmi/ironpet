@@ -213,6 +213,7 @@ event for each id.
 | `meetings.changed` | A meeting was recorded, changed or deleted. | `meetings.list` |
 | `settings.changed` | `config.json` changed. | `settings.get` |
 | `pet.mood` | The pet's mood or badge changed. | `pet.state` (not yet on the wire, `GET /v1/pet`) |
+| `pet.trick` | A client asked the pet for a trick on a server with no pet window. `id` is the trick's name, `agentId` the pet (left out for agent 1's). A desktop app that shows the pet plays it. The event is not replayed on reconnect, and an app drops one whose `at` is more than 10 s old. | none |
 | `assets.changed` | A pet sheet or background changed. | `pet.manifest` (not yet on the wire, `GET /v1/assets/manifest`) |
 
 Over HTTP the same events arrive as JSON objects with `seq`, `at`, `kind` and `id` on the WebSocket at `GET /v1/events`.
@@ -1197,6 +1198,7 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/uploads` | none |
 | `GET /v1/pet` | none |
 | `POST /v1/pet/tricks/:name` | none |
+| `POST /v1/pet/shown` | none |
 | `GET /v1/bubbles` | `bubbles.list` |
 | `POST /v1/bubbles/:id/actions/:action` | none |
 | `GET /v1/agent-records` | `agent.list` |

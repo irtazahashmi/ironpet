@@ -233,6 +233,9 @@ package final class HostApp {
             session.spawner = spawner
             return session
         }
+        // The server has no pet window. A trick goes to the desktop apps that show the pet, as a `pet.trick` event.
+        api.pet.trickNames = { PetTrick.allCases.map(\.rawValue) }
+        api.pet.tricksPlayOnClients = true
         api.session.serverVersion = Self.releaseVersion(bundle: .main, executableFolder: executableFolder)
         api.attach(sync: database)
         // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.

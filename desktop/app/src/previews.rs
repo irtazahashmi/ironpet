@@ -295,6 +295,8 @@ fn sheet_from_host(base_url: &str, token: &str) -> Result<(Pet, Arc<Sheet>), Str
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ChatCase {
     Files,
+    /// A reply with pictures of files on the server: one shown, one refused as a key file and one too large, and a file link.
+    ServerFiles,
     Empty,
     Streaming,
     Done,
@@ -365,6 +367,19 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
             ];
             (all, false, None)
         }
+        ChatCase::ServerFiles => (
+            vec![
+                dated(item("1", "user", 1, "show me the glass mockup and the other files")),
+                dated(item(
+                    "2",
+                    "assistant",
+                    2,
+                    "Here is the mockup.\n\n![glass mockup](/Users/x/glass.png)\n\nThe key file is refused.\n\n![deploy key](/Users/x/.ssh/id_ed25519.png)\n\nThe recording is too large.\n\n![screen recording](/Users/x/big.png)\n\nOpen [the notes](/Users/x/notes.md) for the rest.",
+                )),
+            ],
+            false,
+            None,
+        ),
         ChatCase::Streaming => {
             let mut all = first.to_vec();
             all.push(tool("5", 6, "Edit", true, "src/auth/login.ts"));
@@ -2729,6 +2744,8 @@ enum PanelCase {
     ChatFileShown,
     /// A chat with two pictures drawn and a file chip.
     ChatPictures,
+    /// Pictures of files on the server in a reply, one of them refused.
+    ChatServerImages,
     /// The chat's options popover.
     ChatPopover,
     /// The background work list open with its first row open.
@@ -3138,6 +3155,20 @@ const SHOTS: &[Shot] = &[
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::BackgroundList,
+    },
+    Shot {
+        name: "main-chat-server-files",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::ServerFiles),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatServerImages,
     },
     Shot {
         name: "main-chat-files",
@@ -6389,6 +6420,7 @@ fn open_shot(
                     PanelCase::ChatScreenAsk => view.preview_screen_ask(cx),
                     PanelCase::ChatFileShown => view.preview_file_shown(),
                     PanelCase::ChatPictures => view.preview_pictures(),
+                    PanelCase::ChatServerImages => view.preview_server_images(),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
                     PanelCase::BackgroundList => view.preview_background(&["toolu_1"], cx),
                     PanelCase::ChatSelection => view.preview_selection("a1", (&[0], 10), (&[5], 19)),

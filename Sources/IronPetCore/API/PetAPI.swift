@@ -53,12 +53,15 @@ package struct SelectPetRequest: Codable, Equatable {
 }
 
 package struct PerformTrickRequest: Codable, Equatable {
-    package init(name: String) {
+    package init(name: String, agentId: String? = nil) {
         self.name = name
+        self.agentId = agentId
     }
 
     /// One of the names `tricks()` lists, such as "Wave".
     package var name: String
+    /// The pet that does it. Left out for agent 1's, the active pet.
+    package var agentId: String?
 }
 
 package struct BackgroundInfo: Codable, Equatable, Identifiable {
@@ -138,6 +141,36 @@ package final class PetAPI {
     package var accentProvider: () -> PetAccent? = { nil }
     /// The tricks the pet knows, in menu order.
     package var trickNames: () -> [String] = { [] }
+    /// True on a server that has no pet window: a trick is sent to the desktop apps that show the pet, as a `pet.trick` event, and
+    /// refused when none does. False on the Mac, whose own window plays it through `trickHandler`.
+    package var tricksPlayOnClients = false
+    private var shownPets: [String: Set<String>] = [:]
+
+    /// A desktop app says which pets it shows, or that it shows none. The server keeps it for the life of that device's event socket.
+    package func setShown(device: String, agents: [String], shown: Bool) {
+        var set = shownPets[device] ?? []
+        for agent in agents { if shown { set.insert(agent) } else { set.remove(agent) } }
+        shownPets[device] = set.isEmpty ? nil : set
+    }
+
+    private var openSockets: [String: Int] = [:]
+
+    /// A device's event socket opened. A device that reconnects holds two sockets for a moment.
+    package func socketOpened(device: String) { openSockets[device, default: 0] += 1 }
+
+    /// A device's event socket closed. With no socket left, its pets are not shown any more.
+    package func socketClosed(device: String) {
+        let left = (openSockets[device] ?? 1) - 1
+        openSockets[device] = left > 0 ? left : nil
+        if left <= 0 { shownPets[device] = nil }
+    }
+
+    package func isShown(agent: String = AgentOwner.defaultID) -> Bool { shownPets.values.contains { $0.contains(agent) } }
+
+    /// The answer when a trick is asked for and no desktop app shows the pet.
+    package struct NoPetShown: Error, LocalizedError {
+        package var errorDescription: String? { "No pet is showing. Turn on Show pet in Settings > General." }
+    }
 
     package init(settings: SettingsAPI, assets: PetAssets) {
         self.settings = settings
@@ -153,7 +186,14 @@ package final class PetAPI {
     package func accent() -> PetAccent? { accentProvider() }
 
     package func perform(_ request: PerformTrickRequest) throws {
-        guard trickHandler(request.name) else { throw APIError.notFound("the pet does not know \"\(request.name)\"") }
+        guard tricksPlayOnClients else {
+            guard trickHandler(request.name) else { throw APIError.notFound("the pet does not know \"\(request.name)\"") }
+            return
+        }
+        guard PetTrick(rawValue: request.name) != nil else { throw APIError.notFound("the pet does not know \"\(request.name)\"") }
+        let agent = AgentOwner.id(request.agentId)
+        guard isShown(agent: agent) else { throw NoPetShown() }
+        events?.publish(.petTrick, id: request.name, agentId: agent == AgentOwner.defaultID ? nil : agent)
     }
 
     // MARK: Gallery

@@ -51,6 +51,15 @@ pub enum ChatRequest {
     ScreenPermission,
 }
 
+/// The most bytes of a file downloaded from the server to open it.
+const FETCHED_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A trick on the pet window: its steps and when it began.
+pub struct PlayingTrick {
+    pub steps: Vec<ironpet_shell_core::tricks::Step>,
+    pub started: std::time::Instant,
+}
+
 pub struct AppState {
     /// A file the person asked to open that is on the server's computer. The main window shows it with a Copy path button.
     pub on_server_file: Option<ironpet_shell_core::where_is::OnServer>,
@@ -61,6 +70,11 @@ pub struct AppState {
     pub tasks: TasksModel,
     pub automations: AutomationsModel,
     pub pet: Option<Pet>,
+    /// The trick the pet plays now, from a `pet.trick` event. It goes back to the pet's mood when the steps end.
+    pub trick: Option<PlayingTrick>,
+    /// The paths `open_server_path` was asked for, in tests.
+    #[cfg(test)]
+    pub opened_server_paths: Vec<(String, bool)>,
     pub sheet: Option<Arc<Sheet>>,
     pub online: bool,
     pub offline_detail: Option<String>,
@@ -113,6 +127,9 @@ impl AppState {
             tasks: TasksModel::new(),
             automations: AutomationsModel::new(),
             pet: None,
+            trick: None,
+            #[cfg(test)]
+            opened_server_paths: Vec::new(),
             sheet: None,
             online: true,
             offline_detail: None,
@@ -181,6 +198,7 @@ impl AppState {
         self.text_size = saved.text_size;
         self.auto_hide = saved.auto_hide;
         self.pet_shown = !saved.pet_hidden;
+        crate::backend::PET_SHOWN.store(self.pet_shown, std::sync::atomic::Ordering::Relaxed);
         self.pet_on_top = !saved.pet_below_others;
         self.system_notifications_off.store(saved.system_notifications_off, std::sync::atomic::Ordering::Relaxed);
     }
@@ -208,6 +226,8 @@ impl AppState {
     pub fn set_pet_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.save_setting(|s| s.pet_hidden = !shown);
         self.pet_shown = shown;
+        crate::backend::PET_SHOWN.store(shown, std::sync::atomic::Ordering::Relaxed);
+        let _ = self.commands.send(Command::ReportPetShown);
         cx.notify();
     }
 
@@ -223,21 +243,72 @@ impl AppState {
         cx.notify();
     }
 
-    /// Opens or reveals a path the server sent. A server on this computer gets the system opener. A server elsewhere never does: the
-    /// main window says the file is on the server.
+    /// Opens or reveals a path the server sent. A server on this computer gets the system opener. A server elsewhere never gets its path
+    /// handed to a local program: a file is downloaded through `/v1/files/preview` into this app's temp folder and the copy opens, and
+    /// anything else (a folder, or a reveal) gets the notice that says where it is.
     pub fn open_server_path(&mut self, path: &str, reveal: bool, cx: &mut Context<Self>) {
-        use ironpet_shell_core::where_is::{decide, FileTarget, Open};
+        // A test records the request and starts nothing on the machine it runs on.
+        #[cfg(test)]
+        {
+            self.opened_server_paths.push((path.to_string(), reveal));
+            cx.notify();
+        }
+        #[cfg(not(test))]
+        self.open_server_path_now(path, reveal, cx);
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    fn open_server_path_now(&mut self, path: &str, reveal: bool, cx: &mut Context<Self>) {
+        use ironpet_shell_core::where_is::{decide, looks_like_file, preview_route, FileTarget, Open};
         let (same, name) = match &self.setup {
             Some(setup) => (setup.same_computer(), setup.host_name.clone()),
             None => (true, String::new()),
         };
-        match decide(FileTarget::ServerPath(path), same, &name) {
+        let route = preview_route(path);
+        let target = if !reveal && looks_like_file(path) {
+            FileTarget::ServerRecord { path, route: &route }
+        } else {
+            FileTarget::ServerPath(path)
+        };
+        match decide(target, same, &name) {
             Open::Local(path) => crate::tasks_view::open_local_path(&path, reveal),
             Open::OnServer(notice) => self.on_server_file = Some(notice),
-            // Nothing passes a `ServerRecord`, so there is no route to fetch, and no link here.
-            Open::Fetch(_) | Open::Browser(_) => {}
+            Open::Fetch(_) => self.fetch_server_file(path, cx),
+            Open::Browser(_) => {}
         }
         cx.notify();
+    }
+
+    /// Downloads a file of the server's computer into the app's temp folder and opens the copy. The server's reason shows in the main
+    /// window when it refuses (a key file, too large, missing).
+    fn fetch_server_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(setup) = self.setup.clone() else { return };
+        let path = path.to_string();
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move {
+                let bytes = setup.client.file_preview(&path, FETCHED_FILE_BYTES).map_err(|e| ironpet_shell_core::where_is::file_error_text(&e))?;
+                let guessed = image::guess_format(&bytes).ok().map(|f| f.extensions_str().first().copied().unwrap_or("png"));
+                let base = std::env::temp_dir().join("ironpet-files");
+                ironpet_shell_core::chat_files::save(&base, &path, &bytes, guessed).map_err(|e| e.to_string())
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(copy) => {
+                        // Only a known data type opens. The system shows any other file in its folder.
+                        let _ = ironpet_shell_core::chat_files::open_or_show(&copy);
+                    }
+                    Err(reason) => {
+                        this.on_server_file = Some(ironpet_shell_core::where_is::OnServer { text: reason, path });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The person pressed Yes, No, Stop or Resume of the voice agent.
@@ -271,9 +342,18 @@ impl AppState {
         let _ = self.commands.send(Command::Press(press));
     }
 
+    /// Starts a trick on the pet this app shows. A second trick replaces the first. Nothing plays while the pet is hidden.
+    pub fn play_trick(&mut self, name: &str) {
+        if !self.pet_shown {
+            return;
+        }
+        self.trick = ironpet_shell_core::tricks::steps(name).map(|steps| PlayingTrick { steps, started: std::time::Instant::now() });
+    }
+
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Throttled { seconds } => self.throttled_for = Some(seconds),
+            Update::PetTrick(name) => self.play_trick(&name),
             Update::Pet { pet, sheet } => {
                 self.throttled_for = None;
                 self.pet = Some(pet);
@@ -680,6 +760,26 @@ mod tests {
         assert_eq!(state.connection_notice().unwrap(), "Cannot reach Studio Mac. It may be turned off, asleep or off the network.");
         state.offline_detail = Some("the host's computer answers the connection but not the secure handshake. A firewall on that computer may be blocking ironpet. (x)".into());
         assert_eq!(state.connection_notice().unwrap(), "Cannot reach Studio Mac. A firewall on its computer may be blocking ironpet.");
+    }
+
+    #[gpui::test]
+    fn a_pet_trick_event_starts_the_trick_on_the_shown_pet_and_a_hidden_pet_plays_nothing(cx: &mut gpui::TestAppContext) {
+        let (tx, _rx) = channel();
+        let state = cx.new(|_| AppState::new(tx));
+        state.update(cx, |state, cx| {
+            assert!(state.trick.is_none());
+            state.apply(Update::PetTrick("Take a nap".into()), cx);
+            let nap = state.trick.as_ref().expect("the nap plays");
+            assert_eq!(nap.steps.len(), 1);
+            assert_eq!(nap.steps[0].seconds, 6.0);
+            state.apply(Update::PetTrick("Dance".into()), cx);
+            assert_eq!(state.trick.as_ref().unwrap().steps.len(), 5, "a second trick replaces the first");
+            state.apply(Update::PetTrick("Moonwalk".into()), cx);
+            assert!(state.trick.is_none(), "an unknown name plays nothing");
+            state.pet_shown = false;
+            state.apply(Update::PetTrick("Wave".into()), cx);
+            assert!(state.trick.is_none(), "Show pet is off");
+        });
     }
 
     #[gpui::test]

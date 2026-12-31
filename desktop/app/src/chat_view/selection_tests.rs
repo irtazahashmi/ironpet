@@ -200,6 +200,37 @@ fn a_click_on_a_link_opens_it_and_a_drag_from_it_selects_text_and_opens_nothing(
 }
 
 #[gpui::test]
+fn a_click_on_a_file_link_asks_the_app_to_open_that_server_path(cx: &mut TestAppContext) {
+    let reply = "Open [the notes](/Users/x/notes.md) or the [docs](https://example.com).";
+    let mut rig = Rig::new(cx, &[message("a1", "assistant", 1, reply)]);
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen = opened.clone();
+    rig.view(|view, _, _| view.select.borrow_mut().opener = Rc::new(move |url| seen.borrow_mut().push(url.to_string())));
+    let text = rig.text_of("a1", &[0]);
+    let at = rig.at("a1", &[0], text.find("notes").unwrap() + 1);
+    rig.click(at, 1, Modifiers::none());
+    assert_eq!(rig.state.read_with(&rig.vcx, |s, _| s.opened_server_paths.clone()), [("/Users/x/notes.md".to_string(), false)]);
+    assert!(opened.borrow().is_empty(), "a server path is not a web address");
+    let at = rig.at("a1", &[0], text.find("docs").unwrap() + 1);
+    rig.click(at, 1, Modifiers::none());
+    assert_eq!(*opened.borrow(), ["https://example.com"]);
+    assert_eq!(rig.state.read_with(&rig.vcx, |s, _| s.opened_server_paths.len()), 1);
+}
+
+#[gpui::test]
+fn a_reply_with_pictures_of_server_files_draws_each_state_and_keeps_its_text(cx: &mut TestAppContext) {
+    let reply = "Before.\n\n![glass](/Users/x/glass.png)\n\n![key](/Users/x/.ssh/id_rsa)\n\nAfter.";
+    let mut rig = Rig::new(cx, &[message("a1", "assistant", 1, reply)]);
+    rig.view(|view, _, _| {
+        view.preview_server_images_for_test("/Users/x/glass.png", Some(image::RgbaImage::new(40, 30)));
+        view.preview_server_images_for_test("/Users/x/.ssh/id_rsa", None);
+    });
+    rig.draw();
+    assert_eq!(rig.text_of("a1", &[0]), "Before.");
+    assert_eq!(rig.text_of("a1", &[3]), "After.");
+}
+
+#[gpui::test]
 fn the_selection_stays_on_the_same_characters_while_the_chat_grows_and_scrolls(cx: &mut TestAppContext) {
     let mut rig = Rig::new(cx, &[message("u1", "user", 1, "hello there"), message("a1", "assistant", 2, "Alpha beta gamma.\n\nSecond block.")]);
     let (from, to) = (rig.at("a1", &[0], 6), rig.at("a1", &[0], 16));

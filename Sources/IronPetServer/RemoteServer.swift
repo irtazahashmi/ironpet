@@ -1831,9 +1831,17 @@ package final class RemoteServer {
     /// Pet, bubbles, agents, alerts, today and assets (phase 2).
     private func addResourceRoutes(to router: Router) {
         router.get("/v1/pet") { [self] _, context in await self.resources(context) { await $0.pet() } }
-        router.post("/v1/pet/tricks/:name") { [self] _, context in
+        router.post("/v1/pet/tricks/:name") { [self] request, context in
             let name = Self.parameter(context, "name")
-            return await self.resources(context) { try $0.trick(name) }
+            let agent = Self.query(request)["agentId"]?.first
+            return await self.resources(context) { try $0.trick(name, agentId: agent) }
+        }
+        // A desktop app says whether it shows the pet. Only then does a trick sent to a server without a pet window play.
+        router.post("/v1/pet/shown") { [self] request, context in
+            let body = try await Self.object(request, context)
+            guard let shown = body["shown"] as? Bool else { throw RemoteFailure.invalid("shown must be true or false") }
+            let agents = body["agent_ids"] as? [String]
+            return await self.resources(context) { $0.petShown(shown, agents: agents) }
         }
         router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) } }
         router.post("/v1/bubbles/:id/actions/:action") { [self] _, context in
@@ -2009,6 +2017,9 @@ package final class RemoteServer {
             let (frames, send) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(2000))
             guard let socket = service.openSocket(device: device.id, close: { send.finish() }) else { return }
             defer { service.socketClosed(socket) }
+            // The pets this client said it shows stop counting when its socket closes.
+            await MainActor.run { api.pet.socketOpened(device: device.id) }
+            defer { Task { @MainActor in api.pet.socketClosed(device: device.id) } }
             // An open event socket is a connected phone: it is a session until the socket closes.
             let connection = await MainActor.run { () -> RPCConnection in
                 let session = api.clients.connect(deviceID: device.id, name: device.name, kind: .ios, connection: .remote)

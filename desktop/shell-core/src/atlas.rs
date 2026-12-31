@@ -56,6 +56,13 @@ impl AtlasRow {
     pub fn review() -> Self {
         Self::uniform(8, 6, 0.15, 0.28, true)
     }
+    /// The Mac's extra rows of ironpet's own sheets (the 2704 px layout). A sheet without them plays waving instead.
+    pub fn drinking() -> Self {
+        Self { index: 11, durations: vec![0.3, 0.3, 0.55, 0.55, 0.35, 0.9], loops: false }
+    }
+    pub fn stretching() -> Self {
+        Self { index: 12, durations: vec![0.25, 0.25, 0.45, 0.45, 0.5, 0.5, 0.3, 0.6], loops: false }
+    }
 
     pub fn frame_count(&self) -> usize {
         self.durations.len()

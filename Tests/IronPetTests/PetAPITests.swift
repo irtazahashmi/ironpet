@@ -51,6 +51,21 @@ final class PetAPITests: XCTestCase {
         XCTAssertEqual(played, ["Wave", "Moonwalk"])
     }
 
+    func testOnAServerWithoutAPetWindowATrickIsAnEventForTheAppsThatShowThePet() throws {
+        api.pet.tricksPlayOnClients = true
+        XCTAssertThrowsError(try api.pet.perform(PerformTrickRequest(name: "Wave"))) { XCTAssertTrue($0 is PetAPI.NoPetShown) }
+        XCTAssertThrowsError(try api.pet.perform(PerformTrickRequest(name: "Moonwalk"))) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
+        api.pet.socketOpened(device: "d1")
+        api.pet.setShown(device: "d1", agents: [AgentOwner.defaultID], shown: true)
+        try api.pet.perform(PerformTrickRequest(name: "Take a nap"))
+        XCTAssertThrowsError(try api.pet.perform(PerformTrickRequest(name: "Wave", agentId: "agent_other")), "another pet is not shown") { XCTAssertTrue($0 is PetAPI.NoPetShown) }
+        let trick = try XCTUnwrap(seen.last { $0.kind == .petTrick })
+        XCTAssertEqual(trick.id, "Take a nap")
+        XCTAssertNil(trick.agentId)
+        api.pet.socketClosed(device: "d1")
+        XCTAssertThrowsError(try api.pet.perform(PerformTrickRequest(name: "Wave"))) { XCTAssertTrue($0 is PetAPI.NoPetShown) }
+    }
+
     func testGalleryListsPetsAndSelectingOneChangesTheSetting() async throws {
         for name in PetLibrary.builtInNames { try sheet("\(name).png", in: "bundled") }
         try sheet("red-fox.png", in: "pets")

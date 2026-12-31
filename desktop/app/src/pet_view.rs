@@ -64,20 +64,39 @@ impl Render for PetView {
             .unwrap_or_else(AtlasRow::idle);
         let waiting = state.waiting.count();
         let state_badge = state.pet.as_ref().and_then(|p| p.badge_label().map(|label| (label, p.mood != "done")));
-        let elapsed = self.started.elapsed().as_secs_f64();
+        let mut elapsed = self.started.elapsed().as_secs_f64();
+        // A trick from a `pet.trick` event plays its rows from their first frame, then the pet goes back to its mood.
+        let mut row = row;
+        let mut trick_left = None;
+        let mut playing = false;
+        if let Some(trick) = &state.trick {
+            let since = trick.started.elapsed().as_secs_f64();
+            if let Some((step, into)) = ironpet_shell_core::tricks::step_at(&trick.steps, since) {
+                playing = true;
+                row = step.row.clone();
+                elapsed = into;
+                trick_left = Some((step.seconds - into).max(0.0));
+            }
+        }
         let mut until_next = None;
         let frame = state.sheet.as_ref().and_then(|sheet| {
-            let frames = sheet
-                .frames(&row)
-                .or_else(|| sheet.frames(&AtlasRow::idle()))?;
+            // A sheet without the Mac's drinking and stretching rows plays waving for them, as the Mac does for a Codex sheet.
+            let missing = if playing { AtlasRow::waving() } else { AtlasRow::idle() };
+            let frames = sheet.frames(&row).or_else(|| sheet.frames(&missing)).or_else(|| sheet.frames(&AtlasRow::idle()))?;
             let row = if sheet.frames(&row).is_some() {
                 row.clone()
+            } else if sheet.frames(&missing).is_some() {
+                missing
             } else {
                 AtlasRow::idle()
             };
             until_next = row.seconds_until_next_frame(elapsed);
             frames.get(row.frame_at(elapsed)).cloned()
         });
+        // The next step starts, or the trick ends, at the end of the step.
+        if let Some(left) = trick_left {
+            until_next = Some(until_next.map_or(left, |next| next.min(left)) + 0.001);
+        }
         // Draw again when the frame changes, not at every display refresh: a sheet frame lasts 120 to 280 ms.
         self.next_frame = until_next.map(|seconds| {
             cx.spawn(async move |this, cx| {

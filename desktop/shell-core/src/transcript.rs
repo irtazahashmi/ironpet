@@ -286,6 +286,8 @@ pub struct Style {
     pub strike: bool,
     /// The address the text opens, as written.
     pub link: Option<String>,
+    /// The text is the description of a picture, `![description](address)`. Its link is the picture's address.
+    pub image: bool,
 }
 
 impl Style {
@@ -347,9 +349,21 @@ pub enum Block {
     Code { language: Option<String>, text: String },
     Table { header: Vec<Vec<Span>>, rows: Vec<Vec<Vec<Span>>> },
     Rule,
+    /// A paragraph that is only `![description](path)`, where the path is a file on the server's computer. The chat shows the picture.
+    Image { alt: String, path: String },
     /// A line that is only a `[Connect Notion](ironpet://connect/notion)` link. The chat draws a button that opens Settings, Connect
     /// apps, at that app's step.
     Connect { label: String, slug: String },
+}
+
+/// The description and path of a paragraph that is one picture of a file on the server. A picture among other text stays a link, and a
+/// picture of a web address stays one too.
+fn only_server_image(spans: &[Span]) -> Option<(String, String)> {
+    let first = spans.first()?;
+    let link = first.style.link.as_deref()?;
+    let one_picture = spans.iter().all(|s| s.style.image && s.style.link.as_deref() == Some(link));
+    let path = crate::where_is::server_file(link)?;
+    one_picture.then(|| (plain_text(spans), path))
 }
 
 /// The text of some spans, without their looks.
@@ -472,6 +486,8 @@ impl Builder {
                 push_span(&mut item.spans, "\n", &Style::plain());
             }
             item.spans.extend(spans);
+        } else if let Some((alt, path)) = only_server_image(&spans) {
+            self.block(Block::Image { alt, path });
         } else {
             self.block(Block::Paragraph(spans));
         }
@@ -511,9 +527,16 @@ impl Builder {
             Tag::Emphasis => self.push_style(|s| s.italic = true),
             Tag::Strong => self.push_style(|s| s.bold = true),
             Tag::Strikethrough => self.push_style(|s| s.strike = true),
-            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+            Tag::Link { dest_url, .. } => {
                 let url = dest_url.to_string();
                 self.push_style(move |s| s.link = Some(url));
+            }
+            Tag::Image { dest_url, .. } => {
+                let url = dest_url.to_string();
+                self.push_style(move |s| {
+                    s.link = Some(url);
+                    s.image = true;
+                });
             }
             Tag::BlockQuote(_) => self.sinks.push(Vec::new()),
             Tag::CodeBlock(kind) => {
@@ -933,6 +956,17 @@ mod tests {
     }
 
     #[test]
+    fn a_paragraph_that_is_only_a_server_picture_becomes_an_image_block() {
+        let blocks = markdown("Here it is.\n\n![glass mockup](/Users/x/glass.png)\n\nDone.");
+        assert!(matches!(&blocks[1], Block::Image { alt, path } if alt == "glass mockup" && path == "/Users/x/glass.png"), "{blocks:?}");
+        // A picture inside a sentence, or of a web address, stays a link.
+        let mixed = markdown("See ![glass](/Users/x/glass.png) here");
+        assert!(matches!(mixed.as_slice(), [Block::Paragraph(_)]), "{mixed:?}");
+        let web = markdown("![logo](https://example.com/logo.png)");
+        assert!(matches!(web.as_slice(), [Block::Paragraph(_)]), "{web:?}");
+    }
+
+    #[test]
     fn links_carry_their_address_and_a_bare_address_leaves_its_full_stop() {
         let spans = only_paragraph("See [#12](https://example.com/12), https://example.com/a. and <mailto:a@example.com>");
         let links: Vec<_> = spans.iter().filter_map(|s| s.style.link.as_deref().map(|l| (s.text.as_str(), l))).collect();
@@ -1050,6 +1084,7 @@ mod tests {
                     header.iter().chain(rows.iter().flatten()).for_each(|c| out.push_str(&plain_text(c)));
                 }
                 Block::Rule => {}
+                Block::Image { alt, .. } => out.push_str(alt),
                 Block::Connect { label, .. } => out.push_str(label),
             }
             out.push(' ');

@@ -22,7 +22,19 @@ pub(crate) struct Select {
     pub view: gpui::WeakEntity<ChatView>,
     /// The code block whose Copy button was pressed a moment ago, by its element id.
     pub copied: Option<String>,
+    /// The pictures of files on the server, by path.
+    pub images: Images,
 }
+
+/// A picture of a file on the server that a reply shows.
+pub(crate) enum ServerImage {
+    Loading,
+    Ready(Arc<gpui::RenderImage>),
+    /// The reason the server gave for not sending it, or that it is not a picture.
+    Failed(String),
+}
+
+pub(crate) type Images = Rc<std::cell::RefCell<std::collections::HashMap<String, ServerImage>>>;
 
 /// The colour a selection is painted in over the text of a reply.
 pub(crate) fn selection_colour() -> Hsla {
@@ -211,6 +223,7 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
             Block::Code { language, text } => col.child(code_block(language.as_deref(), text, ctx, colour, &id, &here)),
             Block::Table { header, rows } => col.child(table(header, rows, ctx, colour, &id, &here)),
             Block::Rule => col.child(div().flex_none().w_full().h(px(1.0)).my(px(2.0)).bg(tint(0.12))),
+            Block::Image { alt, path } => col.child(server_image(ctx, alt, path, size)),
             // The chat draws its own button for this (see `ConnectApp`). Elsewhere it reads as its label.
             Block::Connect { label, .. } => {
                 let spans = [Span { text: label.clone(), style: ironpet_shell_core::transcript::Style::plain() }];
@@ -219,6 +232,29 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
         };
     }
     col
+}
+
+/// The largest a picture of a reply is drawn, in points.
+const PICTURE_MAX: (f32, f32) = (320.0, 240.0);
+
+/// A picture of a file on the server: the picture, "Loading", or the reason the server did not send it. Without a chat to ask (the
+/// Timeline), the description.
+fn server_image(ctx: &Ctx, alt: &str, path: &str, size: f32) -> gpui::Div {
+    let line = |text: String, colour: Hsla| div().text_size(crate::ui::tpx(size)).whitespace_normal().text_color(colour).child(SharedString::from(text));
+    let Some((select, _)) = &ctx.select else { return line(alt.to_string(), muted_colour()) };
+    match select.images.borrow().get(path) {
+        Some(ServerImage::Ready(picture)) => {
+            let real = picture.size(0);
+            let (w, h) = (i32::from(real.width).max(1) as f32, i32::from(real.height).max(1) as f32);
+            let scale = (PICTURE_MAX.0 / w).min(PICTURE_MAX.1 / h).min(0.5_f32.max(48.0 / w.max(h)));
+            div().child(gpui::img(picture.clone()).w(px(w * scale)).h(px(h * scale)).rounded(px(10.0)))
+        }
+        Some(ServerImage::Failed(reason)) => {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            line(format!("{name}: {reason}"), Hsla::from(rgb(ui::palette().bad)))
+        }
+        _ => line(format!("Loading {alt}\u{2026}"), muted_colour()),
+    }
 }
 
 /// Items with a marker column, so a wrapped line starts under the text and not under the marker.

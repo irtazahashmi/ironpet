@@ -27,7 +27,7 @@ impl ActionsView {
             return;
         };
         let client = Arc::clone(&setup.client);
-        let task = cx.background_spawn(async move { client.perform_trick(name).map_err(|e| e.to_string()) });
+        let task = cx.background_spawn(async move { client.perform_trick(name).map_err(|e| ironpet_shell_core::tricks::error_text(&e)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
