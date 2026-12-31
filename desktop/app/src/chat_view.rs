@@ -1012,7 +1012,7 @@ impl ChatView {
     fn send_button(&self, has_text: bool, running: bool, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let p = ui::palette();
         let stops = running && !has_text;
-        let offered = self.state.read(cx).offers_server_actions();
+        let offered = self.state.read(cx).offers_server_actions() || stops;
         div()
             .id("send")
             .when(!offered, |d| d.opacity(0.4).cursor_default())

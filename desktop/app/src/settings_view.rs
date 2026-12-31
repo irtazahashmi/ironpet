@@ -65,7 +65,6 @@ enum Effect {
     ClearBoth,
     /// A project rule was added: empty its two fields.
     ClearRule,
-    /// Pairing with another Mac ended.
     /// The pairing code is new: make the link a phone scans from it.
     MakeLink,
     /// A stored voice could not be renamed: keep its field open.
