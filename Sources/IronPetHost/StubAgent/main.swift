@@ -28,11 +28,30 @@ while let line = readLine() {
     guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let method = message["method"] as? String,
           let id = message["id"] else { continue }
     let params = message["params"] as? [String: Any] ?? [:]
+    // `IRONPET_STUB_REQUEST_LOG` names a file that gets each request as one line, so a test can read the session options and the model.
+    if let log = ProcessInfo.processInfo.environment["IRONPET_STUB_REQUEST_LOG"], method != "session/prompt" {
+        let entry = Data((line + "\n").utf8)
+        if let handle = FileHandle(forWritingAtPath: log) {
+            handle.seekToEndOfFile()
+            handle.write(entry)
+            try? handle.close()
+        } else {
+            try? entry.write(to: URL(fileURLWithPath: log))
+        }
+    }
     switch method {
     case "initialize":
         respond(id, ["protocolVersion": 1, "agentCapabilities": ["loadSession": false], "authMethods": []])
     case "session/new":
-        respond(id, ["sessionId": "stub-session"])
+        // `IRONPET_STUB_MODELS` (comma separated) makes the stub offer those models, the first being its own default.
+        if let list = ProcessInfo.processInfo.environment["IRONPET_STUB_MODELS"], !list.isEmpty {
+            let ids = list.split(separator: ",").map(String.init)
+            respond(id, ["sessionId": "stub-session", "models": ["currentModelId": ids[0], "availableModels": ids.map { ["modelId": $0, "name": $0] }]])
+        } else {
+            respond(id, ["sessionId": "stub-session"])
+        }
+    case "session/set_model":
+        respond(id, [:])
     case "session/prompt":
         let blocks = params["prompt"] as? [[String: Any]] ?? []
         let text = blocks.compactMap { $0["text"] as? String }.joined(separator: " ")

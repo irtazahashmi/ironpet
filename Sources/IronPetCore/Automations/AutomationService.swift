@@ -701,6 +701,12 @@ package final class AutomationService {
     /// `thread` is the chat thread that run saved, linked from the notification.
     private func finish(_ a: Automation, ok: Bool, text: String, fire: AutomationEngine.Fire, truncated: Bool = false,
                         background: Bool = false, thread: String? = nil) {
+        // The output that means nothing happened: no bubble, but the run stays recorded. A failure is never quiet.
+        if ok, Self.isQuiet(text.trimmingCharacters(in: .whitespacesAndNewlines), a.action.quietReplies) {
+            record(a.id, "ok", "no changes")
+            afterRun(a)
+            return
+        }
         record(a.id, ok ? "ok" : "failed", text)
         let values = templateValues(a, item: fire.item, count: fire.count)
         let title = a.action.title.map { AutomationTemplate.render($0, values: values) } ?? (ok ? a.name : "\(a.name) failed")

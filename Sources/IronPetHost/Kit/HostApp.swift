@@ -383,6 +383,7 @@ package final class HostApp {
         }
         showPairingBubbles(on: bubbleStore)
         raiseBubbles(on: bubbleStore, signals: signals, sessions: sessions, permissions: permissions)
+        wireAutomationReports(permissions: permissions)
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }
