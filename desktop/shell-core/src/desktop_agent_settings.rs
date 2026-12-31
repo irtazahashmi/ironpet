@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::client::{Client, ClientError};
+pub use crate::device_tools::service::Ask;
 use crate::pages::PagesHost;
 use crate::permissions::{Status, StatusSource};
 use crate::settings_form::SettingsForm;
@@ -204,31 +205,36 @@ pub struct PermissionLine {
     /// The button that opens the system's page for it. None where the system has no page to open (a Windows build that is too old).
     pub button: Option<&'static str>,
     pub url: &'static str,
+    /// The permission the button can ask macOS for before it opens the page. None where the system has no prompt to show.
+    pub ask: Option<Ask>,
 }
 
 /// The lines for Accessibility, Microphone and Screen Recording that the system has not allowed, in the Mac's order. A state the system
 /// does not tell shows nothing.
 pub fn permission_lines(source: &dyn StatusSource) -> Vec<PermissionLine> {
-    let wanted: [(&str, Status, &'static str); 3] = [
+    let wanted: [(&str, Status, &'static str, Option<Ask>); 3] = [
         (
             "Accessibility",
             source.accessibility(),
             crate::permissions::ACCESSIBILITY_URL,
+            Some(Ask::Accessibility),
         ),
-        ("Microphone", source.microphone(), MICROPHONE_MAC_URL),
+        ("Microphone", source.microphone(), MICROPHONE_MAC_URL, None),
         (
             "Screen Recording",
             source.screen_recording(),
             crate::permissions::SCREEN_RECORDING_URL,
+            Some(Ask::ScreenRecording),
         ),
     ];
     wanted
         .into_iter()
-        .filter(|(_, status, _)| *status == Status::NotAllowed)
-        .map(|(label, status, url)| PermissionLine {
+        .filter(|(_, status, _, _)| *status == Status::NotAllowed)
+        .map(|(label, status, url, ask)| PermissionLine {
             text: format!("{label}: {}", status.text().to_lowercase()),
             button: Some(OPEN_SYSTEM_SETTINGS),
             url,
+            ask,
         })
         .collect()
 }
@@ -246,10 +252,11 @@ pub fn permission_lines_for(platform: Platform, source: &dyn StatusSource) -> Ve
                     text: "Microphone: not allowed".into(),
                     button: Some(OPEN_SETTINGS),
                     url: MICROPHONE_WINDOWS_URL,
+                    ask: None,
                 });
             }
             if source.windows_build().is_some_and(|build| build < MIN_WINDOWS_BUILD) {
-                lines.push(PermissionLine { text: WINDOWS_TOO_OLD.into(), button: None, url: "" });
+                lines.push(PermissionLine { text: WINDOWS_TOO_OLD.into(), button: None, url: "", ask: None });
             }
             lines
         }
@@ -278,6 +285,36 @@ impl Notice {
             Self::Permission(line) => line.button,
             Self::DesktopControlOff => Some(TURN_ON_DESKTOP),
             Self::VoiceOff => Some(TURN_ON_VOICE),
+        }
+    }
+}
+
+/// The permissions macOS is asked for when the switch `key` is turned on, in the order they are asked. Turning a switch off, or any
+/// other key, asks nothing. The Mac app asks the same way (#1106).
+pub fn permission_asks(key: &str, turning_on: bool) -> &'static [Ask] {
+    if !turning_on {
+        return &[];
+    }
+    match key {
+        "screenCapture.enabled" => &[Ask::Accessibility],
+        "screenCapture.ocr" => &[Ask::ScreenRecording],
+        "desktopControl.enabled" => &[Ask::Accessibility, Ask::ScreenRecording],
+        _ => &[],
+    }
+}
+
+impl Notice {
+    /// What pressing the line's button asks macOS for first. "Desktop control is off" turns the switch on, so it asks as the switch does.
+    /// The page opens System Settings for a permission line only when this asked nothing.
+    pub fn asks(&self) -> &'static [Ask] {
+        match self {
+            Self::Permission(line) => match line.ask {
+                Some(Ask::Accessibility) => &[Ask::Accessibility],
+                Some(Ask::ScreenRecording) => &[Ask::ScreenRecording],
+                None => &[],
+            },
+            Self::DesktopControlOff => permission_asks("desktopControl.enabled", true),
+            Self::VoiceOff => &[],
         }
     }
 }
@@ -1959,6 +1996,36 @@ mod tests {
         assert_eq!(model.line().as_deref(), Some(LINUX_LINE));
         assert_eq!(*agent.calls.borrow(), 0);
         assert!(!f.loaded(), "the settings were not read");
+    }
+
+    #[test]
+    fn turning_a_switch_on_asks_macos_for_its_permissions_and_turning_it_off_asks_nothing() {
+        assert_eq!(permission_asks("screenCapture.enabled", true), [Ask::Accessibility]);
+        assert_eq!(permission_asks("screenCapture.ocr", true), [Ask::ScreenRecording]);
+        assert_eq!(permission_asks("desktopControl.enabled", true), [Ask::Accessibility, Ask::ScreenRecording]);
+        for key in ["screenCapture.enabled", "screenCapture.ocr", "desktopControl.enabled", "voice.enabled"] {
+            assert!(permission_asks(key, false).is_empty());
+        }
+        assert!(permission_asks("voice.enabled", true).is_empty());
+        assert_eq!(Notice::DesktopControlOff.asks(), permission_asks("desktopControl.enabled", true));
+        assert!(Notice::VoiceOff.asks().is_empty());
+    }
+
+    #[test]
+    fn a_permission_line_asks_for_its_own_permission_and_the_windows_lines_ask_for_none() {
+        let mac = permission_lines(&Source(Status::NotAllowed, Status::NotAllowed, Status::NotAllowed));
+        assert!(!mac.is_empty());
+        for line in mac {
+            let asks = Notice::Permission(line.clone()).asks();
+            match line.text.split(':').next().unwrap() {
+                "Accessibility" => assert_eq!(asks, [Ask::Accessibility]),
+                "Screen Recording" => assert_eq!(asks, [Ask::ScreenRecording]),
+                _ => assert!(asks.is_empty()),
+            }
+        }
+        for line in permission_lines_for(Platform::Windows, &Windows(Status::NotAllowed, Some(18363))) {
+            assert!(Notice::Permission(line).asks().is_empty());
+        }
     }
 
     #[test]

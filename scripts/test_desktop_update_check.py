@@ -341,6 +341,78 @@ class Signed(unittest.TestCase):
         self.assertEqual(steps[0], "install OLD")
         self.assertIn("quit so Sparkle installs", steps)
 
+    def test_sparkle_reset_commands_delete_only_sparkles_keys(self):
+        self.assertEqual(duc.sparkle_reset_commands("ai.ironpet.desktop"),
+                         [["defaults", "delete", "ai.ironpet.desktop", "SULastCheckTime"],
+                          ["defaults", "delete", "ai.ironpet.desktop", "SUSkippedVersion"]])
+
+    def test_serving_the_new_build_clears_sparkles_last_check_after_the_feed_is_set(self):
+        signed = duc.Signed(self.args(), [])
+        self.addCleanup(shutil.rmtree, signed.tmp, True)
+        calls = []
+        with mock.patch.object(duc, "run_cmd", lambda argv, **k: calls.append(argv) or (0, "")), \
+                mock.patch.object(duc, "write_feed"), mock.patch.object(duc, "serve", return_value=mock.Mock()):
+            signed.serve_new()
+        feed = [i for i, a in enumerate(calls) if a[:4] == ["defaults", "write", "ai.ironpet.desktop", "SUFeedURL"]]
+        reset = [i for i, a in enumerate(calls) if a[:2] == ["defaults", "delete"]]
+        self.assertEqual(len(feed), 1)
+        self.assertEqual([calls[i][3] for i in reset], ["SULastCheckTime", "SUSkippedVersion"])
+        self.assertGreater(reset[0], feed[0])
+
+    def test_the_run_deletes_the_sparkle_keys_again_at_the_end(self):
+        signed = duc.Signed(self.args(), ["x"])
+        self.addCleanup(shutil.rmtree, signed.tmp, True)
+        calls = []
+        with mock.patch.object(duc, "run_cmd", lambda argv, **k: calls.append(argv) or (0, "")), \
+                mock.patch.object(duc.sc, "run_steps", lambda steps: (0, None, None)), redirect_stdout(io.StringIO()):
+            signed.run()
+        self.assertIn(["defaults", "delete", "ai.ironpet.desktop", "SULastCheckTime"], calls)
+        self.assertIn(["defaults", "delete", "ai.ironpet.desktop", "SUSkippedVersion"], calls)
+        self.assertIn(["defaults", "delete", "ai.ironpet.desktop", "SUFeedURL"], calls)
+
+    def waiting(self, log_text_after_hint):
+        """A Signed whose access log shows the feed read only after the first wait timed out."""
+        signed = duc.Signed(self.args(), [])
+        self.addCleanup(shutil.rmtree, signed.tmp, True)
+        log = os.path.join(signed.tmp, "access.log")
+        open(log, "w").close()
+        out = io.StringIO()
+        state = "SUFeedURL = x;\nOther = 1;\nSULastCheckTime = \"2026-12-30\";\n"
+
+        def fake(argv, **k):
+            if argv[:2] == ["defaults", "read"]:
+                open(log, "w").write(log_text_after_hint)  # the click happens after the line is printed
+                return 0, state
+            return 0, ""
+        return signed, log, out, fake
+
+    def test_when_sparkle_stays_silent_the_script_names_the_click_once_and_keeps_waiting(self):
+        signed, log, out, fake = self.waiting('"GET /appcast-desktop.xml HTTP/1.1"\n"GET /IronPet-Desktop-2.zip HTTP/1.1"\n')
+        with mock.patch.object(duc, "run_cmd", fake), mock.patch.object(duc, "FEED_WAIT", 0.1), \
+                mock.patch.object(duc, "FEED_WAIT_AFTER_HINT", 1), mock.patch.object(duc, "ARCHIVE_WAIT", 1), redirect_stdout(out):
+            signed.wait_for_sparkle(log)
+        self.assertEqual(out.getvalue().count(duc.CLICK_HINT), 1)
+        self.assertIn("press Check now", duc.CLICK_HINT)
+        self.assertIn("SULastCheckTime", out.getvalue())
+        self.assertIn("SUFeedURL", out.getvalue())
+        self.assertNotIn("Other", out.getvalue())
+
+    def test_when_the_feed_is_never_read_it_fails_with_the_existing_message_after_the_hint(self):
+        signed, log, out, fake = self.waiting("")
+        with mock.patch.object(duc, "run_cmd", fake), mock.patch.object(duc, "FEED_WAIT", 0.1), \
+                mock.patch.object(duc, "FEED_WAIT_AFTER_HINT", 0.1), redirect_stdout(out):
+            with self.assertRaises(duc.sc.StepFailed) as caught:
+                signed.wait_for_sparkle(log)
+        self.assertIn("Sparkle did not read the feed", str(caught.exception))
+        self.assertEqual(out.getvalue().count(duc.CLICK_HINT), 1)
+
+    def test_when_sparkle_reads_the_feed_at_once_no_click_is_named(self):
+        signed, log, out, fake = self.waiting("")
+        open(log, "w").write('"GET /appcast-desktop.xml HTTP/1.1"\n"GET /IronPet-Desktop-2.zip HTTP/1.1"\n')
+        with mock.patch.object(duc, "run_cmd", fake), redirect_stdout(out):
+            signed.wait_for_sparkle(log)
+        self.assertEqual(out.getvalue(), "")
+
     def test_the_arguments_are_checked(self):
         with self.assertRaises(duc.Refused):
             duc.signed_plan(self.args(old="/nope/old.dmg"), "1\n")

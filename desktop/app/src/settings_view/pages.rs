@@ -2790,6 +2790,13 @@ impl SettingsView {
 
     pub(super) fn toggle(&mut self, key: &'static str, cx: &mut Context<Self>) {
         self.local_error = None;
+        // Turning Screen capture or Desktop control on asks macOS now, while the person is at the page. The value is read before the
+        // write, which runs on another context. Each ask happens once per run of the app and only while not allowed.
+        let asks = ironpet_shell_core::desktop_agent_settings::permission_asks(key, !self.pages.form.bool(key));
+        let service = ironpet_shell_core::device_tools::service::global();
+        for ask in asks {
+            service.ask_for(*ask);
+        }
         self.run_pages(cx, move |pages, client| {
             pages.form.toggle(client, key);
             Effect::None
