@@ -2920,6 +2920,8 @@ enum PagesCase {
     GeneralShortcuts,
     /// General scrolled to the App group, which holds Pet size.
     GeneralApp,
+    /// General scrolled to the Chat background group, whose swatches show the doodle tile scaled down.
+    GeneralBackground,
     /// A host without screen capture or meeting recording (the Windows and Linux host).
     NoCapture,
     /// The Forget Everything question is open on the Memory tab.
@@ -4301,6 +4303,20 @@ const SHOTS: &[Shot] = &[
         open_tools: &[],
         settings_tab: SettingsTab::General,
         pages: PagesCase::GeneralApp,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-general-background",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::GeneralBackground,
         panel: PanelCase::None,
     },
     Shot {
@@ -7010,6 +7026,7 @@ fn open_shot(
                     PagesCase::MeetingsBottom => view.preview_scroll(900.0),
                     PagesCase::GeneralShortcuts => view.preview_scroll(700.0),
                     PagesCase::GeneralApp => view.preview_scroll(1500.0),
+                    PagesCase::GeneralBackground => view.preview_scroll(350.0),
                     PagesCase::VoicePicker => view.preview_scroll(1300.0),
                     PagesCase::VoicePickerAdd => view.preview_scroll(2000.0),
                     PagesCase::WritingDraft => {

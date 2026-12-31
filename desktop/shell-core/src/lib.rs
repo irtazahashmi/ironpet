@@ -22,6 +22,7 @@ pub mod client;
 pub mod config_move;
 pub mod connections;
 pub mod dashboards;
+pub mod doodle_tile;
 pub mod data_actions;
 pub mod desktop_agent;
 pub mod desktop_mode;

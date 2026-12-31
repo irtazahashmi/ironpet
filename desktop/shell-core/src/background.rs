@@ -1,4 +1,4 @@
-//! The picture behind every view: a built-in gradient with tiled doodles, or an image the person picked. The table is the Mac's
+//! The picture behind every view: a built-in gradient with the doodle tile, or an image the person picked. The table is the Mac's
 //! (`ChatBackgrounds` in IronPetKit), so the two apps draw the same colours. The choice is the host's `chat.background` setting. No GUI
 //! code, so a test can drive it.
 
@@ -8,15 +8,6 @@ use crate::theme::Mode;
 pub const DEFAULT_ID: &str = "default";
 /// The id of an image the person picked.
 pub const CUSTOM_ID: &str = "custom";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Doodle {
-    Paw,
-    Ghost,
-    Star,
-    Bubble,
-    Leaf,
-}
 
 /// One built-in background. Colours are `0xRRGGBB`.
 #[derive(Debug, Clone, Copy)]
@@ -30,16 +21,16 @@ pub struct BuiltIn {
     pub light_ink: u32,
     pub dark_ink: u32,
     pub ink_opacity: f32,
-    /// Empty for a plain gradient.
-    pub doodles: &'static [Doodle],
+    /// False for a plain gradient. Every other background draws the one doodle tile (`doodle_tile`), in its own colours.
+    pub has_doodles: bool,
 }
 
 pub const BUILT_INS: [BuiltIn; 5] = [
-    BuiltIn { id: "dusk", name: "Dusk", light: (0xF6F8FD, 0xEEF2FB), dark: (0x1F2233, 0x181D2B), light_ink: 0x000000, dark_ink: 0xFFFFFF, ink_opacity: 0.0, doodles: &[] },
-    BuiltIn { id: "paws", name: "Paws", light: (0xF2FAF5, 0xE9F6EF), dark: (0x1A2A24, 0x15221D), light_ink: 0x2F6B4F, dark_ink: 0xA8E0C6, ink_opacity: 0.08, doodles: &[Doodle::Paw, Doodle::Star] },
-    BuiltIn { id: "ghosts", name: "Ghosts", light: (0xF8F4FD, 0xF1ECFB), dark: (0x25203A, 0x1C1830), light_ink: 0x5B4A8C, dark_ink: 0xC9BDF2, ink_opacity: 0.07, doodles: &[Doodle::Ghost, Doodle::Star, Doodle::Bubble] },
-    BuiltIn { id: "chatter", name: "Chatter", light: (0xFEF7EF, 0xFBEFE2), dark: (0x2E2420, 0x241C19), light_ink: 0x9A5B2E, dark_ink: 0xF0C7A0, ink_opacity: 0.08, doodles: &[Doodle::Bubble, Doodle::Star, Doodle::Paw] },
-    BuiltIn { id: "leaves", name: "Leaves", light: (0xF4F9EF, 0xEBF4E1), dark: (0x1E2818, 0x182012), light_ink: 0x4B7A2E, dark_ink: 0xBEE3A0, ink_opacity: 0.08, doodles: &[Doodle::Leaf, Doodle::Star] },
+    BuiltIn { id: "dusk", name: "Dusk", light: (0xF6F8FD, 0xEEF2FB), dark: (0x1F2233, 0x181D2B), light_ink: 0x000000, dark_ink: 0xFFFFFF, ink_opacity: 0.0, has_doodles: false },
+    BuiltIn { id: "paws", name: "Paws", light: (0xF2FAF5, 0xE9F6EF), dark: (0x1A2A24, 0x15221D), light_ink: 0x2F6B4F, dark_ink: 0xA8E0C6, ink_opacity: 0.08, has_doodles: true },
+    BuiltIn { id: "ghosts", name: "Ghosts", light: (0xF8F4FD, 0xF1ECFB), dark: (0x25203A, 0x1C1830), light_ink: 0x5B4A8C, dark_ink: 0xC9BDF2, ink_opacity: 0.07, has_doodles: true },
+    BuiltIn { id: "chatter", name: "Chatter", light: (0xFEF7EF, 0xFBEFE2), dark: (0x2E2420, 0x241C19), light_ink: 0x9A5B2E, dark_ink: 0xF0C7A0, ink_opacity: 0.08, has_doodles: true },
+    BuiltIn { id: "leaves", name: "Leaves", light: (0xF4F9EF, 0xEBF4E1), dark: (0x1E2818, 0x182012), light_ink: 0x4B7A2E, dark_ink: 0xBEE3A0, ink_opacity: 0.08, has_doodles: true },
 ];
 
 /// The background the app uses until the host says otherwise. The Mac's own captures show Paws.
@@ -158,23 +149,6 @@ impl Chrome {
     }
 }
 
-/// Where the doodle of grid cell (`row`, `col`) goes and how it looks, as the Mac places them: a staggered grid of 78 pt cells with a
-/// fixed nudge and tilt per cell, so the pattern tiles. Returns (x, y, tilt in degrees, kind).
-pub fn doodle_cell(doodles: &[Doodle], row: i32, col: i32, scale: f32) -> Option<(f32, f32, f32, Doodle)> {
-    if doodles.is_empty() {
-        return None;
-    }
-    let cell = 78.0 * scale;
-    let seed = (row.wrapping_mul(7).wrapping_add(col.wrapping_mul(13))) & 0xFF;
-    let n = doodles.len() as i32;
-    let kind = doodles[(((row * 3 + col * 5) % n + n) % n) as usize];
-    let stagger = if row & 1 == 0 { 0.25 } else { 0.75 };
-    let x = (col as f32 + stagger) * cell + ((seed % 7) - 3) as f32 * scale;
-    let y = (row as f32 + 0.5) * cell + ((seed % 5) - 2) as f32 * scale;
-    let tilt = ((seed % 9) - 4) as f32 * 5.0;
-    Some((x, y, tilt, kind))
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -249,14 +223,152 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_gradient_has_no_doodles_and_a_cell_is_deterministic() {
-        assert!(doodle_cell(&[], 0, 0, 1.0).is_none());
-        let paws = built_in("paws").unwrap();
-        let a = doodle_cell(paws.doodles, 2, 3, 1.0).unwrap();
-        assert_eq!(a, doodle_cell(paws.doodles, 2, 3, 1.0).unwrap());
-        // Row 0 sits a quarter cell in, row 1 three quarters in.
-        let (x0, ..) = doodle_cell(paws.doodles, 0, 0, 1.0).unwrap();
-        let (x1, ..) = doodle_cell(paws.doodles, 1, 0, 1.0).unwrap();
-        assert!(x0 < 78.0 * 0.5 && x1 > 78.0 * 0.5);
+    fn only_dusk_is_a_plain_gradient() {
+        let plain: Vec<_> = BUILT_INS.iter().filter(|b| !b.has_doodles).map(|b| b.id).collect();
+        assert_eq!(plain, ["dusk"]);
+    }
+
+    /// A link on a stroke stays at 4.5:1 or better, in light and dark. The ink is faint, so the stroke is a slight tint of the fill.
+    #[test]
+    fn links_stay_readable_on_a_doodle_stroke() {
+        fn lin(c: f64) -> f64 {
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        }
+        fn rgb(hex: u32) -> [f64; 3] {
+            [((hex >> 16) & 0xFF) as f64, ((hex >> 8) & 0xFF) as f64, (hex & 0xFF) as f64]
+        }
+        fn luminance(c: [f64; 3]) -> f64 {
+            0.2126 * lin(c[0] / 255.0) + 0.7152 * lin(c[1] / 255.0) + 0.0722 * lin(c[2] / 255.0)
+        }
+        fn ratio(a: [f64; 3], b: [f64; 3]) -> f64 {
+            let (x, y) = (luminance(a), luminance(b));
+            (x.max(y) + 0.05) / (x.min(y) + 0.05)
+        }
+        // The system link colour is about this in each appearance.
+        let link_light = [0.0, 90.0, 200.0];
+        let link_dark = [77.0, 163.0, 255.0];
+        for b in BUILT_INS.iter().filter(|b| b.has_doodles) {
+            assert!(b.ink_opacity >= 0.07, "{} doodles are visible", b.id);
+            for (mode, link) in [(Mode::Light, link_light), (Mode::Dark, link_dark)] {
+                let (ink, alpha) = b.ink(mode);
+                let (top, bottom) = b.colors(mode);
+                for fill in [top, bottom] {
+                    let stroke: Vec<f64> = rgb(ink).iter().zip(rgb(fill)).map(|(i, f)| i * alpha as f64 + f * (1.0 - alpha as f64)).collect();
+                    let r = ratio(link, [stroke[0], stroke[1], stroke[2]]);
+                    assert!(r >= 4.5, "{} {:?} link on a stroke is {r:.2}:1", b.id, mode);
+                }
+            }
+        }
+    }
+}
+
+/// The doodle table is the JSON file `Resources/chat-doodles/tile.json`, which `scripts/gen_doodle_tile.py` also writes the Swift
+/// table from. These tests read the file, so a hand edit of either side, or a new run of the script that was not committed, fails.
+#[cfg(test)]
+mod doodle_tile_tests {
+    use crate::doodle_tile::{KINDS, LINE_WIDTH, PLACEMENTS, SIZE};
+    use serde_json::Value;
+
+    fn json() -> Value {
+        serde_json::from_str(include_str!("../../../Resources/chat-doodles/tile.json")).expect("tile.json parses")
+    }
+
+    fn f(v: &Value) -> f32 {
+        v.as_f64().expect("a number") as f32
+    }
+
+    #[test]
+    fn the_rust_table_is_the_json_file() {
+        let json = json();
+        assert_eq!(SIZE, f(&json["size"]));
+        assert_eq!(LINE_WIDTH, f(&json["lineWidth"]));
+        let kinds = json["kinds"].as_array().unwrap();
+        assert_eq!(KINDS.len(), kinds.len());
+        let ops = ["M", "L", "C", "Z"];
+        for (kind, source) in KINDS.iter().zip(kinds) {
+            assert_eq!(kind.name, source["name"].as_str().unwrap());
+            assert_eq!(kind.radius, f(&source["radius"]), "{}", kind.name);
+            let path = source["path"].as_array().unwrap();
+            assert_eq!(kind.path.len(), path.len(), "{}", kind.name);
+            for (cmd, src) in kind.path.iter().zip(path) {
+                let src = src.as_array().unwrap();
+                assert_eq!(ops[cmd[0] as usize], src[0].as_str().unwrap(), "{}", kind.name);
+                assert_eq!(cmd.len(), src.len(), "{}", kind.name);
+                for (a, b) in cmd[1..].iter().zip(&src[1..]) {
+                    assert!((a - f(b)).abs() < 1e-6, "{}", kind.name);
+                }
+            }
+        }
+        let placements = json["placements"].as_array().unwrap();
+        assert_eq!(PLACEMENTS.len(), placements.len());
+        for (p, src) in PLACEMENTS.iter().zip(placements) {
+            assert_eq!(KINDS[p.kind].name, src["kind"].as_str().unwrap());
+            for (a, key) in [(p.x, "x"), (p.y, "y"), (p.scale, "scale"), (p.rotation, "rotation")] {
+                assert!((a - f(&src[key])).abs() < 1e-4, "{key}");
+            }
+            assert_eq!(p.wrap, src["wrap"].as_bool().unwrap());
+        }
+    }
+
+    #[test]
+    fn the_tile_has_many_mixed_doodles_and_uses_every_kind() {
+        let originals: Vec<_> = PLACEMENTS.iter().filter(|p| !p.wrap).collect();
+        assert!(originals.len() >= 60, "{} doodles", originals.len());
+        for (i, kind) in KINDS.iter().enumerate() {
+            assert!(originals.iter().any(|p| p.kind == i), "{} is never used", kind.name);
+        }
+        let scales = originals.iter().map(|p| p.scale);
+        assert!(scales.clone().fold(f32::MAX, f32::min) < 16.0, "small fillers");
+        assert!(scales.fold(0.0, f32::max) > 44.0, "large drawings");
+        let mut rotations: Vec<i32> = originals.iter().map(|p| p.rotation as i32).collect();
+        rotations.sort();
+        rotations.dedup();
+        assert!(rotations.len() > 20, "mixed rotation");
+    }
+
+    #[test]
+    fn gaps_between_doodles_are_small_and_even() {
+        let json = json();
+        let (min_gap, max_gap) = (f(&json["minGap"]), f(&json["maxGap"]));
+        let originals: Vec<_> = PLACEMENTS.iter().filter(|p| !p.wrap).collect();
+        let bound = |p: &crate::doodle_tile::Placement| KINDS[p.kind].radius * p.scale;
+        for (i, a) in originals.iter().enumerate() {
+            let mut nearest = f32::MAX;
+            for (j, b) in originals.iter().enumerate().filter(|(j, _)| *j != i) {
+                let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
+                let gap = (dx.min(SIZE - dx)).hypot(dy.min(SIZE - dy)) - bound(a) - bound(b);
+                assert!(gap >= min_gap - 0.2, "doodles {i} and {j} touch");
+                nearest = nearest.min(gap);
+            }
+            assert!(nearest <= max_gap, "a hole in the pattern next to doodle {i}");
+        }
+    }
+
+    #[test]
+    fn every_doodle_over_an_edge_has_its_wrap_copy() {
+        let mut copies = 0;
+        for p in PLACEMENTS.iter().filter(|p| !p.wrap) {
+            let r = KINDS[p.kind].radius * p.scale;
+            for dx in [-SIZE, 0.0, SIZE] {
+                for dy in [-SIZE, 0.0, SIZE] {
+                    if dx == 0.0 && dy == 0.0 {
+                        continue;
+                    }
+                    let (x, y) = (p.x + dx, p.y + dy);
+                    if !(x > -r && x < SIZE + r && y > -r && y < SIZE + r) {
+                        continue;
+                    }
+                    copies += 1;
+                    assert!(
+                        PLACEMENTS.iter().any(|q| q.wrap && q.kind == p.kind && (q.x - x).abs() < 0.05 && (q.y - y).abs() < 0.05),
+                        "no wrap copy of the doodle at {}, {}",
+                        p.x,
+                        p.y
+                    );
+                }
+            }
+        }
+        assert_eq!(PLACEMENTS.iter().filter(|p| p.wrap).count(), copies);
+        assert!(copies > 0);
     }
 }

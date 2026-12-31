@@ -8,7 +8,6 @@ package enum ChatBackground {
     package static let defaultID = ChatBackgrounds.defaultID
     package static let customID = ChatBackgrounds.customID
 
-    package typealias Doodle = ChatBackgrounds.Doodle
     package typealias BuiltIn = ChatBackgrounds.BuiltIn
 
     package static var builtIns: [BuiltIn] { ChatBackgrounds.builtIns }
