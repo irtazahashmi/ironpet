@@ -22,11 +22,19 @@ final class ACPRuntimeTests: XCTestCase {
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         try script.write(to: source.appendingPathComponent(executable), atomically: true, encoding: .utf8)
         try "other file".write(to: source.appendingPathComponent("npm.cmd"), atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.appendingPathComponent(executable).path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: source.appendingPathComponent(executable).path)
         let zip = dir.appendingPathComponent(asset)
         let process = Process()
+        #if os(Windows)
+        // Windows 10 and later ship bsdtar as tar.exe, which also writes zip files. The full path is used because a bare name is not
+        // searched on PATH here, and a GNU tar from Git for Windows earlier on PATH cannot write a zip.
+        let systemRoot = ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows"
+        process.executableURL = URL(fileURLWithPath: systemRoot + "\\System32\\tar.exe")
+        process.arguments = ["-a", "-c", "-f", zip.path, "-C", source.deletingLastPathComponent().path, folder]
+        #else
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-c", "-k", "--keepParent", source.path, zip.path]
+        #endif
         try process.run()
         process.waitUntilExit()
         return try Data(contentsOf: zip)
@@ -176,8 +184,8 @@ final class ACPRuntimeTests: XCTestCase {
     // MARK: Node.js download (Windows)
 
     func testNodeInstallsFromTheZipWhenTheChecksumMatchesAndKeepsOnlyNodeExe() async throws {
-        #if !canImport(Darwin)
-        throw XCTSkip("builds its test archive with /usr/bin/ditto, which only macOS has")
+        #if !canImport(Darwin) && !os(Windows)
+        throw XCTSkip("builds its test archive with /usr/bin/ditto on macOS and tar.exe on Windows")
         #endif
         let asset = NodeRuntime.assetName
         XCTAssertEqual(asset, "node-v24.22.1-win-x64.zip")
@@ -190,8 +198,8 @@ final class ACPRuntimeTests: XCTestCase {
     }
 
     func testATamperedNodeDownloadIsRejectedByName() async throws {
-        #if !canImport(Darwin)
-        throw XCTSkip("builds its test archive with /usr/bin/ditto, which only macOS has")
+        #if !canImport(Darwin) && !os(Windows)
+        throw XCTSkip("builds its test archive with /usr/bin/ditto on macOS and tar.exe on Windows")
         #endif
         let asset = NodeRuntime.assetName
         let archive = try makeArchive(asset: asset, executable: "node.exe")

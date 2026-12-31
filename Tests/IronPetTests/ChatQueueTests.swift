@@ -54,18 +54,19 @@ final class ChatQueueTests: XCTestCase {
         session.onThreadLeft = { left.append($0) }
         session.onAutomationAnswer = { id, answer in answers.append("\(id): \(answer)") }
         await type("hello")
-        deliver.at(0)(.session("thread-1"))
+        let thread = session.threadID ?? "no-thread"
+        deliver.at(0)(.session(thread))
         await complete(0)
-        XCTAssertEqual(ended, ["thread-1"])
+        XCTAssertEqual(ended, [thread])
         session.submitFromAutomation("check things", automation: "watcher")
         await settle()
         deliver.at(1)(.assistant("All quiet."))
         await complete(1)
         XCTAssertEqual(answers, ["watcher: All quiet."])
         session.newChat()
-        XCTAssertEqual(left, ["thread-1"])
+        XCTAssertEqual(left, [thread])
         session.newChat()
-        XCTAssertEqual(left, ["thread-1"], "a chat with no thread has nothing to leave")
+        XCTAssertEqual(left, [thread], "a chat with no thread has nothing to leave")
     }
 
     func testBackgroundResultAfterTheTurnShowsAsItsOwnReplyAndKeepsTheChatIdle() async {

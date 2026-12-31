@@ -67,8 +67,18 @@ final class RemoteMeetingAudioTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    /// Three days before now, so the meeting is never older than the recordings limit (`keepRecordings`, 30 days). A fixed date
+    /// stopped working when that limit passed it.
+    private nonisolated static func recentMeeting(_ format: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = format
+        return formatter.string(from: Date().addingTimeInterval(-3 * 86_400))
+    }
+
     /// The folder of a meeting on the Mac, with its id.
-    private func folder(_ name: String = "2026-12-01-1030") throws -> URL {
+    private func folder(_ name: String = RemoteMeetingAudioTests.recentMeeting("yyyy-MM-dd-HHmm")) throws -> URL {
         let folder = root.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try "\(ref)\n".write(to: folder.appendingPathComponent(MeetingIdentity.markerName), atomically: true, encoding: .utf8)
@@ -191,7 +201,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
     /// S3: a meeting recorded elsewhere whose audio has not come shows that, with the device's name.
     func testAMeetingWhoseAudioHasNotComeSaysWhichDeviceHasIt() async throws {
         let mac = try folder()
-        try "# Meeting 2026-12-01 10:30 (Room)\n".write(to: mac.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
+        try "# Meeting \(Self.recentMeeting("yyyy-MM-dd HH:mm")) (Room)\n".write(to: mac.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
         await h.api.meetings.reloaded()
         var record = try XCTUnwrap(h.api.meetings.meetings.first)
         XCTAssertEqual(h.api.meetings.audioState(record), .none, "a meeting with no audio that was recorded here has nothing to wait for")

@@ -243,7 +243,7 @@ package final class ClaudeAgentSetup {
                 }
             }
             if needsRuntime {
-                try await BunRuntime.install(spawner: spawner, directory: runtimeDirectory) { url in
+                try await DownloadedRuntime.install(spawner: spawner, directory: runtimeDirectory) { url in
                     if url.pathExtension == "zip" {
                         let file = try await fetcher.file(from: url) { done, _ in report(done, claudeBytes, "Downloading the runtime") }
                         defer { try? FileManager.default.removeItem(at: file) }

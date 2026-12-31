@@ -74,18 +74,22 @@ final class ChatResetTests: XCTestCase {
 
     func testS3FailedTurnKeepsTranscriptAndThread() async {
         await chatted()
+        let thread = session.threadID
+        XCTAssertNotNil(thread, "sending a message names the thread")
         let before = session.items.map(\.id)
         h.model.input = "again"
         await h.model.sendNow()
         await settle()
         deliver.at(1)(.finished(error: "The agent stopped"))
         await settle()
-        XCTAssertEqual(session.threadID, "s1")
+        XCTAssertEqual(session.threadID, thread)
         XCTAssertEqual(Array(session.items.map(\.id).prefix(before.count)), before)
     }
 
     func testS3LoadFallbackKeepsThread() async {
         await chatted()
+        let thread = session.threadID
+        XCTAssertNotNil(thread, "sending a message names the thread")
         h.model.input = "again"
         await h.model.sendNow()
         await settle()
@@ -93,7 +97,7 @@ final class ChatResetTests: XCTestCase {
         deliver.at(1)(.session("fresh"))
         deliver.at(1)(.finished(error: nil))
         await settle()
-        XCTAssertEqual(session.threadID, "s1")
+        XCTAssertEqual(session.threadID, thread)
         XCTAssertGreaterThanOrEqual(session.items.count, 3)
         XCTAssertTrue(log.contains { $0.contains("fresh") && $0.contains("kept") })
         h.model.input = "third"
@@ -104,6 +108,8 @@ final class ChatResetTests: XCTestCase {
 
     func testS4TelegramWhileBusyQueuesWithoutClearing() async {
         await chatted()
+        let thread = session.threadID
+        XCTAssertNotNil(thread, "sending a message names the thread")
         h.model.input = "busy"
         await h.model.sendNow()
         await settle()
@@ -111,7 +117,7 @@ final class ChatResetTests: XCTestCase {
         session.submit("from phone", from: .telegram(chat: 7))
         XCTAssertEqual(session.userQueueCount, 1)
         XCTAssertEqual(session.items.count, count)
-        XCTAssertEqual(session.threadID, "s1")
+        XCTAssertEqual(session.threadID, thread)
         session.cancel(from: .telegram(chat: 7))
         XCTAssertEqual(session.userQueueCount, 0)
         XCTAssertEqual(session.items.count, count)
@@ -120,9 +126,11 @@ final class ChatResetTests: XCTestCase {
 
     func testShowingTheWindowKeepsTheChat() async {
         await chatted()
+        let thread = session.threadID
+        XCTAssertNotNil(thread, "sending a message names the thread")
         session.prepareForShow()
         XCTAssertFalse(session.items.isEmpty)
-        XCTAssertEqual(session.threadID, "s1")
+        XCTAssertEqual(session.threadID, thread)
         XCTAssertFalse(log.contains { $0.hasPrefix("chat cleared") })
     }
 

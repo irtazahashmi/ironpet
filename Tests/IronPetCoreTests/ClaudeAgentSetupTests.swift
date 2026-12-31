@@ -122,6 +122,45 @@ final class ClaudeAgentSetupTests: XCTestCase {
         XCTAssertEqual(setup.source, .managed("2.1.332"))
     }
 
+    /// Records every URL the setup asks for. Every zip is rejected by its checksum, which is after both downloads.
+    private final class RecordingFetcher: ReleaseFetcher, @unchecked Sendable {
+        private let lock = NSLock()
+        private var urls: [URL] = []
+        var requested: [URL] { lock.lock(); defer { lock.unlock() }; return urls }
+        func data(from url: URL) async throws -> Data {
+            lock.lock(); urls.append(url); lock.unlock()
+            return Data(url.lastPathComponent == "SHASUMS256.txt" ? "\(String(repeating: "0", count: 64))  \(DownloadedRuntime.assetName)\n".utf8 : "zip".utf8)
+        }
+        func file(from url: URL, progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> URL {
+            let data = try await self.data(from: url)
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("claude-setup-rec-\(UUID().uuidString)")
+            try data.write(to: out)
+            return out
+        }
+    }
+
+    @MainActor
+    func testTheRuntimeComesFromTheUrlsDownloadedRuntimeNamesForThePlatform() async {
+        let fetcher = RecordingFetcher()
+        let setup = ClaudeAgentSetup(
+            fetcher: fetcher,
+            runtimeNeeded: { _ in true },
+            runtimeDirectory: dir.appendingPathComponent("runtime"),
+            executableLookup: { URL(fileURLWithPath: "/usr/bin/true") },
+            userExecutableLookup: { URL(fileURLWithPath: "/usr/bin/true") }
+        )
+        setup.spawner = spawner
+        let ok = await setup.install()
+        XCTAssertFalse(ok, "the zip's checksum does not match")
+        XCTAssertEqual(Set(fetcher.requested), [DownloadedRuntime.releaseURL("SHASUMS256.txt"), DownloadedRuntime.releaseURL(DownloadedRuntime.assetName)])
+        #if os(Windows)
+        XCTAssertEqual(DownloadedRuntime.assetName, "node-v24.22.1-win-x64.zip")
+        XCTAssertEqual(DownloadedRuntime.releaseURL("x").host, "nodejs.org")
+        #else
+        XCTAssertEqual(DownloadedRuntime.releaseURL("x").host, "github.com")
+        #endif
+    }
+
     @MainActor
     func testSignInAndSignOutTransitions() async {
         let fakeExe = dir.appendingPathComponent("claude")

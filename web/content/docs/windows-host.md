@@ -88,7 +88,7 @@ The desktop app on the same computer as the host can change its settings, prompt
 
 ## Agents
 
-The host starts agent CLIs the way the Mac app does, through ACP. It finds them on `PATH`, including `.exe` and `.cmd` files, and it does not read a login shell. Claude Code and Codex need Node 22 or newer, because ironpet drives them through its bundled adapters. The host tries every `node` on `PATH` in order and uses the first that is new enough. When there is none, the chat of a paired Windows app offers to download Node.js (`node-v24.22.1-win-x64.zip` from nodejs.org, 38 MB, 94 MB once unpacked). The host checks the download against the published SHA-256 and keeps only `node.exe` in its `runtime` folder.
+The host starts agent CLIs the way the Mac app does, through ACP. It finds them on `PATH`, including `.exe` and `.cmd` files, and it does not read a login shell. Claude Code and Codex need Node 22 or newer, because ironpet drives them through its bundled adapters. The host tries every `node` on `PATH` in order and uses the first that is new enough. When there is none, the chat of a paired Windows app offers to download Node.js (`node-v24.22.1-win-x64.zip` from nodejs.org, 38 MB, 94 MB once unpacked). The host checks the download against the published SHA-256 and keeps only `node.exe` in its `runtime` folder. When a step fails, the chat shows the reason, the Install button stays, and `host.err.log` gets a line.
 
 ### Composio tools
 

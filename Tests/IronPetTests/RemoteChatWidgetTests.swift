@@ -13,7 +13,8 @@ final class RemoteChatWidgetTests: XCTestCase {
     private var uploads: URL!
     private var previousThreads: URL!
     private var threads: URL!
-    private let thread = "widget-route"
+    /// The thread the chat minted when the first message was sent.
+    private var thread = "widget-route"
     private let script = """
     export default { view(ctx) {
       return Column([Toggle({label: 'Sort', value: ctx.data.sorted, onChange: v => ironpet.setData({sorted: v})}),
@@ -47,6 +48,7 @@ final class RemoteChatWidgetTests: XCTestCase {
     private func shown() async throws -> (id: UUID, tree: [String: Any]) {
         XCTAssertEqual(chat.submitLocal("show", files: [], reply: nil), .sent)
         for _ in 0..<200 where deliver.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+        thread = try XCTUnwrap(chat.threadID, "sending a message names the thread")
         deliver.last?(.session(thread))
         let id = try await h.api.chat.showWidget(agent: nil, script: script, data: ["sorted": false], text: "Sorted: no", title: "Sort").get()
         let message = try await h.request("GET", "/v1/chat/messages/\(id.uuidString)", token: token)

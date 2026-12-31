@@ -131,9 +131,9 @@ final class TestControl {
             // Answers every chat turn with `answer` and starts no agent, so a check can drive the chat without spending quota.
             let answer = body["answer"] as? String ?? "stub answer"
             chat.turnRunner = { [weak chat] _, emit in
-                // A real agent starts a session, and the chat saves a thread under its id. The stub does the same on the first turn,
-                // so the history lists the thread (scripts/switch_check.py counts two).
-                if chat?.threadID == nil { emit(.session(UUID().uuidString)) }
+                // A real agent starts a session, and the chat records it on its thread. The stub does the same on the first turn,
+                // so the thread has a session like any other (scripts/switch_check.py counts two threads).
+                if chat?.sessionID == nil { emit(.session(UUID().uuidString)) }
                 emit(.assistant(answer))
                 emit(.finished(error: nil))
             }
