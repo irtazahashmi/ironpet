@@ -1227,6 +1227,11 @@ impl Proc for Child {
     }
 }
 
+/// CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW. DETACHED_PROCESS (0x8) is left out: Windows ignores CREATE_NO_WINDOW when both
+/// are set, the server then has no console, and every console program it starts (tar.exe, node.exe) opens a visible window.
+#[cfg_attr(not(windows), allow(dead_code))]
+const WINDOWS_SERVER_FLAGS: u32 = 0x0000_0200 | 0x0800_0000;
+
 /// Starts `spec` detached from this process: its own session on macOS and Linux, its own group with no window on Windows. Output
 /// goes to the two log files, appended. A log over 1 MiB starts again empty.
 pub fn launch_detached(spec: &LaunchSpec) -> std::io::Result<std::process::Child> {
@@ -1263,8 +1268,7 @@ pub fn launch_detached(spec: &LaunchSpec) -> std::io::Result<std::process::Child
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-        command.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
+        command.creation_flags(WINDOWS_SERVER_FLAGS);
     }
     command.spawn()
 }
@@ -1466,6 +1470,13 @@ pub fn quit_and_stop(pairing: Option<&Pairing>, port: u16, front: &FrontFile) {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn the_server_gets_a_hidden_console_not_none() {
+        assert_eq!(super::WINDOWS_SERVER_FLAGS & 0x0000_0008, 0, "DETACHED_PROCESS makes Windows ignore CREATE_NO_WINDOW");
+        assert_ne!(super::WINDOWS_SERVER_FLAGS & 0x0800_0000, 0);
+        assert_ne!(super::WINDOWS_SERVER_FLAGS & 0x0000_0200, 0);
+    }
 
     #[test]
     fn the_copy_text_is_the_label_with_the_build_when_there_is_one() {

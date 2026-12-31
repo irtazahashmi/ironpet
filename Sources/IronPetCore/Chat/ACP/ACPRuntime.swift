@@ -241,11 +241,36 @@ package enum DownloadedRuntime {
         #endif
     }
 
-    package static func install(spawner: ProcessSpawner) async throws {
+    package static var directory: URL { BunRuntime.directory }
+
+    /// The zip the install fetches, and where it and its `SHASUMS256.txt` come from.
+    package static var assetName: String {
         #if os(Windows)
-        try await NodeRuntime.install(spawner: spawner)
+        return NodeRuntime.assetName
         #else
-        try await BunRuntime.install(spawner: spawner)
+        return BunRuntime.assetName
+        #endif
+    }
+
+    package static func releaseURL(_ file: String) -> URL {
+        #if os(Windows)
+        return NodeRuntime.releaseURL(file)
+        #else
+        return BunRuntime.releaseURL(file)
+        #endif
+    }
+
+    package static func install(spawner: ProcessSpawner) async throws {
+        try await install(spawner: spawner, directory: directory)
+    }
+
+    /// Node.js on Windows and Bun elsewhere, into `directory`, fetching through `fetch`.
+    package static func install(spawner: ProcessSpawner, directory: URL,
+                                fetch: @escaping (URL) async throws -> Data = { try await URLSession.shared.data(from: $0).0 }) async throws {
+        #if os(Windows)
+        try await NodeRuntime.install(spawner: spawner, directory: directory, fetch: fetch)
+        #else
+        try await BunRuntime.install(spawner: spawner, directory: directory, fetch: fetch)
         #endif
     }
 }
@@ -288,7 +313,13 @@ package enum RuntimeArchive {
         try run("/usr/bin/unzip", ["-q", zip.path, "-d", unpacked.path], spawner: spawner)
         #endif
         let found = unpacked.appendingPathComponent(member)
-        guard fm.isExecutableFile(atPath: found.path) else { throw Failure.unpackFailed("the archive has no \(member)") }
+        #if os(Windows)
+        // Windows has no execute bit: any file that unpacked is runnable.
+        let isRunnable = fm.fileExists(atPath: found.path)
+        #else
+        let isRunnable = fm.isExecutableFile(atPath: found.path)
+        #endif
+        guard isRunnable else { throw Failure.unpackFailed("the archive has no \(member)") }
         // The checksum has passed, so the download is the release its publisher made. Clear the quarantine flag.
         #if canImport(Darwin)
         _ = try? run("/usr/bin/xattr", ["-d", "com.apple.quarantine", found.path], spawner: spawner)
@@ -297,7 +328,11 @@ package enum RuntimeArchive {
         let target = directory.appendingPathComponent(targetName)
         try? fm.removeItem(at: target)
         try fm.moveItem(at: found, to: target)
+        #if os(Windows)
+        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
+        #else
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.path)
+        #endif
     }
 
     @discardableResult

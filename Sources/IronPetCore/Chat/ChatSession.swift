@@ -2046,24 +2046,35 @@ package final class ChatSession {
         run(turn)
     }
 
-    /// The user allowed the one-time Bun download.
+    /// Shows the download offer for `name`, as when an adapter finds no runtime.
+    package func offerRuntime(for name: String) { runtimeOffer = name }
+
+    /// The setups the Install button runs. Tests replace them.
+    package var claudeSetup: ClaudeAgentSetup = .shared
+    package var builtinSetup: BuiltinAgentSetup = .shared
+
+    /// The user allowed the one-time runtime download (Node.js on Windows, Bun elsewhere).
     package func installRuntime() {
         guard runtimeOffer != nil, !installingRuntime else { return }
         installingRuntime = true
         Task {
             defer { installingRuntime = false }
             if agent.builtin {
-                // A failure stays on the card with its reason and a retry button, so the user can retry or pick another agent.
-                if await BuiltinAgentSetup.shared.install() {
+                // The offer stays after a failure, so Install works again, and the chat shows the reason.
+                if await builtinSetup.install() {
                     runtimeOffer = nil
                     retryAfterFix()
+                } else if case .failed(let why) = builtinSetup.state {
+                    reportInstallFailure(why)
                 }
                 return
             }
             if agent.id == ClaudeAgent.id {
-                if await ClaudeAgentSetup.shared.install() {
+                if await claudeSetup.install() {
                     runtimeOffer = nil
                     retryAfterFix()
+                } else if case .failed(let why) = claudeSetup.state {
+                    reportInstallFailure(why)
                 }
                 return
             }
@@ -2077,6 +2088,11 @@ package final class ChatSession {
                 state = .failed
             }
         }
+    }
+
+    private func reportInstallFailure(_ why: String) {
+        NSLog("ironpet: installing the runtime for \(agent.name) failed: \(why)")
+        items.append(Item(kind: .error(why)))
     }
 
     package func declineRuntime() {
