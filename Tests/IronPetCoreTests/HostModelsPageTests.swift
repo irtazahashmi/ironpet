@@ -22,6 +22,16 @@ final class HostModelsPageTests: XCTestCase {
         }
     }
 
+    @MainActor func testTheUseButtonSaysWhatItIsFor() async {
+        let mac = ModelsPage.groups(states: [:], config: Config(), desktopOnDevice: true)
+        XCTAssertEqual(mac.map(\.useTooltip), ["Use for dictation, voice notes, voice mode and meetings", "Use for spoken replies", "Use for speaker labels"])
+        let host = hostGroups()
+        XCTAssertEqual(host[0].useTooltip, "Use for dictation, voice notes, voice mode, meetings and the desktop agent", "a Windows or Linux server also names the desktop agent")
+        XCTAssertEqual(host[1].useTooltip, "Use for spoken replies")
+        XCTAssertEqual(RemoteDesktopHost.modelsJSON(groups: host, supported: true, message: "", preparing: false)["groups"].flatMap { $0 as? [[String: Any]] }?.first?["use_tooltip"] as? String,
+                       host[0].useTooltip)
+    }
+
     func testNoHostModelDescriptionSinglesOutALanguage() {
         for row in hostGroups().flatMap(\.rows) {
             XCTAssertFalse(row.detail.contains(", including"), row.detail)

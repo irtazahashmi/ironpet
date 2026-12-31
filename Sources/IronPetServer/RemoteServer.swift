@@ -495,6 +495,11 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.meetingVoiceForget(id) }
         }
+        router.get("/v1/settings/meetings/voice-key") { [self] _, context in await self.desktopHost(context) { try $0.meetingVoiceKey() } }
+        router.put("/v1/settings/meetings/voice-key") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingEnterVoiceKey(body) }
+        }
         router.post("/v1/settings/meetings/voices/forget-all") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.meetingVoicesForgetAll(body) }
@@ -939,6 +944,10 @@ package final class RemoteServer {
         router.delete("/v1/dashboards/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.deleteDashboard(id) }
+        }
+        router.post("/v1/dashboards/:id/reset-approval") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.resetDashboardApproval(id) }
         }
         router.get("/v1/dashboards/:id/script") { [self] _, context in
             let id = Self.parameter(context, "id")

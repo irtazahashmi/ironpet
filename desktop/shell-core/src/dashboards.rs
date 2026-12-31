@@ -91,6 +91,10 @@ pub struct Capability {
     pub is_new: bool,
 }
 
+fn decided_by_default() -> bool {
+    true
+}
+
 /// A dashboard of the list.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -108,8 +112,11 @@ pub struct Dashboard {
     pub capabilities: Vec<Capability>,
     /// What waits for a decision. Sent back as `tokens` with Approve or Deny.
     pub pending_tokens: Vec<String>,
-    /// False until the person was asked once.
+    /// False until the person was asked once. A host that sends nothing is a Mac that decided, as on the phone.
+    #[serde(default = "decided_by_default")]
     pub decided: bool,
+    /// The person refused something this dashboard declares. A host older than the field sends nothing.
+    pub has_denied: bool,
     /// The node of the Mac that runs the dashboard. None from a host older than the field.
     pub host: Option<String>,
     /// The name of that Mac for the notice. None when the host does not know it.
@@ -311,6 +318,11 @@ impl Client {
             path: String,
         }
         Ok(self.get::<Script>(&format!("/v1/dashboards/{}/script", crate::client::path_segment(id)))?.path)
+    }
+
+    /// `POST /v1/dashboards/:id/reset-approval` (desktop only): forgets every decision, so the dashboard asks again. Answers the dashboard.
+    pub fn dashboard_reset_approval(&self, id: &str) -> Result<Dashboard, crate::client::ClientError> {
+        self.post(&format!("/v1/dashboards/{}/reset-approval", crate::client::path_segment(id)), json!({}))
     }
 
     /// `POST /v1/dashboards/:id/approve` or `/deny`, with the pending tokens the person saw. Answers the updated dashboard.
@@ -898,6 +910,39 @@ pub fn approval_card(d: &Dashboard) -> ApprovalCard {
             (false, _) => "This host does not send the list to decide on. Update ironpet on the host, or approve there.",
         },
     }
+}
+
+/// What the Capabilities sheet shows: the request while something waits, else what the dashboard may do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CapabilitiesSheet {
+    Decide(ApprovalCard),
+    Review(CapabilitiesReview),
+}
+
+/// What a decided dashboard may run, with "Ask again" to be asked once more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilitiesReview {
+    pub title: String,
+    /// Whether what is listed is allowed.
+    pub status: &'static str,
+    pub capabilities: Vec<Capability>,
+}
+
+pub fn capabilities_sheet(d: &Dashboard) -> CapabilitiesSheet {
+    if d.pending() {
+        return CapabilitiesSheet::Decide(approval_card(d));
+    }
+    CapabilitiesSheet::Review(CapabilitiesReview {
+        title: format!("What \"{}\" may do", d.title),
+        status: if d.capabilities.is_empty() {
+            "It asks for nothing."
+        } else if d.has_denied {
+            "You refused some of this. The rest is allowed. Ask again to decide once more."
+        } else {
+            "All of this is allowed. Ask again to decide once more."
+        },
+        capabilities: d.capabilities.clone(),
+    })
 }
 
 /// The text of a dashboard that has no tree to draw.
@@ -1613,6 +1658,56 @@ mod tests {
         let blind = Dashboard { pending_tokens: vec![], ..first };
         assert!(!approval_card(&blind).can_decide);
         assert!(approval_card(&blind).note.starts_with("This host does not send the list"));
+    }
+
+    #[test]
+    fn a_dashboard_from_a_host_that_sends_no_decided_flag_counts_as_decided() {
+        let d: Dashboard = serde_json::from_str(r#"{"id":"d","title":"Board","approval":"pending","pending_tokens":["run:ls"],"capabilities":[{"kind":"run","title":"Run","detail":"ls","is_new":true}]}"#).unwrap();
+        assert!(d.decided, "as the phone reads it");
+        assert!(!d.has_denied);
+        assert_eq!(approval_card(&d).title, "Allow more for \"Board\"?");
+        let fresh: Dashboard = serde_json::from_str(r#"{"id":"d","title":"Board","decided":false,"has_denied":true}"#).unwrap();
+        assert!(!fresh.decided && fresh.has_denied);
+    }
+
+    #[test]
+    fn the_capabilities_sheet_lists_what_a_decided_dashboard_may_do_and_offers_ask_again() {
+        let cap = |kind: &str| Capability { kind: kind.into(), title: kind.into(), detail: "d".into(), is_new: false };
+        let approved = Dashboard {
+            title: "Board".into(),
+            approval: "approved".into(),
+            decided: true,
+            capabilities: vec![cap("run"), cap("terminal")],
+            ..Dashboard::default()
+        };
+        let CapabilitiesSheet::Review(review) = capabilities_sheet(&approved) else { panic!("an approved dashboard is reviewed, not decided") };
+        assert_eq!(review.title, "What \"Board\" may do");
+        assert_eq!(review.capabilities.len(), 2);
+        assert!(review.status.starts_with("All of this is allowed"));
+        let denied = Dashboard { has_denied: true, ..approved.clone() };
+        let CapabilitiesSheet::Review(review) = capabilities_sheet(&denied) else { panic!() };
+        assert!(review.status.starts_with("You refused some of this"));
+        let nothing = Dashboard { capabilities: vec![], ..approved.clone() };
+        let CapabilitiesSheet::Review(review) = capabilities_sheet(&nothing) else { panic!() };
+        assert_eq!(review.status, "It asks for nothing.");
+        // After "Ask again" the host sends the dashboard as pending with its list, and the sheet becomes the request.
+        let pending = Dashboard { approval: "pending".into(), pending_tokens: vec!["run:ls".into()], decided: false, ..approved };
+        let CapabilitiesSheet::Decide(card) = capabilities_sheet(&pending) else { panic!("a pending dashboard shows Approve and Deny") };
+        assert!(card.can_decide);
+        assert_eq!(card.title, "Add \"Board\"?");
+        assert!(!card.note.starts_with("This host does not send the list"), "a host of this build sends the list");
+    }
+
+    #[test]
+    fn asking_again_replaces_the_dashboard_of_the_list_and_the_open_view() {
+        let done = Dashboard { id: "d1".into(), title: "Board".into(), approval: "approved".into(), decided: true, ..Dashboard::default() };
+        let mut model = DashboardsModel::with_list(vec![done.clone()]);
+        model.open("d1");
+        model.apply_view("d1", Ok(DashboardView { dashboard: done.clone(), ..DashboardView::default() }));
+        let pending = Dashboard { approval: "pending".into(), pending_tokens: vec!["prompt".into()], decided: false, ..done };
+        model.apply_decision(Ok(pending.clone()));
+        assert!(model.dashboards()[0].pending());
+        assert_eq!(model.decision(), Some(("d1".to_string(), vec!["prompt".to_string()])));
     }
 
     #[test]

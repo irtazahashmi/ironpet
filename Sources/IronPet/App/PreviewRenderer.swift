@@ -119,6 +119,7 @@ enum PreviewRenderer {
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(Form { SpeakerSettings(meetings: nil) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers" + suffix, scheme: scheme)
                 render(Form { SpeakerSettings(meetings: nil, previewLocked: true) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers-locked" + suffix, scheme: scheme)
+                render(Form { SpeakerSettings(meetings: nil, previewUnreadable: 3) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers-unreadable" + suffix, scheme: scheme)
             }
             return
         }
@@ -1857,6 +1858,7 @@ enum PreviewRenderer {
                    to: dir, "dashboard-password-sheet-\(suffix)", scheme: scheme)
         }
         render(DashboardApprovalSheet(dashboard: work, decidedBefore: true, onApprove: {}, onDeny: {}).panel(), to: dir, "dashboard-approval")
+        render(DashboardCapabilitiesSheet(dashboard: work, onAskAgain: {}, onClose: {}).panel(), to: dir, "dashboard-capabilities")
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
             model.open(dashboard: "work")

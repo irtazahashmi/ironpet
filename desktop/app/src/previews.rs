@@ -2502,7 +2502,7 @@ fn sample_models_page(case: PagesCase) -> ironpet_shell_core::models_page::Model
         text: turbo.delete_confirmation.clone().unwrap_or_default(),
     });
     let line = server.then(|| "In use: the speech server at http://studio.local:8000/v1".to_string());
-    let group = |id: &str, title: &str, footer: &str, in_use: Option<String>, rows: Vec<PageRow>| PageGroup { id: id.into(), title: title.into(), in_use_text: in_use, footer: footer.into(), rows };
+    let group = |id: &str, title: &str, footer: &str, in_use: Option<String>, rows: Vec<PageRow>| PageGroup { id: id.into(), title: title.into(), in_use_text: in_use, footer: footer.into(), rows, use_tooltip: Some(match id { "speechToText" => "Use this model to turn speech into text".to_string(), "textToSpeech" => "Use this model to read replies aloud".to_string(), _ => "Use this model to label speakers".to_string() }) };
     ModelsPageModel {
         state: Some(PageState {
             supported: true,
@@ -2567,6 +2567,7 @@ fn sample_meetings(case: PagesCase) -> ironpet_shell_core::meeting_page::Meeting
             names: vec!["Sam Lee".into(), "Samira Khan".into(), "Pat Doyle".into()],
             voices: if recording { vec![voice("v1", "Sam Lee", 1260.0), voice("v2", "Pat Doyle", 420.0)] } else { Vec::new() },
             voices_locked: false,
+            unreadable_voices: if case == PagesCase::MeetingsUnreadable { 3 } else { 0 },
             has_voice_file: recording,
             can_regenerate_summary: recording,
             regenerating_summary: false,
@@ -2780,6 +2781,8 @@ enum PanelCase {
     DashboardPopover(u8),
     /// A dashboard that asks to run a command, open.
     DashboardApproval,
+    /// What an approved dashboard may do, with Ask again.
+    DashboardCapabilities,
     /// A dashboard with Tabs, More, Range and a row that scrolls sideways.
     DashboardComponents,
     /// A dashboard with a table that fits and one that scrolls sideways.
@@ -2827,6 +2830,8 @@ enum PagesCase {
     /// Settings, Meetings, with the server on another computer: the group "On this computer" with its switch off and Start refused, and on.
     MeetingsHereOff,
     MeetingsHereOn,
+    /// Meetings with three voices from another computer that this one cannot read: the note, the steps and Enter voice key.
+    MeetingsUnreadable,
     /// Permissions on a Mac with the server on this computer: the group "Server on this computer" with the four folder rows.
     ServerFolders,
     /// Permissions with both groups off, reached by a web address, and another connection having taken the channel.
@@ -5019,6 +5024,20 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-meetings-unreadable-voices",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Meetings,
+        pages: PagesCase::MeetingsUnreadable,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-usage",
         item: NavItem::Chat,
         settings_open: true,
@@ -5675,6 +5694,20 @@ const SHOTS: &[Shot] = &[
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::DashboardApproval,
+    },
+    Shot {
+        name: "main-dashboard-capabilities",
+        item: NavItem::Dashboards,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardCapabilities,
     },
     Shot {
         name: "main-actions",
@@ -6492,6 +6525,15 @@ fn open_shot(
                 let open = match panel {
                     PanelCase::DashboardView | PanelCase::DashboardPopover(_) => Some(("demo-dash-work", release)),
                     PanelCase::DashboardApproval => Some(("demo-dash-work", focus)),
+                    PanelCase::DashboardCapabilities => {
+                        let mut approved = focus.clone();
+                        approved.dashboard.approval = "approved".into();
+                        approved.dashboard.pending_tokens.clear();
+                        for capability in &mut approved.dashboard.capabilities {
+                            capability.is_new = false;
+                        }
+                        Some(("demo-dash-work", approved))
+                    }
                     PanelCase::DashboardComponents => {
                         let work = list.iter().find(|d| d.id == "demo-dash-work").cloned().unwrap_or_default();
                         Some(("demo-dash-work", sample_components_view(work)))
@@ -6509,6 +6551,9 @@ fn open_shot(
                 let mut view = DashboardsView::for_preview(state.clone(), list, open, cx);
                 if matches!(panel, PanelCase::DashboardTerminal) {
                     view.preview_terminal("0.2", SAMPLE_TERMINAL_OUTPUT.as_bytes(), 76, 11, cx);
+                }
+                if matches!(panel, PanelCase::DashboardCapabilities) {
+                    view.preview_popover(3, cx);
                 }
                 if let PanelCase::DashboardPopover(n) = panel {
                     view.preview_popover(n + 1, cx);
@@ -6572,6 +6617,7 @@ fn open_shot(
                         view.preview_meetings_here("Studio", true, None);
                         view.preview_scroll(380.0);
                     }
+                    PagesCase::MeetingsUnreadable => view.preview_scroll(760.0),
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);

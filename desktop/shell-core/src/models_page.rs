@@ -67,8 +67,28 @@ pub struct PageGroup {
     pub in_use_text: Option<String>,
     #[serde(default)]
     pub footer: String,
+    /// What the Use button of a row says when the pointer rests on it. A server older than the field sends none.
+    #[serde(default)]
+    pub use_tooltip: Option<String>,
     #[serde(default)]
     pub rows: Vec<PageRow>,
+}
+
+impl PageGroup {
+    /// The tooltip of the Use button in this group. The Mac's words, and for speech to text on a Windows or Linux computer the
+    /// desktop agent too, since it transcribes with the model picked here. A host that sends the text wins.
+    pub fn use_tooltip(&self, platform: Platform, place: &Place) -> String {
+        if let Some(text) = self.use_tooltip.as_deref().filter(|t| !t.is_empty()) {
+            return text.to_string();
+        }
+        let on_mac = matches!(place, Place::ThisComputer) && platform == Platform::Mac;
+        match self.id.as_str() {
+            "speechToText" if on_mac || !matches!(place, Place::ThisComputer) => "Use for dictation, voice notes, voice mode and meetings".into(),
+            "speechToText" => "Use for dictation, voice notes, voice mode, meetings and the desktop agent".into(),
+            "textToSpeech" => "Use for spoken replies".into(),
+            _ => "Use for this".into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -107,23 +127,23 @@ impl RowAction {
             Self::Download => "Download".into(),
             Self::Cancel => "Cancel download".into(),
             Self::Retry => "Retry".into(),
-            Self::Use => "Use for this".into(),
+            Self::Use => "Use".into(),
             Self::Delete => "Delete".into(),
         }
     }
 
-    /// The icon of an icon button, or none for the text button "Use for this".
+    /// The icon of the button every action has.
     pub fn icon(&self) -> Option<&'static str> {
         match self {
             Self::Download => Some("icons/download.svg"),
             Self::Cancel => Some("icons/square.svg"),
             Self::Retry => Some("icons/refresh.svg"),
-            Self::Use => None,
+            Self::Use => Some("icons/check-circle.svg"),
             Self::Delete => Some("icons/trash.svg"),
         }
     }
 
-    /// What the icon button says when the pointer rests on it. A text button needs none.
+    /// What the icon button says when the pointer rests on it. Use says more in its group, see `PageGroup::use_tooltip`.
     pub fn tooltip(&self) -> Option<String> {
         self.icon().map(|_| self.label())
     }
@@ -254,7 +274,7 @@ pub fn legacy_page(state: &ModelsState) -> PageState {
             })
             .collect()
     };
-    let group = |id: &str, title: &str, ids: &[&str]| PageGroup { id: id.into(), title: title.into(), in_use_text: None, footer: String::new(), rows: rows(ids) };
+    let group = |id: &str, title: &str, ids: &[&str]| PageGroup { id: id.into(), title: title.into(), in_use_text: None, footer: String::new(), use_tooltip: None, rows: rows(ids) };
     PageState {
         supported: state.supported,
         message: state.message.clone(),
@@ -451,7 +471,7 @@ mod tests {
     }
 
     fn page(rows: Vec<PageRow>) -> PageState {
-        PageState { supported: true, groups: vec![PageGroup { id: "speechToText".into(), title: "Speech to text".into(), in_use_text: None, footer: String::new(), rows }], ..Default::default() }
+        PageState { supported: true, groups: vec![PageGroup { id: "speechToText".into(), title: "Speech to text".into(), in_use_text: None, footer: String::new(), use_tooltip: None, rows }], ..Default::default() }
     }
 
     #[derive(Default)]
@@ -536,14 +556,15 @@ mod tests {
         assert_eq!(row_actions(&row("a", "ready", &["bogus", "delete"])), [RowAction::Delete], "an unknown action is left out");
     }
 
-    /// Download, Cancel, Retry and Delete are icon buttons with a tooltip, and Use for this stays a text button. The progress is in the
-    /// status text, so neither the icon's tooltip nor its label has a percent.
+    /// Every action is an icon button with a tooltip. The progress is in the status text, so neither the tooltip nor the label has a
+    /// percent. Use says what it is for in its group.
     #[test]
-    fn every_action_but_use_is_an_icon_button_with_a_tooltip_and_no_percent() {
+    fn every_action_is_an_icon_button_with_a_tooltip_and_no_percent() {
         let expected = [
             (RowAction::Download, "icons/download.svg", "Download"),
             (RowAction::Cancel, "icons/square.svg", "Cancel download"),
             (RowAction::Retry, "icons/refresh.svg", "Retry"),
+            (RowAction::Use, "icons/check-circle.svg", "Use"),
             (RowAction::Delete, "icons/trash.svg", "Delete"),
         ];
         for (action, icon, tip) in expected {
@@ -551,12 +572,38 @@ mod tests {
             assert_eq!(action.tooltip().as_deref(), Some(tip));
             assert!(!action.label().contains('%') && !tip.contains('%'));
         }
-        assert_eq!(RowAction::Use.icon(), None);
-        assert_eq!(RowAction::Use.tooltip(), None);
-        assert_eq!(RowAction::Use.label(), "Use for this");
         let mut downloading = row("a", "downloading", &["cancel"]);
         downloading.fraction = 0.63;
         assert_eq!(state_text(&downloading), "Downloading 63%");
+    }
+
+    #[test]
+    fn the_use_tooltip_says_what_the_model_is_used_for() {
+        let group = |id: &str, tip: Option<&str>| PageGroup {
+            id: id.into(),
+            title: String::new(),
+            in_use_text: None,
+            footer: String::new(),
+            use_tooltip: tip.map(str::to_string),
+            rows: vec![],
+        };
+        let stt = group("speechToText", None);
+        let tts = group("textToSpeech", None);
+        let mac = "Use for dictation, voice notes, voice mode and meetings";
+        assert_eq!(stt.use_tooltip(Platform::Mac, &Place::ThisComputer), mac);
+        assert_eq!(tts.use_tooltip(Platform::Mac, &Place::ThisComputer), "Use for spoken replies");
+        // A Windows or Linux server also serves the desktop agent.
+        let agent = "Use for dictation, voice notes, voice mode, meetings and the desktop agent";
+        assert_eq!(stt.use_tooltip(Platform::Windows, &Place::ThisComputer), agent);
+        assert_eq!(stt.use_tooltip(Platform::Linux, &Place::ThisComputer), agent);
+        assert_eq!(tts.use_tooltip(Platform::Windows, &Place::ThisComputer), "Use for spoken replies");
+        // The host knows its own platform and says so.
+        let said = group("speechToText", Some(agent));
+        assert_eq!(said.use_tooltip(Platform::Mac, &Place::Server(None)), agent);
+        assert_eq!(stt.use_tooltip(Platform::Windows, &Place::Server(Some("Mini".into()))), mac, "another computer's platform is not this one's");
+        // It parses from the page the host sends.
+        let page: PageState = serde_json::from_str(r#"{"supported":true,"groups":[{"id":"speechToText","title":"Speech to text","use_tooltip":"Use for x","rows":[]}]}"#).unwrap();
+        assert_eq!(page.groups[0].use_tooltip.as_deref(), Some("Use for x"));
     }
 
     #[test]

@@ -272,6 +272,22 @@ final class RemoteTerminalTests: XCTestCase {
         XCTAssertFalse(api.dashboards.terminalAllowed("missing", command: ["hc", "attach", "t5"]))
     }
 
+    func testAskAgainThroughTheRemoteLayerPutsTheDashboardBackToPending() async throws {
+        let rig = try ContractRig()
+        let api = rig.api
+        _ = try api.dashboards.create(CreateDashboardRequest(id: "work", title: "Work", capabilities: .init(prompt: true),
+                                                  script: "export default { view() { return Column([]); } };"))
+        _ = try RemoteDashboards(api: api).approve("work", ["tokens": ["prompt"]])
+        let before = try XCTUnwrap(RemoteDashboards(api: api).list()["dashboards"] as? [[String: Any]]).first
+        XCTAssertEqual(before?["approval"] as? String, "approved")
+        XCTAssertEqual(before?["has_denied"] as? Bool, false)
+        let answer = try RemoteDashboards(api: api).resetApproval("work")
+        XCTAssertEqual(answer["approval"] as? String, "pending")
+        XCTAssertEqual(answer["pending_tokens"] as? [String], ["prompt"])
+        XCTAssertEqual(answer["decided"] as? Bool, false)
+        XCTAssertThrowsError(try RemoteDashboards(api: api).resetApproval("missing"))
+    }
+
     func testWideningTheListAsksTheNewPrefixAndKeepsTheOldOneOpen() async throws {
         let rig = try ContractRig()
         let api = rig.api

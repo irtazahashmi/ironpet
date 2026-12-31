@@ -105,7 +105,12 @@ struct ModelsSettings: View {
         case .cancel:
             Button("Cancel") { cancel(row) }.accessibilityIdentifier("models-cancel-\(row.id)")
         case .use:
-            Button("Use for this") { use(row) }.accessibilityIdentifier("models-use-\(row.id)")
+            let tooltip = row.group.useTooltip(catalog: .mac)
+            Button { use(row) } label: { Image(systemName: "checkmark.circle") }
+                .buttonStyle(.borderless)
+                .help(tooltip)
+                .accessibilityLabel(tooltip)
+                .accessibilityIdentifier("models-use-\(row.id)")
         case .delete:
             Button("Delete", role: .destructive) { askDelete(row) }
                 .disabled(deleting.contains(row.id))

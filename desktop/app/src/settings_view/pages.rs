@@ -313,6 +313,7 @@ impl SettingsView {
             (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let (sc_capture_window, sc_capture_region, sc_copy_version) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let voice_rename = cx.new(|cx| TextInput::new("Name", cx));
+        let stored_voice_key = cx.new(|cx| TextInput::new("Paste the voice key", cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
         for input in [&rule_pattern, &rule_project, &exclude_app] {
@@ -357,6 +358,7 @@ impl SettingsView {
         on_enter(cx, &sc_capture_region, |t, cx| t.save_shortcut(Shortcut::CaptureRegion, cx));
         on_enter(cx, &sc_copy_version, |t, cx| t.save_shortcut(Shortcut::CopyVersion, cx));
         on_enter(cx, &voice_rename, |t, cx| t.commit_voice_rename(cx));
+        on_enter(cx, &stored_voice_key, |t, cx| t.enter_voice_key(cx));
         on_enter(cx, &rule_project, |t, cx| t.add_project_rule(cx));
         on_enter(cx, &pair_code, |t, cx| t.submit_pair_code(cx));
         on_enter(cx, &pair_link, |t, cx| t.submit_pair_link(cx));
@@ -424,6 +426,7 @@ impl SettingsView {
             shortcut_copy_version: Synced::new(sc_copy_version),
             speaker_names: Default::default(),
             voice_rename,
+            stored_voice_key,
             rule_project,
             pair_link,
             server_link,
@@ -3920,7 +3923,7 @@ impl SettingsView {
                     let mut key_row = div()
                         .flex()
                         .gap_2()
-                        .child(framed(self.inputs.voice_key.clone()))
+                        .child(framed(self.inputs.stored_voice_key.clone()))
                         .child(
                             button("save-voice-key", "Save", p.text)
                                 .on_click(cx.listener(|this, _, _, cx| this.save_voice_key(cx))),
@@ -4246,6 +4249,31 @@ impl SettingsView {
         self.voice_renaming = None;
     }
 
+    /// "Copy voice key": the host sends the key over the authenticated connection and it goes on this computer's clipboard.
+    fn copy_voice_key(&mut self, cx: &mut Context<Self>) {
+        self.run_pages(cx, |pages, client| match pages.meetings.voice_key(client) {
+            Ok(key) => {
+                pages.meetings.error = None;
+                Effect::CopyText(key)
+            }
+            Err(e) => {
+                pages.meetings.error = Some(e);
+                Effect::None
+            }
+        });
+    }
+
+    /// "Enter voice key": sends what was pasted. The host opens the voices it fits and answers the new state.
+    fn enter_voice_key(&mut self, cx: &mut Context<Self>) {
+        let key = self.inputs.stored_voice_key.read(cx).text().trim().to_string();
+        if key.is_empty() {
+            return;
+        }
+        self.run_pages(cx, move |pages, client| {
+            if pages.meetings.act(client, &MeetingAction::EnterVoiceKey(key)) { Effect::VoiceKeyTaken } else { Effect::None }
+        });
+    }
+
     fn press_forget_all_voices(&mut self, cx: &mut Context<Self>) {
         if !self.voices_confirm {
             self.voices_confirm = true;
@@ -4375,6 +4403,29 @@ impl SettingsView {
                         }))),
                 );
             }
+            if state.unreadable_voices > 0 {
+                let mut note = div().py_2().flex().flex_col().gap_1().child(muted(meeting_page::unreadable_note(state.unreadable_voices))).child(muted(meeting_page::KEY_STEPS));
+                note = note.child(
+                    div().flex().gap_2().child(
+                        button("voice-key-enter", "Enter voice key", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            this.voice_key_open = !this.voice_key_open;
+                            cx.notify();
+                        })),
+                    ),
+                );
+                rows.push(note);
+                if self.voice_key_open {
+                    rows.push(
+                        div()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().child(framed(self.inputs.stored_voice_key.clone())))
+                            .child(button("voice-key-open", "Open voices", p.text).on_click(cx.listener(|this, _, _, cx| this.enter_voice_key(cx)))),
+                    );
+                }
+            }
             for voice in &state.voices {
                 let (rename_id, forget_id, name) = (voice.id.clone(), voice.id.clone(), voice.name.clone());
                 let renaming = self.voice_renaming.as_deref() == Some(voice.id.as_str());
@@ -4406,6 +4457,15 @@ impl SettingsView {
             if let Some(error) = &model.error {
                 rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(p.bad)).child(error.clone()));
             }
+            if state.has_voice_file || !state.voices.is_empty() {
+                rows.push(
+                    div().py_2().flex().child(
+                        button("voice-key-copy", "Copy voice key", p.text)
+                            .tooltip(ui::tooltip("Copies the key that opens the stored voices, to enter it on another computer."))
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_voice_key(cx))),
+                    ),
+                );
+            }
             let any = !state.voices.is_empty() || state.has_voice_file;
             let mut forget = button("forget-all-voices", "Forget all voices", if any { p.bad } else { p.muted });
             if any {
@@ -4419,7 +4479,15 @@ impl SettingsView {
                         .items_center()
                         .gap_2()
                         .py_2()
-                        .child(div().flex_1().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_page::FORGET_ALL_TITLE))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(div().text_size(crate::ui::tpx(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(meeting_page::FORGET_ALL_TITLE))
+                                .child(muted(meeting_page::forget_all_message(state.unreadable_voices))),
+                        )
                         .child(button("forget-all-go", "Forget all voices", p.bad).on_click(cx.listener(|this, _, _, cx| this.press_forget_all_voices(cx))))
                         .child(button("forget-all-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
                             this.voices_confirm = false;

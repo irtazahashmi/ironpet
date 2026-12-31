@@ -71,6 +71,10 @@ enum Effect {
     MakeLink,
     /// A stored voice could not be renamed: keep its field open.
     KeepRenaming(String),
+    /// Put this text on the clipboard of this computer.
+    CopyText(String),
+    /// The voice key was entered and taken: empty and close its field.
+    VoiceKeyTaken,
 }
 
 #[derive(Clone, Copy)]
@@ -206,6 +210,8 @@ pub struct SettingsView {
     /// The stored voice whose name is being typed, and whether Forget all voices was pressed once.
     voice_renaming: Option<String>,
     voices_confirm: bool,
+    /// The field for the other computer's voice key is open.
+    voice_key_open: bool,
     /// A Start button was pressed before the one-time notice was confirmed: the app it will start.
     meeting_consent: Option<Option<&'static str>>,
     /// What Start said when it did not start (recording on this computer is off, the server is too old, a device failed), and whether
@@ -304,6 +310,8 @@ struct PageInputs {
     /// The name typed for each unnamed speaker of the last meeting, by the speaker's id, and the new name of a stored voice.
     speaker_names: HashMap<i64, Entity<TextInput>>,
     voice_rename: Entity<TextInput>,
+    /// The voice key pasted from the computer the voices came from.
+    stored_voice_key: Entity<TextInput>,
     rule_project: Entity<TextInput>,
     pair_link: Entity<TextInput>,
     server_link: Entity<TextInput>,
@@ -467,6 +475,7 @@ impl SettingsView {
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
+            voice_key_open: false,
             meeting_consent: None,
             meeting_refusal: None,
             meeting_switch_flash: false,
@@ -553,6 +562,7 @@ impl SettingsView {
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
+            voice_key_open: false,
             meeting_consent: None,
             meeting_refusal: None,
             meeting_switch_flash: false,
@@ -1237,6 +1247,11 @@ impl SettingsView {
                     Effect::Play(wavs) => this.play_preview(wavs),
                     Effect::MakeLink => this.make_phone_link(cx),
                     Effect::KeepRenaming(id) => this.voice_renaming = Some(id),
+                    Effect::CopyText(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
+                    Effect::VoiceKeyTaken => {
+                        this.voice_key_open = false;
+                        this.inputs.stored_voice_key.update(cx, |i, cx| i.set_text("", cx));
+                    }
                     Effect::ClearRule => {
                         this.inputs.rule_pattern.update(cx, |i, cx| i.set_text("", cx));
                         this.inputs.rule_project.update(cx, |i, cx| i.set_text("", cx));

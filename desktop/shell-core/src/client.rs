@@ -843,7 +843,14 @@ impl Client {
             A::RenameVoice { id, name } => self.patch(&format!("/v1/settings/meetings/voices/{}", path_segment(id)), json!({ "name": name })),
             A::ForgetVoice(id) => self.delete(&format!("/v1/settings/meetings/voices/{}", path_segment(id))),
             A::ForgetAllVoices => self.post("/v1/settings/meetings/voices/forget-all", json!({ "confirm": true })),
+            A::EnterVoiceKey(key) => self.put("/v1/settings/meetings/voice-key", json!({ "key": key })),
         }
+    }
+
+    /// `GET /v1/settings/meetings/voice-key`: the key that seals the stored voices, for "Copy voice key". Never logged.
+    pub fn meeting_voice_key(&self) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.get("/v1/settings/meetings/voice-key")?;
+        answer.get("key").and_then(|k| k.as_str()).map(str::to_string).ok_or_else(|| ClientError::Decode("the host sent no voice key".into()))
     }
 
     /// `GET /v1/settings/meetings/speakers/:id/clip`: the WAV of a few seconds of the voice.
@@ -3161,6 +3168,8 @@ mod tests {
             (200, state),
             (200, state),
             (200, state),
+            (200, state),
+            (200, r#"{"key":"a2V5"}"#),
             (200, r#"{"wav":"AQID","seconds":1.0}"#),
             (503, r#"{"error":{"code":"unavailable","message":"Meeting recording is not available on this host"}}"#),
         ]);
@@ -3173,9 +3182,11 @@ mod tests {
             A::RenameVoice { id: "v 1".into(), name: "Sam Lee".into() },
             A::ForgetVoice("v 1".into()),
             A::ForgetAllVoices,
+            A::EnterVoiceKey("a2V5".into()),
         ] {
             assert_eq!(client.meeting_action(&action).unwrap().keep_recordings, "7");
         }
+        assert_eq!(client.meeting_voice_key().unwrap(), "a2V5");
         assert_eq!(client.meeting_clip(2).unwrap(), vec![1, 2, 3]);
         assert_eq!(host_message(&client.meeting_state().unwrap_err()), "Meeting recording is not available on this host");
         let seen = fake.seen.lock().unwrap();
@@ -3190,6 +3201,8 @@ mod tests {
                 "PATCH /v1/settings/meetings/voices/v%201 HTTP/1.1",
                 "DELETE /v1/settings/meetings/voices/v%201 HTTP/1.1",
                 "POST /v1/settings/meetings/voices/forget-all HTTP/1.1",
+                "PUT /v1/settings/meetings/voice-key HTTP/1.1",
+                "GET /v1/settings/meetings/voice-key HTTP/1.1",
                 "GET /v1/settings/meetings/speakers/2/clip HTTP/1.1",
                 "GET /v1/settings/meetings HTTP/1.1",
             ]
@@ -3197,6 +3210,7 @@ mod tests {
         assert_eq!(seen[0].body, r#"{"value":"7"}"#);
         assert_eq!(seen[2].body, r#"{"dismiss":true,"mixed":true}"#);
         assert_eq!(seen[6].body, r#"{"confirm":true}"#);
+        assert_eq!(seen[7].body, r#"{"key":"a2V5"}"#);
     }
 
     #[test]

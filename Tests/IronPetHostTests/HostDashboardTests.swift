@@ -16,9 +16,8 @@ final class HostDashboardTests: XCTestCase {
         """
 
     override func setUp() async throws {
-        if ProcessInfo.processInfo.environment["IRONPET_ROOT"] == nil {
-            setEnvironment("IRONPET_ROOT", FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-host-dash-\(UUID().uuidString)").path)
-        }
+        // A folder of its own each time: a root another test left behind can hold voices, and a server that holds voices makes no voice key.
+        setEnvironment("IRONPET_ROOT", FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-host-dash-\(UUID().uuidString)").path)
     }
 
     override func tearDown() async throws {

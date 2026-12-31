@@ -10,10 +10,21 @@ extension HostApp {
         let regenerator = api.meetings.regenerator
         regenerator.spawner = spawner
         regenerator.keyCache = MeetingKeyCache(voiceKey: VoiceKey(store: secretStore, keys: apiKeys))
-        let keys = VoiceKeyProvider(key: VoiceStoreKey(store: secretStore))
-        let voices = VoiceStore(database: database, key: { keys.current() }, modelId: speechHelper != nil ? HelperDiarizer.voiceModelId : VoiceStore.currentModelId)
+        // Voices sealed under a key this server does not have make no new key: one that opens none of them would hide that they exist.
+        // The answer is fixed here, before any read, because a read of the key can run inside a database write.
+        let modelId = speechHelper != nil ? HelperDiarizer.voiceModelId : VoiceStore.currentModelId
+        let holdsVoices = Self.holdsVoices(database, modelId: modelId)
+        let keys = VoiceKeyProvider(key: VoiceStoreKey(store: secretStore, mayCreate: { !holdsVoices }))
+        let voices = VoiceStore(database: database, key: { keys.current() }, modelId: modelId)
         voices.keyReady = { keys.isLoaded }
+        voices.keyProvider = keys
         regenerator.voiceStore = voices
         keys.warm(allowingPrompt: false)
+    }
+
+    /// Whether `known_voices` holds a row of this embedding model. Rows of another model are left alone and do not stop a key from
+    /// being made, since this server could never teach or read them.
+    static func holdsVoices(_ database: Database, modelId: String) -> Bool {
+        ((try? database.read { try $0.rows("SELECT 1 FROM known_voices WHERE model_id = ? LIMIT 1", [modelId]) }) ?? []).isEmpty == false
     }
 }

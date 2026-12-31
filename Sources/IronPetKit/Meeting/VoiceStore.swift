@@ -97,6 +97,14 @@ package final class VoiceStore {
     /// The key that encrypts the file, which also seals voiceprints in the change log. Nil when the key does not load.
     package func sealingKey() -> SymmetricKey? { key() }
 
+    /// The provider that holds the key in memory, when the owner has one. "Enter voice key" installs a key through it when this computer
+    /// has none.
+    package var keyProvider: VoiceKeyProvider?
+
+    /// True when voices exist and this computer has no key at all, which is the state of a server that took over from another computer's
+    /// data. Every voice is then unreadable, and the server does not create a key of its own.
+    package var keyMissing: Bool { keyProvider?.isMissing ?? false }
+
     package init(url: URL, key: @escaping () -> SymmetricKey?, modelId: String = VoiceStore.currentModelId) {
         self.url = url
         self.database = nil
@@ -116,6 +124,29 @@ package final class VoiceStore {
         lock.lock()
         self.database = database
         lock.unlock()
+    }
+
+    /// What the table holds: the voices this key opens, and the rows it does not open, kept as they are so no write ever drops them.
+    private struct Snapshot {
+        var voices: [StoredVoice] = []
+        var opaque: [[Database.Value]] = []
+
+        var opaqueIDs: Set<String> { Set(opaque.compactMap { $0[0] as? String }) }
+    }
+
+    /// How many voices of the current embedding model this computer cannot read: sealed under a key it does not have. Voices of another
+    /// model are not counted, they are left alone on purpose. Zero while the key is only locked, which `isLocked` reports.
+    package var unreadableCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let database else { return 0 }
+        let model = modelId
+        if keyMissing {
+            let rows = (try? database.read { try $0.rows("SELECT model_id FROM known_voices") }) ?? []
+            return rows.filter { ($0.first as? String) == model }.count
+        }
+        guard key() != nil, let snapshot = snapshot() else { return 0 }
+        return snapshot.opaque.filter { ($0[7] as? String) == model }.count
     }
 
     /// Voices from the current embedding model. Voices of another model are ignored and kept as they are.
@@ -245,6 +276,112 @@ package final class VoiceStore {
         observer?(.removedAll)
     }
 
+    // MARK: The key
+
+    /// What entering a voice key did.
+    package enum EnterKeyResult: Equatable {
+        /// The text is not a voice key.
+        case notAKey
+        /// The key is the one this computer uses already.
+        case sameKey
+        /// The key opens nothing here, so nothing changed.
+        case wrongKey
+        /// This computer had no key. The entered key is now its key, and `voices` voices open.
+        case installed(voices: Int)
+        /// The entered key opened `voices` voices and `terms` word list terms. They are sealed under this computer's key now, and the voices
+        /// taught since keep working.
+        case opened(voices: Int, terms: Int)
+        /// The key could not be stored or the voices could not be written.
+        case unavailable
+    }
+
+    /// The key as text to copy to another computer: base64 of its 32 bytes. Nil while the key is not loaded.
+    package func exportKey() -> String? {
+        key().map { $0.withUnsafeBytes { Data($0).base64EncodedString() } }
+    }
+
+    private static func parseKey(_ text: String) -> SymmetricKey? {
+        let cleaned = text.filter { !$0.isWhitespace }
+        guard let data = Data(base64Encoded: cleaned), data.count == 32 else { return nil }
+        return SymmetricKey(data: data)
+    }
+
+    /// Takes the key of the computer the voices came from, as `exportKey` wrote it there.
+    ///
+    /// With no key here the entered key becomes this computer's key, when it opens the voices. With a key here (one made after the data
+    /// arrived, which taught new voices), the old key only opens the old rows: each is sealed again under this computer's key, the word
+    /// list terms of the change log too, and the voices taught since stay as they are. A voice with the name of a newer one joins it.
+    package func enterKey(_ text: String) -> EnterKeyResult {
+        guard let old = Self.parseKey(text) else { return .notAKey }
+        if keyMissing, let keyProvider {
+            guard opens(old) else { return .wrongKey }
+            guard keyProvider.install(old) else { return .unavailable }
+            return .installed(voices: voices().count)
+        }
+        guard let current = key() else { return .unavailable }
+        if old.withUnsafeBytes({ Data($0) }) == current.withUnsafeBytes({ Data($0) }) { return .sameKey }
+        return adopt(oldKey: old, currentKey: current)
+    }
+
+    /// Whether `key` opens at least one row of the current model, or there is no row to open.
+    private func opens(_ key: SymmetricKey) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let database else { return false }
+        let model = modelId
+        let rows = (try? database.read { try $0.rows("SELECT \(Self.columns) FROM known_voices") }) ?? []
+        return rows.contains { ($0[7] as? String) == model && Self.decode($0, key: key) != nil }
+    }
+
+    private func adopt(oldKey: SymmetricKey, currentKey: SymmetricKey) -> EnterKeyResult {
+        lock.lock()
+        guard let database, let snapshot = snapshot() else { lock.unlock(); return .unavailable }
+        let model = modelId
+        let opened = snapshot.opaque.compactMap { row -> StoredVoice? in
+            guard (row[7] as? String) == model else { return nil }
+            return Self.decode(row, key: oldKey)
+        }
+        var terms = 0
+        do {
+            terms = try database.write { try SyncSeal.rekey($0, from: oldKey, to: currentKey) }
+        } catch {
+            NSLog("ironpet: could not seal the change log again under this computer's key: \(error)")
+            lock.unlock()
+            return .unavailable
+        }
+        var changed: [StoredVoice] = []
+        var dropped: [String] = []
+        if !opened.isEmpty {
+            var all = snapshot.voices.filter { $0.modelId == model }
+            for voice in opened where !all.contains(where: { $0.id == voice.id }) {
+                if let index = all.firstIndex(where: { $0.name.caseInsensitiveCompare(voice.name) == .orderedSame }) {
+                    var keep = all[index]
+                    keep.centroid = SpeakerMatcher.merge(keep.centroid, oldSeconds: keep.seconds, voice.centroid, newSeconds: voice.seconds)
+                    keep.seconds += voice.seconds
+                    keep.confirmedMeetings += voice.confirmedMeetings
+                    keep.created = min(keep.created, voice.created)
+                    keep.updated = max(keep.updated, voice.updated)
+                    all[index] = keep
+                    changed.append(keep)
+                    dropped.append(voice.id)
+                } else {
+                    all.append(voice)
+                    changed.append(voice)
+                }
+            }
+            guard write(all) else { lock.unlock(); return .unavailable }
+            // A joined voice leaves its old row behind, which the key here cannot open. It goes with the join.
+            if !dropped.isEmpty {
+                try? database.write { db in for id in dropped { try db.execute("DELETE FROM known_voices WHERE id = ?", [id]) } }
+            }
+        }
+        lock.unlock()
+        if opened.isEmpty && terms == 0 { return .wrongKey }
+        if !changed.isEmpty { observer?(.saved(changed)) }
+        if !dropped.isEmpty { observer?(.removed(dropped)) }
+        return .opened(voices: opened.count, terms: terms)
+    }
+
     // MARK: Sync
 
     /// What `applySynced` did besides storing the voices it was given.
@@ -326,59 +463,65 @@ package final class VoiceStore {
         return Self.readLegacyFile(at: url, key: key)
     }
 
-    private func readDatabase(_ database: Database) -> [StoredVoice]? {
-        guard let rows = try? database.read({ conn in
-            try conn.rows("SELECT id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id FROM known_voices")
-        }) else { return nil }
-        return decodeRows(rows)
-    }
+    private static let columns = "id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id"
 
-    private func readConnection(_ conn: Database.Connection) -> [StoredVoice]? {
-        guard let rows = try? conn.rows("SELECT id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id FROM known_voices") else { return nil }
-        return decodeRows(rows)
-    }
+    /// The voices this key opens. A row it does not open does not hide the others, and a write keeps it (see `write`).
+    private func readDatabase(_ database: Database) -> [StoredVoice]? { snapshot(database: database)?.voices }
 
-    private func decodeRows(_ rows: [[Database.Value]]) -> [StoredVoice]? {
-        if rows.isEmpty { return [] }
-        guard let key = key() else { return nil }
-        var voices: [StoredVoice] = []
-        voices.reserveCapacity(rows.count)
-        for row in rows {
-            guard let id = row[0] as? String,
-                  let name = row[1] as? String,
-                  let sealedBase64 = row[2] as? String,
-                  let sealedData = Data(base64Encoded: sealedBase64),
-                  let box = try? AES.GCM.SealedBox(combined: sealedData),
-                  let plain = try? AES.GCM.open(box, using: key),
-                  let centroid = try? JSONDecoder().decode([Float].self, from: plain),
-                  let seconds = row[3] as? Double,
-                  let meetings = row[4] as? Int64,
-                  let created = row[5] as? Double,
-                  let updated = row[6] as? Double,
-                  let model = row[7] as? String else { return nil }
-            voices.append(StoredVoice(
-                id: id,
-                name: name,
-                centroid: centroid,
-                seconds: seconds,
-                confirmedMeetings: Int(meetings),
-                created: Date(timeIntervalSince1970: created),
-                updated: Date(timeIntervalSince1970: updated),
-                modelId: model
-            ))
+    private func readConnection(_ conn: Database.Connection) -> [StoredVoice]? { snapshot(connection: conn)?.voices }
+
+    private func snapshot(database: Database? = nil, connection: Database.Connection? = nil) -> Snapshot? {
+        let rows: [[Database.Value]]
+        if let connection {
+            guard let found = try? connection.rows("SELECT \(Self.columns) FROM known_voices") else { return nil }
+            rows = found
+        } else if let db = database ?? self.database {
+            guard let found = try? db.read({ try $0.rows("SELECT \(Self.columns) FROM known_voices") }) else { return nil }
+            rows = found
+        } else {
+            return Snapshot()
         }
-        return voices
+        if rows.isEmpty { return Snapshot() }
+        guard let key = key() else { return nil }
+        var snapshot = Snapshot()
+        for row in rows {
+            if let voice = Self.decode(row, key: key) { snapshot.voices.append(voice) } else { snapshot.opaque.append(row) }
+        }
+        return snapshot
+    }
+
+    /// One row of `known_voices` opened with `key`. Nil when the row is not what the table holds or the key does not open it.
+    private static func decode(_ row: [Database.Value], key: SymmetricKey) -> StoredVoice? {
+        guard row.count >= 8,
+              let id = row[0] as? String,
+              let name = row[1] as? String,
+              let sealedBase64 = row[2] as? String,
+              let sealedData = Data(base64Encoded: sealedBase64),
+              let box = try? AES.GCM.SealedBox(combined: sealedData),
+              let plain = try? AES.GCM.open(box, using: key),
+              let centroid = try? JSONDecoder().decode([Float].self, from: plain),
+              let seconds = row[3] as? Double,
+              let meetings = row[4] as? Int64,
+              let created = row[5] as? Double,
+              let updated = row[6] as? Double,
+              let model = row[7] as? String else { return nil }
+        return StoredVoice(id: id, name: name, centroid: centroid, seconds: seconds, confirmedMeetings: Int(meetings),
+                           created: Date(timeIntervalSince1970: created), updated: Date(timeIntervalSince1970: updated), modelId: model)
     }
 
     @discardableResult
     /// Replaces this model's voices with `voices`. The rows of another model id stay: a Windows or Linux server and a Mac that share a
     /// database never delete each other's voices, and voices are only matched within one model id.
     private func write(_ own: [StoredVoice], connection: Database.Connection? = nil) -> Bool {
-        let others = (read(connection: connection) ?? []).filter { $0.modelId != modelId }
+        // The rows this key does not open stay in the table as they are: a voice sealed under another computer's key is not lost
+        // because a new voice was taught here.
+        let current = database == nil ? nil : (connection.map { snapshot(connection: $0) } ?? snapshot())
+        let others = (current?.voices ?? read(connection: connection) ?? []).filter { $0.modelId != modelId }
         let voices = own + others
+        let kept = current?.opaque ?? []
         if let database {
-            if let connection { return writeConnection(connection, voices) }
-            return writeDatabase(database, voices)
+            if let connection { return writeConnection(connection, voices, keeping: kept) }
+            return writeDatabase(database, voices, keeping: kept)
         }
         guard let url else { return false }
         if voices.isEmpty {
@@ -401,10 +544,10 @@ package final class VoiceStore {
         }
     }
 
-    private func writeDatabase(_ database: Database, _ voices: [StoredVoice]) -> Bool {
+    private func writeDatabase(_ database: Database, _ voices: [StoredVoice], keeping kept: [[Database.Value]]) -> Bool {
         if voices.isEmpty {
             do {
-                try database.write { try $0.execute("DELETE FROM known_voices") }
+                try database.write { try Self.deleteReadable($0, keeping: kept) }
                 return true
             } catch {
                 NSLog("ironpet: could not clear known_voices: \(error)")
@@ -413,7 +556,7 @@ package final class VoiceStore {
         }
         guard let rows = sealRows(voices) else { return false }
         do {
-            try database.write { db in try writeSealedRows(db, rows) }
+            try database.write { db in try writeSealedRows(db, rows, keeping: kept) }
             return true
         } catch {
             NSLog("ironpet: could not write known_voices: \(error)")
@@ -421,10 +564,10 @@ package final class VoiceStore {
         }
     }
 
-    private func writeConnection(_ conn: Database.Connection, _ voices: [StoredVoice]) -> Bool {
+    private func writeConnection(_ conn: Database.Connection, _ voices: [StoredVoice], keeping kept: [[Database.Value]]) -> Bool {
         if voices.isEmpty {
             do {
-                try conn.execute("DELETE FROM known_voices")
+                try Self.deleteReadable(conn, keeping: kept)
                 return true
             } catch {
                 NSLog("ironpet: could not clear known_voices: \(error)")
@@ -433,7 +576,7 @@ package final class VoiceStore {
         }
         guard let rows = sealRows(voices) else { return false }
         do {
-            try writeSealedRows(conn, rows)
+            try writeSealedRows(conn, rows, keeping: kept)
             return true
         } catch {
             NSLog("ironpet: could not write known_voices: \(error)")
@@ -459,11 +602,20 @@ package final class VoiceStore {
         return rows
     }
 
-    private func writeSealedRows(_ db: Database.Connection, _ rows: [(StoredVoice, String)]) throws {
-        try db.execute("DELETE FROM known_voices")
+    /// Deletes every row except the ones in `kept`, which this key could not open.
+    private static func deleteReadable(_ db: Database.Connection, keeping kept: [[Database.Value]]) throws {
+        let ids = Set(kept.compactMap { $0[0] as? String })
+        if ids.isEmpty { return try db.execute("DELETE FROM known_voices") }
+        for row in try db.rows("SELECT id FROM known_voices") {
+            if let id = row[0] as? String, !ids.contains(id) { try db.execute("DELETE FROM known_voices WHERE id = ?", [id]) }
+        }
+    }
+
+    private func writeSealedRows(_ db: Database.Connection, _ rows: [(StoredVoice, String)], keeping kept: [[Database.Value]]) throws {
+        try Self.deleteReadable(db, keeping: kept)
         for (voice, sealed) in rows {
             try db.execute(
-                "INSERT INTO known_voices (id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id) " +
+                "INSERT OR REPLACE INTO known_voices (id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 [voice.id, voice.name, sealed, voice.seconds, voice.confirmedMeetings,
                  voice.created.timeIntervalSince1970, voice.updated.timeIntervalSince1970, voice.modelId]
@@ -480,11 +632,35 @@ private extension JSONDecoder {
     static var iso: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 }
 
+/// The words about voices that cannot be read, shared by the Mac's Settings, Meetings page and the desktop app's.
+package enum VoiceKeyCopy {
+    /// "3 voices from another computer can't be read. Their key stayed on that computer."
+    package static func unreadable(_ count: Int) -> String {
+        "\(count) \(count == 1 ? "voice" : "voices") from another computer can't be read. Their key stayed on that computer."
+    }
+
+    package static let steps = "On that computer, open Settings > Meetings and choose Copy voice key. Here, choose Enter voice key and paste it."
+
+    /// The message under "Forget all voices?". It names the voices that cannot be read, since they go too.
+    package static func forgetAll(unreadable count: Int) -> String {
+        switch count {
+        case 0: "This forgets every stored voice. It cannot be undone."
+        case 1: "This forgets every stored voice, and deletes the 1 voice from another computer that cannot be read. It cannot be undone."
+        default: "This forgets every stored voice, and deletes the \(count) voices from another computer that cannot be read. It cannot be undone."
+        }
+    }
+}
+
 /// The store's AES key, created on first use and kept in the secret store (service `ironpet.voiceprints`).
 package struct VoiceStoreKey: Sendable {
-    package init(store: SecretStore) {
+    /// `mayCreate` answers whether a missing key may be made. A server that holds voices sealed under another computer's key says no, so it
+    /// does not make a key that opens none of them and hides that they exist.
+    package init(store: SecretStore, mayCreate: @escaping @Sendable () -> Bool = { true }) {
         self.store = store
+        self.mayCreate = mayCreate
     }
+
+    package var mayCreate: @Sendable () -> Bool
 
     package static let service = "ironpet.voiceprints"
     package static let account = "store-key"
@@ -501,6 +677,8 @@ package struct VoiceStoreKey: Sendable {
         case locked
         /// The secret store cannot keep a key at all.
         case unavailable
+        /// There is no key, and voices exist that one would have to open. No key is made.
+        case missing
     }
 
     /// With `allowingPrompt` false the read fails with `.locked` where the Keychain would ask the user.
@@ -516,9 +694,15 @@ package struct VoiceStoreKey: Sendable {
             return .locked
         }
         if let existing, existing.count == 32 { return .key(SymmetricKey(data: existing)) }
+        guard mayCreate() else { return .missing }
         let fresh = SymmetricKey(size: .bits256)
         guard (try? store.set(fresh.withUnsafeBytes { Data($0) }, service: Self.service, account: Self.account)) != nil else { return .unavailable }
         return .key(fresh)
+    }
+
+    /// Stores `key` as the store's key. Used when the user enters the key of the computer the voices came from.
+    package func save(_ key: SymmetricKey) -> Bool {
+        (try? store.set(key.withUnsafeBytes { Data($0) }, service: Self.service, account: Self.account)) != nil
     }
 
     package func load() -> SymmetricKey? {
@@ -542,6 +726,7 @@ package final class VoiceKeyProvider: @unchecked Sendable { // `cached` and `loa
     private var cached: SymmetricKey?
     private var loading = false
     private var lockedByKeychain = false
+    private var missing = false
     private var onLoad: (@Sendable () -> Void)?
 
     /// True once the key is in memory.
@@ -549,6 +734,23 @@ package final class VoiceKeyProvider: @unchecked Sendable { // `cached` and `loa
 
     /// True after a read the Keychain refused without a dialog, or that the user denied, and until a read succeeds.
     package var isLocked: Bool { lock.lock(); defer { lock.unlock() }; return lockedByKeychain }
+
+    /// True when no key exists here and voices do, so the server made none. It ends when a key is entered.
+    package var isMissing: Bool { lock.lock(); defer { lock.unlock() }; return missing }
+
+    /// Makes `key` this computer's key, for the user's "Enter voice key" on a computer that has none.
+    package func install(_ key: SymmetricKey) -> Bool {
+        guard loader.save(key) else { return false }
+        lock.lock()
+        let first = cached == nil
+        cached = key
+        missing = false
+        lockedByKeychain = false
+        let callback = first ? onLoad : nil
+        lock.unlock()
+        if let callback { DispatchQueue.global(qos: .utility).async { callback() } }
+        return true
+    }
 
     /// The key for `VoiceStore`. Nil on the main thread until `warm` has finished.
     package func current() -> SymmetricKey? {
@@ -589,6 +791,7 @@ package final class VoiceKeyProvider: @unchecked Sendable { // `cached` and `loa
             let first = cached == nil
             cached = key
             lockedByKeychain = false
+            missing = false
             let callback = first ? onLoad : nil
             lock.unlock()
             // Asynchronously: `current()` runs inside `VoiceStore`'s non-recursive lock, and the callback reads the store again.
@@ -596,6 +799,7 @@ package final class VoiceKeyProvider: @unchecked Sendable { // `cached` and `loa
             return key
         case .locked: lockedByKeychain = true; lock.unlock(); return nil
         case .unavailable: lock.unlock(); return nil
+        case .missing: missing = true; lock.unlock(); return nil
         }
     }
 }

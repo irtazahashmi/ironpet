@@ -788,7 +788,7 @@ impl MainView {
             SidebarMenu::Dashboard(id) => {
                 let other = id.clone();
                 panel = panel
-                    .child(Self::menu_line("dash-icon", "Edit dashboard\u{2026}", false, true, p.text).on_click(cx.listener(move |this, _, window, cx| {
+                    .child(Self::menu_line("dash-icon", "Edit dashboard\u{2026}", false, true, p.text).debug_selector(|| "dash-icon".to_string()).on_click(cx.listener(move |this, _, window, cx| {
                         this.menu = None;
                         this.select_dashboard(&id, window, cx);
                         this.screens.dashboards.update(cx, |v, cx| v.open_editor(cx));
@@ -1045,6 +1045,10 @@ impl MainView {
         let full_title = title.clone();
         div()
             .id(gpui::ElementId::from(SharedString::from(format!("dashboard-{id}"))))
+            .debug_selector({
+                let row = format!("dashboard-{id}");
+                move || row.clone()
+            })
             .relative()
             .flex()
             .items_center()
@@ -1571,7 +1575,7 @@ mod menu_tests {
 #[cfg(test)]
 mod settings_dialog_tests {
     use super::*;
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{point, Modifiers, TestAppContext, VisualTestContext};
     use ironpet_shell_core::setup::SettingsTab;
 
     fn record(id: &str, number: i64, name: &str) -> ironpet_shell_core::pet_records::PetRecord {
@@ -1640,6 +1644,97 @@ mod settings_dialog_tests {
         let want_w = 760.0f32.min(f32::from(window_size.width) - 48.0);
         let want_h = 600.0f32.min(f32::from(window_size.height) - 48.0);
         assert_eq!((f32::from(card.size.width), f32::from(card.size.height)), (want_w, want_h));
+    }
+
+    fn work_dashboard() -> (ironpet_shell_core::dashboards::Dashboard, ironpet_shell_core::dashboards::DashboardView) {
+        use ironpet_shell_core::dashboards::{Dashboard, DashboardView};
+        let work = Dashboard {
+            id: "d1".into(),
+            title: "Work".into(),
+            icon: "briefcase".into(),
+            color: "teal".into(),
+            approval: "approved".into(),
+            decided: true,
+            ..Dashboard::default()
+        };
+        let view = DashboardView { dashboard: work.clone(), ..DashboardView::default() };
+        (work, view)
+    }
+
+    fn click_selector(vcx: &mut VisualTestContext, selector: &'static str) {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+        vcx.simulate_click(bounds.center(), Modifiers::none());
+    }
+
+    #[gpui::test]
+    fn edit_dashboard_in_the_header_menu_opens_the_editor_in_the_main_window(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        show(window, &mut vcx, NavItem::Dashboards);
+        let (work, view) = work_dashboard();
+        window
+            .update(&mut vcx, |v, _, cx| v.screens.dashboards.update(cx, |d, cx| d.load_for_test(vec![work], Some(("d1", view)), cx)))
+            .unwrap();
+        vcx.run_until_parked();
+        vcx.simulate_resize(gpui::size(px(980.0), px(700.0)));
+        vcx.run_until_parked();
+        click_selector(&mut vcx, "dashboard-menu");
+        assert!(vcx.debug_bounds("dashboard-menu-panel").is_some(), "the menu opens");
+        let item = vcx.debug_bounds("menu-icon").unwrap();
+        // a press near the top edge of the item, as the brief suspects
+        let at = point(item.center().x, item.origin.y + px(1.5));
+        vcx.simulate_mouse_move(at, None, Modifiers::none());
+        vcx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        assert!(vcx.debug_bounds("dashboard-editor-panel").is_some(), "Edit dashboard opens the editor");
+        vcx.simulate_keystrokes("escape");
+        assert!(vcx.debug_bounds("dashboard-editor-panel").is_none(), "Esc closes it");
+    }
+
+    #[gpui::test]
+    fn the_sidebar_menu_opens_the_editor_in_the_main_window(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        let (work, view) = work_dashboard();
+        window
+            .update(&mut vcx, |v, window, cx| {
+                v.screens.dashboards.update(cx, |d, cx| d.load_for_test(vec![work], None, cx));
+                v.select_dashboard("d1", window, cx);
+                v.screens.dashboards.update(cx, |d, cx| d.load_for_test(vec![ironpet_shell_core::dashboards::Dashboard { id: "d1".into(), title: "Work".into(), approval: "approved".into(), decided: true, ..Default::default() }], Some(("d1", view)), cx));
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        window
+            .update(&mut vcx, |v, window, cx| {
+                v.menu = Some((point(px(60.0), px(200.0)), SidebarMenu::Dashboard("d1".into())));
+                let _ = window;
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        click_selector(&mut vcx, "dash-icon");
+        assert!(vcx.debug_bounds("dashboard-editor-panel").is_some(), "the sidebar's Edit dashboard opens the editor");
+    }
+
+    /// The whole path of the issue: a right-click on the sidebar icon opens the menu where the pointer is, and a click on its first line
+    /// opens the editor in the main window.
+    #[gpui::test]
+    fn a_right_click_on_the_sidebar_icon_then_edit_dashboard_opens_the_editor(cx: &mut TestAppContext) {
+        let (window, _state, mut vcx) = open(cx);
+        let (work, view) = work_dashboard();
+        window.update(&mut vcx, |v, _, cx| v.screens.dashboards.update(cx, |d, cx| d.load_for_test(vec![work], Some(("d1", view)), cx))).unwrap();
+        vcx.run_until_parked();
+        let row = vcx.debug_bounds("dashboard-d1").expect("the dashboard's sidebar row is drawn");
+        vcx.simulate_mouse_move(row.center(), None, Modifiers::none());
+        vcx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("dash-icon").is_some(), "the right-click opens the menu and its release does not close it");
+        let line = vcx.debug_bounds("dash-icon").unwrap();
+        vcx.simulate_mouse_move(line.center(), None, Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_mouse_down(line.center(), MouseButton::Left, Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_mouse_up(line.center(), MouseButton::Left, Modifiers::none());
+        assert!(vcx.debug_bounds("dashboard-editor-panel").is_some(), "Edit dashboard opens the editor after a real right-click");
     }
 
     #[gpui::test]

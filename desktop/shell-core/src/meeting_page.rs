@@ -14,6 +14,23 @@ pub const KEEP_NOTE: &str = "Each device deletes the audio of a meeting this lon
 pub const SHORTCUT_NOTE: &str = "No shortcut is set by default. Pressing it stops a meeting that is recording, and does nothing while meeting transcripts are off. A meeting is started from the pet's menu, since the app picker belongs to the host.";
 pub const LOCKED_NOTE: &str = "Voices are locked. ironpet is waiting for the host to unlock the voice key.";
 pub const FORGET_ALL_TITLE: &str = "Forget all voices?";
+pub const KEY_STEPS: &str = "On that computer, open Settings > Meetings and choose Copy voice key. Here, choose Enter voice key and paste it.";
+pub const KEY_COPIED: &str = "Voice key copied. Paste it on the other computer in Settings > Meetings, with Enter voice key.";
+
+/// "3 voices from another computer can't be read. Their key stayed on that computer."
+pub fn unreadable_note(count: usize) -> String {
+    let voices = if count == 1 { "voice" } else { "voices" };
+    format!("{count} {voices} from another computer can't be read. Their key stayed on that computer.")
+}
+
+/// What Forget all voices asks. It names the voices that cannot be read, since they go too.
+pub fn forget_all_message(unreadable: usize) -> String {
+    match unreadable {
+        0 => "This forgets every stored voice. It cannot be undone.".into(),
+        1 => "This forgets every stored voice, and deletes the 1 voice from another computer that cannot be read. It cannot be undone.".into(),
+        n => format!("This forgets every stored voice, and deletes the {n} voices from another computer that cannot be read. It cannot be undone."),
+    }
+}
 
 /// A voice of the last meeting that has no name.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -81,6 +98,9 @@ pub struct MeetingState {
     pub voices_locked: bool,
     #[serde(default)]
     pub has_voice_file: bool,
+    /// Stored voices sealed under a key that stayed on another computer.
+    #[serde(default)]
+    pub unreadable_voices: usize,
     #[serde(default)]
     pub can_regenerate_summary: bool,
     #[serde(default)]
@@ -130,6 +150,8 @@ pub enum MeetingAction {
     RenameVoice { id: String, name: String },
     ForgetVoice(String),
     ForgetAllVoices,
+    /// The key of the computer the voices came from. The host opens the voices it fits.
+    EnterVoiceKey(String),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -148,6 +170,11 @@ impl MeetingModel {
             }
             Err(e) => self.error = Some(e),
         }
+    }
+
+    /// The voice key as text for the clipboard. The host answers it over the authenticated connection, and nothing here logs it.
+    pub fn voice_key(&self, host: &dyn PagesHost) -> Result<String, String> {
+        host.meeting_voice_key()
     }
 
     /// Sends one action. The state the host answers replaces the one shown, and a refusal is kept as the error.
@@ -239,6 +266,33 @@ mod tests {
         assert!(s.matches("").is_empty());
         assert!(s.matches("Pat").is_empty());
         assert!(s.matches("zzz").is_empty());
+    }
+
+    #[test]
+    fn unreadable_voices_are_counted_explained_and_named_when_everything_is_forgotten() {
+        let s = state(serde_json::json!({"has_voice_file": true, "unreadable_voices": 3}));
+        assert_eq!(s.unreadable_voices, 3);
+        assert_eq!(MeetingState::default().unreadable_voices, 0, "a host that sends nothing has none");
+        assert_eq!(unreadable_note(3), "3 voices from another computer can't be read. Their key stayed on that computer.");
+        assert_eq!(unreadable_note(1), "1 voice from another computer can't be read. Their key stayed on that computer.");
+        assert_eq!(
+            KEY_STEPS,
+            "On that computer, open Settings > Meetings and choose Copy voice key. Here, choose Enter voice key and paste it."
+        );
+        assert!(forget_all_message(3).contains("deletes the 3 voices from another computer that cannot be read"));
+        assert!(!forget_all_message(0).contains("another computer"));
+    }
+
+    #[test]
+    fn entering_the_key_sends_it_and_takes_the_answer_as_the_new_state() {
+        let host = FakePages::new();
+        let mut model = MeetingModel::default();
+        model.load(&host);
+        host.meeting.borrow_mut().unreadable_voices = 2;
+        assert!(model.act(&host, &MeetingAction::EnterVoiceKey("a2V5".into())));
+        assert_eq!(model.state.as_ref().unwrap().unreadable_voices, 0, "the voices open");
+        assert_eq!(host.calls.borrow().last().map(String::as_str), Some("meeting_action EnterVoiceKey(\"a2V5\")"));
+        assert_eq!(model.voice_key(&host).as_deref(), Ok("fake-voice-key"));
     }
 
     #[test]

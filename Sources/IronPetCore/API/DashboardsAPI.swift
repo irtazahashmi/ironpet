@@ -468,7 +468,7 @@ package final class DashboardsAPI {
         return RemoteDashboard(id: id, title: manifest.title, icon: manifest.icon, color: manifest.color,
                                showsCount: manifest.showsCountFlag, count: count, approval: undecided.isEmpty ? "approved" : "pending",
                                capabilities: manifest.capabilities.rows(newTokens: store.wasDecided(id) ? undecided : [], takesPasswords: takesPasswords(dashboard)),
-                               pendingTokens: undecided.sorted(), decided: store.wasDecided(id), host: manifest.host)
+                               pendingTokens: undecided.sorted(), decided: store.wasDecided(id), host: manifest.host, hasDenied: store.hasDenied(id))
     }
 
     /// Where a dashboard's code is, for "Edit code" in the window. Nil when there is no such dashboard.
@@ -574,6 +574,12 @@ package final class DashboardsAPI {
     package func deny(_ id: String, tokens: Set<String>? = nil) throws {
         try requireHere(id)
         try store.deny(id, tokens: tokens)
+    }
+
+    /// Puts the dashboard back to waiting for a decision. A dashboard another Mac runs refuses this, as it refuses a local decision.
+    package func resetApproval(_ id: String) throws {
+        try requireHere(id)
+        try store.resetApproval(id)
     }
 
     /// The user approved the one command or host a click was refused for, from the banner. Other undecided capabilities stay undecided.

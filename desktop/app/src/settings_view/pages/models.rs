@@ -50,7 +50,8 @@ impl SettingsView {
             if let Some(text) = &g.in_use_text {
                 rows.push(muted(text.clone()).py_2());
             }
-            rows.extend(g.rows.iter().map(|row| self.model_row(row, cx)));
+            let use_tip = g.use_tooltip(platform, &place);
+            rows.extend(g.rows.iter().map(|row| self.model_row(row, &use_tip, cx)));
             let note = (!g.footer.is_empty()).then(|| g.footer.clone());
             sections.push(group_with(Some(SharedString::from(g.title.clone())), rows, note));
         }
@@ -84,7 +85,7 @@ impl SettingsView {
         (Platform::current(), place)
     }
 
-    fn model_row(&self, row: &PageRow, cx: &mut Context<Self>) -> Div {
+    fn model_row(&self, row: &PageRow, use_tip: &str, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
         let small = |text: String, colour: u32| div().text_size(crate::ui::tpx(11.0)).text_color(rgb(colour)).child(text);
         let mut body = div().flex().flex_col().gap_0p5().py_2();
@@ -111,7 +112,7 @@ impl SettingsView {
         let colour = if row.state == "failed" { p.bad } else { p.muted };
         let mut right = div().flex_none().flex().items_center().gap_2().child(small(mp::state_text(row), colour));
         for action in mp::row_actions(row) {
-            right = right.child(self.model_button(&action, &row.id, cx));
+            right = right.child(self.model_button(&action, &row.id, use_tip, cx));
         }
         let head = div()
             .flex()
@@ -122,9 +123,8 @@ impl SettingsView {
         div().flex().flex_col().gap_1().py_2().child(head).child(body)
     }
 
-    /// An icon button with a tooltip for Download, Cancel download, Retry and Delete, and a text button for Use for this. The
-    /// trash is red.
-    fn model_button(&self, action: &RowAction, row_id: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// An icon button with a tooltip for every action. Use says what it is for in its group (`use_tip`). The trash is red.
+    fn model_button(&self, action: &RowAction, row_id: &str, use_tip: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let (kind, action, row_id) = (action.verb(), action.clone(), row_id.to_string());
         let key = id(&format!("models-{kind}"), &row_id);
@@ -132,7 +132,8 @@ impl SettingsView {
             let (action, row_id) = (action.clone(), row_id.clone());
             move |this, _, _, cx| this.models_run(action.clone(), row_id.clone(), cx)
         });
-        let (Some(icon), Some(tip)) = (action.icon(), action.tooltip()) else {
+        let tip = if action == RowAction::Use { Some(use_tip.to_string()) } else { action.tooltip() };
+        let (Some(icon), Some(tip)) = (action.icon(), tip) else {
             return button(key, action.label(), p.text).on_click(run).into_any_element();
         };
         let colour = if action == RowAction::Delete { p.bad } else { p.text };

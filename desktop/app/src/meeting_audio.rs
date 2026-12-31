@@ -1,6 +1,9 @@
-//! The audio player of a transcript page: decodes the meeting's m4a (AAC in an MP4 container) to mono samples, and plays them on the
+//! The audio player of a transcript page: decodes the meeting's `audio.m4a` to mono samples, and plays them on the
 //! default output with play, pause and seek. The whole file is decoded at once, so a meeting of an hour takes about 230 MB of samples at
 //! 16 kHz. The Mac plays the same file with AVFoundation.
+//!
+//! The file is named `.m4a` but the Mac's recorder writes AAC in a CAF container (AVFoundation reads both). The reader is chosen from
+//! the first bytes of the file, never from the name.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -21,11 +24,11 @@ pub struct Decoded {
     pub rate: u32,
 }
 
-/// Decodes the bytes of an m4a file.
+/// Decodes the bytes of an `audio.m4a`: AAC in an MP4 container, or AAC in a CAF container with the same name.
 pub fn decode(bytes: Vec<u8>) -> Result<Decoded, String> {
     let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
-    let mut hint = Hint::new();
-    hint.with_extension("m4a");
+    // No hint: with the extension as a hint the probe tries the formats the name suggests first, and the name is not what the file is.
+    let hint = Hint::new();
     let probed = symphonia::default::get_probe()
         .format(&hint, source, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(|e| format!("The audio is not a file ironpet can play: {e}"))?;
@@ -33,8 +36,14 @@ pub fn decode(bytes: Vec<u8>) -> Result<Decoded, String> {
     let track = format.default_track().ok_or("The audio has no track.")?;
     let id = track.id;
     let rate = track.codec_params.sample_rate.ok_or("The audio does not say its sample rate.")?;
+    let mut params = track.codec_params.clone();
+    // A CAF file keeps the AAC setup as the whole MPEG-4 elementary stream descriptor (its `kuki` chunk), and the decoder wants only the
+    // audio specific config inside it, which the MP4 reader hands over already.
+    if let Some(config) = params.extra_data.as_deref().and_then(audio_specific_config) {
+        params.extra_data = Some(config.into());
+    }
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make(&params, &DecoderOptions::default())
         .map_err(|e| format!("The audio's format is not supported: {e}"))?;
     let mut samples = Vec::new();
     loop {
@@ -66,6 +75,56 @@ pub fn decode(bytes: Vec<u8>) -> Result<Decoded, String> {
         return Err("The audio is empty.".into());
     }
     Ok(Decoded { samples, rate })
+}
+
+/// The audio specific config inside an MPEG-4 elementary stream descriptor (ES, then decoder config, then decoder specific info), or
+/// none when `data` is not such a descriptor, which is the case for the bare config an MP4 file gives.
+fn audio_specific_config(data: &[u8]) -> Option<Vec<u8>> {
+    /// The tag and body of the descriptor at the start of `bytes`, and what follows it.
+    fn descriptor(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+        let (&tag, mut rest) = bytes.split_first()?;
+        let mut length = 0usize;
+        for _ in 0..4 {
+            let (&byte, after) = rest.split_first()?;
+            rest = after;
+            length = length << 7 | usize::from(byte & 0x7f);
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        (rest.len() >= length).then(|| (tag, &rest[..length], &rest[length..]))
+    }
+    fn find(mut bytes: &[u8]) -> Option<Vec<u8>> {
+        while let Some((tag, body, rest)) = descriptor(bytes) {
+            let found = match tag {
+                // The elementary stream: 2 bytes of id and 1 of flags, then the optional parts the flags name, then descriptors.
+                0x03 => {
+                    let flags = *body.get(2)?;
+                    let mut skip = 3;
+                    if flags & 0x80 != 0 {
+                        skip += 2;
+                    }
+                    if flags & 0x40 != 0 {
+                        skip += 1 + usize::from(*body.get(skip)?);
+                    }
+                    if flags & 0x20 != 0 {
+                        skip += 2;
+                    }
+                    find(body.get(skip..)?)
+                }
+                // The decoder config: 13 bytes of type, buffer sizes and bit rates, then descriptors.
+                0x04 => find(body.get(13..)?),
+                0x05 => Some(body.to_vec()),
+                _ => None,
+            };
+            if found.is_some() {
+                return found;
+            }
+            bytes = rest;
+        }
+        None
+    }
+    (data.first() == Some(&0x03)).then(|| find(data)).flatten()
 }
 
 /// Linear resampling of mono samples.
@@ -217,6 +276,42 @@ mod tests {
         assert!(left_only > 0.05, "the left-only voice is heard: {left_only}");
         assert!(right_only > 0.05, "the right-only voice is heard: {right_only}");
         assert!((left_only - right_only).abs() < 0.03, "both sides at the same level: {left_only} and {right_only}");
+    }
+
+    /// The Mac's recorder writes `audio.m4a` as AAC in a CAF container (`afinfo` says `caff`). This is 1.5 s of 440 Hz, mono at 16 kHz, made
+    /// with `afconvert -f caff -d aac@16000 -c 1`, and named like a real recording so the extension is wrong on purpose.
+    #[test]
+    fn a_caf_file_named_m4a_plays() {
+        let bytes = include_bytes!("testdata/mono-tone-caf.m4a").to_vec();
+        assert_eq!(&bytes[..4], b"caff", "the fixture is really a CAF file");
+        let decoded = decode(bytes).expect("a CAF file decodes");
+        assert_eq!(decoded.rate, 16_000);
+        assert!(decoded.samples.len() >= 22_000 && decoded.samples.len() <= 28_000, "about 1.5 s of frames, 26 packets of 1024: {}", decoded.samples.len());
+        let level = (decoded.samples[4_000..20_000].iter().map(|s| s * s).sum::<f32>() / 16_000.0).sqrt();
+        assert!(level > 0.1, "the tone is in the samples: {level}");
+    }
+
+    /// A real MP4 file still decodes: the same reader serves both containers.
+    #[test]
+    fn an_mp4_file_still_plays_and_is_not_taken_for_caf() {
+        let bytes = include_bytes!("testdata/stereo-left-then-right.m4a").to_vec();
+        assert_ne!(&bytes[..4], b"caff");
+        let decoded = decode(bytes).expect("an MP4 file decodes");
+        assert_eq!(decoded.rate, 16_000);
+        assert!(decoded.samples.len() > 30_000);
+    }
+
+    #[test]
+    fn the_audio_config_is_taken_out_of_an_elementary_stream_descriptor_and_a_bare_config_is_left_alone() {
+        // The `kuki` chunk of the fixture: AAC LC, 16 kHz, mono is the two bytes 14 08.
+        let kuki = [
+            0x03, 0x80, 0x80, 0x80, 0x22, 0x00, 0x00, 0x00, 0x04, 0x80, 0x80, 0x80, 0x14, 0x40, 0x14, 0x00, 0x18, 0x00, 0x00, 0x00, 0x32, 0x28, 0x00,
+            0x00, 0x5d, 0xc0, 0x05, 0x80, 0x80, 0x80, 0x02, 0x14, 0x08, 0x06, 0x80, 0x80, 0x80, 0x01, 0x02,
+        ];
+        assert_eq!(audio_specific_config(&kuki), Some(vec![0x14, 0x08]));
+        assert_eq!(audio_specific_config(&[0x14, 0x08]), None, "the bare config an MP4 file gives is used as it is");
+        assert_eq!(audio_specific_config(&kuki[..20]), None, "a cut descriptor is not guessed at");
+        assert_eq!(audio_specific_config(&[]), None);
     }
 
     #[test]

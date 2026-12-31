@@ -301,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         self.voiceKeys = voiceKeys
         let voiceStore = VoiceStore(url: VoiceStore.defaultURL, key: { voiceKeys.current() })
         voiceStore.keyReady = { voiceKeys.isLoaded }
+        voiceStore.keyProvider = voiceKeys
         self.voiceStore = voiceStore
         for owner in [meeting] {
             owner.spawner = platform.processes

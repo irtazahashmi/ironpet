@@ -343,6 +343,33 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(store.allowed("work"), ["run:gh pr list", "prompt"], "a denial keeps what was approved before")
     }
 
+    // Item 9: "Ask again" puts an approved or denied dashboard back to waiting, as a new one is.
+    func testAskAgainPutsAnApprovedDashboardBackToPendingAndSurvivesARestart() throws {
+        let store = makeStore()
+        try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(run: ["gh pr list"], prompt: true)), script: countScript)
+        try store.approve("work")
+        XCTAssertEqual(store.undecided("work"), [])
+        XCTAssertTrue(store.wasDecided("work"))
+        try store.resetApproval("work")
+        XCTAssertEqual(store.undecided("work"), ["run:gh pr list", "prompt"])
+        XCTAssertFalse(store.wasDecided("work"), "it reads \"Add\" again, as a new dashboard does")
+        XCTAssertEqual(store.allowed("work"), [], "nothing runs before the next decision")
+        BackgroundIO.waitForAll()
+        XCTAssertEqual(makeStore().undecided("work"), ["run:gh pr list", "prompt"])
+        XCTAssertThrowsError(try store.resetApproval("missing"))
+    }
+
+    func testADenialIsReportedAndAskAgainClearsIt() throws {
+        let store = makeStore()
+        try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(prompt: true)), script: countScript)
+        XCTAssertFalse(store.hasDenied("work"))
+        try store.deny("work")
+        XCTAssertTrue(store.hasDenied("work"))
+        try store.resetApproval("work")
+        XCTAssertFalse(store.hasDenied("work"))
+        XCTAssertEqual(store.undecided("work"), ["prompt"])
+    }
+
     func testApprovalsSurviveARestartAndAreNotInTheDashboardFolder() throws {
         let store = makeStore()
         try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: .init(prompt: true)), script: countScript)
