@@ -801,14 +801,14 @@ final class DashboardTests: XCTestCase {
     func testAllowingARefusedCommandApprovesOnlyThatCommand() async throws {
         let ran = Counter()
         let api = makeAPI(host: DashboardRuntime.Host(run: { _, _, _ in ran.value += 1; return CommandResult(code: 0, stdout: "") }))
-        let script = "export default { view() { return Column([Button({ label: 'Go', onClick: () => ironpet.run('/usr/bin/open', ['fabrik://x']) })]); } };"
+        let script = "export default { view() { return Column([Button({ label: 'Go', onClick: () => ironpet.run('/bin/echo', ['fabrik://x']) })]); } };"
         try api.create(CreateDashboardRequest(title: "Work", capabilities: .init(prompt: true), script: script))
         let view = try await api.view("work")
         let action = try XCTUnwrap(view.root?.children?.first?.action)
         let refused = try await api.click(DashboardClickRequest(id: "work", handler: action))
         let error = DashboardClickError(message: try XCTUnwrap(refused.error))
         let need = try XCTUnwrap(error.need)
-        XCTAssertEqual(need.value, "/usr/bin/open fabrik://x")
+        XCTAssertEqual(need.value, "/bin/echo fabrik://x")
         XCTAssertEqual(ran.value, 0)
         try api.allow("work", need)
         XCTAssertEqual(api.list().first?.capabilities.first { $0.kind == "run" }?.isNew, false)
@@ -816,7 +816,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertNil(again.error)
         XCTAssertEqual(ran.value, 1)
         let store = makeStore()
-        XCTAssertEqual(store.allowed("work"), ["run:/usr/bin/open fabrik://x"])
+        XCTAssertEqual(store.allowed("work"), ["run:/bin/echo fabrik://x"])
         XCTAssertEqual(store.undecided("work"), ["prompt"], "the prompt capability the dashboard declared is still undecided")
     }
 
