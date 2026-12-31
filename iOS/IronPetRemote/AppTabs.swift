@@ -62,7 +62,8 @@ struct AppTabs: View {
         today.local = LocalToday(database: phone.agent.database, node: macNode)
         today.localOnly = true
         _today = State(initialValue: today)
-        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: phone.agent.database, node: macNode)
+        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: phone.agent.database,
+                                  recordings: phone.agent.recordings, node: macNode)
         let resolveName: () -> String = { [weak phone] in Self.petName(live: live, phone: phone) }
         agents.petName = resolveName
         alerts.petName = resolveName
@@ -143,6 +144,8 @@ struct AppTabs: View {
         .task {
             Self.openDefaultMacChat(phone: phone, pairing: live.pairing)
             inbox.start(); memory.start(); dashboards.start(); automations.start(); agents.start(); alerts.start(); today.start()
+            // Set here and not in `init`, which SwiftUI runs for instances it drops: only the one that starts may own the recorder's hooks.
+            phone.agent.meetingsModel.attach(live.uploads)
             live.start()
             Self.prepareMacChat(phone: phone, live: live)
             sendWaitingSessionMessages()

@@ -2,7 +2,7 @@ import IronPetKit
 import SwiftUI
 import UIKit
 
-/// The settings the paired phone keeps itself: its name, the Macs it syncs with, Watch pairing, the meeting recordings and voice. The
+/// The settings the paired phone keeps itself: its name, the Macs it syncs with, Watch pairing and the meeting recordings. The
 /// Settings of the paired Mac (`PhoneSettingsView`) shows these sections below the Mac's own.
 struct PhoneSettingsSections: View {
     let app: AppModel
@@ -30,8 +30,6 @@ struct PhoneSettingsSections: View {
                                      AnyView(PairDeviceSheet(nodeID: { database.nodeID }, paired: { try sync.add($0) }))
                                  })
             if let device = app.device { WatchPairingSection(device: device) }
-            VoiceSettingsRows(agent: agent, sync: sync)
-            MeetingProcessingSection(agent: agent, sync: sync)
             Section {
                 Picker("Keep recordings", selection: $keepRecordings) {
                     ForEach(KeepRecordings.allCases) { Text($0.label).tag($0) }

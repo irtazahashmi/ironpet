@@ -100,8 +100,6 @@ final class VoiceLaunch {
                 }
             }
         }
-        LaunchGate.shared.enter()
-        defer { LaunchGate.shared.leave() }
         let started = await startWithin(model, timeout: requireActivity ? Self.startTimeout : nil)
         guard started == true else {
             activity.end()

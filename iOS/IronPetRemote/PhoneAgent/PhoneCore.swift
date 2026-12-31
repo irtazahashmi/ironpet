@@ -1,18 +1,16 @@
 import IronPetKit
 import Observation
 
-/// What the paired phone runs itself: its database, the sync loops with each paired computer, the tool channel the server calls, and the
-/// voice model. One of it lives as long as the app, so the phone's sessions, inbox and memory are the same behind every tab.
+/// What the paired phone runs itself: its database, the sync loops with each paired computer, and the tool channel the server calls. One
+/// of it lives as long as the app, so the phone's sessions, inbox and memory are the same behind every tab.
 @MainActor
 final class PhoneCore {
     let agent: StandaloneAgentModel
     let sync: StandaloneSync
-    let voice: VoiceModel
     /// The tool channels to the paired Macs. A Mac can list and call the phone's tools only while one is open, which is while the app is in front.
     let toolLinks: PhoneToolLinks
 
     init(model: AppModel, agent: StandaloneAgentModel? = nil) {
-        _ = SpeechModelsModel.launchedAt
         let agent = agent ?? StandaloneAgentModel()
         self.agent = agent
         // The tool channel reaches the server only. A leaving computer syncs and goes.
@@ -43,17 +41,6 @@ final class PhoneCore {
             IronPetClient(endpoint: device.endpoint, token: device.token, node: nodeID).openToolChannel()
         }
         toolLinks.follow(model.server.map { [$0] } ?? [])
-        // The same voice code the tabs of a computer run, with a socket that runs the speech models on this phone.
-        voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
-            agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
-        }, makeMic: { EngineMicSource(voiceProcessing: true) }, call: VoiceCall.controller())
-        // Voice mode shows the same "IronPet is listening" Live Activity as the Mac's.
-        VoiceLaunch.shared.attachActivity(to: voice)
-        voice.warmUp = { [weak agent] in await agent?.warmUpVoice() }
-        voice.preparing = { [weak agent] in agent?.speech.whisperPreparing ?? false }
-        // After a voice message the app keeps its models loaded for the time the user chose, then lets go of them and of the microphone.
-        voice.keepReady = VoiceKeepAlive(engine: MutedAudioEngine(), release: { [weak agent] in await agent?.speech.releaseModels() })
-        voice.keepReadySetting = { [weak agent] in agent?.settings.voice.keepVoiceReady ?? .off }
     }
 
     /// What the server can call on this phone: the calendar and reminders, and nothing else.

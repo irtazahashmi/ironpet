@@ -117,15 +117,6 @@ final class SpeechModelRatingsTests: XCTestCase {
         XCTAssertEqual(RatingFocus.codes(), ["en", "de", "hr"])
     }
 
-    func testAnOldPhoneSettingDecodesWithKokoro() throws {
-        let old = Data(#"{"transcriptionModel":"parakeet-ultra","spokenReplies":false}"#.utf8)
-        let settings = try JSONDecoder().decode(PhoneVoiceSettings.self, from: old)
-        XCTAssertEqual(settings.speechModel, .kokoro)
-        XCTAssertFalse(settings.spokenReplies)
-        var chosen = settings
-        chosen.speechModel = .supertonic3
-        XCTAssertEqual(try JSONDecoder().decode(PhoneVoiceSettings.self, from: JSONEncoder().encode(chosen)).speechModel, .supertonic3)
-    }
 }
 
 private actor FakeVoice: SpeechSynthesizing {

@@ -39,7 +39,7 @@ final class MeetingUploadsModel {
     }
 
     /// The folder of recordings, next to the uploads in the app group, so a recording is not lost when the app is killed.
-    static func defaultRecordings() -> MeetingRecordingQueue {
+    nonisolated static func defaultRecordings() -> MeetingRecordingQueue {
         let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return MeetingRecordingQueue(folder: base.appendingPathComponent("MeetingRecordings", isDirectory: true))

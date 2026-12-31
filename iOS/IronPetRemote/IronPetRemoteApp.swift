@@ -19,13 +19,14 @@ struct IronPetRemoteApp: App {
             // Older builds kept the voice button mode between launches. Drop the saved value.
             UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
             // The phone's own data starts empty too, and a build that still holds an old agent's keys loses them.
-            for key in [StandaloneSettings.petKey, StandaloneSettings.petNameKey, LegacyAgentCleanup.doneKey] { UserDefaults.standard.removeObject(forKey: key) }
-            UserDefaults.standard.removeObject(forKey: PhoneVoiceSettingsStore.key)
+            for key in [StandaloneSettings.petKey, StandaloneSettings.petNameKey, LegacyAgentCleanup.doneKey, LegacySpeechCleanup.doneKey] { UserDefaults.standard.removeObject(forKey: key) }
             StandaloneAgentModel.removeFiles()
         }
         #endif
         // Keys and choices of the agent that used to run on the phone go once, whatever the pairing is.
         LegacyAgentCleanup.run()
+        // The speech models and the voice key of the phone's own voice go the same way.
+        LegacySpeechCleanup.run()
         let model = AppModel(store: store)
         let phone = PhoneCore(model: model)
         _model = State(initialValue: model)
@@ -111,19 +112,13 @@ struct RootView: View {
         // The phone syncs its data with each paired Mac: when the app opens and each time it comes back to the front. The loop also runs
         // every 60 s and shortly after each change made on the phone. The demo's sample Mac syncs nothing.
         // The tool channels follow the same rule, so a Mac reaches the phone's tools only while the app is in front.
-        .onAppear {
-            phone.sync.start(); phone.toolLinks.start()
-            // A launch in the background for the Action button shows the view too. The model load (CoreML compile) would run beside the
-            // intent before its Live Activity shows, and the system ends the process (#964). The change to .active loads them later.
-            if scenePhase == .active { phone.voice.warmModels() }
-        }
+        .onAppear { phone.sync.start(); phone.toolLinks.start() }
         .onDisappear { phone.sync.stop(); phone.toolLinks.stop() }
         // A Mac paired or removed in Settings, or a token renewed, gets its loop started or stopped here.
         .onChange(of: model.syncDevices) { _, devices in phone.sync.follow(devices); phone.toolLinks.follow(model.server.map { [$0] } ?? []) }
         .onChange(of: scenePhase) { _, next in
-            phone.voice.sceneChanged("\(next)")
             switch next {
-            case .active: phone.sync.start(); phone.toolLinks.start(); phone.voice.warmModels()
+            case .active: phone.sync.start(); phone.toolLinks.start()
             case .background:
                 phone.sync.stop(); phone.toolLinks.stop()
                 BackgroundFlush.application.flush()

@@ -85,7 +85,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: IronPet scans the pairing QR code that your Mac shows, and takes the photos you attach to a message.
-        NSMicrophoneUsageDescription: IronPet records what you say and turns it into text, on your Mac when this phone is connected to one and on this phone when it runs on its own.
+        NSMicrophoneUsageDescription: IronPet records what you say and your meetings, and your IronPet server turns the audio into text.
         NSCalendarsFullAccessUsageDescription: Your IronPet server reads your calendar through this phone when you ask what is coming up.
         NSRemindersFullAccessUsageDescription: Your IronPet server adds a reminder to the Reminders app through this phone when you ask for one.
         NSLocalNetworkUsageDescription: IronPet talks to the IronPet app on your Mac over your local network.

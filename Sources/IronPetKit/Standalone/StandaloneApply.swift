@@ -5,7 +5,7 @@ extension StandaloneDatabase {
     /// the winning versions, and the phone's tables take the merged values of the inbox, memory pages and facts, automations, dashboards, and the
     /// chat sessions and meetings of other devices. Nothing written here is logged again as a change of the phone. Screen text is
     /// merged into the log only, and so are the record types the phone does not keep (notifications, agents, memory links)
-    /// and the current sessions, which `LocalChatStore.currentSessions` reads from the log.
+    /// and the current sessions, which `LocalChatStore.currentSessions` reads from the log. Voices and word list terms are skipped.
     ///
     /// Applying the same batch twice changes nothing. Returns how many changes won. Throws when the database runs on memory only, so the
     /// caller keeps its place in the other device's log and sends the batch again at the next launch.
@@ -16,6 +16,8 @@ extension StandaloneDatabase {
     /// phone keeps the newest definition of each field, as the Mac does for the fields of a record it did not make twice.
     package func applyTracked(_ batch: [Change], now: Date = Date()) throws -> SyncApplied {
         if let reason = database.unavailableReason { throw AgentError("The phone's database is unavailable: \(reason)") }
+        // The phone keeps no voices and no word list. Their changes are skipped, not merged: sealing them needs a voice key the phone no longer has.
+        let batch = batch.filter { $0.recordType != SyncLog.voice && $0.recordType != SyncLog.wordTerm }
         return try database.write { db in
             guard var outcome = try SyncLog.merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return SyncApplied() }
             try SyncLog.traceLostEdits(db, &outcome, now: now)

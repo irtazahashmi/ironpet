@@ -7,15 +7,33 @@ import XCTest
 import IronPetKit
 @testable import IronPetCore
 
-/// Sync step 7b (#763): named speaker voices sync between a Mac and a phone. Each device keeps its voices in its own encrypted voice store
+/// A second device with a voice store of its own, as a second Mac has. The phone keeps no voices, and its sync skips them.
+private final class VoiceDevice {
+    let database: Database
+    let store: VoiceStore
+    let sync: SyncVoices
+
+    init(directory: URL, key: SymmetricKey) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        database = try Database(path: directory.appendingPathComponent("device.db"), migrations: AppMigrations.all)
+        store = VoiceStore(url: directory.appendingPathComponent("standalone-voices.enc"), key: { key })
+        sync = SyncVoices(database: database, store: store)
+    }
+
+    var nodeID: String? { NodeIdentity.nodeID(in: database) }
+    func changes() throws -> [Change] { try database.read { try SyncLog.changes($0) } }
+    func apply(_ batch: [Change], now: Date) throws { try database.write { try SyncLog.apply($0, batch, now: now) } }
+}
+
+/// Sync step 7b (#763): named speaker voices sync between two devices. Each device keeps its voices in its own encrypted voice store
 /// under its own key, and the change log holds each voiceprint only sealed under that key.
 @MainActor
 final class SyncVoicesTests: XCTestCase {
     private var directory: URL!
     private var mac: Database!
-    private var phone: StandaloneDatabase!
+    private var phone: VoiceDevice!
     private var macStore: VoiceStore!
-    private var phoneVoices: StandaloneVoices!
+    private var phoneVoices: VoiceDevice!
     private var macSync: SyncVoices!
     private let macKey = SymmetricKey(size: .bits256)
     private let phoneKey = SymmetricKey(size: .bits256)
@@ -36,11 +54,8 @@ final class SyncVoicesTests: XCTestCase {
         mac = try Database(path: nil, migrations: AppMigrations.all)
         macStore = VoiceStore(url: directory.appendingPathComponent("mac-voices.enc"), key: { [macKey] in macKey }, modelId: macModel)
         macSync = SyncVoices(database: mac, store: macStore)
-        let phoneDirectory = directory.appendingPathComponent("phone", isDirectory: true)
-        try FileManager.default.createDirectory(at: phoneDirectory, withIntermediateDirectories: true)
-        phone = StandaloneDatabase(directory: phoneDirectory)
-        let key = Data(phoneKey.withUnsafeBytes { Array($0) })
-        phoneVoices = StandaloneVoices(database: phone, url: phoneDirectory.appendingPathComponent("standalone-voices.enc"), key: { key })
+        phone = try VoiceDevice(directory: directory.appendingPathComponent("phone", isDirectory: true), key: phoneKey)
+        phoneVoices = phone
     }
 
     /// A 256 float embedding that points mostly along `axis`.

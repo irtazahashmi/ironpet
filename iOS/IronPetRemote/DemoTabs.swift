@@ -66,7 +66,7 @@ struct DemoTabs: View {
         meetingsModel.petName = { [weak pet] in pet?.pet?.name ?? PetDisplayName.unnamed }
         _meetings = State(initialValue: meetingsModel)
         let recorder = MeetingRecorder.shared(for: backend.recordings)
-        let reported = MeetingProcessingReport(transport: client, place: .mac) { [weak recorder] id, stage, final in
+        let reported = MeetingProcessingReport(transport: client) { [weak recorder] id, stage, final in
             Task { @MainActor in recorder?.processing(id, stage, final: final) }
         }
         let uploads = MeetingUploadsModel(queue: backend.uploads, transport: client, recordings: backend.recordings, recordingTransport: reported)

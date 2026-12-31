@@ -248,7 +248,7 @@ final class PetOfflineTests: XCTestCase {
         let pairing = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x", deviceID: "d1", nodeID: mac, name: "Mac")
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!)
         let phone = PhoneCore(model: model, agent: agent)
-        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, node: { self.mac })
+        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, recordings: agent.recordings, node: { self.mac })
         XCTAssertTrue(live.pet.localOnly)
         XCTAssertNotNil(live.pet.local)
         XCTAssertTrue(live.pet.publishesPresence)

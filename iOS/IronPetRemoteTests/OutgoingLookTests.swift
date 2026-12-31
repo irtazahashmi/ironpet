@@ -41,6 +41,12 @@ final class OutgoingLookTests: XCTestCase {
         XCTAssertEqual(transcribing.accessibilityValue, "")
     }
 
+    // S10a of #1392
+    func testAVoiceNoteWaitingForTheServerReadsWaitingToTranscribe() {
+        XCTAssertEqual(look(.waiting, voice: true, text: "", queued: true).accessibilityValue, "Waiting to transcribe")
+        XCTAssertEqual(look(.waiting, queued: true).accessibilityValue, "Waiting to send", "a typed message still waits to send")
+    }
+
     // S5
     func testVoiceOverReadsTheStateOfEachMessage() {
         XCTAssertEqual(look(.sending).accessibilityValue, "Sending")

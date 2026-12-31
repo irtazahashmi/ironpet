@@ -86,7 +86,7 @@ struct OutgoingMessage: Identifiable, Equatable {
     static func itemID(_ id: UUID) -> String { "pending-\(id.uuidString)" }
     static func isPending(_ itemID: String) -> Bool { itemID.hasPrefix("pending-") }
 
-    var item: RemoteChatItem { RemoteChatItem(id: itemID, kind: "user", date: date, origin: "ios", text: isTranscribing ? (isFailed ? "Voice message" : "Transcribing…") : (isAttachmentOnly ? (files.allSatisfy(\.isImage) ? "Photo" : "Attachment") : text)) }
+    var item: RemoteChatItem { RemoteChatItem(id: itemID, kind: "user", date: date, origin: "ios", text: isTranscribing ? (isFailed ? "Voice message" : (isWaiting ? WaitingToTranscribe.text : "Transcribing…")) : (isAttachmentOnly ? (files.allSatisfy(\.isImage) ? "Photo" : "Attachment") : text)) }
 }
 
 /// Plain wording for a failed request. URLSession's own text ("The request timed out.", "The network connection was lost.") never reaches the chat.

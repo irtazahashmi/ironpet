@@ -1,73 +1,64 @@
 import IronPetKit
 import SwiftUI
 
-/// Meetings on a phone that runs on its own. Recording uses the microphone; the transcript, speaker labels and summary are made here.
+/// What a recording or meeting says while the server has not given its transcript yet. A chat voice note says the same.
+enum WaitingToTranscribe {
+    static let text = "Waiting to transcribe"
+}
+
+/// Meetings on the paired phone. Recording uses the microphone and keeps the audio on the phone. The audio goes to the server whenever it
+/// answers, and the server's transcript and summary come back through sync.
 @MainActor @Observable
 final class StandaloneMeetingsModel {
     private(set) var meetings: [LocalMeeting] = []
-    private(set) var waiting = 0
-    private(set) var processing = false
+    /// Recordings that wait for the server to transcribe: the ones whose audio is still on the phone, and the ones the server has the
+    /// audio of and has not sent a meeting for yet. A running recording is not listed.
+    private(set) var waitingRecordings: [PendingRecording] = []
+    /// Recordings the server refused, with its words, until the person dismisses them.
+    private(set) var failedRecordings: [PendingRecording] = []
     let recorder: MeetingRecorder
     @ObservationIgnored private let agent: StandaloneAgentModel
-    @ObservationIgnored private var draining = false
+    @ObservationIgnored private var lastPending: [PendingRecording] = []
+    /// Recordings the server accepted in full during this launch. A row stays for each until the meeting it makes arrives by sync, so the
+    /// recording does not vanish between the upload and the transcript.
+    @ObservationIgnored private var uploaded: [PendingRecording] = []
 
     init(agent: StandaloneAgentModel, recorder: MeetingRecorder? = nil) {
         self.agent = agent
         self.recorder = recorder ?? agent.meetingRecorder
+        lastPending = agent.recordings.pending
         reload()
-        // Each finished chunk is processed while the recording goes on, and what is left runs when the user stops.
-        self.recorder.onChunk = { [weak self] in self?.process() }
+    }
+
+    /// Sends each finished chunk to the server while the recording goes on, and shows what the sending changed. The upload model runs
+    /// once a paired server exists, so this is called when the tabs start.
+    func attach(_ uploads: MeetingUploadsModel) {
+        recorder.onChunk = { [weak self, weak uploads] in
+            uploads?.kick()
+            self?.reload()
+        }
+        uploads.onDrained = { [weak self, weak recorder] in
+            recorder?.drained()
+            self?.reload()
+        }
     }
 
     func reload() {
         meetings = agent.meetings.meetings()
-        waiting = agent.recordings.pending.count
+        let pending = agent.recordings.pending
+        // A recording that left the queue with all its chunks was sent and completed. One that left with a failure was dismissed.
+        for gone in lastPending where gone.failure == nil && gone.stopped && gone.chunkCount > 0 && !pending.contains(where: { $0.id == gone.id }) {
+            uploaded.append(gone)
+        }
+        lastPending = pending
+        // The server's meeting starts when the recording did, so the pulled meeting takes the place of the waiting row.
+        uploaded.removeAll { recording in meetings.contains { abs($0.startedAt.timeIntervalSince(recording.startedAt)) < 2 } }
+        waitingRecordings = (pending.filter { $0.failure == nil && $0.id != recorder.currentID } + uploaded).sorted { $0.startedAt > $1.startedAt }
+        failedRecordings = pending.filter { $0.failure != nil }
     }
 
-    enum Gate: Equatable { case busy, waitingForModel, run }
-
-    /// Whether `process()` may start a run. A run in progress is busy. A missing model means no run can happen while the app runs.
-    nonisolated static func gate(draining: Bool, ready: Bool) -> Gate {
-        if draining { return .busy }
-        return ready ? .run : .waitingForModel
-    }
-
-    /// Whether another run starts right after a drain. When it does not, the activity of a stopped recording ends.
-    nonisolated static func followUpRuns(ready: Bool, pending: Bool, isRecording: Bool) -> Bool { ready && pending && !isRecording }
-
-    /// Runs the waiting chunks through the speech models. Only one run goes at a time.
-    func process() {
-        let ready = agent.speech.transcriptionReady || !agent.processesMeetingsHere
-        switch Self.gate(draining: draining, ready: ready) {
-        case .busy:
-            reload()
-            return
-        case .waitingForModel:
-            // Nothing more happens while the app runs, so the activity of a stopped recording ends as queued.
-            recorder.drained()
-            reload()
-            return
-        case .run:
-            break
-        }
-        draining = true
-        processing = true
-        let recorder = recorder
-        let processor = MeetingProcessingReport(transport: agent.meetingProcessor(), place: .phone) { [weak recorder] id, stage, final in
-            Task { @MainActor in recorder?.processing(id, stage, final: final) }
-        }
-        Task {
-            await agent.recordings.drain(using: processor)
-            draining = false
-            processing = false
-            reload()
-            // A chunk that arrived during the run waits for the next one. Only when none starts does the activity end, so it stays up between two runs.
-            if Self.followUpRuns(ready: ready, pending: !agent.recordings.pending.isEmpty, isRecording: recorder.isRecording) { process() } else { recorder.drained() }
-        }
-    }
-
-    func rename(_ meeting: LocalMeeting, speaker: Int, to name: String) {
-        agent.meetingProcessor().rename(meeting: meeting.id, speaker: speaker, to: name)
+    func dismiss(_ recording: PendingRecording) {
+        agent.recordings.discard(recording.id)
         reload()
     }
 
@@ -93,8 +84,6 @@ final class StandaloneMeetingsModel {
         if agent.database.keepRecordings.expired(startedAt: meeting.startedAt, now: Date()) { return .removed }
         return .waiting(device: device ?? "the recording device")
     }
-
-    var needsModel: Bool { agent.processesMeetingsHere && !agent.speech.transcriptionReady && (waiting > 0 || recorder.isRecording) }
 }
 
 /// The device that recorded a meeting, as the phone's chat history shows the device of a session. This phone for a meeting it recorded.
@@ -119,20 +108,26 @@ struct StandaloneMeetingsView: View {
                         .accessibilityIdentifier("meeting-recording-notes")
                 }
                 if let message = model.recorder.message { Text(message).font(.footnote).foregroundStyle(.orange) }
-                if model.needsModel {
-                    Text("Download the speech model in Settings, Voice to turn recordings into transcripts. They wait here until then.")
-                        .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("meetings-needs-model")
-                } else if model.processing || model.waiting > 0 {
-                    Label("Making the transcript", systemImage: "waveform").font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("meetings-processing")
-                }
-                if !agent.speech.speakerLabelsReady {
-                    Text("Download Speaker labels in Settings, Voice to tell voices apart.").font(.footnote).foregroundStyle(.secondary)
-                }
             }
             Section("Meetings") {
-                if model.meetings.isEmpty {
+                if model.meetings.isEmpty, model.waitingRecordings.isEmpty, model.failedRecordings.isEmpty {
                     Text("Nothing recorded yet.").foregroundStyle(.secondary)
+                }
+                ForEach(model.waitingRecordings) { recording in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(recording.startedAt.formatted(date: .abbreviated, time: .shortened))
+                        Text(WaitingToTranscribe.text).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("meeting-waiting-\(recording.id)")
+                }
+                ForEach(model.failedRecordings) { recording in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(recording.startedAt.formatted(date: .abbreviated, time: .shortened))
+                        Text(recording.failure ?? "").font(.footnote).foregroundStyle(.red)
+                        Button("Dismiss") { model.dismiss(recording) }.font(.footnote)
+                    }
+                    .accessibilityIdentifier("meeting-failed-\(recording.id)")
                 }
                 ForEach(model.meetings) { meeting in
                     NavigationLink {
@@ -144,7 +139,7 @@ struct StandaloneMeetingsView: View {
                                 Text(meeting.startedAt.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
                             }
                             if let device = meetingDevice(meeting, devices) { SessionCaption(device: device, parts: []) }
-                            Text(meeting.summary.map { String($0.prefix(90)) } ?? meeting.summaryError ?? waitingText(meeting)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                            Text(meeting.summary.map { String($0.prefix(90)) } ?? meeting.summaryError ?? (meeting.isWaiting ? WaitingToTranscribe.text : "")).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                                 .accessibilityIdentifier(meeting.isWaiting ? "meeting-waiting" : "meeting-preview")
                         }
                     }
@@ -155,16 +150,9 @@ struct StandaloneMeetingsView: View {
         .navigationTitle("Meetings")
         .navigationBarTitleDisplayMode(.inline)
         .themedScreen()
-        .onAppear { model.reload(); model.process(); devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
+        .onAppear { model.reload(); devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
         .onChange(of: sync.revision) { model.reload(); devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current) }
         .accessibilityIdentifier("standalone-meetings")
-    }
-
-    /// A meeting the phone recorded and the host has not processed yet says which Mac it waits for, and whether that Mac is reachable.
-    private func waitingText(_ meeting: LocalMeeting) -> String {
-        guard meeting.isWaiting, let devices, let node = agent.database.jobHostNode else { return "" }
-        let host = devices.device(node)
-        return MeetingProcessingSetting.waitingNotice(hostName: host.name, reachable: host.state == .reachable)
     }
 
     private var recordButton: some View {
@@ -182,8 +170,6 @@ struct StandaloneMeetingDetail: View {
     let model: StandaloneMeetingsModel
     let meetingID: String
     var devices: PhoneSessionDevices?
-    @State private var naming: LocalMeeting.Speaker?
-    @State private var name = ""
     @State private var notes = ""
     /// The text typed and not saved yet. It is saved once typing pauses, and when the page or the app goes away.
     @State private var unsaved: String?
@@ -215,16 +201,7 @@ struct StandaloneMeetingDetail: View {
                         .accessibilityIdentifier("meeting-notes")
                 }
                 Section("Summary") {
-                    Text(meeting.summary ?? meeting.summaryError ?? "No summary.").accessibilityIdentifier("meeting-summary")
-                }
-                if !meeting.speakers.isEmpty {
-                    Section("Speakers") {
-                        ForEach(meeting.speakers) { speaker in
-                            Button { name = speaker.name ?? ""; naming = speaker } label: {
-                                HStack { Text(speaker.label); Spacer(); Image(systemName: "pencil").foregroundStyle(.secondary) }
-                            }.foregroundStyle(.primary)
-                        }
-                    }
+                    Text(meeting.summary ?? meeting.summaryError ?? (meeting.isWaiting ? WaitingToTranscribe.text : "No summary.")).accessibilityIdentifier("meeting-summary")
                 }
                 if meeting.lines.isEmpty, let text = meeting.syncedTranscript {
                     // A meeting another device recorded has its transcript as text, and no audio here to play.
@@ -254,14 +231,6 @@ struct StandaloneMeetingDetail: View {
         }
         .onDisappear { flushNotes() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { flushNotes() } }
-        .alert("Who is this?", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField("Name", text: $name)
-            Button("Save") {
-                if let meeting, let naming { model.rename(meeting, speaker: naming.id, to: name) }
-                naming = nil
-            }
-            Button("Cancel", role: .cancel) { naming = nil }
-        } message: { Text("The phone remembers this voice and labels it in later meetings.") }
     }
 
     private func flushNotes() {

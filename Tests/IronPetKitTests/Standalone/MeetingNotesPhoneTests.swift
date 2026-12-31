@@ -1,14 +1,9 @@
-#if canImport(CryptoKit)
-import CryptoKit
-#endif
 import XCTest
 @testable import IronPetKit
 
-private struct OneSentence: SpeechTranscribing {
-    func transcribe(samples: [Float]) async throws -> [TimedSegment] { [TimedSegment(start: 1, end: 5, text: "We ship on Friday.")] }
-}
-
 /// #919: the notes of a recording on the phone.
+///
+/// A recording the app died in keeps its notes next to its chunks and goes out when the server answers.
 final class MeetingNotesPhoneTests: XCTestCase {
     private var directory: URL!
     private let notes = "- budget is 40k\n- Ana owns the launch"
@@ -21,16 +16,15 @@ final class MeetingNotesPhoneTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
     private var queue: MeetingRecordingQueue { MeetingRecordingQueue(folder: directory.appendingPathComponent("queue")) }
-    private var store: LocalMeetingStore { LocalMeetingStore(database: StandaloneDatabase(directory: directory)) }
 
-    private func processor(_ store: LocalMeetingStore) -> LocalMeetingProcessor {
-        let queue = queue
-        return LocalMeetingProcessor(directory: directory.appendingPathComponent("work"), meetings: store, transcriber: OneSentence(),
-                                     diarizer: nil, notes: { queue.notes($0) })
-    }
-
-    /// S2 and S8: the app dies while it records. A new queue closes the recording, and the meeting has the notes.
+    /// S2 and S8: the app dies while it records. A new queue closes the recording, keeps the notes, and sends the chunk once the server answers.
     func testNotesSurviveTheAppBeingKilled() async throws {
+        final class Server: MeetingRecordingTransport, @unchecked Sendable {
+            private(set) var chunks: [Int] = []
+            private(set) var completed: [Int] = []
+            func sendRecordingChunk(id: String, index: Int, data: Data) async throws { chunks.append(index) }
+            func completeRecording(id: String, count: Int, startedAt: Date) async throws { completed.append(count) }
+        }
         let first = queue
         let id = try first.begin().id
         _ = try first.append(id, wav: AudioFixture.wav(seconds: 30))
@@ -39,27 +33,16 @@ final class MeetingNotesPhoneTests: XCTestCase {
         let relaunched = queue
         relaunched.closeInterrupted()
         XCTAssertEqual(relaunched.notes(id), notes)
-        let store = store
-        let completed = await relaunched.drain(using: processor(store))
+        let server = Server()
+        let completed = await relaunched.drain(using: server)
         XCTAssertEqual(completed, 1)
-        XCTAssertEqual(store.meetings().first?.notes, notes)
+        XCTAssertEqual(server.chunks, [0])
+        XCTAssertEqual(server.completed, [1])
     }
 
-    func testARecordingWithNotesAndNoAudioIsStillSaved() async throws {
-        let queue = queue
-        let id = try queue.begin().id
-        queue.setNotes(id, notes)
-        queue.stop(id)
-        let store = store
-        _ = await queue.drain(using: processor(store))
-        XCTAssertEqual(store.meetings().first?.notes, notes)
-        XCTAssertEqual(store.meetings().first?.summaryError, "No audio was recorded.")
-        XCTAssertTrue(queue.pending.isEmpty)
-    }
-
-    /// The Mac's endpoint needs audio and carries no notes, so a notes-only recording sent there is dropped, not sent as 0 chunks.
-    func testANotesOnlyRecordingIsNotSentToAMacTransport() async throws {
-        struct Mac: MeetingRecordingTransport {
+    /// The server's endpoint needs audio and carries no notes, so a notes-only recording sent there is dropped, not sent as 0 chunks.
+    func testANotesOnlyRecordingIsNotSentToTheServer() async throws {
+        struct Server: MeetingRecordingTransport {
             func sendRecordingChunk(id: String, index: Int, data: Data) async throws {}
             func completeRecording(id: String, count: Int, startedAt: Date) async throws { XCTFail("sent \(count) chunks") }
         }
@@ -67,7 +50,7 @@ final class MeetingNotesPhoneTests: XCTestCase {
         let id = try queue.begin().id
         queue.setNotes(id, notes)
         queue.stop(id)
-        let completed = await queue.drain(using: Mac())
+        let completed = await queue.drain(using: Server())
         XCTAssertEqual(completed, 0)
         XCTAssertTrue(queue.pending.isEmpty)
     }

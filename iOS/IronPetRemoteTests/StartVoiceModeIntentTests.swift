@@ -288,21 +288,6 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertNil(failure)
     }
 
-    func testTheSpeechModelsDoNotLoadWhileARequestStartsTheMicrophone() async {
-        var loads = 0
-        let model = VoiceModel(player: ReplyPlayer(engine: SilentEngine()), defaults: UserDefaults(suiteName: "gate-\(UUID().uuidString)")!,
-                               openChannel: { FakeChannel() }, makeMic: { FakeMic() }, idleTimer: Idle())
-        model.warmUp = { loads += 1 }
-        LaunchGate.shared.enter()
-        model.warmModels()
-        XCTAssertEqual(loads, 0)
-        LaunchGate.shared.leave()
-        model.warmModels()
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(loads, 1)
-    }
-
     func testAFailedRequestEndsTheLiveActivity() async {
         useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied))
         _ = await VoiceLaunch.shared.start()
