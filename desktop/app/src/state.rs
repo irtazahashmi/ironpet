@@ -75,6 +75,9 @@ pub struct AppState {
     /// The paths `open_server_path` was asked for, in tests.
     #[cfg(test)]
     pub opened_server_paths: Vec<(String, bool)>,
+    /// The downloaded copies `fetch_server_file` would have opened, in tests.
+    #[cfg(test)]
+    pub opened_copies: Vec<std::path::PathBuf>,
     pub sheet: Option<Arc<Sheet>>,
     pub online: bool,
     pub offline_detail: Option<String>,
@@ -130,6 +133,8 @@ impl AppState {
             trick: None,
             #[cfg(test)]
             opened_server_paths: Vec::new(),
+            #[cfg(test)]
+            opened_copies: Vec::new(),
             sheet: None,
             online: true,
             offline_detail: None,
@@ -281,7 +286,7 @@ impl AppState {
 
     /// Downloads a file of the server's computer into the app's temp folder and opens the copy. The server's reason shows in the main
     /// window when it refuses (a key file, too large, missing).
-    fn fetch_server_file(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(crate) fn fetch_server_file(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(setup) = self.setup.clone() else { return };
         let path = path.to_string();
         let task = cx.background_executor().spawn({
@@ -298,7 +303,11 @@ impl AppState {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(copy) => {
+                        // A test records the copy and starts no program.
+                        #[cfg(test)]
+                        this.opened_copies.push(copy.clone());
                         // Only a known data type opens. The system shows any other file in its folder.
+                        #[cfg(not(test))]
                         let _ = ironpet_shell_core::chat_files::open_or_show(&copy);
                     }
                     Err(reason) => {
@@ -882,5 +891,91 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["chat", "pet", "send", "send"]);
+    }
+
+    fn file_host(status: &'static str, content_type: &'static str, body: Vec<u8>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                }
+                log.lock().unwrap().push(line.trim_end().to_string());
+                let head = format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let mut out = stream;
+                out.write_all(head.as_bytes()).unwrap();
+                out.write_all(&body).unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    fn state_for(cx: &mut gpui::TestAppContext, url: &str, dir: &std::path::Path) -> gpui::Entity<AppState> {
+        let (commands, _unused) = std::sync::mpsc::channel();
+        cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(ironpet_shell_core::client::Client::new(url, Some("t".into()))),
+                settings: Arc::new(ironpet_shell_core::desktop_settings::SettingsStore::new(dir.join("s.json"))),
+                host_name: "Studio".into(),
+            });
+            state
+        })
+    }
+
+    #[gpui::test]
+    fn a_file_of_a_server_elsewhere_is_downloaded_through_the_preview_route_and_the_copy_is_opened(cx: &mut gpui::TestAppContext) {
+        let (url, seen) = file_host("200 OK", "text/markdown", b"# notes\n".to_vec());
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_for(cx, &url, dir.path());
+        state.update(cx, |s, cx| s.fetch_server_file("/Users/x/notes.md", cx));
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if !state.read_with(cx, |s, _| s.opened_copies.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let copies = state.read_with(cx, |s, _| s.opened_copies.clone());
+        assert_eq!(copies.len(), 1, "the copy is handed to the opener once");
+        assert!(copies[0].starts_with(std::env::temp_dir().join("ironpet-files")), "{copies:?}");
+        assert_eq!(std::fs::read(&copies[0]).unwrap(), b"# notes\n");
+        assert!(seen.lock().unwrap()[0].starts_with("GET /v1/files/preview?path="), "{:?}", seen.lock().unwrap());
+        assert!(seen.lock().unwrap()[0].contains("notes.md"));
+        assert!(state.read_with(cx, |s, _| s.on_server_file.is_none()));
+        let _ = std::fs::remove_file(&copies[0]);
+    }
+
+    #[gpui::test]
+    fn a_file_the_server_refuses_opens_nothing_and_shows_the_servers_reason(cx: &mut gpui::TestAppContext) {
+        let body = br#"{"error":{"code":"forbidden","message":"keys are not sent"}}"#.to_vec();
+        let (url, _seen) = file_host("403 Forbidden", "application/json", body);
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_for(cx, &url, dir.path());
+        state.update(cx, |s, cx| s.fetch_server_file("/Users/x/.ssh/id_rsa", cx));
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if state.read_with(cx, |s, _| s.on_server_file.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let (copies, shown) = state.read_with(cx, |s, _| (s.opened_copies.clone(), s.on_server_file.clone()));
+        assert!(copies.is_empty());
+        let shown = shown.expect("the reason shows");
+        assert_eq!(shown.path, "/Users/x/.ssh/id_rsa");
+        assert!(shown.text.contains("keys are not sent"), "{}", shown.text);
     }
 }
