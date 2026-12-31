@@ -7,7 +7,7 @@ order: 16
 
 Ghost is the default, but you can rename it or pick another pet. Open **Settings → General → Pets**, click a pet and pick its image from the animated tiles.
 
-With more than one device paired, the name and the pet you pick are the same on all of them: the change made last wins. See [What merges when two devices pair](/docs/iphone/#what-merges-when-two-servers-pair).
+With more than one device paired, the name and the pet you pick are the same on all of them: the change made last wins. See [What merges when two servers pair](/docs/iphone/#what-merges-when-two-servers-pair).
 
 ## The six pets
 
@@ -50,7 +50,7 @@ The `ironpet-pets` skill ([`skills/ironpet-pets/SKILL.md`](https://github.com/ir
 
 If no agent on your Mac has the skill, the click installs it first, the same way Settings → Skills does, and the skill then updates there like `ironpet-automations`. An agent session that was already running may need a restart to see a newly installed skill. If the agent is still running, or the chat has no folder yet, the request waits in the input box.
 
-The onboarding window offers the same thing in its pet step. It starts the `ironpet-pets` skill as a background job on your current agent instead of sending it to the chat, and it applies the first new sheet in `~/.ironpet/pets` when the job is done. See [Getting started](/docs/getting-started/#the-pet-step).
+The onboarding window offers the same thing in its pet step. It starts the `ironpet-pets` skill as a background job on your current agent instead of sending it to the chat, and it applies the first new sheet in `~/.ironpet/pets` when the job is done. See [Getting started](/docs/getting-started/#guided-onboarding).
 
 ## Making a sheet by hand
 

@@ -50,6 +50,7 @@ The phone has five tabs: Pet (with Today), Chat, Inbox, Agents and More. More ho
 - **Records.** Tapping a record id in chat, such as `meeting_9f3c1e`, opens that record's details.
 
 Meetings and screen capture can only be turned off from the phone, never on.
+
 ## One server
 
 A fresh install asks for nothing but a pairing. The Pet tab shows the pairing steps (scan, paste a link, or pick a server on your network) and **Try the demo**. Once paired, the tabs are Pet, Chat, Inbox, Agents and More, and every one of them shows the server's data.
