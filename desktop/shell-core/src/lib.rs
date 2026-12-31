@@ -113,6 +113,8 @@ pub mod wake_model;
 pub mod wake_phrase;
 pub mod wake_word;
 pub mod voice;
+pub mod composer_action;
+pub mod waveform;
 pub mod voice_activity;
 pub mod voice_page;
 pub mod watch_sessions;

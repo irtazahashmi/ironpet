@@ -2781,6 +2781,10 @@ enum PanelCase {
     ChatVoiceRecording,
     /// A host that has no voice, whose words show on the status line.
     ChatVoiceUnavailable,
+    /// A host that can speak, with an empty field: the voice mode button.
+    ChatVoiceModeButton,
+    /// Voice mode running: the End voice mode capsule.
+    ChatVoiceModeOn,
     /// Three pets on: the sidebar lists a row for each, one answering and one with an approval waiting.
     PetRows,
     /// The Timeline with today's entry open.
@@ -3482,6 +3486,48 @@ const SHOTS: &[Shot] = &[
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::ChatVoiceUnavailable,
+    },
+    Shot {
+        name: "main-chat-voice-mode-button",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceModeButton,
+    },
+    Shot {
+        name: "main-chat-voice-mode-text",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Typing),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceModeButton,
+    },
+    Shot {
+        name: "main-chat-voice-mode-on",
+        item: NavItem::Chat,
+        settings_open: false,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatVoiceModeOn,
     },
     Shot {
         name: "main-chat-collapsed",
@@ -6527,6 +6573,8 @@ fn open_shot(
                     PanelCase::ChatReading => view.preview_reading("a1"),
                     PanelCase::ChatVoiceRecording => view.preview_voice(true),
                     PanelCase::ChatVoiceUnavailable => view.preview_voice(false),
+                    PanelCase::ChatVoiceModeButton => view.preview_voice_mode(false),
+                    PanelCase::ChatVoiceModeOn => view.preview_voice_mode(true),
                     _ => {}
                 }
                 view

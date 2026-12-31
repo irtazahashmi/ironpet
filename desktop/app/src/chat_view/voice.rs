@@ -5,10 +5,12 @@
 use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, rgb, Context, MouseButton, SharedString};
+use ironpet_shell_core::composer_action::{landing, Landing, TextSource};
 use ironpet_shell_core::job_updates::JobUpdates;
 use ironpet_shell_core::shortcuts::{Press, Shortcut};
 use ironpet_shell_core::spoken::{Pill, SpokenConversation, Step};
 use ironpet_shell_core::turn_detector;
+use ironpet_shell_core::waveform::Waveform;
 use ironpet_shell_core::voice::{Action, Dictation, Phase, Speech, SpeechAction, SpokenReplies, VoiceSettings};
 use ironpet_shell_core::voice_link::{Incoming, Outgoing, VoiceLink};
 use ironpet_shell_core::wispr::{self, Bridge};
@@ -19,36 +21,6 @@ use crate::voice_io::{Mic, MicEvent, Speaker};
 
 /// How long the host may take to answer a finished recording.
 const TRANSCRIBE_LIMIT: Duration = Duration::from_secs(120);
-
-/// The bars of a recording, newest last: 25 a second, each the loudest moment of its 40 ms, falling slower than the voice.
-#[derive(Default)]
-struct Waveform {
-    bars: std::collections::VecDeque<f32>,
-    peak: f32,
-    samples: usize,
-}
-
-impl Waveform {
-    const BAR_SAMPLES: usize = 16_000 / 25;
-    const KEPT: usize = 400;
-
-    fn push(&mut self, mut samples: &[i16]) {
-        while !samples.is_empty() {
-            let (now, rest) = samples.split_at(samples.len().min(Self::BAR_SAMPLES - self.samples));
-            samples = rest;
-            self.peak = self.peak.max(turn_detector::level(now));
-            self.samples += now.len();
-            if self.samples == Self::BAR_SAMPLES {
-                let bar = self.peak.max(self.bars.back().copied().unwrap_or(0.0) * 0.7);
-                self.bars.push_back(bar);
-                if self.bars.len() > Self::KEPT {
-                    self.bars.pop_front();
-                }
-                (self.peak, self.samples) = (0.0, 0);
-            }
-        }
-    }
-}
 
 /// How opaque a bar is at `x` points from the left edge of a bar area `room` points wide: the left third fades out, never fully.
 fn bar_fade(x: f32, room: f32) -> f32 {
@@ -129,6 +101,11 @@ impl VoiceState {
         self.settings.speech = on;
         self.connected = link.is_some();
         self.link = link;
+    }
+
+    #[cfg(any(test, feature = "previews"))]
+    pub(super) fn start_conversation_for_test(&mut self) {
+        self.conversation = Some(SpokenConversation::new(turn_detector::DEFAULT_END_PAUSE, turn_detector::DEFAULT_SILENCE));
     }
 
     pub(super) fn in_conversation(&self) -> bool {
@@ -245,7 +222,7 @@ impl ChatView {
     }
 
     /// Reads when a message ends and when listening stops, from the host, and starts the first turn.
-    fn start_conversation(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_conversation(&mut self, cx: &mut Context<Self>) {
         self.start_conversation_with(None, true, cx);
     }
 
@@ -480,7 +457,7 @@ impl ChatView {
         }
     }
 
-    fn run_actions(&mut self, actions: Vec<Action>, cx: &mut Context<Self>) {
+    pub(super) fn run_actions(&mut self, actions: Vec<Action>, cx: &mut Context<Self>) {
         let mut queue = std::collections::VecDeque::from(actions);
         while let Some(action) = queue.pop_front() {
             match action {
@@ -505,6 +482,9 @@ impl ChatView {
                     self.insert_transcript(&text, cx);
                     if self.voice.conversation.is_some() {
                         self.conversation_transcript(cx);
+                    } else if landing(TextSource::VoiceNote, self.state.read(cx).send_after_dictation) == Landing::Send {
+                        // The Mac sends a finished voice note at once unless "Send voice notes automatically" is off.
+                        self.submit(cx);
                     }
                 }
             }
@@ -770,7 +750,7 @@ impl ChatView {
                     if x < 0.0 {
                         break;
                     }
-                    let height = (level * tall).max(width);
+                    let height = ironpet_shell_core::waveform::bar_height(*level, tall);
                     // Older bars fade out toward the left edge.
                     let fade = bar_fade(x, room);
                     let at = bounds.origin + gpui::point(px(x), px((tall - height) / 2.0));
@@ -862,25 +842,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_waveform_makes_25_bars_a_second_that_fall_slowly() {
-        let mut wave = Waveform::default();
-        wave.push(&vec![20_000; 16_000]);
-        assert_eq!(wave.bars.len(), 25);
-        let loud = wave.bars[24];
-        assert!(loud > 0.8);
-        // Two chunks of half a bar make one bar, and silence falls to 70% first.
-        wave.push(&[0; 320]);
-        assert_eq!(wave.bars.len(), 25);
-        wave.push(&[0; 320]);
-        assert!((wave.bars[25] - loud * 0.7).abs() < 0.001);
-        wave.push(&vec![0; 16_000 * 60]);
-        assert_eq!(wave.bars.len(), Waveform::KEPT);
-    }
-
-    #[test]
     fn the_bars_keep_the_last_400_and_the_oldest_fade_out_on_the_left() {
         let mut wave = Waveform::default();
-        wave.push(&vec![5_000; Waveform::BAR_SAMPLES * 430]);
+        wave.push(&vec![5_000; ironpet_shell_core::waveform::BAR_SAMPLES * 430]);
         assert_eq!(wave.bars.len(), 400);
         // Newest bar at the right edge is solid, older ones are fainter, and none vanishes.
         let room = 200.0;

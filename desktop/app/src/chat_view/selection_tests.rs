@@ -834,3 +834,92 @@ fn the_end_of_the_chat_keeps_the_same_gap_above_the_composer(cx: &mut TestAppCon
     let room = gap(&mut rig);
     assert!((room - want).abs() < px(0.5), "{room:?} with an approval card");
 }
+
+// The capsule at the field's trailing edge (the Mac's `ComposerAction`) and where a finished voice note goes.
+
+fn type_into_field(rig: &mut Rig, text: &str) {
+    rig.view(|view, _, cx| view.input.update(cx, |input, cx| input.set_text(text, cx)));
+    rig.draw();
+}
+
+#[gpui::test]
+fn an_empty_field_shows_voice_mode_and_typing_turns_it_into_the_send_arrow(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    with_speech(&mut rig, true);
+    assert!(rig.vcx.debug_bounds("voice-mode").is_some(), "the voice mode button is in the input row");
+    assert!(rig.vcx.debug_bounds("send").is_none());
+    type_into_field(&mut rig, "hello");
+    assert!(rig.vcx.debug_bounds("send").is_some(), "text turns it into the send arrow");
+    assert!(rig.vcx.debug_bounds("voice-mode").is_none());
+    type_into_field(&mut rig, "");
+    assert!(rig.vcx.debug_bounds("voice-mode").is_some());
+}
+
+#[gpui::test]
+fn a_server_that_cannot_speak_has_no_voice_mode_button_and_a_disabled_send_arrow(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    with_speech(&mut rig, false);
+    assert!(rig.vcx.debug_bounds("voice-mode").is_none());
+    let send = rig.vcx.debug_bounds("send").expect("the send arrow shows, disabled");
+    rig.click(send.center(), 1, Modifiers::none());
+    assert!(rig.outbox.try_recv().is_err(), "a disabled arrow sends nothing");
+}
+
+#[gpui::test]
+fn voice_mode_shows_end_and_a_running_turn_adds_stop_beside_it(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &chat());
+    with_speech(&mut rig, true);
+    rig.view(|view, _, _| view.voice.start_conversation_for_test());
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("stop").is_none());
+    let end = rig.vcx.debug_bounds("voice-mode").expect("End voice mode shows while voice mode runs");
+    rig.click(end.center(), 1, Modifiers::none());
+    assert!(!rig.view(|view, _, _| view.voice.in_conversation()), "a click ends voice mode");
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("voice-mode").is_some(), "the start button is back");
+}
+
+fn a_voice_note_arrives(rig: &mut Rig, text: &str) {
+    rig.view(|view, _, cx| view.run_actions(vec![ironpet_shell_core::voice::Action::Insert(text.into())], cx));
+    rig.draw();
+}
+
+#[gpui::test]
+fn a_finished_voice_note_is_sent_when_the_setting_is_on_and_lands_in_the_field_when_it_is_off(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    assert!(rig.state.read_with(&rig.vcx, |state, _| state.send_after_dictation), "on by default");
+    a_voice_note_arrives(&mut rig, "check the build");
+    match rig.outbox.try_recv() {
+        Ok(Command::Send { text, .. }) => assert_eq!(text, "check the build"),
+        _ => panic!("the voice note was sent at once"),
+    }
+    assert_eq!(rig.view(|view, _, cx| view.input.read(cx).text().to_string()), "");
+    finish_sends(&mut rig);
+
+    rig.state.update(&mut rig.vcx, |state, cx| state.set_send_after_dictation(false, cx));
+    a_voice_note_arrives(&mut rig, "and the lint");
+    assert!(rig.outbox.try_recv().is_err(), "with the setting off nothing is sent");
+    assert_eq!(rig.view(|view, _, cx| view.input.read(cx).text().to_string()), "and the lint");
+}
+
+#[gpui::test]
+fn pasted_and_typed_text_is_never_sent_by_itself(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    type_into_field(&mut rig, "typed or pasted");
+    assert!(rig.outbox.try_recv().is_err());
+    assert_eq!(rig.view(|view, _, cx| view.input.read(cx).text().to_string()), "typed or pasted");
+}
+
+#[gpui::test]
+fn the_chat_menu_has_the_switch_and_it_changes_the_setting(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    rig.view(|view, _, _| view.popover = Some(ironpet_shell_core::chat_options::OptionsModel::with_options(Default::default())));
+    rig.draw();
+    let switch = rig.vcx.debug_bounds("send-after-dictation").expect("the menu has Send voice notes automatically");
+    rig.click(switch.center(), 1, Modifiers::none());
+    assert!(!rig.state.read_with(&rig.vcx, |state, _| state.send_after_dictation), "a click turns it off");
+    rig.draw();
+    let switch = rig.vcx.debug_bounds("send-after-dictation").unwrap();
+    rig.click(switch.center(), 1, Modifiers::none());
+    assert!(rig.state.read_with(&rig.vcx, |state, _| state.send_after_dictation), "and on again");
+}

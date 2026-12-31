@@ -101,6 +101,8 @@ pub struct AppState {
     pub text_size: TextSize,
     /// "Auto-hide chat when not in focus": the main window closes when another app takes the focus.
     pub auto_hide: bool,
+    /// "Send voice notes automatically" in the chat's menu. On unless the person turned it off, as on the Mac.
+    pub send_after_dictation: bool,
     /// "Show pet on screen". The loop in `main.rs` opens or closes the pet window to match, and the tray entry reads it.
     pub pet_shown: bool,
     /// "Keep pet always on top". Off lets other windows cover the pet.
@@ -152,6 +154,7 @@ impl AppState {
             theme: ThemeChoice::System,
             text_size: TextSize::Medium,
             auto_hide: false,
+            send_after_dictation: true,
             pet_shown: true,
             pet_on_top: true,
             system_notifications_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -205,6 +208,7 @@ impl AppState {
     pub fn load_window_settings(&mut self, saved: &ironpet_shell_core::desktop_settings::DesktopSettings) {
         self.text_size = saved.text_size;
         self.auto_hide = saved.auto_hide;
+        self.send_after_dictation = saved.send_after_dictation();
         self.pet_shown = !saved.pet_hidden;
         crate::backend::PET_SHOWN.store(self.pet_shown, std::sync::atomic::Ordering::Relaxed);
         self.pet_on_top = !saved.pet_below_others;
@@ -221,6 +225,12 @@ impl AppState {
     pub fn set_text_size(&mut self, size: TextSize, cx: &mut Context<Self>) {
         self.save_setting(|s| s.text_size = size);
         self.text_size = size;
+        cx.notify();
+    }
+
+    pub fn set_send_after_dictation(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.save_setting(|s| s.send_after_dictation_off = !on);
+        self.send_after_dictation = on;
         cx.notify();
     }
 

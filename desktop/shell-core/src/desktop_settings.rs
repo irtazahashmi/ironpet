@@ -139,9 +139,18 @@ pub struct DesktopSettings {
     /// The Inbox's grouping the person picked: `source`, `date` or `none`. None until they pick, which shows By date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_grouping: Option<String>,
+    /// "Send voice notes automatically" is off: a finished voice note lands in the message field. Stored as "off" so the default, on
+    /// (the Mac's `sendAfterDictation`), needs no field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_after_dictation_off: bool,
 }
 
 impl DesktopSettings {
+    /// A finished voice note is sent at once. On unless the person turned it off.
+    pub fn send_after_dictation(&self) -> bool {
+        !self.send_after_dictation_off
+    }
+
     /// The front the last usable answer named, when there was one.
     pub fn remembered_front(&self) -> Option<crate::bundled_server::RememberedFront> {
         Some(crate::bundled_server::RememberedFront {
@@ -239,6 +248,19 @@ mod tests {
         let without = serde_json::to_string(&DesktopSettings::default()).unwrap();
         assert!(!without.contains("front_port"), "no field when there is no port");
         assert_eq!(serde_json::from_str::<DesktopSettings>("{\"sidebar_collapsed\":true}").unwrap().front_port, None);
+    }
+
+    #[test]
+    fn send_voice_notes_automatically_is_on_by_default_and_the_choice_is_kept() {
+        assert!(DesktopSettings::default().send_after_dictation());
+        assert!(serde_json::from_str::<DesktopSettings>("{\"sidebar_collapsed\":true}").unwrap().send_after_dictation());
+        assert!(!serde_json::to_string(&DesktopSettings::default()).unwrap().contains("send_after"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        SettingsStore::new(&path).update(|s| s.send_after_dictation_off = true);
+        assert!(!SettingsStore::new(&path).load().send_after_dictation());
+        SettingsStore::new(&path).update(|s| s.send_after_dictation_off = false);
+        assert!(SettingsStore::new(&path).load().send_after_dictation());
     }
 
     #[test]

@@ -245,6 +245,15 @@ pub fn field_hover_fill() -> gpui::Rgba {
     }
 }
 
+/// The fill of the voice mode capsule and the disabled send capsule: the text colour at 10%. The Mac's
+/// `Color.primary.opacity(0.1)` in `ChatView.inlineSendButton`.
+pub fn voice_mode_fill() -> gpui::Rgba {
+    match mode() {
+        Mode::Dark => gpui::rgba(0xffffff1a),
+        Mode::Light => gpui::rgba(0x0000001a),
+    }
+}
+
 /// A row under the pointer, and the pill behind a count.
 pub fn hover_fill() -> gpui::Rgba {
     match mode() {

@@ -10,6 +10,7 @@ use gpui::{
     ScrollHandle, SharedString, StyledText, Window, Bounds, point, size,
 };
 use ironpet_shell_core::chat_files;
+use ironpet_shell_core::composer_action::ComposerAction;
 use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState, ReplyTo};
 use ironpet_shell_core::models::ItemReply;
 use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
@@ -570,6 +571,15 @@ impl ChatView {
         self.voice.preview_speech(Some(message));
     }
 
+    /// A host that can speak, and with `on` voice mode running, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_voice_mode(&mut self, on: bool) {
+        self.voice.preview_speech(None);
+        if on {
+            self.voice.start_conversation_for_test();
+        }
+    }
+
     /// A quote above the composer, for previews.
     #[cfg(feature = "previews")]
     pub fn preview_reply(&mut self, item_id: &str, sender: &str, text: &str, selection: Option<&str>) {
@@ -1098,37 +1108,71 @@ impl ChatView {
         }
     }
 
-    /// The button in the field's bottom right corner: send, or stop while the pet answers and nothing is typed.
-    fn send_button(&self, has_text: bool, running: bool, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let p = ui::palette();
-        let stops = running && !has_text;
+    /// What the capsule at the field's trailing corner does now. The Mac's rules, shared with the iPhone (`ComposerAction`).
+    pub(crate) fn composer_action(&self, has_text: bool, running: bool) -> ComposerAction {
+        // The voice bar replaces the field, so a draft left over cannot hide the End capsule.
+        ComposerAction::current(has_text && !self.voice.in_conversation(), running, self.voice.can_speak(), self.voice.in_conversation(), !self.voice.dictation_busy())
+    }
+
+    /// The width the capsules take at the field's trailing edge, so the text wraps before them.
+    fn capsule_room(action: ComposerAction) -> f32 {
+        if action == ComposerAction::StopAndEndVoiceMode { 2.0 * 33.0 + 4.0 + 5.0 + 3.0 } else { 36.0 }
+    }
+
+    /// One capsule, 33 by 24 points, as the Mac's `capsuleButton`.
+    fn capsule(id: &'static str, fill: gpui::Rgba, icon: &'static str, colour: u32, enabled: bool) -> gpui::Stateful<gpui::Div> {
         div()
-            .id("send")
-            .absolute()
-            .right(px(5.0))
-            .bottom(px(5.0))
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .flex_none()
             .w(px(33.0))
             .h(px(24.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(12.0))
-            .cursor_pointer()
-            .bg(if stops { rgb(p.bad) } else if has_text { rgb(p.accent) } else { ui::hover_fill() })
-            .child(if stops {
-                div().size(px(9.0)).rounded(px(2.0)).bg(rgb(p.on_accent)).into_any_element()
+            .bg(fill)
+            .when(enabled, |d| d.cursor_pointer())
+            .child(if icon == "stop" {
+                div().size(px(9.0)).rounded(px(2.0)).bg(rgb(colour)).into_any_element()
             } else {
-                let colour = if has_text { p.on_accent } else { p.muted };
-                gpui::svg().path("icons/arrow-up.svg").size(px(14.0)).text_color(rgb(colour)).into_any_element()
+                gpui::svg().path(icon).size(px(14.0)).text_color(rgb(colour)).into_any_element()
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+    }
+
+    fn send_button(&self, has_text: bool, running: bool, cx: &Context<Self>) -> gpui::Div {
+        let p = ui::palette();
+        let action = self.composer_action(has_text, running);
+        let bad = rgb(p.bad);
+        let tip = action.help(running);
+        let stop = || {
+            Self::capsule("stop", bad, "stop", p.on_accent, true).tooltip(ui::tooltip("Stop")).on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
-                if stops {
-                    this.state.read(cx).stop();
-                } else {
-                    this.submit(cx);
-                }
+                this.state.read(cx).stop();
             }))
+        };
+        let end_voice = |icon: &'static str| {
+            Self::capsule("voice-mode", bad, icon, p.on_accent, true).tooltip(ui::tooltip("End voice mode")).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.end_conversation(cx);
+            }))
+        };
+        let row = div().absolute().right(px(5.0)).bottom(px(5.0)).flex().gap(px(4.0));
+        match action {
+            ComposerAction::Stop => row.child(stop()),
+            ComposerAction::Send => row.child(Self::capsule("send", rgb(p.accent), "icons/arrow-up.svg", p.on_accent, true).tooltip(ui::tooltip(tip)).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.submit(cx);
+            }))),
+            ComposerAction::StartVoiceMode => row.child(Self::capsule("voice-mode", ui::voice_mode_fill(), "icons/audio-lines.svg", p.text, true).tooltip(ui::tooltip(tip)).on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.start_conversation(cx);
+            }))),
+            ComposerAction::EndVoiceMode => row.child(end_voice("stop")),
+            ComposerAction::StopAndEndVoiceMode => row.child(stop()).child(end_voice("icons/audio-lines.svg")),
+            ComposerAction::VoiceModeBusy => row.child(Self::capsule("voice-mode", ui::voice_mode_fill(), "icons/audio-lines.svg", p.muted, false).tooltip(ui::tooltip(tip))),
+            ComposerAction::SendDisabled => row.child(Self::capsule("send", ui::voice_mode_fill(), "icons/arrow-up.svg", p.muted, false).tooltip(ui::tooltip(tip))),
+        }
     }
 
     /// Escape stops the running turn. Everything else a field needs goes through `TextInput`.
@@ -1838,6 +1882,31 @@ impl ChatView {
                             .children(detail.map(ui::muted)),
                     );
                 }
+                // The Mac's second card keeps this row after Mode: the switch, and what it does under it.
+                let auto_send = self.state.read(cx).send_after_dictation;
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_h(px(28.0))
+                                .px_2p5()
+                                .rounded(px(7.0))
+                                .bg(crate::ui::popover_picker())
+                                .text_size(crate::ui::tpx(13.0))
+                                .child(div().flex_1().min_w_0().truncate().child("Send voice notes automatically"))
+                                .child(ui::switch("send-after-dictation", auto_send, true).debug_selector(|| "send-after-dictation".to_string()).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.state.update(cx, |state, cx| state.set_send_after_dictation(!auto_send, cx));
+                                    cx.notify();
+                                }))),
+                        )
+                        .child(ui::muted(ironpet_shell_core::chat_options::SEND_AFTER_DICTATION_HELP).whitespace_normal()),
+                );
                 if let Some(note) = options.locked_note() {
                     panel = panel.child(ui::muted(note));
                 }
@@ -2259,7 +2328,7 @@ impl Render for ChatView {
                                 field.child(div().flex_none().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
                             })
                             // The field stays while a recording covers it, so it keeps the keyboard and Escape cancels.
-                            .child(div().min_w_0().pr(px(36.0)).debug_selector(|| "composer-text".to_string()).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
+                            .child(div().min_w_0().pr(px(Self::capsule_room(self.composer_action(has_text, running)))).debug_selector(|| "composer-text".to_string()).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
                             .map(|field| match voice_bar {
                                 Some(bar) => field.child(bar.absolute().left(px(4.0)).right(px(6.0)).bottom(px(3.0))),
                                 None => field.child(self.send_button(has_text, running, cx)),
