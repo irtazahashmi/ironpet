@@ -2,8 +2,7 @@ import IronPetKit
 import SwiftUI
 import UIKit
 
-/// The server section of Settings: the server's name, its address, its status and "Pair with another server". The Device sheet and the
-/// Settings of the paired phone both show it.
+/// The server section of Settings: the server's name, its address, its status and "Pair with another server".
 struct ServerSection: View {
     let name: String
     let address: String

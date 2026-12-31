@@ -245,6 +245,9 @@ final class StandaloneSync {
         guard let model else { return }
         let replaces = model.server.map { $0.deviceID != device.deviceID || $0.token != device.token } ?? false
         try model.addPairing(device)
+        // Stop the run against the old server first, so it cannot write into the cache after it was emptied.
+        running?.cancel(); running = nil
+        runID += 1
         if replaces { try? database.clearCache() }
         followPairing()
         syncNow()

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Announces the remote API on the local network as `_ironpet._tcp`, so a phone can list this Mac under "Pair a computer" (issue 704).
+/// Announces the remote API on the local network as `_ironpet._tcp`, so a phone can list this Mac under "Pair with another server" (issue 704).
 /// The announcement holds the Mac's name and port and nothing secret. A phone that finds it still needs the user to press Allow here.
 @MainActor
 package final class BonjourAdvertiser {
