@@ -51,6 +51,27 @@ final class MockSyncLog: @unchecked Sendable {
         }
     }
 
+    /// The inbox the Mac lists over REST, as it logs it: a record for each item with its title, description, due date and labels, only for
+    /// what changed since the last call, and a delete for an item that left the list. A phone that pulls sees what a REST write changed.
+    func setInbox(_ items: [RemoteSuggestion]) {
+        lock.lock(); defer { lock.unlock() }
+        for item in items {
+            var fields = ["title": json(item.title), "notes": json(item.notes), "due": item.due.map { json($0) } ?? "null"]
+            if !item.labels.isEmpty, let data = try? JSONEncoder().encode(item.labels), let text = String(data: data, encoding: .utf8) { fields["labels"] = json(text) }
+            let known = loggedInbox[item.id]
+            for (field, value) in fields.sorted(by: { $0.key < $1.key }) where known?[field] != value {
+                changes.append(make("inbox_item", item.id, field, .set, value: value, agent: "\(node)/agent_default"))
+            }
+            loggedInbox[item.id] = fields
+        }
+        for id in loggedInbox.keys.sorted() where !items.contains(where: { $0.id == id }) {
+            changes.append(make("inbox_item", id, "", .delete, value: "null", agent: "\(node)/agent_default"))
+            loggedInbox[id] = nil
+        }
+    }
+
+    private var loggedInbox: [String: [String: String]] = [:]
+
     /// An automation the Mac hosts and runs. The phone lists it once it has synced.
     func addAutomation(id: String, name: String) {
         lock.lock(); defer { lock.unlock() }

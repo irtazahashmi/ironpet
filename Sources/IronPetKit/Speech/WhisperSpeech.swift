@@ -61,7 +61,7 @@ public struct WhisperModelStore: Sendable {
         let fileManager = FileManager.default
         guard Self.requiredFolders.allSatisfy({ fileManager.fileExists(atPath: modelFolder.appendingPathComponent($0).path) }),
               fileManager.fileExists(atPath: tokenizerFile.path) else { return false }
-        return FluidSpeechModelProvider.directoryBytes(modelFolder) >= SpeechModelCatalog.model(model).estimatedBytes / 2
+        return WhisperDownloadCleanup.directoryBytes(modelFolder) >= SpeechModelCatalog.model(model).estimatedBytes / 2
     }
 
     public func download(progress: @escaping @Sendable (Double) -> Void) async throws {
@@ -101,7 +101,7 @@ public struct WhisperModelStore: Sendable {
         if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
     }
 
-    public func bytesOnDisk() -> Int64 { FluidSpeechModelProvider.directoryBytes(root) }
+    public func bytesOnDisk() -> Int64 { WhisperDownloadCleanup.directoryBytes(root) }
 }
 
 /// One Whisper model on this device, Large v3 Turbo or the full Large v3. It loads from the files its `WhisperModelStore` downloaded and

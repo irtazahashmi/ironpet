@@ -32,14 +32,10 @@ final class DemoModeUITests: XCTestCase {
 
     private func startDemo() {
         app.launch()
-        // The demo is a row in Settings, under More.
-        let more = app.tabBars.buttons["More"]
-        XCTAssertTrue(more.appears(timeout: 20), "the phone's own tabs show")
-        attach("pairing")
-        more.tap()
-        app.buttons["more-settings"].tap()
+        // The demo is a button on the pairing screen, the first screen of a fresh install.
         let button = app.buttons["demo-button"]
-        XCTAssertTrue(button.appears(timeout: 10), "Settings offers the demo")
+        XCTAssertTrue(button.appears(timeout: 20), "the pairing screen offers the demo")
+        attach("pairing")
         button.tap()
         XCTAssertTrue(any("demo-banner").appears(timeout: 10), "the demo says it is a demo")
     }
@@ -385,7 +381,7 @@ final class DemoModeUITests: XCTestCase {
         app.buttons["demo-exit"].tap()
         XCTAssertTrue(app.buttons["scan-button"].appears(timeout: 10), "Exit demo goes back to pairing")
         XCTAssertFalse(any("demo-banner").exists)
-        XCTAssertTrue(app.tabBars.buttons["More"].exists, "the demo can start again from Settings")
+        XCTAssertTrue(app.buttons["demo-button"].exists, "the demo can start again from the pairing screen")
     }
 
     func testTheDemoInDarkModeAndExitFromTheDeviceSheet() {

@@ -2,9 +2,8 @@ import Foundation
 import IronPetKit
 import Security
 
-/// Where the pairings live between launches: the list of Macs the phone is paired with. The phone talks to the current one. It also keeps
-/// the requests to forget this phone that a removed Mac has not answered yet (`PendingForgets`).
-protocol CredentialStore: AnyObject, PendingForgetStorage {
+/// Where the pairings live between launches: the list of Macs the phone is paired with. The phone talks to the current one.
+protocol CredentialStore: AnyObject {
     func loadAll() -> PairedDevices
     func saveAll(_ devices: PairedDevices) throws
     /// Forgets every pairing.
@@ -45,7 +44,7 @@ final class KeychainCredentialStore: CredentialStore {
     let service: String
     let account = "paired-devices"
     let legacyAccount = "paired-device"
-    /// The removed Macs still to be told to forget this phone, as a JSON list of pairings. `deleteAll` leaves it.
+    /// The Keychain item of the build that kept the removed Macs still to be told to forget this phone. `removeLegacyForgets` deletes it.
     let forgetAccount = "pending-forgets"
 
     init(service: String = "dev.ironpet.remote") { self.service = service }
@@ -92,16 +91,9 @@ final class KeychainCredentialStore: CredentialStore {
         remove(legacyAccount)
     }
 
-    func loadForgets() -> [PairedDevice] {
-        read(forgetAccount).flatMap { try? JSONDecoder().decode([PairedDevice].self, from: $0) } ?? []
-    }
-
-    func saveForgets(_ list: [PairedDevice]) throws {
-        remove(forgetAccount)
-        guard !list.isEmpty else { return }
-        let status = SecItemAdd(Self.addQuery(service: service, account: forgetAccount, data: try JSONEncoder().encode(list)) as CFDictionary, nil)
-        guard status == errSecSuccess else { throw KeychainError(status: status) }
-    }
+    /// Deletes the item the pending requests to forget this phone were kept in. A pairing that was removed while its server was away is
+    /// not asked again.
+    func removeLegacyForgets() { remove(forgetAccount) }
 
     /// Writes one pairing the way a build before the list did. Tests use it to stand for a phone that updates.
     func saveLegacy(_ device: PairedDevice) throws {
@@ -132,7 +124,4 @@ final class MemoryCredentialStore: CredentialStore {
     func loadAll() -> PairedDevices { devices }
     func saveAll(_ devices: PairedDevices) throws { self.devices = devices }
     func deleteAll() { devices = PairedDevices() }
-    var forgets: [PairedDevice] = []
-    func loadForgets() -> [PairedDevice] { forgets }
-    func saveForgets(_ list: [PairedDevice]) throws { forgets = list }
 }

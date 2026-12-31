@@ -29,28 +29,6 @@ final class StandaloneDatabaseTests: XCTestCase {
 
     /// The four files as the phone wrote them before this database: chat lines without ids, a done inbox item, a meeting with a
     /// transcript, speakers and a summary.
-    /// #664: pairing from remote mode reads the standalone node id without creating or changing a file.
-    func testTheNodeIDIsReadWithoutWritingAnything() throws {
-        XCTAssertNil(StandaloneDatabase.existingNodeID(in: directory), "no database, no node id, and no file made")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(StandaloneDatabase.fileName).path))
-
-        var node: String?
-        do { node = StandaloneDatabase(directory: directory).nodeID }
-        let names = { try FileManager.default.contentsOfDirectory(atPath: self.directory.path).sorted() }
-        let before = try names()
-        XCTAssertEqual(StandaloneDatabase.existingNodeID(in: directory), try XCTUnwrap(node), "read through the write-ahead log")
-        XCTAssertEqual(try names(), before, "no file appears")
-
-        // A database whose log was folded into the main file: the immutable read finds the node id there.
-        let file = directory.appendingPathComponent(StandaloneDatabase.fileName)
-        try Database(path: file, migrations: StandaloneDatabase.migrations).checkpoint()
-        let size = try FileManager.default.attributesOfItem(atPath: file.path + "-wal")[.size] as? Int
-        XCTAssertEqual(size, 0)
-        let after = try names()
-        XCTAssertEqual(StandaloneDatabase.existingNodeID(in: directory), node)
-        XCTAssertEqual(try names(), after, "no file appears")
-    }
-
     private func writeLegacyFiles(conversations: Int = 2, messages: Int = 3) throws -> LocalMeeting {
         var chats: [[String: Any]] = []
         for c in 0..<conversations {
@@ -324,15 +302,12 @@ final class StandaloneDatabaseTests: XCTestCase {
         XCTAssertEqual(try database.changes().dropFirst(before).map(\.field), ["transcript"])
     }
 
-    /// A database that could not be opened runs on memory: the agent is told a page or an inbox item was not saved, instead of "Saved".
+    /// A database that could not be opened runs on memory: a page or an inbox item that was not saved says so.
     func testAnUnopenableDatabaseRefusesPagesAndInboxItems() async throws {
         try FileManager.default.createDirectory(at: directory.appendingPathComponent(StandaloneDatabase.fileName), withIntermediateDirectories: true)
         let database = StandaloneDatabase(directory: directory)
         XCTAssertNotNil(database.unavailableReason)
-        do {
-            _ = try await MemoryWriteTool(LocalMemory(database: database)).run(["title": "Anna", "body": "Leads the Oslo team."])
-            XCTFail("the page is not saved")
-        } catch {}
+        XCTAssertEqual(LocalMemory(database: database).write(title: "Anna", body: "Leads the Oslo team."), "", "the page is not saved")
         do {
             try await LocalInboxRemote(database: database).deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna"))
             XCTFail("the item stays queued")

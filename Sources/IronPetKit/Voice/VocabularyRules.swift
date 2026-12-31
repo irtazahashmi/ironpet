@@ -1,7 +1,7 @@
 import Foundation
 
 /// How the word list and the names memory knows become a transcription prompt and a correction of the transcript. The Mac's
-/// `VoiceVocabulary` and the phone's `SpokenVocabulary` both call these, so a term is spelled the same on both.
+/// `VoiceVocabulary` calls these.
 package enum VocabularyRules {
     /// A prompt carries at most this many terms and characters, so a long list does not crowd out the audio's context.
     package static let maxPromptTerms = 200

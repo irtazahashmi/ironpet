@@ -65,8 +65,6 @@ enum Effect {
     ClearBoth,
     /// A project rule was added: empty its two fields.
     ClearRule,
-    /// Pairing with another Mac ended.
-    PairDone,
     /// The pairing code is new: make the link a phone scans from it.
     MakeLink,
     /// A stored voice could not be renamed: keep its field open.
@@ -201,7 +199,6 @@ pub struct SettingsView {
     shortcut_editing: Option<ironpet_shell_core::shortcuts::Shortcut>,
     /// Reset all was pressed once on the Keyboard shortcuts page and waits for its answer.
     shortcuts_reset_confirm: bool,
-    pair_mac_open: bool,
     pair_code_open: bool,
     /// The stored voice whose name is being typed, and whether Forget all voices was pressed once.
     voice_renaming: Option<String>,
@@ -305,7 +302,6 @@ struct PageInputs {
     speaker_names: HashMap<i64, Entity<TextInput>>,
     voice_rename: Entity<TextInput>,
     rule_project: Entity<TextInput>,
-    pair_link: Entity<TextInput>,
     server_link: Entity<TextInput>,
     new_word: Entity<TextInput>,
     new_misheard: Entity<TextInput>,
@@ -463,7 +459,6 @@ impl SettingsView {
             shortcut_error: None,
             shortcut_editing: None,
             shortcuts_reset_confirm: false,
-            pair_mac_open: false,
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
@@ -549,7 +544,6 @@ impl SettingsView {
             shortcut_error: None,
             shortcut_editing: None,
             shortcuts_reset_confirm: false,
-            pair_mac_open: false,
             pair_code_open: false,
             voice_renaming: None,
             voices_confirm: false,
@@ -1241,7 +1235,6 @@ impl SettingsView {
                         this.inputs.rule_pattern.update(cx, |i, cx| i.set_text("", cx));
                         this.inputs.rule_project.update(cx, |i, cx| i.set_text("", cx));
                     }
-                    Effect::PairDone => this.pairing_busy = false,
                     Effect::ClearBoth => {
                         this.clear_field(Field::NewWord, cx);
                         this.clear_field(Field::NewMisheard, cx);
@@ -1409,6 +1402,8 @@ impl SettingsView {
         }
 
         let sections = self.page_sections(self.tab, cx);
+        // Out of reach, the pages that write to the server take no clicks. Devices stays usable: it holds the server switch.
+        let notice = self.state.read(cx).connection_notice().filter(|_| self.tab != SettingsTab::Devices);
         let page_error: Option<SharedString> = self.page_error().map(Into::into);
         let content = div()
             .id("settings")
@@ -1416,12 +1411,14 @@ impl SettingsView {
             .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .when(notice.is_some(), |d| d.opacity(0.5).occlude())
             .child(
                 div()
                     .pt(ui::under_header(20.0)).pb_5().px(ui::gutter(20.0))
                     .flex()
                     .flex_col()
                     .gap_5()
+                    .children(notice.clone().map(|n| div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.warn)).child(n)))
                     .children(page_error.map(|e| div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.bad)).child(e)))
                     .children(sections)
                     .child(div().min_h(px(16.0)).text_size(crate::ui::tpx(11.0)).text_color(rgb(message_colour)).child(message)),

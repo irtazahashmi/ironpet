@@ -176,26 +176,6 @@ final class StandaloneInboxEditTests: XCTestCase {
         XCTAssertNil(row[3] ?? nil)
     }
 
-    // MARK: The agent's inbox tools (S6p)
-
-    func testTheAgentListsTheEditedTitleDescriptionDueDateAndLabels() async throws {
-        let database = StandaloneDatabase(directory: try newDirectory())
-        let remote = LocalInboxRemote(database: database)
-        try await remote.deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna"))
-        try await remote.edit(id: "phone-1", form("Call Anna about Oslo", notes: "before lunch", due: "2026-12-08", labels: ["work", "calls"]))
-        let inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: remote)
-        let list = try await XCTUnwrap(InboxTools.all(inbox).first { $0.name == "inbox_list" }).run([:])
-        XCTAssertEqual(list, "- phone-1: Call Anna about Oslo (due 2026-12-08) [labels: work, calls]\n  description: before lunch")
-    }
-
-    func testTheAgentListsAnItemWithNothingExtraOnOneLine() async throws {
-        let remote = LocalInboxRemote(database: StandaloneDatabase(directory: try newDirectory()))
-        try await remote.deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna"))
-        let inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: remote)
-        let list = try await XCTUnwrap(InboxTools.all(inbox).first { $0.name == "inbox_list" }).run([:])
-        XCTAssertEqual(list, "- phone-1: Call Anna")
-    }
-
     // MARK: S4p
 
     func testFilteringByALabelKeepsOnlyItsItemsInAnyCase() {

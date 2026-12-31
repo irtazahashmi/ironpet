@@ -21,14 +21,12 @@ final class AskPairingModel {
     private(set) var shortCode: String?
     private(set) var link: String?
     @ObservationIgnored let deviceName: String
-    @ObservationIgnored let nodeID: () -> String?
     @ObservationIgnored var onPaired: (PairedDevice) -> Void
     @ObservationIgnored var pollInterval: Duration = .seconds(1)
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(deviceName: String, nodeID: @escaping () -> String? = { nil }, onPaired: @escaping (PairedDevice) -> Void) {
+    init(deviceName: String, onPaired: @escaping (PairedDevice) -> Void) {
         self.deviceName = deviceName
-        self.nodeID = nodeID
         self.onPaired = onPaired
     }
 
@@ -54,7 +52,7 @@ final class AskPairingModel {
     private func start(_ baseURL: URL, shortCode code: String?) {
         guard !isBusy else { return }
         state = .asking
-        let flow = AskPairingFlow(baseURL: baseURL, deviceName: deviceName, nodeID: nodeID(), shortCode: code, pollInterval: pollInterval)
+        let flow = AskPairingFlow(baseURL: baseURL, deviceName: deviceName, nodeID: nil, shortCode: code, pollInterval: pollInterval)
         task = Task { [weak self] in
             do {
                 let device = try await flow.run { digits in Task { @MainActor in self?.showDigits(digits) } }

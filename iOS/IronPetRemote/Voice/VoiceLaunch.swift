@@ -53,7 +53,7 @@ final class VoiceLaunch {
 
     private var current: (token: String?, model: VoiceModel)?
     private var stopObserver: NSObjectProtocol?
-    /// The voice model of the phone's own agent, which the tabs build themselves. The Stop button of the activity stops it too.
+    /// The voice model of the phone, which the tabs build themselves. The Stop button of the activity stops it too.
     private weak var phone: VoiceModel?
 
     init() {
@@ -100,8 +100,6 @@ final class VoiceLaunch {
                 }
             }
         }
-        LaunchGate.shared.enter()
-        defer { LaunchGate.shared.leave() }
         let started = await startWithin(model, timeout: requireActivity ? Self.startTimeout : nil)
         guard started == true else {
             activity.end()

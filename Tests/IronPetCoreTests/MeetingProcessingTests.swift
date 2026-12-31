@@ -314,32 +314,9 @@ final class MeetingProcessingTests: XCTestCase {
                        SyncLog.json(phone.nodeID ?? ""))
     }
 
-    // MARK: S3 and S4, the setting and the waiting notice
-
-    func testProcessingOnThePhoneIsOfferedOnlyWithEveryModel() {
-        let ready = MeetingProcessingSetting.Models(speechToText: true, diarizer: true, speakerEmbedding: true, summariser: true)
-        XCTAssertTrue(MeetingProcessingSetting(chosen: .thisPhone, models: ready, hostName: "Studio").phoneOffered)
-
-        var missing = ready
-        missing.diarizer = false
-        missing.summariser = false
-        let setting = MeetingProcessingSetting(chosen: .thisPhone, models: missing, hostName: "Studio")
-        XCTAssertFalse(setting.phoneOffered)
-        XCTAssertEqual(setting.models.missing, ["Speaker labels", "a summary model"])
-        XCTAssertEqual(setting.phoneDetail, "Not available. Missing: Speaker labels, a summary model.")
-        XCTAssertEqual(setting.effective, .jobHost, "meetings go to the Mac")
-        XCTAssertEqual(setting.hostLabel, "On Studio")
-    }
-
-    func testAPhoneWithNoMacProcessesOnItself() {
-        let models = MeetingProcessingSetting.Models(speechToText: false, diarizer: false, speakerEmbedding: false, summariser: false)
-        let setting = MeetingProcessingSetting(chosen: .jobHost, models: models, hostName: nil, hostKnown: false)
-        XCTAssertEqual(setting.effective, .thisPhone, "a recording must not wait for a host that does not exist")
-    }
+    // MARK: S4, the waiting notice
 
     func testAMeetingWaitsForTheMacByName() {
-        XCTAssertEqual(MeetingProcessingSetting.waitingNotice(hostName: "Studio", reachable: false), "Waiting for Studio to make the transcript.")
-        XCTAssertEqual(MeetingProcessingSetting.waitingNotice(hostName: "Studio", reachable: true), "Studio is making the transcript.")
         XCTAssertEqual(MeetingProcessing.need(processedBy: nil, jobHost: "node_a", node: "node_phone"), .waiting(forNode: "node_a"))
     }
 

@@ -198,8 +198,6 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(activity.ended, 0)
         recorder.processing("another", .saved, final: true)
         XCTAssertEqual(activity.ended, 0, "a report for another recording changes nothing")
-        recorder.processing(id, .transcribingOnPhone, final: false)
-        XCTAssertEqual(activity.updates.last?.phase, .transcribingOnPhone)
         recorder.processing(id, .saved, final: true)
         XCTAssertEqual(activity.ended, 1)
         XCTAssertEqual(activity.last?.phase, .saved)
@@ -405,7 +403,6 @@ final class MeetingRecorderActivityTests: XCTestCase {
     func testAQueuedRecordingEndsQueuedWhenAFinishedDrainLeavesIt() async throws {
         let rig = rig()
         try await recordAndStop(rig)
-        rig.recorder.processing(try XCTUnwrap(rig.queue.pending.first?.id), .transcribingOnPhone, final: false)
         XCTAssertEqual(rig.activity.ended, 0)
         rig.recorder.drained()
         XCTAssertEqual(rig.activity.ended, 1)

@@ -1,25 +1,9 @@
-#if canImport(CryptoKit)
-import CryptoKit
-#endif
 import XCTest
 @testable import IronPetKit
 
-private struct OneSentence: SpeechTranscribing {
-    func transcribe(samples: [Float]) async throws -> [TimedSegment] { [TimedSegment(start: 1, end: 5, text: "We ship on Friday.")] }
-}
-
-private struct Keys: AgentKeyProviding {
-    func apiKey(for provider: AgentProvider) -> String? { "key" }
-}
-
-private let reply = """
-    data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Ship Friday."},"finish_reason":"stop"}]}
-
-    data: [DONE]
-
-    """
-
 /// #919: the notes of a recording on the phone.
+///
+/// A recording the app died in keeps its notes next to its chunks and goes out when the server answers.
 final class MeetingNotesPhoneTests: XCTestCase {
     private var directory: URL!
     private let notes = "- budget is 40k\n- Ana owns the launch"
@@ -32,24 +16,15 @@ final class MeetingNotesPhoneTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
     private var queue: MeetingRecordingQueue { MeetingRecordingQueue(folder: directory.appendingPathComponent("queue")) }
-    private var store: LocalMeetingStore { LocalMeetingStore(database: StandaloneDatabase(directory: directory)) }
 
-    private func processor(_ store: LocalMeetingStore, transport: ScriptedTransport?) -> LocalMeetingProcessor {
-        let queue = queue
-        let routing = ModelRouting(chat: AgentConfig(provider: .compatible, model: "m", baseURL: URL(string: "https://llm.example.com/v1")))
-        return LocalMeetingProcessor(directory: directory.appendingPathComponent("work"), meetings: store, transcriber: OneSentence(),
-                                     diarizer: nil,
-                                     makeSummarizer: { transport.map { MeetingSummarizer(transport: $0, keys: Keys(), routing: routing) } },
-                                     notes: { queue.notes($0) })
-    }
-
-    private func lastMessage(_ transport: ScriptedTransport) throws -> String {
-        let messages = try XCTUnwrap(transport.body(0)["messages"] as? [[String: Any]])
-        return try XCTUnwrap(messages.last?["content"] as? String)
-    }
-
-    /// S2 and S8: the app dies while it records. A new queue closes the recording, and the meeting and its summary request have the notes.
-    func testNotesSurviveTheAppBeingKilledAndAreInTheSummaryRequest() async throws {
+    /// S2 and S8: the app dies while it records. A new queue closes the recording, keeps the notes, and sends the chunk once the server answers.
+    func testNotesSurviveTheAppBeingKilled() async throws {
+        final class Server: MeetingRecordingTransport, @unchecked Sendable {
+            private(set) var chunks: [Int] = []
+            private(set) var completed: [Int] = []
+            func sendRecordingChunk(id: String, index: Int, data: Data) async throws { chunks.append(index) }
+            func completeRecording(id: String, count: Int, startedAt: Date) async throws { completed.append(count) }
+        }
         let first = queue
         let id = try first.begin().id
         _ = try first.append(id, wav: AudioFixture.wav(seconds: 30))
@@ -58,43 +33,16 @@ final class MeetingNotesPhoneTests: XCTestCase {
         let relaunched = queue
         relaunched.closeInterrupted()
         XCTAssertEqual(relaunched.notes(id), notes)
-        let store = store
-        let transport = ScriptedTransport([reply])
-        let completed = await relaunched.drain(using: processor(store, transport: transport))
+        let server = Server()
+        let completed = await relaunched.drain(using: server)
         XCTAssertEqual(completed, 1)
-        XCTAssertEqual(store.meetings().first?.notes, notes)
-        let message = try lastMessage(transport)
-        XCTAssertTrue(message.hasSuffix("Notes:\n\n" + notes))
-        XCTAssertTrue(message.contains("cover the point of every note"))
+        XCTAssertEqual(server.chunks, [0])
+        XCTAssertEqual(server.completed, [1])
     }
 
-    /// S5: blank notes leave the request byte for byte as it was.
-    func testBlankNotesLeaveTheRequestAsItWas() async throws {
-        let before = ScriptedTransport([reply]), blank = ScriptedTransport([reply])
-        let routing = ModelRouting(chat: AgentConfig(provider: .compatible, model: "m", baseURL: URL(string: "https://llm.example.com/v1")))
-        _ = try await MeetingSummarizer(transport: before, keys: Keys(), routing: routing).summarize(transcript: "Anna: ship it.")
-        _ = try await MeetingSummarizer(transport: blank, keys: Keys(), routing: routing).summarize(transcript: "Anna: ship it.", notes: " \n")
-        XCTAssertEqual(try lastMessage(blank), "Transcript:\n\nAnna: ship it.")
-        XCTAssertEqual(try lastMessage(before), try lastMessage(blank))
-        let systems = try [before, blank].map { try XCTUnwrap(($0.body(0)["messages"] as? [[String: Any]])?.first?["content"] as? String) }
-        XCTAssertEqual(systems[0], systems[1])
-    }
-
-    func testARecordingWithNotesAndNoAudioIsStillSaved() async throws {
-        let queue = queue
-        let id = try queue.begin().id
-        queue.setNotes(id, notes)
-        queue.stop(id)
-        let store = store
-        _ = await queue.drain(using: processor(store, transport: nil))
-        XCTAssertEqual(store.meetings().first?.notes, notes)
-        XCTAssertEqual(store.meetings().first?.summaryError, "No audio was recorded.")
-        XCTAssertTrue(queue.pending.isEmpty)
-    }
-
-    /// The Mac's endpoint needs audio and carries no notes, so a notes-only recording sent there is dropped, not sent as 0 chunks.
-    func testANotesOnlyRecordingIsNotSentToAMacTransport() async throws {
-        struct Mac: MeetingRecordingTransport {
+    /// The server's endpoint needs audio and carries no notes, so a notes-only recording sent there is dropped, not sent as 0 chunks.
+    func testANotesOnlyRecordingIsNotSentToTheServer() async throws {
+        struct Server: MeetingRecordingTransport {
             func sendRecordingChunk(id: String, index: Int, data: Data) async throws {}
             func completeRecording(id: String, count: Int, startedAt: Date) async throws { XCTFail("sent \(count) chunks") }
         }
@@ -102,7 +50,7 @@ final class MeetingNotesPhoneTests: XCTestCase {
         let id = try queue.begin().id
         queue.setNotes(id, notes)
         queue.stop(id)
-        let completed = await queue.drain(using: Mac())
+        let completed = await queue.drain(using: Server())
         XCTAssertEqual(completed, 0)
         XCTAssertTrue(queue.pending.isEmpty)
     }

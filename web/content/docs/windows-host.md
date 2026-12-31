@@ -65,7 +65,7 @@ A code works once.
 
 An iPhone pairs over HTTPS and pins the server's certificate. The phone front, `ironpet-front`, does the TLS part. The desktop app starts it while **Settings, Devices, Remote API** is on, ends TLS with the server's certificate and forwards the traffic to the server on `127.0.0.1`. The server never listens on the network. The phone port is in the table above.
 
-The front keeps running when you quit the app, so a phone still reaches the server. **Quit and stop the server** stops it too. The front announces itself on the local network as `_ironpet._tcp`, with the computer's name, so the iPhone lists this computer under **Pair a computer** and finds it again after its address changes. The announcement holds the name, the port and the server's node id, and nothing secret. The iPhone still needs your approval on the server. On a Mac, macOS asks once whether the app may use the local network.
+The front keeps running when you quit the app, so a phone still reaches the server. **Quit and stop the server** stops it too. The front announces itself on the local network as `_ironpet._tcp`, with the computer's name, so the iPhone lists this computer under **Pair with another server** and finds it again after its address changes. The announcement holds the name, the port and the server's node id, and nothing secret. The iPhone still needs your approval on the server. On a Mac, macOS asks once whether the app may use the local network.
 
 To pair a phone, give the app the pairing link the host printed. It prints the link for the phone, with this computer's address, the phone port and the certificate's fingerprint:
 

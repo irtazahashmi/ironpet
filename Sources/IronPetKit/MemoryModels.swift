@@ -66,6 +66,15 @@ public struct RemoteMemoryFact: Codable, Equatable, Hashable, Identifiable, Send
     }
 }
 
+/// What `POST /v1/memory/facts` and `/facts/:ref/edit` answer. An edit leaves `page` out.
+public struct RemoteMemoryNoteRef: Codable, Equatable, Sendable {
+    public var ref: String
+    public var page: String?
+    public var text: String
+
+    public init(ref: String, page: String? = nil, text: String) { self.ref = ref; self.page = page; self.text = text }
+}
+
 public struct RemoteMemoryLink: Codable, Equatable, Hashable, Identifiable, Sendable {
     /// The linked page's `page_` ref.
     public var id: String
@@ -177,6 +186,19 @@ extension IronPetClient {
 
     public func pinMemoryFact(id: String, pinned: Bool) async throws {
         try await post(APIPath.memoryFactPin(id), json: ["pinned": pinned])
+    }
+
+    /// Adds a note to a page (`me` is the About me page). `id` is a `claim_` id the phone made when it queued the note, so a delivery
+    /// that is sent twice adds one note. The answer is the note's ref.
+    public func addMemoryNote(page: String, text: String, id: String? = nil) async throws -> RemoteMemoryNoteRef {
+        var json: [String: Any] = ["page": page, "text": text]
+        if let id { json["id"] = id }
+        return try await post(RemoteMemoryNoteRef.self, APIPath.memoryFacts, json: json)
+    }
+
+    /// Replaces a note's text.
+    public func editMemoryNote(ref: String, text: String) async throws -> RemoteMemoryNoteRef {
+        try await post(RemoteMemoryNoteRef.self, APIPath.memoryFactEdit(ref), json: ["text": text])
     }
 
     public func forgetMemoryFact(id: String) async throws { _ = try await perform(request("DELETE", APIPath.memoryFact(id))) }

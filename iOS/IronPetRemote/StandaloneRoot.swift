@@ -1,69 +1,28 @@
 import IronPetKit
 import SwiftUI
 
-/// The phone's chat once it is set up. A phone session, one that talks to the phone's own agent, is the same chat screen as a computer's
-/// session (`ChatView`). A session of a reachable Mac is a chat with that Mac (mockup 02), which brings its own navigation. Any other
-/// synced session shows read-only (mockup 03).
+/// The chat of a paired phone. A session of a reachable Mac is a chat with that Mac (mockup 02), which brings its own navigation. Any
+/// other synced session shows read-only (mockup 03). With nothing picked from the Chats list, the chat is the paired Mac's own.
 struct StandaloneContent: View {
     let agent: StandaloneAgentModel
-    let voice: VoiceModel
     let sync: StandaloneSync
-    var openSettings: (() -> Void)?
+    let pairing: PairedDevice
 
     var body: some View {
-        if let target = sync.macChats.open {
-            // The Mac's own chat or one of its agents, opened from the Chats list.
-            MacOwnChatView(agent: agent, sync: sync, target: target)
-                .id("\(target.key)-\(target.pairing.token.hashValue)")
-        } else if let session = agent.syncedSession {
+        if let session = agent.syncedSession, sync.macChats.open == nil {
             let devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current)
-            if case .online(let pairing) = devices.access(owner: session.owner) {
-                MacSessionChatView(agent: agent, sync: sync, session: session, pairing: pairing, device: devices.device(session.owner).label)
-                    .id("\(session.id)-\(pairing.deviceID)-\(pairing.token.hashValue)")
+            if case .online(let online) = devices.access(owner: session.owner) {
+                MacSessionChatView(agent: agent, sync: sync, session: session, pairing: online, device: devices.device(session.owner).label)
+                    .id("\(session.id)-\(online.deviceID)-\(online.token.hashValue)")
             } else {
                 NavigationStack { SyncedSessionView(agent: agent, sync: sync, session: session) }
             }
         } else {
-            PhoneSessionChatView(agent: agent, voice: voice, sync: sync, openSettings: openSettings)
+            // The Mac's own chat or one of its agents, opened from the Chats list. Without one picked, the paired Mac's own chat.
+            let target = sync.macChats.open ?? MacChatTarget(pairing: pairing, agentID: nil)
+            MacOwnChatView(agent: agent, sync: sync, target: target)
+                .id("\(target.key)-\(target.pairing.token.hashValue)")
         }
-    }
-}
-
-/// A chat with the agent on this phone, in the screen a computer's session uses. The phone's agent answers the same routes the Mac does
-/// (`PhoneChatServer`), so the transcript, the composer, scrolling, stop, markdown and the speaker button are the shared ones. What the
-/// agent cannot do yet, reading attachments, is left out of the composer.
-struct PhoneSessionChatView: View {
-    let agent: StandaloneAgentModel
-    let voice: VoiceModel
-    let sync: StandaloneSync
-    /// Opens Settings, where the API key and the model are. Nil when the screen has no Settings to open.
-    var openSettings: (() -> Void)?
-    @State private var showsHistory = false
-    @State private var avatar: CGImage?
-
-    var body: some View {
-        let chat = agent.phoneChat
-        ChatView(model: chat, avatar: avatar, petName: agent.pet.name, showChats: { showsHistory = true }, openSettings: agent.canChat ? nil : openSettings)
-            .environment(voice)
-            .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync) }
-            .onAppear {
-                // Dictation lands in the box, where the user can fix it before sending, and a spoken message goes in as the Mac's does.
-                voice.onTranscript = { text, mode in if mode == .draft { chat.insertDictation(text) } }
-                voice.onSend = { chat.voiceEvent($0) }
-                voice.hasComposerContent = { chat.hasComposerContent }
-                voice.hasEarlierMessages = { chat.hasEarlierMessages }
-                voice.replyText = { id in chat.items.first { $0.id == id }?.text }
-                chat.isVoiceMode = { voice.voiceModeOn }
-                avatar = StandalonePet.bundled().first { $0.id == agent.pet.id }?.face
-                // A tool line that ran on a Mac says so, as in a session of a computer.
-                chat.ranOnLabels = sync.sessionDevices(thisDevice: PhoneDeviceName().current).ranOnLabels(sessionOwner: nil)
-                agent.speech.refresh()
-                chat.start()
-            }
-            .onDisappear { voice.stop(); chat.stop() }
-            // A container, so the notice and the rows keep their own identifiers under this one.
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("standalone-chat")
     }
 }
 
@@ -92,7 +51,7 @@ struct SyncedSessionView: View {
                     }
                 }.padding(16)
             }.defaultScrollAnchor(.bottom)
-            SessionNotice(text: notice, symbol: device.symbol, newChat: { agent.newConversation() })
+            SessionNotice(text: notice, symbol: device.symbol, newChat: { agent.closeSyncedSession() })
             // The input stays where it is, dimmed, as in mockup 03.
             TextField("Message", text: .constant(""), axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
                 .disabled(true).padding(12).accessibilityIdentifier("standalone-input")
@@ -107,7 +66,6 @@ struct SyncedSessionView: View {
                         Text(session.title).accessibilityIdentifier("chat-session-title")
                         Label(device.name, systemImage: device.symbol).accessibilityIdentifier("chat-session-device")
                     }
-                    Button("New conversation", systemImage: SharedSymbols.newChat) { agent.newConversation() }
                     Button("Chats", systemImage: SharedSymbols.history) { showsHistory = true }.accessibilityIdentifier("standalone-history-button")
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("standalone-menu")
             }

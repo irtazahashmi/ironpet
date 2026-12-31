@@ -30,7 +30,7 @@ final class StandaloneMacChatTests: XCTestCase {
     }
 
     private func phone() -> (agent: StandaloneAgentModel, model: AppModel) {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         return (agent, AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults))
     }
 
@@ -47,7 +47,7 @@ final class StandaloneMacChatTests: XCTestCase {
     /// A Mac that answers its sync gives the tabs the time of the sync and no strip.
     func testASyncThatWorksShowsTheTimeAndNoStrip() async throws {
         let (agent, model) = phone()
-        let sync = StandaloneSync(model: model, database: agent.database)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         sync.start()
         defer { sync.stop() }
         try await waitUntil { sync.health.lastSync != nil }
@@ -65,7 +65,7 @@ final class StandaloneMacChatTests: XCTestCase {
         try agent.database.peers.recordSuccess(try XCTUnwrap(pairing.peerRecord), at: hourAgo)
         server.stop()
 
-        let sync = StandaloneSync(model: model, database: agent.database)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         XCTAssertEqual(sync.health.lastSync.map { Int($0.timeIntervalSince1970) }, Int(hourAgo.timeIntervalSince1970), "a launch starts from the saved time")
         XCTAssertEqual(sync.health.updatedText(), "Updated 1 h ago")
         XCTAssertFalse(sync.health.stripVisible, "nothing failed yet")
@@ -91,35 +91,17 @@ final class StandaloneMacChatTests: XCTestCase {
         XCTAssertNil(health.failingSince, "no run yet changes nothing")
     }
 
-    /// A leaving Mac that cannot be reached does not show the strip: the strip is for the server, the one computer the phone is paired with.
-    func testALeavingMacThatIsAwayKeepsTheStripAway() async throws {
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
-        let away = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_away", deviceID: "away",
-                                nodeID: "node_00000000000000aa", name: "Away Mac")
-        let store = MemoryCredentialStore(away)
-        try store.save(pairing)
-        let model = AppModel(store: store, resumeDefaults: defaults)
-        XCTAssertEqual(model.leaving.map(\.deviceID), ["away"])
-        let sync = StandaloneSync(model: model, database: agent.database)
-        sync.health.stripDelay = .milliseconds(10)
-        sync.start()
-        defer { sync.stop() }
-        try await waitUntil { !sync.isReachable(deviceID: "away") && sync.isReachable(deviceID: server.deviceID) && sync.health.lastSync != nil }
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertNil(sync.health.failingSince)
-        XCTAssertFalse(sync.health.stripVisible)
-    }
-
     /// Removing the last Mac that failed takes the strip with it, and closes the Mac chat that was open on it.
     func testRemovingTheMacClearsTheStripAndItsOpenChat() async throws {
         let (agent, model) = phone()
         server.stop()
-        let sync = StandaloneSync(model: model, database: agent.database)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         sync.health.stripDelay = .milliseconds(10)
         sync.start()
         try await waitUntil { sync.health.stripVisible }
         sync.macChats.show(MacChatTarget(pairing: pairing, agentID: nil))
-        await sync.remove(deviceID: server.deviceID)
+        model.removePairing(deviceID: server.deviceID)
+        sync.followPairing()
         XCTAssertFalse(sync.health.stripVisible)
         XCTAssertNil(sync.health.failingSince)
         XCTAssertNil(sync.macChats.open)
@@ -132,21 +114,18 @@ final class StandaloneMacChatTests: XCTestCase {
         MacChats.Mac(pairing: pairing, reachable: reachable, agents: agents)
     }
 
-    /// A Mac that answers offers its own chat, a Mac that runs several agents offers each, and the phone's agent follows when it is on.
-    func testTheChoicesAreTheMacsChatTheMacsAgentsAndThePhone() {
-        let own = MacChats.choices(macs: [mac()], phoneAgentOn: true, phoneName: "iPhone", macChatName: "Ghost")
-        XCTAssertEqual(own.map(\.option.target), [.macDefault, .phone])
-        XCTAssertEqual(own.map(\.mac?.deviceID), [server.deviceID, nil])
-        XCTAssertEqual(own.map(\.option.deviceName), [server.macName, "iPhone"])
+    /// A Mac that answers offers its own chat, a Mac that runs several agents offers each, and the phone is never offered (S5b).
+    func testTheChoicesAreTheMacsChatAndTheMacsAgents() {
+        let own = MacChats.choices(macs: [mac()], macChatName: "Ghost")
+        XCTAssertEqual(own.map(\.option.target), [.macDefault])
+        XCTAssertEqual(own.map(\.mac.deviceID), [server.deviceID])
+        XCTAssertEqual(own.map(\.option.deviceName), [server.macName])
 
-        let several = MacChats.choices(macs: [mac(agents: [.init(id: "a1", name: "Scout"), .init(id: "a2", name: "Ghost")])],
-                                       phoneAgentOn: false, phoneName: "iPhone", macChatName: "Ghost")
+        let several = MacChats.choices(macs: [mac(agents: [.init(id: "a1", name: "Scout"), .init(id: "a2", name: "Ghost")])], macChatName: "Ghost")
         XCTAssertEqual(several.map(\.option.target), [.macAgent("a1"), .macAgent("a2")])
         XCTAssertEqual(Set(several.map(\.id)).count, 2, "each choice has its own id")
 
-        XCTAssertEqual(MacChats.choices(macs: [mac(reachable: false)], phoneAgentOn: true, phoneName: "iPhone", macChatName: "Ghost")
-            .map(\.option.target), [.phone], "a Mac that does not answer offers nothing")
-        XCTAssertEqual(MacChats.choices(macs: [mac(reachable: false)], phoneAgentOn: false, phoneName: "iPhone", macChatName: "Ghost").count, 0)
+        XCTAssertEqual(MacChats.choices(macs: [mac(reachable: false)], macChatName: "Ghost").count, 0, "a Mac that does not answer offers nothing")
     }
 
     /// A Mac with one agent, or with no agent list, offers its own chat only. One with several offers them.

@@ -72,7 +72,6 @@ final class WhisperEngineTests: XCTestCase {
         XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("slower"), "the row warns about speed")
         XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("memory"), "and about memory")
         XCTAssertEqual(SpeechModelID(rawValue: "whisper-large-v3"), .whisperLargeV3)
-        XCTAssertEqual(PhoneVoiceSettings().transcriptionModel, .parakeetUltra)
         XCTAssertEqual(SpeechModelID(rawValue: "whisper-turbo"), .whisperTurbo)
     }
 
@@ -143,13 +142,4 @@ final class WhisperEngineTests: XCTestCase {
         XCTAssertEqual(segments.map(\.text), ["parakeet"])
     }
 
-    func testTheSettingsDecodeWithoutTheEngineKeyAndKeepParakeet() throws {
-        let old = Data(#"{"spokenReplies":false,"dictationLanguage":"serbian"}"#.utf8)
-        let settings = try JSONDecoder().decode(PhoneVoiceSettings.self, from: old)
-        XCTAssertEqual(settings.transcriptionModel, .parakeetUltra)
-        var chosen = PhoneVoiceSettings()
-        chosen.transcriptionModel = .whisperTurbo
-        let again = try JSONDecoder().decode(PhoneVoiceSettings.self, from: JSONEncoder().encode(chosen))
-        XCTAssertEqual(again.transcriptionModel, .whisperTurbo)
-    }
 }

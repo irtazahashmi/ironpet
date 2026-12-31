@@ -44,7 +44,7 @@ final class AlertsOfflineTests: XCTestCase {
         let name = "alerts-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         try agent.database.apply(changes("al-ci", title: "Build 42") + changes("al-pr", title: "Review waits", mood: "needsInput", canAsk: false)
                                  + changes("al-other", title: "Elsewhere", node: "node_00000000000000bb"))
         return agent
@@ -55,7 +55,7 @@ final class AlertsOfflineTests: XCTestCase {
 
     private func model(_ agent: StandaloneAgentModel, node: String?, actions: IronPetClient?) -> AlertsModel {
         let model = AlertsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalAlerts(database: agent.database, node: { node })
+        model.local = PhoneAlerts(database: agent.database, queue: PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test"), node: { node })
         model.localOnly = true
         model.actions = actions
         return model
@@ -73,7 +73,7 @@ final class AlertsOfflineTests: XCTestCase {
         XCTAssertEqual(model.alerts.first { $0.id == "al-ci" }?.title, "Build 42")
         XCTAssertNil(model.lastError, "the list never asked the Mac")
 
-        let relaunched = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: UserDefaults(suiteName: "alerts-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "alerts-offline-\(UUID().uuidString)")!), directory: directory)
         let again = self.model(relaunched, node: mac, actions: unreachable)
         await again.reload()
         XCTAssertEqual(Set(again.alerts.map(\.id)), ["al-ci", "al-pr"])
@@ -110,7 +110,7 @@ final class AlertsOfflineTests: XCTestCase {
 
     // MARK: S2
 
-    /// S2: dismissing needs no answer from the Mac. The alert goes at once, and the phone's log holds the delete the next sync sends.
+    /// S2: dismissing needs no answer from the Mac. The alert goes at once, and a dismiss waits in the queue for the next run.
     func testDismissWorksWithTheMacUnreachable() async throws {
         let agent = try syncedPhone()
         let model = model(agent, node: mac, actions: unreachable)
@@ -118,9 +118,10 @@ final class AlertsOfflineTests: XCTestCase {
         await model.dismiss(try XCTUnwrap(model.alerts.first { $0.id == "al-ci" }))
         XCTAssertEqual(model.alerts.map(\.id), ["al-pr"])
         XCTAssertNil(model.lastError)
-        let sent = try agent.database.changes().filter { $0.op == .delete }
-        XCTAssertEqual(sent.map(\.op), [.delete])
-        XCTAssertEqual(sent.map(\.recordID), ["\(mac)/al-ci"])
+        XCTAssertTrue(try agent.database.changes().filter { $0.op == .delete }.isEmpty, "the phone writes nothing into the change log")
+        let queue = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test")
+        XCTAssertEqual(queue.pending.map(\.kind), [.dismissAlert])
+        XCTAssertEqual(queue.pending.map(\.target), ["al-ci"])
 
         await model.dismissAll()
         XCTAssertTrue(model.alerts.isEmpty)

@@ -20,16 +20,9 @@ extension XCUIApplication {
 }
 
 extension XCUIApplication {
-    /// Taps Pair and closes the summary that the first sync with the mock Mac shows over the tabs. A sheet hides the tab bar from the
-    /// accessibility tree, so a test that looks for a tab straight after pairing fails on a slow runner. The wait ends as soon as the
-    /// summary is there, and a run that shows none pays the full `timeout`, so it stays short.
-    func tapPairAndCloseSummary(timeout: TimeInterval = 8) {
+    /// Taps Pair. The tabs open on the first pull, with no sheet over them.
+    func tapPairAndCloseSummary() {
         buttons["pair-button"].tap()
-        let done = buttons["pairing-summary-done"]
-        if done.appears(timeout: timeout) {
-            done.tap()
-            _ = done.vanishes(timeout: 10)
-        }
     }
 }
 

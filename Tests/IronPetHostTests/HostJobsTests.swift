@@ -82,7 +82,7 @@ final class HostJobsTests: XCTestCase {
     private func startHost() async throws -> HostApp {
         let clock = clock
         let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "Jobs host", autoAllowPairing: true),
-                              spawner: spawner, now: { clock.date })
+                              spawner: spawner, secrets: HostVoiceSyncTests.secrets, now: { clock.date })
         try await app.start()
         // The tests tick the jobs themselves on the fake clock, so the real timers stay off.
         app.hostJobs.stop()

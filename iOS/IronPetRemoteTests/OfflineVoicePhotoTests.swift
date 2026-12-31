@@ -143,10 +143,15 @@ final class OfflineVoicePhotoTests: XCTestCase {
         XCTAssertTrue(waiting?.isWaiting == true)
         XCTAssertTrue(waiting?.isVoice == true)
         XCTAssertEqual(waiting?.audio?.count, 32_000, "the whole recording is kept")
-        XCTAssertEqual(chat.displayItems.last?.text, "Transcribing…")
+        XCTAssertEqual(chat.displayItems.last?.text, "Waiting to transcribe", "the server has not heard it yet")
+        XCTAssertEqual(OutgoingLook(try! XCTUnwrap(waiting)).accessibilityValue, "Waiting to transcribe")
         XCTAssertEqual(store.records.first?.audioName != nil, true, "the recording is saved to a file")
         XCTAssertFalse(chat.awaitingReply)
         XCTAssertTrue(socket.sent.isEmpty)
+
+        let relaunched = chatModel(online: true, socket: socket, store: store)
+        XCTAssertEqual(relaunched.displayItems.last?.text, "Waiting to transcribe", "the note and its words survive a relaunch")
+        XCTAssertEqual(relaunched.outbox.first?.audio?.count, 32_000)
 
         channel.down = false
         socket.setOpen(true)

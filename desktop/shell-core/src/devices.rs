@@ -11,6 +11,9 @@ use crate::pages::PagesHost;
 pub const SCREEN_TEXT_HELP: &str =
     "Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.";
 
+/// The kinds of device the list shows: the clients of the server. A `mac` row is a peer server or its hidden token row.
+const CLIENT_KINDS: [&str; 3] = ["phone", "windows", "watch"];
+
 /// What the list says when the host has no paired devices.
 pub const NO_DEVICES: &str = "No device is paired with this host.";
 
@@ -159,9 +162,7 @@ pub struct DevicesModel {
     /// This app runs on the server's own computer or holds Full control, so it may give and take back Full control. Read with the list.
     same_machine: bool,
     pub pairing_error: Option<String>,
-    /// The machines the Background jobs picker lists, or the host's refusal.
-    pub job_hosts: Option<Result<JobHosts, String>>,
-    /// The line under Pair with a code or Pair with another Mac.
+    /// The line under Pair with a code.
     pub pair_note: Option<(bool, String)>,
 }
 
@@ -219,7 +220,7 @@ impl DevicesModel {
         match host.devices() {
             Ok(devices) => {
                 self.same_machine = host.same_machine();
-                self.devices = devices;
+                self.devices = devices.into_iter().filter(|d| CLIENT_KINDS.contains(&d.kind.as_str())).collect();
                 self.sort();
                 self.loaded = true;
                 self.message = None;
@@ -305,30 +306,10 @@ impl DevicesModel {
         }
     }
 
-    pub fn load_job_hosts(&mut self, host: &dyn PagesHost) {
-        self.job_hosts = Some(host.job_host());
-    }
-
-    /// Makes a machine the background jobs host.
-    pub fn pick_job_host(&mut self, host: &dyn PagesHost, node: &str) {
-        self.job_hosts = Some(host.set_job_host(node));
-    }
-
     /// Hands a phone's six digits to the host. The line to show goes in `pair_note`, true when a phone matched.
     pub fn submit_code(&mut self, host: &dyn PagesHost, code: &str) {
         self.pair_note = Some(match host.devices_short_code(code.trim()) {
             Ok((matched, message)) => (matched, message),
-            Err(e) => (false, e),
-        });
-    }
-
-    /// Pairs the host to another Mac with its pairing link. Blocks until the other Mac allows it or the host gives up.
-    pub fn pair_mac(&mut self, host: &dyn PagesHost, link: &str) {
-        self.pair_note = Some(match host.devices_pair_mac(link.trim()) {
-            Ok(name) => {
-                self.load(host);
-                (true, format!("Paired with {name}."))
-            }
             Err(e) => (false, e),
         });
     }
@@ -523,15 +504,26 @@ mod tests {
     }
 
     #[test]
-    fn pairing_with_a_code_or_a_mac_and_the_job_host_show_the_hosts_refusals() {
+    fn pairing_with_a_code_shows_the_hosts_refusal() {
         let host = host();
         let mut model = DevicesModel::new();
         model.submit_code(&host, " 123456 ");
         assert_eq!(model.pair_note, Some((false, "Pairing is not available on this host.".into())));
-        model.pair_mac(&host, "ironpet://pair?u=x");
-        assert_eq!(model.pair_note, Some((false, "Syncing with another Mac is not available on this host.".into())));
-        model.load_job_hosts(&host);
-        assert_eq!(model.job_hosts, Some(Err("The background jobs host is not available on this host.".into())));
+    }
+
+    #[test]
+    fn mac_rows_of_a_server_are_not_listed_but_phones_windows_and_watches_are() {
+        let host = host();
+        {
+            let mut list = host.devices.borrow_mut();
+            list.push(device("m1", "Studio", "mac", false, false));
+            list.push(device("m2", "peer-token", "mac", false, false));
+            list.push(device("w1", "Watch", "watch", false, false));
+        }
+        let mut model = DevicesModel::new();
+        model.load(&host);
+        let titles: Vec<String> = model.rows(NOW).into_iter().map(|r| r.title).collect();
+        assert_eq!(titles, ["This PC", "Ana's iPhone", "Watch", "Work iPhone"]);
     }
 
     #[test]

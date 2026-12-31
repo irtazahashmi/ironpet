@@ -123,6 +123,25 @@ final class PhoneToolChannelTests: XCTestCase {
         XCTAssertTrue(text?.contains("Standup") == true, text ?? "")
     }
 
+    /// S5c of #1392: the phone offers the server the calendar and reminders and nothing else.
+    func testTheCalendarToolsAreTheOnlyToolsTheHostLists() async throws {
+        let reply = await host(CalendarTools.all(StubCalendar())).answer(["kind": "tools.list", "id": "7"])
+        let frame = try XCTUnwrap(reply.flatMap(PhoneToolWire.decode))
+        let names = (frame["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
+        XCTAssertEqual(names, ["calendar_events", "reminder_add"])
+    }
+
+    func testTheCalendarToolsPassTheRefusalOfThePermissionPromptBack() async throws {
+        struct Refused: DeviceCalendarHost {
+            func events(from start: Date, to end: Date) async throws -> [CalendarEntry] { throw AgentError("Calendar access is off. Turn it on in Settings.") }
+            func addReminder(title: String, due: Date?) async throws {}
+        }
+        let reply = await host(CalendarTools.all(Refused())).answer(["kind": "tools.call", "id": "8", "name": "calendar_events", "arguments": ["days": 2]])
+        let result = try XCTUnwrap(reply.flatMap(PhoneToolWire.decode)?["result"] as? [String: Any])
+        XCTAssertEqual(result["isError"] as? Bool, true)
+        XCTAssertTrue((((result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "").contains("Calendar access"))
+    }
+
     func testAChannelAnswersEachRequestAndStopsWhenTheSocketCloses() async throws {
         let transport = FakeToolTransport()
         let channel = PhoneToolChannel(transport: transport, host: host())

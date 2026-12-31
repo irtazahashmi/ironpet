@@ -23,23 +23,14 @@ final class MeetingProcessingReportTests: XCTestCase {
         func completeRecording(id: String, count: Int, startedAt: Date) async throws { if fails { throw URLError(.notConnectedToInternet) } }
     }
 
-    private func wrap(_ place: MeetingProcessingReport.Place, fails: Bool = false) -> (MeetingProcessingReport, Log) {
+    private func wrap(fails: Bool = false) -> (MeetingProcessingReport, Log) {
         let log = Log()
-        return (MeetingProcessingReport(transport: Transport(fails: fails), place: place) { log.add(Step(id: $0, stage: $1, final: $2)) }, log)
+        return (MeetingProcessingReport(transport: Transport(fails: fails)) { log.add(Step(id: $0, stage: $1, final: $2)) }, log)
     }
 
     // S4
-    func testThePhoneReportsTranscribingWhileItWorksAndSavedWhenItIsDone() async throws {
-        let (transport, log) = wrap(.phone)
-        try await transport.sendRecordingChunk(id: "r", index: 0, data: Data())
-        try await transport.completeRecording(id: "r", count: 1, startedAt: Date())
-        XCTAssertEqual(log.all, [Step(id: "r", stage: .transcribingOnPhone, final: false), Step(id: "r", stage: .transcribingOnPhone, final: false),
-                                 Step(id: "r", stage: .saved, final: true)])
-    }
-
-    // S4
-    func testTheMacReportsNothingUntilItHoldsTheWholeRecording() async throws {
-        let (transport, log) = wrap(.mac)
+    func testItReportsNothingUntilTheServerHoldsTheWholeRecording() async throws {
+        let (transport, log) = wrap()
         try await transport.sendRecordingChunk(id: "r", index: 0, data: Data())
         XCTAssertEqual(log.all, [])
         try await transport.completeRecording(id: "r", count: 1, startedAt: Date())
@@ -48,7 +39,7 @@ final class MeetingProcessingReportTests: XCTestCase {
 
     // S4
     func testAFailureReportsQueuedAndStillThrowsSoTheQueueTriesAgain() async {
-        let (transport, log) = wrap(.mac, fails: true)
+        let (transport, log) = wrap(fails: true)
         do { try await transport.completeRecording(id: "r", count: 1, startedAt: Date()); XCTFail("it must throw") } catch {}
         XCTAssertEqual(log.all, [Step(id: "r", stage: .queued, final: false)])
     }

@@ -204,8 +204,23 @@ public final class IronPetClient: @unchecked Sendable {
 
     /// Adds an item the user typed in the Inbox form. `due` is `yyyy-MM-dd`. The Mac answers the item as the list shows it. A Mac from
     /// before labels answers 404, and the caller says the Mac needs an update.
-    public func addSuggestion(title: String, notes: String, due: String?, labels: [String]) async throws -> RemoteSuggestion {
-        try await post(RemoteSuggestion.self, APIPath.manualSuggestion, json: Self.formJSON(title: title, notes: notes, due: due, labels: labels))
+    /// `id` is a stable `inbox_` id the phone made when it queued the item. The Mac answers the item it already made for that id, so a
+    /// delivery that is sent twice adds one item. A Mac from before client ids ignores it and adds the item under its own id.
+    public func addSuggestion(title: String, notes: String, due: String?, labels: [String], id: String? = nil) async throws -> RemoteSuggestion {
+        var json = Self.formJSON(title: title, notes: notes, due: due, labels: labels)
+        if let id { json["id"] = id }
+        return try await post(RemoteSuggestion.self, APIPath.manualSuggestion, json: json)
+    }
+
+    /// Changes only the fields that are not nil. `due` is `.some(nil)` to clear the date and nil to keep it. A Mac from before partial
+    /// edits answers 400 when `title` is missing, so a caller that talks to an older Mac sends the title too.
+    public func changeSuggestion(id: String, title: String? = nil, notes: String? = nil, due: String?? = nil, labels: [String]? = nil) async throws -> RemoteSuggestion {
+        var json: [String: Any] = [:]
+        if let title { json["title"] = title }
+        if let notes { json["notes"] = notes }
+        if let due { json["due"] = due ?? "" }
+        if let labels { json["labels"] = labels }
+        return try await post(RemoteSuggestion.self, APIPath.editSuggestion(id), json: json)
     }
 
     /// Replaces an open item's title, description, due date and labels. A nil `due` clears the date.

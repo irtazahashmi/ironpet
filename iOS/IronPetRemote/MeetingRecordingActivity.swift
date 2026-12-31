@@ -4,7 +4,7 @@ import Foundation
 
 /// What a room recording is doing, as the Live Activity shows it.
 enum MeetingPhase: String, Codable, Hashable {
-    case recording, interrupted, saving, queued, transcribingOnPhone, sentToMac, saved, failed
+    case recording, interrupted, saving, queued, sentToMac, saved, failed
 
     var title: LocalizedStringResource {
         switch self {
@@ -12,7 +12,6 @@ enum MeetingPhase: String, Codable, Hashable {
         case .interrupted: "Recording interrupted"
         case .saving: "Saving the recording"
         case .queued: "Recording queued"
-        case .transcribingOnPhone: "Transcribing on your iPhone"
         case .sentToMac: "Sent to your Mac"
         case .saved: "Meeting saved"
         case .failed: "Recording not saved"
@@ -24,7 +23,7 @@ enum MeetingPhase: String, Codable, Hashable {
         switch self {
         case .recording: "record.circle"
         case .interrupted: "pause.circle"
-        case .saving, .transcribingOnPhone: "waveform"
+        case .saving: "waveform"
         case .queued: "clock"
         case .sentToMac: "arrow.up.circle"
         case .saved: "checkmark.circle"
@@ -40,7 +39,7 @@ enum MeetingPhase: String, Codable, Hashable {
         case .recording: .recording
         case .interrupted, .failed: .problem
         case .saved: .done
-        case .saving, .queued, .transcribingOnPhone, .sentToMac: .working
+        case .saving, .queued, .sentToMac: .working
         }
     }
 }

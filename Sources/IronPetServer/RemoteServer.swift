@@ -1278,7 +1278,7 @@ package final class RemoteServer {
         addConnectionRoutes(to: router)
         router.post("/v1/memory/facts") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.desktopHost(context) { try $0.addFact(body) }
+            return await self.phoneFour(context) { api, _ in try RemoteMemory(api: api).addFact(body) }
         }
         router.get("/v1/memory/pages/:ref/details") { [self] _, context in
             let ref = Self.parameter(context, "ref")
@@ -1297,7 +1297,7 @@ package final class RemoteServer {
         router.post("/v1/memory/facts/:ref/edit") { [self] request, context in
             let ref = Self.parameter(context, "ref")
             let body = try await Self.object(request, context)
-            return await self.desktopHost(context) { try $0.editMemoryFact(ref, body) }
+            return await self.phoneFour(context) { api, _ in try RemoteMemory(api: api).editFact(ref, body) }
         }
         router.post("/v1/memory/user/remove") { [self] request, context in
             let body = try await Self.object(request, context)

@@ -71,7 +71,7 @@ ironpet needs macOS 14 or later, and an agent: one you already have signed in, s
 
 <a href="https://apps.apple.com/us/app/ironpet/id6837698861"><img src="web/public/app-store-badge.svg" height="40" alt="Download ironpet on the App Store"></a>
 
-Approve agent commands, chat with your pet, use voice mode, record meetings and clear your Inbox away from your desk. The app pairs with one or more Macs in Settings → Devices over your Wi-Fi or Tailscale to sync chats, Inbox, Memory, meetings and dashboards, or runs on its own with the built-in phone agent and your own API key, with no ironpet cloud or account. It also includes an Apple Watch companion for voice chat, tool approvals and a complication. It needs iOS 17 or later; **Try the demo** shows every tab with sample data before you pair. [iPhone](https://ironpet.ai/docs/iphone/)
+Approve agent commands, chat with your pet, use voice mode, record meetings and clear your Inbox away from your desk. The app pairs with one server (your Mac) in Settings → Devices over your Wi-Fi or Tailscale and keeps a copy of its chats, Inbox, Memory, meetings and dashboards, so it reads them offline and queues your edits until the server is back. It has no ironpet cloud or account. It also includes an Apple Watch companion for voice chat, tool approvals and a complication. It needs iOS 17 or later; **Try the demo** shows every tab with sample data before you pair. [iPhone](https://ironpet.ai/docs/iphone/)
 
 ## How it works
 

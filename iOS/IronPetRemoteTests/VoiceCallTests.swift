@@ -192,26 +192,6 @@ private final class SessionMic: MicSource, @unchecked Sendable {
     }
 }
 
-/// A muted engine that records the order of its starts and stops.
-private final class OrderLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [String] = []
-    func add(_ item: String) { lock.withLock { items.append(item) } }
-    var all: [String] { lock.withLock { items } }
-}
-
-private final class RecordingWarmEngine: WarmAudioEngine, @unchecked Sendable {
-    let log: OrderLog
-    /// Set when the engine asks for the audio session the way `MutedAudioEngine` does.
-    let hold: CallHold?
-    init(log: OrderLog, hold: CallHold? = nil) { self.log = log; self.hold = hold }
-    func start() async throws {
-        if let hold { try await SystemMicSession.activateForWarmEngine(callHold: hold) }
-        log.add("engine.start")
-    }
-    func stop(endSession: Bool) async { log.add("engine.stop(\(endSession))") }
-}
-
 private final class Engines: @unchecked Sendable {
     private let lock = NSLock()
     private var made: [CallEngine] = []
@@ -509,14 +489,12 @@ final class VoiceCallTests: XCTestCase {
         let engine: HeldClipEngine
     }
 
-    private func replyRig(call: FakeVoiceCall?, keepReady: VoiceKeepAlive? = nil, makeMic: ((MicFactory) -> any MicSource)? = nil) -> ReplyRig {
+    private func replyRig(call: FakeVoiceCall?, makeMic: ((MicFactory) -> any MicSource)? = nil) -> ReplyRig {
         let channel = CallChannel()
         let mics = MicFactory()
         let engine = HeldClipEngine()
         let voice = VoiceModel(player: ReplyPlayer(engine: engine), defaults: UserDefaults(suiteName: "voice-call-\(UUID().uuidString)")!,
                                openChannel: { channel }, makeMic: { makeMic?(mics) ?? mics.make() }, idleTimer: CallIdle(), call: call)
-        voice.keepReady = keepReady
-        voice.keepReadySetting = { .tenMinutes }
         return ReplyRig(voice: voice, channel: channel, mics: mics, engine: engine)
     }
 
@@ -795,30 +773,5 @@ final class VoiceCallTests: XCTestCase {
     }
 
     // S5 (#1080)
-    func testTheMutedEngineDoesNotStartWhileACallHoldsTheSession() async {
-        let hold = CallHold()
-        hold.set(true)
-        let log = OrderLog()
-        let keep = VoiceKeepAlive(engine: RecordingWarmEngine(log: log, hold: hold), release: {}, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
-        await keep.voiceActivityEnded(keep: .tenMinutes)
-        XCTAssertEqual(log.all, ["engine.stop(true)"], "the engine never started while the hold was set")
-    }
-
     // S5 (#1080)
-    func testTheMutedEngineStopsBeforeTheCallIsRequested() async {
-        let log = OrderLog()
-        let keep = VoiceKeepAlive(engine: RecordingWarmEngine(log: log), release: {}, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
-        await keep.voiceActivityEnded(keep: .tenMinutes)
-        XCTAssertEqual(log.all, ["engine.start"])
-        let call = FakeVoiceCall()
-        call.onStartRequest = { log.add("call.start") }
-        let rig = replyRig(call: call, keepReady: keep)
-        await rig.voice.voiceModeTapped()
-        let stop = log.all.firstIndex(of: "engine.stop(false)")
-        let request = log.all.firstIndex(of: "call.start")
-        XCTAssertNotNil(stop)
-        XCTAssertNotNil(request)
-        XCTAssertLessThan(stop ?? .max, request ?? 0, "order: \(log.all)")
-        XCTAssertEqual(call.startRequests, 1)
-    }
 }

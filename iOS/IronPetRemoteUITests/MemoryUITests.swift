@@ -27,10 +27,6 @@ final class MemoryUITests: XCTestCase {
         app.launch()
         app.enterPairingLink(server.pairingLink)
         app.buttons["pair-button"].tap()
-        // The first sync merged the Mac's pages, so its summary opens over the tabs. Done closes it.
-        let done = app.buttons["pairing-summary-done"]
-        XCTAssertTrue(done.appears(timeout: 20), "the first sync shows its summary")
-        done.tap()
         let more = app.tabBars.buttons["More"]
         XCTAssertTrue(more.appears(timeout: 20))
         more.tap()

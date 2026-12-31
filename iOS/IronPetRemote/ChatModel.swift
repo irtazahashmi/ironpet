@@ -86,7 +86,7 @@ struct OutgoingMessage: Identifiable, Equatable {
     static func itemID(_ id: UUID) -> String { "pending-\(id.uuidString)" }
     static func isPending(_ itemID: String) -> Bool { itemID.hasPrefix("pending-") }
 
-    var item: RemoteChatItem { RemoteChatItem(id: itemID, kind: "user", date: date, origin: "ios", text: isTranscribing ? (isFailed ? "Voice message" : "Transcribing…") : (isAttachmentOnly ? (files.allSatisfy(\.isImage) ? "Photo" : "Attachment") : text)) }
+    var item: RemoteChatItem { RemoteChatItem(id: itemID, kind: "user", date: date, origin: "ios", text: isTranscribing ? (isFailed ? "Voice message" : (isWaiting ? WaitingToTranscribe.text : "Transcribing…")) : (isAttachmentOnly ? (files.allSatisfy(\.isImage) ? "Photo" : "Attachment") : text)) }
 }
 
 /// Plain wording for a failed request. URLSession's own text ("The request timed out.", "The network connection was lost.") never reaches the chat.
@@ -171,10 +171,10 @@ final class ChatModel: SocketModel {
     /// False for a chat whose agent cannot read attachments. The composer then has no attach button, and nothing is attached by pasting
     /// or sharing either.
     var canAttach = true
-    /// False for a chat whose agent reads photos only, as the agent on this phone does. The attach menu then has no File item, and a
+    /// False for a chat whose agent reads photos only. The attach menu then has no File item, and a
     /// file that is not an image is refused.
     var canAttachFiles = true
-    /// False for a chat with no options to change (project, agent, model, mode), as the agent on this phone has none. The menu then has no
+    /// False for a chat with no options to change (project, agent, model, mode). The menu then has no
     /// Chat settings item.
     var hasSettings = true
 
@@ -803,7 +803,7 @@ final class ChatModel: SocketModel {
     private func canTake(fileName: String, contentType: String, size: Int) -> Bool {
         guard canAttach else { return false }
         guard canAttachFiles || contentType.hasPrefix("image/") else {
-            errorMessage = "The agent on this phone reads photos only."
+            errorMessage = "This chat takes photos only."
             return false
         }
         guard size <= Self.maxUploadBytes else {

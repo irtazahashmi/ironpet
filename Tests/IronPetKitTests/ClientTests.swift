@@ -190,6 +190,24 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(edited.labels, ["car", "home"])
     }
 
+    func testAClientIDAndAPartialEditAreSentAsGiven() async throws {
+        let client = paired()
+        let id = "inbox_0123456789ab"
+        let first = try await client.addSuggestion(title: "Pay rent", notes: "", due: "2027-01-05", labels: [], id: id)
+        let second = try await client.addSuggestion(title: "Pay rent", notes: "", due: "2027-01-05", labels: [], id: id)
+        XCTAssertEqual([first.id, second.id], [id, id])
+        let listed = try await client.suggestions()
+        XCTAssertEqual(listed.filter { $0.id == id }.count, 1)
+        let renamed = try await client.changeSuggestion(id: id, title: "Pay the rent")
+        let sent = try XCTUnwrap(server.requests.last { $0.line == "POST /v1/suggestions/\(id)/edit" })
+        XCTAssertEqual(Set(sent.json.keys), ["title"])
+        XCTAssertEqual([renamed.title, renamed.due ?? ""], ["Pay the rent", "2027-01-05"])
+        let cleared = try await client.changeSuggestion(id: id, due: .some(nil))
+        let clearedBody = try XCTUnwrap(server.requests.last { $0.line == "POST /v1/suggestions/\(id)/edit" })
+        XCTAssertEqual(clearedBody.json["due"] as? String, "")
+        XCTAssertEqual([cleared.title, cleared.due ?? "none"], ["Pay the rent", "none"])
+    }
+
     func testEditingAnItemTheMacDoesNotHaveIs404() async throws {
         do { _ = try await paired().editSuggestion(id: "gone", title: "x", notes: "", due: nil, labels: []); XCTFail("expected 404") } catch {
             guard case .api(let status, _, _) = error as? ClientError else { return XCTFail("\(error)") }

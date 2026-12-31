@@ -91,7 +91,7 @@ final class HostDeviceToolsTests: XCTestCase {
     func testTheHostsAgentListsAndCallsAClientsToolThroughTheMCPEndpoint() async throws {
         let app = try await startHost()
         let name = uniqueName()
-        let prefix = MacTools.prefixBase(for: name)
+        let prefix = DeviceTools.prefixBase(for: name)
         let paired = try await pair(app, name: name)
         XCTAssertNil(app.service.devices.first { $0.id == paired.deviceID }?.nodeID, "a desktop client with no node id")
         let socket = try await open(app, paired)

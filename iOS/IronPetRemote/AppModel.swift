@@ -6,10 +6,10 @@ import Observation
 @MainActor @Observable
 final class AppModel {
     enum Phase: Equatable {
-        /// No computer is paired. The tabs run on the phone's own data, and Settings pairs one at any time.
+        /// No server is paired. The app shows the pairing screen and "Try the demo", nothing else.
         case unpaired
         case paired(PairedDevice)
-        /// The tabs run against `demo`, a sample Mac inside the app. It lives in memory only, so a relaunch shows the phone's own tabs again.
+        /// The tabs run against `demo`, a sample Mac inside the app. It lives in memory only, so a relaunch shows the pairing screen again.
         case demo
     }
 
@@ -23,26 +23,26 @@ final class AppModel {
     /// Set when the Mac stopped accepting this phone. The pairing screen shows it once as a sheet with the one action that fixes it.
     var problem: NetworkHealth.Problem?
     @ObservationIgnored let store: CredentialStore
-    /// Removed Macs still to be told to forget this phone, sent again every minute until each answers (decision 6 of sync step 3).
-    @ObservationIgnored let forgets: PendingForgets
     /// Where the event socket keeps the last event it applied. Pairing or unpairing forgets it.
     @ObservationIgnored private let resumeDefaults: UserDefaults
 
-    /// The Macs in the Keychain, read again after each change, so the Devices section and the sync loops follow them.
+    /// The pairing in the Keychain, read again after each change. It holds the one server this phone is paired with.
     private(set) var pairings: PairedDevices
 
-    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard,
-         forget: @escaping PendingForgets.Forget = { try await IronPetClient(endpoint: $0, token: $1).revokeSelf() }) {
+    init(store: CredentialStore, resumeDefaults: UserDefaults = .standard) {
         self.store = store
-        forgets = PendingForgets(storage: store, forget: forget)
         self.resumeDefaults = resumeDefaults
-        let all = store.loadAll()
+        var all = store.loadAll()
+        // A phone that was paired with several computers keeps the current one, and drops the others from the Keychain.
+        if let current = all.current, all.devices.count > 1 {
+            all = PairedDevices([current], currentID: current.deviceID)
+            try? store.saveAll(all)
+        }
         pairings = all
         let device = all.current
         // The first-launch choice between a remote and a phone that runs on its own is gone. Any pairing in the Keychain shows the
         // Mac's tabs, and the phone's own data (the standalone database) is there whatever the old choice was.
         phase = device.map(Phase.paired) ?? .unpaired
-        forgets.start()
     }
 
     /// The one computer this phone is paired with and syncs with: the current pairing. Nil in the demo and with none paired.
@@ -51,32 +51,18 @@ final class AppModel {
         return pairings.current
     }
 
-    /// The other pairings, left over from a phone that had several computers or from pairing a new one. Each gets this phone's last
-    /// changes once and is then removed (`StandaloneSync`).
-    var leaving: [PairedDevice] {
-        guard let server else { return [] }
-        return pairings.devices.filter { $0.deviceID != server.deviceID }
-    }
-
-    /// The computers that get a sync loop: the server and each leaving one. The demo's sample Mac syncs nothing.
-    var syncDevices: [PairedDevice] {
-        if phase == .demo { return [] }
-        return pairings.devices
-    }
-
-    /// A computer paired from Settings ("Pair a computer"). It becomes the server, and the tabs switch to it. The computer before it
-    /// stays in the list as leaving until its last run.
+    /// A server paired from Settings ("Pair with another server"). It replaces the server, and the tabs switch to it. Nothing is sent
+    /// to the old one; `StandaloneSync.add` empties the cache and the queue.
     func addPairing(_ device: PairedDevice) throws {
-        var devices = store.loadAll()
-        let before = devices.current?.deviceID
-        devices.add(device, makeCurrent: true)
+        let before = store.loadAll().current?.deviceID
+        let devices = PairedDevices([device], currentID: device.deviceID)
         try store.saveAll(devices)
         pairings = devices
-        if before != devices.current?.deviceID, let current = devices.current { usePairing(current) }
+        if before != device.deviceID { usePairing(device) }
     }
 
-    /// Forgets one Mac on this phone: its token leaves the Keychain. Returns the pairing, so the caller can stop its loop and tell the
-    /// Mac. Removing the Mac the phone talks to makes the next one current; with none left the phone shows its own tabs.
+    /// Forgets the pairing on this phone: its token leaves the Keychain. Nothing is sent to the server. With
+    /// none left the phone shows the pairing screen.
     @discardableResult
     func removePairing(deviceID: String) -> PairedDevice? {
         var devices = store.loadAll()
@@ -87,13 +73,6 @@ final class AppModel {
         pairings = store.loadAll()
         if wasCurrent, case .paired = phase { usePairing(pairings.current) }
         return device
-    }
-
-    /// Removes the pairing on this phone and then asks the Mac to forget the phone (`DELETE /v1/devices/me`). A Mac that cannot be
-    /// reached is asked again every minute and at each launch until it answers (`forgets`). Data already synced stays.
-    func forget(deviceID: String) {
-        guard let device = removePairing(deviceID: deviceID) else { return }
-        forgets.add(device)
     }
 
     /// Shows the tabs for another Mac, or the phone's own when there is none. The resume point, the chat cache and the pet's widget and Live
@@ -132,8 +111,10 @@ final class AppModel {
 
     func completePairing(_ device: PairedDevice) {
         do {
-            try store.save(device)
-            pairings = store.loadAll()
+            // The phone has one server, so a new pairing replaces the others.
+            let devices = PairedDevices([device], currentID: device.deviceID)
+            try store.saveAll(devices)
+            pairings = devices
             notice = nil
             // A resume point, chat cache or pet from the Mac used before (paired from the Device sheet) is no use with this one.
             usePairing(device)
@@ -154,14 +135,9 @@ final class AppModel {
         phase = .unpaired
     }
 
-    /// Tells the Mac to forget this device, then forgets the token whatever the Mac answered. A Mac that cannot be reached is asked
-    /// again later (`forgets`). The tabs move on to the next paired Mac, or to the phone's own when there is none.
+    /// Tells the server to forget this device, then forgets the token whatever the server answered.
     func unpair() async {
-        if let device {
-            do { try await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf() } catch ClientError.unauthorized {} catch {
-                forgets.add(device)
-            }
-        }
+        if let device { try? await IronPetClient(endpoint: device.endpoint, token: device.token).revokeSelf() }
         store.delete()
         pairings = store.loadAll()
         notice = nil

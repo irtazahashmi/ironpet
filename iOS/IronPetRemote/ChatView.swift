@@ -16,10 +16,6 @@ struct ChatView: View {
     var agents: AgentChatsModel?
     /// Opens the standalone phone's Chats list instead of the Mac's, for a chat in a session of a Mac (sync step 4d).
     var showChats: (() -> Void)?
-    /// The sessions that run on this phone, listed under the Mac's. Nil when the phone has none to offer (the demo).
-    var phoneSessions: PhoneSessionsHooks?
-    /// Opens Settings from the notice, for a chat whose notice says Settings has what it lacks (the phone agent's key and model).
-    var openSettings: (() -> Void)?
     @State private var showThreads = false
     @State private var showSettings = false
     @State private var showFiles = false
@@ -68,12 +64,9 @@ struct ChatView: View {
                     .glassBottomBar {
                         VStack(spacing: 6) {
                             if let notice = model.snapshot?.notice {
-                                Label(notice, systemImage: openSettings == nil ? "desktopcomputer" : SharedSymbols.sourceIPhone).font(.footnote)
+                                Label(notice, systemImage: "desktopcomputer").font(.footnote)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.vertical, 6)
                                     .background(.thinMaterial).accessibilityIdentifier("chat-notice")
-                                if let openSettings {
-                                    Button("Open Settings", action: openSettings).font(.footnote).accessibilityIdentifier("standalone-open-settings")
-                                }
                             }
                             if let voice { VoiceNotice(voice: voice) }
                             BackgroundCapsuleRow(model: model)
@@ -140,7 +133,7 @@ struct ChatView: View {
                 find.setStored(found, for: query)
                 find.update(model.displayItems, hasOlder: model.hasOlderHistory)
             }
-            .sheet(isPresented: $showThreads) { ThreadsSheet(model: model, avatar: avatar, phoneSessions: phoneSessions) }
+            .sheet(isPresented: $showThreads) { ThreadsSheet(model: model, avatar: avatar) }
             .sheet(isPresented: $showSettings) { ChatSettingsSheet(model: model) }
             // Once the Mac opens another chat, the settings of this session would change that one.
             .onChange(of: model.sessionOpen) { _, open in if !open, model.sessionID != nil { showSettings = false } }
@@ -1254,68 +1247,20 @@ private struct ChatSettingsSheet: View {
     }
 }
 
-/// What the Mac's Chats list needs to offer the sessions that run on this phone.
-struct PhoneSessionsHooks {
-    /// The sessions the phone's agent runs, newest first.
-    var sessions: () -> [ChatSessionSummary]
-    var open: (String) -> Void
-    /// Where a new chat can run, now. A single choice starts without asking.
-    var choices: () -> [NewChatChoice]
-}
-
-/// An agent a new chat can start on, with the device that runs it.
-struct NewChatChoice: Identifiable {
-    var id: String
-    var title: String
-    var device: RemoteDeviceLabel
-    var start: () async -> Void
-}
-
 private struct ThreadsSheet: View {
     let model: ChatModel
     var avatar: CGImage?
-    var phoneSessions: PhoneSessionsHooks?
     @Environment(\.dismiss) private var dismiss
-    @State private var phoneList: [ChatSessionSummary] = []
-    @State private var asking: [NewChatChoice] = []
-    @State private var showsChoices = false
 
     var body: some View {
         NavigationStack {
             List {
                 Group {
                     Section {
-                        Button {
-                            if let phoneSessions {
-                                // The phone agent is on: a new chat asks where it runs, unless only one place answers.
-                                let choices = phoneSessions.choices()
-                                if choices.count == 1, let only = choices.first { Task { await only.start(); dismiss() } } else { asking = choices; showsChoices = true }
-                            } else {
-                                Task { if await model.newChat() { dismiss() } }
-                            }
-                        } label: { Label("New chat", systemImage: SharedSymbols.newChat) }
+                        Button { Task { if await model.newChat() { dismiss() } } } label: { Label("New chat", systemImage: SharedSymbols.newChat) }
                             .accessibilityIdentifier("new-chat-button")
                     } footer: {
                         Text("New chat and Open on Mac change the chat on your Mac.")
-                    }
-                    if let phoneSessions {
-                        Section {
-                            ForEach(phoneList) { session in
-                                Button { phoneSessions.open(session.id); dismiss() } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(session.title).lineLimit(2)
-                                        SessionCaption(device: RemoteDeviceLabel(name: PhoneDeviceName().current, symbol: SharedSymbols.sourceIPhone),
-                                                       parts: [session.updated.formatted(date: .abbreviated, time: .shortened)])
-                                    }
-                                }
-                                .foregroundStyle(.primary)
-                                .accessibilityIdentifier("phone-session-\(session.id)")
-                            }
-                        } header: {
-                            Text("On this phone")
-                        } footer: {
-                            Text("These chats run on this phone's own agent.")
-                        }
                     }
                     Section("Saved chats") {
                         ForEach(model.threads) { thread in
@@ -1336,13 +1281,6 @@ private struct ThreadsSheet: View {
             .navigationDestination(for: RemoteChatThread.self) { ThreadReader(model: model, thread: $0, avatar: avatar, dismissSheet: { dismiss() }) }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await model.loadThreads() }
-            .onAppear { phoneList = phoneSessions?.sessions() ?? [] }
-            .confirmationDialog("Where should the chat run?", isPresented: $showsChoices, titleVisibility: .visible) {
-                ForEach(asking) { choice in
-                    Button("\(choice.title), on \(choice.device.name)") { Task { await choice.start(); dismiss() } }
-                        .accessibilityIdentifier("new-chat-option-\(choice.id)")
-                }
-            }
             .alert("Cannot do that now", isPresented: Binding(get: { model.conflictMessage != nil && !model.readerOpen }, set: { if !$0 { model.conflictMessage = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {

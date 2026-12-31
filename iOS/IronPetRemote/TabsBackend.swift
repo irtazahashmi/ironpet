@@ -19,14 +19,15 @@ struct TabsBackend {
 
     var isDemo: Bool { demo != nil }
 
-    static func paired(_ device: PairedDevice) -> TabsBackend {
+    /// `recordings` is the phone's own queue, so the recorder that writes into it and the upload model that sends from it share one.
+    static func paired(_ device: PairedDevice, recordings: MeetingRecordingQueue = MeetingUploadsModel.defaultRecordings()) -> TabsBackend {
         let client = IronPetClient(endpoint: device.endpoint, token: device.token)
         // The Mac allows three sockets per device and five screens want events, so they share one.
         // The last event seq survives a restart of the app, so the first connection after a launch can resume too.
         let key = DefaultsResumeStore.keyPrefix + SHA256.hash(data: Data((client.token ?? "").utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
         let connection = EventConnection(client: client, store: DefaultsResumeStore(key: key))
         return TabsBackend(client: client, events: SharedEventSource(connection), socket: connection, demo: nil, assetsDirectory: Self.assetsDirectory,
-                           uploads: MeetingUploadsModel.defaultQueue(), recordings: MeetingUploadsModel.defaultRecordings())
+                           uploads: MeetingUploadsModel.defaultQueue(), recordings: recordings)
     }
 
     /// Everything the demo writes goes under the sample Mac's temporary folder, which it deletes when the demo ends. The App Group's

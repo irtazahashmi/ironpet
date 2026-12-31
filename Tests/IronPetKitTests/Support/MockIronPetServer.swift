@@ -576,6 +576,7 @@ final class MockIronPetServer: @unchecked Sendable {
         let stream = (body["stream"] as? String).flatMap(SyncStream.init(rawValue:)) ?? .records
         syncLog.setSessions(agents)
         syncLog.setAlerts(alerts)
+        syncLog.setInbox(suggestions)
         lock.lock(); let today = Array(_today.values); lock.unlock()
         syncLog.setToday(today)
         lock.lock()
@@ -621,10 +622,9 @@ final class MockIronPetServer: @unchecked Sendable {
     /// item with the form's title, description, due date (blank clears it) and labels.
     private func saveSuggestion(_ id: String?, _ request: Recorded, _ connection: NWConnection) {
         let body = request.json
-        guard let title = body["title"] as? String, !title.trimmingCharacters(in: .whitespaces).isEmpty else {
-            return fail(connection, 400, "invalid", "title is empty")
-        }
-        let due = (body["due"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let title = body["title"] as? String
+        // An add needs a title. An edit may leave any key out and keeps what the item has.
+        if id == nil || title != nil, title?.trimmingCharacters(in: .whitespaces).isEmpty ?? true { return fail(connection, 400, "invalid", "title is empty") }
         lock.lock()
         var item: RemoteSuggestion
         if let id {
@@ -632,11 +632,17 @@ final class MockIronPetServer: @unchecked Sendable {
                 lock.unlock(); return fail(connection, 404, "not_found", "no inbox item \"\(id)\"")
             }
             item = _suggestions[index]
-            item.title = title; item.notes = body["notes"] as? String ?? ""; item.due = due; item.labels = body["labels"] as? [String] ?? []
+            if let title { item.title = title }
+            if let notes = body["notes"] as? String { item.notes = notes }
+            if let due = body["due"] as? String { item.due = due.isEmpty ? nil : due }
+            if let labels = body["labels"] as? [String] { item.labels = labels }
             _suggestions[index] = item
+        } else if let clientID = body["id"] as? String, let existing = _suggestions.first(where: { $0.id == clientID }) {
+            item = existing
         } else {
-            item = RemoteSuggestion(id: "item-\(UUID().uuidString.lowercased())", title: title, origin: "user", due: due, notes: body["notes"] as? String ?? "",
-                                    labels: body["labels"] as? [String] ?? [])
+            let due = (body["due"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            item = RemoteSuggestion(id: body["id"] as? String ?? "item-\(UUID().uuidString.lowercased())", title: title ?? "", origin: "user", due: due,
+                                    notes: body["notes"] as? String ?? "", labels: body["labels"] as? [String] ?? [])
             _suggestions.append(item)
         }
         lock.unlock()
@@ -1185,9 +1191,31 @@ extension MockIronPetServer {
             let label = needle.isEmpty ? "\(inFilter.count) pages" : "\(rows.count) of \(inFilter.count) \(filter == "all" ? "pages" : filter)"
             return respond(connection, 200, RemoteMemoryList(pages: rows, total: inFilter.count, countLabel: label))
         }
+        if method == "POST", parts.count == 3, parts[2] == "facts" {
+            let body = request.json
+            guard let page = body["page"] as? String, let text = body["text"] as? String, !text.isEmpty else { return fail(connection, 400, "invalid", "page and text are required") }
+            guard let at = pages.firstIndex(where: { $0.id == page }) else { return fail(connection, 404, "not_found", "no page with that id") }
+            lock.lock()
+            // The same client id adds one note.
+            let ref = body["id"] as? String ?? "claim_\(UUID().uuidString.prefix(12).lowercased())"
+            if !_p4.memoryPages[at].facts.contains(where: { $0.id == ref }) {
+                _p4.memoryPages[at].facts.append(RemoteMemoryFact(id: ref, text: text, date: "", pinned: false, sources: []))
+            }
+            lock.unlock()
+            return respond(connection, 200, RemoteMemoryNoteRef(ref: ref, page: page, text: text))
+        }
         guard parts.count >= 4 else { return fail(connection, 404, "not_found", "not found") }
         let id = parts[3]
         switch (method, parts[2], parts.count) {
+        case ("POST", "facts", 5) where parts[4] == "edit":
+            guard let text = request.json["text"] as? String, !text.isEmpty else { return fail(connection, 400, "invalid", "text is required") }
+            guard pages.contains(where: { $0.facts.contains { $0.id == id } }) else { return fail(connection, 404, "not_found", "no fact with that id") }
+            lock.lock()
+            for page in _p4.memoryPages.indices {
+                for fact in _p4.memoryPages[page].facts.indices where _p4.memoryPages[page].facts[fact].id == id { _p4.memoryPages[page].facts[fact].text = text }
+            }
+            lock.unlock()
+            respond(connection, 200, RemoteMemoryNoteRef(ref: id, text: text))
         case ("GET", "pages", 4):
             guard let page = pages.first(where: { $0.id == id }) else { return fail(connection, 404, "not_found", "no page with that id") }
             respond(connection, 200, page)

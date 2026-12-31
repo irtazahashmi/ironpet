@@ -180,7 +180,7 @@ The iPhone's Inbox tab is a task list. The header says "Inbox" and "N open". The
 - **Swipe.** Swiping a row left offers **Date** and **Remove**. **Date** asks for Today, Tomorrow, Pick a date or No due date and changes the date without opening the item.
 - **Resolved today.** The end of the list has a collapsible **Resolved today** section with what was marked done today and the time. A phone that keeps its own list shows what you finished on the phone. A phone that reads a Mac's list shows what that Mac reports as resolved today. A removed item does not show here.
 
-A row of chips above the list shows only the items with one label, and appears once an item has a label. Any open item can be edited, with its sources staying as they are, and the phone's agent lists an item with its edited title, description, due date and labels. With a Mac paired the phone changes its own copy and syncs it, so the list works the same when the Mac is away. A phone with no computer paired uses the same screen on its own data.
+A row of chips above the list shows only the items with one label, and appears once an item has a label. Any open item can be edited, with its sources staying as they are, and the agent lists an item with its edited title, description, due date and labels. The phone changes its copy at once and sends the edit to the server, which keeps it in a queue on the phone while the server is away, so the list works the same offline.
 
 A name in an item's title or notes that is a memory page shows as a link on the iPhone too, and a tap opens that page. A memory page lists the open items that name it under **Inbox**, and a tap opens the item. The Mac finds the names, so a Mac that is too old to send them shows plain text and no list.
 

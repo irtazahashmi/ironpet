@@ -120,6 +120,8 @@ public enum APIPath {
     public static let memory = "/v1/memory"
     public static func memoryPage(_ ref: String) -> String { "/v1/memory/pages/\(ref)" }
     public static func memoryFact(_ ref: String) -> String { "/v1/memory/facts/\(ref)" }
+    public static let memoryFacts = "/v1/memory/facts"
+    public static func memoryFactEdit(_ ref: String) -> String { "/v1/memory/facts/\(ref)/edit" }
     public static func memoryFactPin(_ ref: String) -> String { "/v1/memory/facts/\(ref)/pin" }
     public static let meetings = "/v1/meetings"
     public static let meetingState = "/v1/meetings/state"

@@ -10,10 +10,10 @@ let kitSpeechDependencies: [Target.Dependency] = []
 // IronPetHost links the Mac server library on macOS only. The target does not exist on Linux and Windows.
 let hostMacDependencies: [Target.Dependency] = []
 #else
-// IronPetKit runs the on-device speech models (FluidAudio, and WhisperKit for Whisper) on the iPhone and the Mac. Linux and the watch have neither, so the target never links them there.
+// IronPetKit runs the on-device speech models (FluidAudio, and WhisperKit for Whisper) on the Mac. The iPhone does no speech of its own, and Linux and the watch have neither, so the target never links them there.
 let kitSpeechDependencies: [Target.Dependency] = [
-    .product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.macOS, .iOS])),
-    .product(name: "WhisperKit", package: "WhisperKit", condition: .when(platforms: [.macOS, .iOS])),
+    .product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.macOS])),
+    .product(name: "WhisperKit", package: "WhisperKit", condition: .when(platforms: [.macOS])),
 ]
 let hostMacDependencies: [Target.Dependency] = [.target(name: "IronPetMacServer")]
 let macDependencies: [Package.Dependency] = [

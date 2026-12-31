@@ -28,6 +28,46 @@ final class RemoteInboxEditTests: XCTestCase {
         XCTAssertEqual(item.labels, ["calls"])
     }
 
+    // S1, S2: an edit that leaves a key out keeps it.
+    func testAnEditWithOnlyATitleKeepsTheOtherFieldsAndAnEmptyDueClearsOnlyTheDate() async throws {
+        let api = APITestSupport.makeAPI()
+        let route = RemoteTasks(api: api)
+        let id = try XCTUnwrap(try route.addByHand(["title": "A", "notes": "n", "due": "2027-01-05", "labels": ["work"]])["id"] as? String)
+        _ = try route.edit(id, ["title": "B"])
+        var item = try XCTUnwrap(api.tasks.suggestions.first { $0.id == id })
+        XCTAssertEqual([item.title, item.notes, item.due ?? ""], ["B", "n", "2027-01-05"])
+        XCTAssertEqual(item.labels, ["work"])
+        _ = try route.edit(id, ["due": ""])
+        item = try XCTUnwrap(api.tasks.suggestions.first { $0.id == id })
+        XCTAssertEqual([item.title, item.notes, item.due ?? "none"], ["B", "n", "none"])
+        _ = try route.edit(id, ["labels": []])
+        XCTAssertEqual(api.tasks.suggestions.first { $0.id == id }?.labels, [])
+        XCTAssertThrowsError(try route.edit(id, ["title": " "])) { XCTAssertEqual(RemoteFailure($0).status, 400) }
+        XCTAssertThrowsError(try route.edit(id, ["title": 3])) { XCTAssertEqual(RemoteFailure($0).status, 400) }
+        XCTAssertThrowsError(try route.edit(id, ["due": 5])) { XCTAssertEqual(RemoteFailure($0).status, 400) }
+        XCTAssertEqual(api.tasks.suggestions.first { $0.id == id }?.title, "B")
+    }
+
+    // S3: a client id makes an add safe to send twice.
+    func testAnAddWithAClientIDAddsOneItemWithThatID() async throws {
+        let api = APITestSupport.makeAPI()
+        let route = RemoteTasks(api: api)
+        let id = "inbox_0123456789ab"
+        let first = try route.addByHand(["title": "Pay rent", "id": id])
+        let second = try route.addByHand(["title": "Pay rent", "id": id])
+        XCTAssertEqual(first["id"] as? String, id)
+        XCTAssertEqual(second["id"] as? String, id)
+        XCTAssertEqual(api.tasks.suggestions.count, 1)
+        // A second item under another id still adds.
+        _ = try route.addByHand(["title": "Pay rent too"])
+        _ = try route.addByHand(["title": "Pay rent three"])
+        XCTAssertEqual(api.tasks.suggestions.count, 3)
+        for bad: Any in ["page_0123456789ab", "inbox_xyz", "", 5] {
+            XCTAssertThrowsError(try route.addByHand(["title": "Other", "id": bad])) { XCTAssertEqual(RemoteFailure($0).status, 400, "\(bad)") }
+        }
+        XCTAssertEqual(api.tasks.suggestions.count, 3)
+    }
+
     func testTheRoutesRefuseABlankTitleABadDateAndAnUnknownItem() async throws {
         let route = RemoteTasks(api: APITestSupport.makeAPI())
         XCTAssertThrowsError(try route.addByHand(["title": "  "])) { XCTAssertEqual(($0 as? RemoteFailure ?? RemoteFailure($0)).status, 400) }

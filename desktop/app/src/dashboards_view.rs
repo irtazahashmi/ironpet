@@ -444,6 +444,9 @@ impl DashboardsView {
 
     /// Queues what the person did. The queue sends one at a time in order, and the view is read again when it is empty.
     fn enqueue(&mut self, event: Outgoing, cx: &mut Context<Self>) {
+        if !self.state.read(cx).offers_server_actions() {
+            return;
+        }
         // A read-only view sends nothing and queues nothing.
         if !self.model.send(event) {
             return;
@@ -479,6 +482,9 @@ impl DashboardsView {
     }
 
     fn answer(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if !self.state.read(cx).offers_server_actions() {
+            return;
+        }
         let (Some(id), Some(question)) = (self.model.open_id().map(str::to_string), self.model.confirm().cloned()) else {
             return;
         };
@@ -491,6 +497,9 @@ impl DashboardsView {
     }
 
     fn decide(&mut self, allow: bool, cx: &mut Context<Self>) {
+        if !self.state.read(cx).offers_server_actions() {
+            return;
+        }
         let Some((id, tokens)) = self.model.decision() else { return };
         if self.deciding {
             return;
@@ -862,6 +871,9 @@ impl DashboardsView {
     }
 
     fn delete(&mut self, cx: &mut Context<Self>) {
+        if !self.state.read(cx).offers_server_actions() {
+            return;
+        }
         let Some(id) = self.model.open_id().map(str::to_string) else { return };
         self.delete_asked = false;
         let gone = id.clone();
@@ -940,6 +952,9 @@ impl DashboardsView {
 
     /// Done: one request with the changed fields. A refusal keeps the popup open with the edits and shows the host's message.
     fn save_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.state.read(cx).offers_server_actions() {
+            return;
+        }
         let Some(editor) = self.editor.as_mut().filter(|e| !e.saving && e.form.can_save()) else { return };
         let id = editor.id.clone();
         let Some(edit) = editor.form.change() else {

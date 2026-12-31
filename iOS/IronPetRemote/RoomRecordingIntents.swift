@@ -24,22 +24,11 @@ extension RoomRecording {
     var startFailure: String? { nil }
 }
 
-/// Counts the requests from the system that are starting the microphone. The speech model load waits while one runs.
-@MainActor
-final class LaunchGate {
-    static let shared = LaunchGate()
-    private var active = 0
-    var isIdle: Bool { active == 0 }
-    func enter() { active += 1 }
-    func leave() { active = max(0, active - 1) }
-}
-
 /// Hands a start or stop request from the system (the Action button, a control, the lock screen) to the recorder of the running app.
 ///
 /// The intent can run before any view exists, because the system launches the app in the background for it. So the request does not
-/// wait for the tabs. When no tabs registered a recorder, `fallback` names the recorder of the current mode: the phone's own recorder
-/// when the app runs on its own, or the recorder of the paired Mac's queue. A Mac that is offline does not matter, because the audio
-/// is on the phone's disk before anything is sent.
+/// wait for the tabs. When no tabs registered a recorder, `fallback` names the recorder of the phone's queue. A server that is offline does
+/// not matter, because the audio is on the phone's disk before anything is sent.
 @MainActor
 final class RecordingLaunch {
     static let shared = RecordingLaunch()
@@ -96,9 +85,6 @@ final class RecordingLaunch {
             if recorder.isRecording {
                 recorder.stop()
             } else {
-                // Nothing else loads while the request starts, so a slow model load cannot hold up the microphone.
-                LaunchGate.shared.enter()
-                defer { LaunchGate.shared.leave() }
                 recorder.start(requiringLiveActivity: true)
                 // The microphone starts a moment later. A refusal (no access, a call) must reach the person, not vanish.
                 let deadline = ContinuousClock.now + Self.startTimeout
