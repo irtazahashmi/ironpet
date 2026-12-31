@@ -6,22 +6,24 @@ struct NoEvents: EventSignalSource {
     func signals() -> AsyncStream<EventSignal> { AsyncStream { $0.finish() } }
 }
 
-/// What the phone says when a tap needs a Mac that does not answer. Memory edits sync later; automation actions and dashboard taps cannot.
+/// What the phone says when a tap needs a Mac that does not answer. Inbox, memory and alert edits wait in the queue; automation actions and dashboard taps cannot.
 enum NeedsMac {
     static let message = "This needs the Mac and cannot wait for a sync. Nothing changed."
 }
 
-/// The phone's own inbox, shaped as the Mac's items so the Inbox screen shows it unchanged. It is what the Inbox shows when no computer
-/// answers: the items synced from the computer and those added on the phone.
+/// The cached inbox of the server, shaped as the server's items so the Inbox screen shows it unchanged. Reads come from the cache, and
+/// a change writes the cache row at once and queues the edit for the server (`PhoneEdits`).
 struct LocalInboxSource {
-    /// Where the Add and Edit form saves while the Inbox shows the phone's own copy: the phone's database, as a paired Mac's inbox would.
+    /// Where the Add and Edit form saves while the Inbox shows the cache.
     let editor: any InboxEditBackend
 
     private let local: LocalInboxRemote
+    private let edits: PhoneEdits
 
-    init(database: StandaloneDatabase) {
+    init(database: StandaloneDatabase, edits: PhoneEdits) {
         local = LocalInboxRemote(database: database)
-        editor = local
+        self.edits = edits
+        editor = edits
     }
 
     func items() async -> [RemoteSuggestion] {
@@ -30,21 +32,23 @@ struct LocalInboxSource {
     }
 
     /// Puts an item this phone marked done back in the list. It comes back under a new id.
-    func reopen(_ id: String) async throws -> RemoteSuggestion { RemoteSuggestion(try await local.reopen(id: id)) }
+    func reopen(_ id: String) async throws -> RemoteSuggestion { RemoteSuggestion(try edits.reopen(id: id)) }
 
     /// The items this phone marked done since local midnight, newest first.
     func resolvedToday() async -> [InboxResolvedEntry] { (try? await local.resolvedToday()) ?? [] }
 
-    func done(_ id: String) async throws { try await local.markDone(id: id) }
-    func remove(_ id: String) async throws { try await local.remove(id: id, note: nil) }
+    func done(_ id: String) async throws { try edits.markDone(id: id) }
+    func remove(_ id: String) async throws { try edits.remove(id: id) }
 }
 
-/// The phone's own memory, shaped as the Mac's pages and facts so the Memory screen shows it unchanged. A fact is one line of a page.
+/// The cached memory of the server, shaped as the server's pages and facts so the Memory screen shows it unchanged. A fact is one line
+/// of a page. A change writes the cache and queues the edit.
 struct LocalMemorySource {
     let memory: LocalMemory
+    let edits: PhoneEdits
 
     func list(filter: RemoteMemoryFilter, query: String) -> RemoteMemoryList {
-        // The phone's pages are all topics, as the Mac files a page written by title.
+        // The cache lists every page as a topic, as the Mac files a page written by title.
         let pages = (filter == .all || filter == .topics) ? ((try? memory.pages()) ?? []) : []
         let words = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         let rows = pages.compactMap { page -> RemoteMemoryRow? in
@@ -60,28 +64,28 @@ struct LocalMemorySource {
 
     func page(_ id: String) -> RemoteMemoryPage? {
         guard let page = try? memory.pages().first(where: { $0.id == id }) else { return nil }
-        // A fact's id is its ref in the sync log, so a forget or a pin names the same fact on the Mac.
+        // A fact's id is its ref in the sync log, so a forget or a pin names the same fact on the server.
         let claims = (try? memory.claims(of: page.id)) ?? []
         let facts = claims.map { RemoteMemoryFact(id: $0.ref, text: $0.text, date: $0.date, pinned: $0.pinned, sources: []) }
         return RemoteMemoryPage(id: page.id, type: "topic", typeLabel: "Topic", title: page.name, facts: facts)
     }
 
-    func forgetPage(_ id: String) { try? memory.delete(id: id) }
+    func forgetPage(_ id: String) { try? edits.delete(page: id) }
 
-    /// False when the fact is not on the phone any more.
+    /// False when the fact is not in the cache any more.
     @discardableResult
-    func forgetFact(_ id: String) -> Bool { (try? memory.forget(claim: id)) != nil }
+    func forgetFact(_ id: String) -> Bool { (try? edits.forget(claim: id)) != nil }
 
     @discardableResult
-    func pinFact(_ id: String, pinned: Bool) -> Bool { (try? memory.pin(claim: id, pinned: pinned)) != nil }
+    func pinFact(_ id: String, pinned: Bool) -> Bool { (try? edits.pin(claim: id, pinned: pinned)) != nil }
 
     /// Adds a note to the page with this id. Throws a sentence for the form when the note is empty, too long or already on the page.
     @discardableResult
-    func addNote(_ text: String, toPage id: String) throws -> String { try memory.add(note: text, toPage: id) }
+    func addNote(_ text: String, toPage id: String) throws -> String { try edits.addNote(text, toPage: id) }
 
-    /// Adds a note to the page with this title, which becomes a topic page when it is new. Returns the page's id.
+    /// Adds a note to the page with this title. The server has the page, or the note is refused with a sentence. Returns the page's id.
     @discardableResult
-    func addNote(_ text: String, title: String) throws -> String { try memory.add(note: text, title: title).page }
+    func addNote(_ text: String, title: String) throws -> String { try edits.addNote(text, title: title) }
 
-    func editFact(_ id: String, to text: String) throws { try memory.edit(claim: id, to: text) }
+    func editFact(_ id: String, to text: String) throws { try edits.editNote(ref: id, to: text) }
 }

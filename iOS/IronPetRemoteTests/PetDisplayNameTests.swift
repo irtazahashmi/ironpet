@@ -57,10 +57,10 @@ final class PetDisplayNameTests: XCTestCase {
     func testTheRecordedNameFollowsARenameFromTheMac() {
         let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         agent.database.setPet(SyncedPet(id: "mochi", name: "Mochi"))
-        agent.mergeLegacyPet()
+        agent.refreshPet()
         XCTAssertEqual(agent.recordedPetName, "Mochi")
         agent.database.setPet(SyncedPet(id: "mochi", name: "Pip"))
-        agent.mergeLegacyPet()
+        agent.refreshPet()
         XCTAssertEqual(agent.recordedPetName, "Pip")
     }
 }

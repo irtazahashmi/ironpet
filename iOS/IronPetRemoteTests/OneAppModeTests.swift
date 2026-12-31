@@ -86,14 +86,14 @@ final class OneAppModeTests: XCTestCase {
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
 
         let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
-        inbox.local = LocalInboxSource(database: agent.database)
+        inbox.local = LocalInboxSource(database: agent.database, edits: .test(agent.database, in: directory))
         inbox.localOnly = true
         await inbox.reload()
         XCTAssertEqual(inbox.items.map(\.title), ["Call Anna"])
         XCTAssertNil(inbox.lastError, "the read did not ask the Mac")
 
         let memory = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
-        memory.local = LocalMemorySource(memory: agent.memory)
+        memory.local = LocalMemorySource(memory: agent.memory, edits: .test(agent.database, in: directory))
         memory.localOnly = true
         await memory.reload()
         XCTAssertEqual(memory.list?.pages.map(\.name), ["Anna"])
@@ -180,7 +180,7 @@ extension OneAppModeTests {
         let agent = agentModel()
         let id = agent.memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
         let memory = MemoryModel(client: IronPetClient(endpoint: pairing.endpoint, token: pairing.token), events: NoEvents(), onUnauthorized: {})
-        memory.local = LocalMemorySource(memory: agent.memory)
+        memory.local = LocalMemorySource(memory: agent.memory, edits: .test(agent.database, in: directory))
         memory.localOnly = true
         await memory.reload()
         await memory.loadPage(id)

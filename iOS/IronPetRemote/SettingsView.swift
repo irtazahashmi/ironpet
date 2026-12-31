@@ -35,9 +35,7 @@ struct SettingsView: View {
                 } catch ClientError.unauthorized { app.handleUnauthorized() } catch { reachable = false }
             }
             .sheet(isPresented: $pairing) {
-                // Read without opening the standalone database for writing, so pairing stores nothing.
-                PairDeviceSheet(nodeID: { StandaloneDatabase.existingNodeID(in: StandaloneAgentModel.defaultDirectory) },
-                                paired: { app.completePairing($0) })
+                PairDeviceSheet(paired: { app.completePairing($0) })
             }
         }
     }

@@ -180,3 +180,34 @@ public final class SyncPeerStore: @unchecked Sendable {
                               lastSuccess: date(row[7]), unreachableSince: date(row[8]))
     }
 }
+
+extension SyncPeerState {
+    /// The status line under a paired device: "Reachable", "Unreachable since today 09:12", "Unreachable since yesterday 18:40",
+    /// "Unreachable since 4 Dec 14:32", or "Not synced yet" for a peer that never synced.
+    public func label(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+        switch self {
+        case .reachable:
+            return "Reachable"
+        case .unreachable(since: nil):
+            return "Not synced yet"
+        case .unreachable(since: let since?):
+            let time = DateFormatter()
+            time.locale = locale
+            time.calendar = calendar
+            time.timeZone = calendar.timeZone
+            time.dateStyle = .none
+            time.timeStyle = .short
+            let clock = time.string(from: since)
+            if calendar.isDate(since, inSameDayAs: now) { return "Unreachable since today \(clock)" }
+            if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(since, inSameDayAs: yesterday) {
+                return "Unreachable since yesterday \(clock)"
+            }
+            let day = DateFormatter()
+            day.locale = locale
+            day.calendar = calendar
+            day.timeZone = calendar.timeZone
+            day.setLocalizedDateFormatFromTemplate(calendar.isDate(since, equalTo: now, toGranularity: .year) ? "MMMd" : "yMMMd")
+            return "Unreachable since \(day.string(from: since)) \(clock)"
+        }
+    }
+}

@@ -47,7 +47,7 @@ final class StandaloneMacChatTests: XCTestCase {
     /// A Mac that answers its sync gives the tabs the time of the sync and no strip.
     func testASyncThatWorksShowsTheTimeAndNoStrip() async throws {
         let (agent, model) = phone()
-        let sync = StandaloneSync(model: model, database: agent.database)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         sync.start()
         defer { sync.stop() }
         try await waitUntil { sync.health.lastSync != nil }
@@ -65,7 +65,7 @@ final class StandaloneMacChatTests: XCTestCase {
         try agent.database.peers.recordSuccess(try XCTUnwrap(pairing.peerRecord), at: hourAgo)
         server.stop()
 
-        let sync = StandaloneSync(model: model, database: agent.database)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         XCTAssertEqual(sync.health.lastSync.map { Int($0.timeIntervalSince1970) }, Int(hourAgo.timeIntervalSince1970), "a launch starts from the saved time")
         XCTAssertEqual(sync.health.updatedText(), "Updated 1 h ago")
         XCTAssertFalse(sync.health.stripVisible, "nothing failed yet")
@@ -91,30 +91,11 @@ final class StandaloneMacChatTests: XCTestCase {
         XCTAssertNil(health.failingSince, "no run yet changes nothing")
     }
 
-    /// A leaving Mac that cannot be reached does not show the strip: the strip is for the server, the one computer the phone is paired with.
-    func testALeavingMacThatIsAwayKeepsTheStripAway() async throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
-        let away = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_away", deviceID: "away",
-                                nodeID: "node_00000000000000aa", name: "Away Mac")
-        let store = MemoryCredentialStore(away)
-        try store.save(pairing)
-        let model = AppModel(store: store, resumeDefaults: defaults)
-        XCTAssertEqual(model.leaving.map(\.deviceID), ["away"])
-        let sync = StandaloneSync(model: model, database: agent.database)
-        sync.health.stripDelay = .milliseconds(10)
-        sync.start()
-        defer { sync.stop() }
-        try await waitUntil { !sync.isReachable(deviceID: "away") && sync.isReachable(deviceID: server.deviceID) && sync.health.lastSync != nil }
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertNil(sync.health.failingSince)
-        XCTAssertFalse(sync.health.stripVisible)
-    }
-
     /// Removing the last Mac that failed takes the strip with it, and closes the Mac chat that was open on it.
     func testRemovingTheMacClearsTheStripAndItsOpenChat() async throws {
         let (agent, model) = phone()
         server.stop()
-        let sync = StandaloneSync(model: model, database: agent.database)
+        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
         sync.health.stripDelay = .milliseconds(10)
         sync.start()
         try await waitUntil { sync.health.stripVisible }

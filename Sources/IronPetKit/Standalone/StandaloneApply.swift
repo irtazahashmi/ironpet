@@ -546,3 +546,55 @@ public final class LocalDashboards: @unchecked Sendable {
 
     public static let noView = "No saved view is available. Open this dashboard on your Mac to sync one."
 }
+
+// MARK: Putting rows back
+
+extension StandaloneDatabase {
+    /// Reads rows back from the change log, which holds what the server last said: an edit the server refused leaves the cache row
+    /// different from the log, and a pull brings nothing for a record the server did not change. A row the log has no field of was made
+    /// by the phone, and goes.
+    static func restoreRows(_ db: Database.Connection, inbox: [String], claims: [String], pages: [String]) throws {
+        guard let node = NodeIdentity.nodeID(db) else { return }
+        let tables = StandaloneTables(db: db, node: node, outcome: SyncMerge.Outcome(clock: HybridClock(node: node)), at: Date().timeIntervalSince1970)
+        func logged(_ type: String, _ id: String) throws -> Bool {
+            try !db.rows("SELECT 1 FROM sync_versions WHERE record_type = ? AND record_id = ? LIMIT 1", [type, id]).isEmpty
+        }
+        for id in inbox {
+            if try logged(SyncLog.inboxItem, id) {
+                try db.execute("UPDATE standalone_inbox SET done = 0, done_at = NULL WHERE id = ?", [id])
+                try tables.restoreInbox(id)
+            } else {
+                try db.execute("DELETE FROM standalone_inbox WHERE id = ?", [id])
+            }
+        }
+        for ref in claims {
+            if try logged(SyncLog.memoryClaim, ref) {
+                try db.execute("UPDATE standalone_memory_claims SET invalid_at = NULL WHERE ref = ?", [ref])
+                try tables.restoreClaim(ref)
+            } else {
+                try db.execute("DELETE FROM standalone_memory_claims WHERE ref = ?", [ref])
+            }
+        }
+        for key in pages {
+            let id = try db.rows("SELECT id FROM standalone_memory_entities WHERE id = ?1 OR ref = ?1", [key]).first?.first as? String
+                ?? db.rows("SELECT record_id FROM sync_versions WHERE record_type = ? AND field = 'ref' AND value = ?", [SyncLog.memoryEntity, SyncLog.json(key)]).first?.first as? String
+                ?? key
+            try tables.restorePage(id)
+        }
+    }
+}
+
+extension StandaloneTables {
+    fileprivate func restoreInbox(_ id: String) throws { try inboxItem(id) }
+    fileprivate func restoreClaim(_ ref: String) throws { try memoryClaim(ref) }
+
+    /// A page and the facts it held, which a forget of the page marked as gone.
+    fileprivate func restorePage(_ id: String) throws {
+        try memoryEntity(id)
+        for row in try db.rows("SELECT ref FROM standalone_memory_claims WHERE entity = ?", [id]) {
+            guard let ref = row[0] as? String else { continue }
+            try db.execute("UPDATE standalone_memory_claims SET invalid_at = NULL WHERE ref = ?", [ref])
+            try memoryClaim(ref)
+        }
+    }
+}

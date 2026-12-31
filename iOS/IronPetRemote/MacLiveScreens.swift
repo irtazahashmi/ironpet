@@ -19,7 +19,7 @@ final class MacLiveScreens {
     let uploads: MeetingUploadsModel
     private var reconnectTask: Task<Void, Never>?
     private let rediscoverer: MacRediscoverer
-    /// A change event of this Mac asks its sync loop to run now.
+    /// A change event of the server asks for a run now.
     private let nudge: SyncNudge
 
     /// `network` is the phone's own health, the one the strip on the tabs follows, so a read that fails here and a sync that fails say the same thing.
@@ -45,7 +45,7 @@ final class MacLiveScreens {
         settings = PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         voice = backend.makeVoice()
         let deviceID = pairing.deviceID
-        nudge = SyncNudge(events: events, nudge: { [weak sync] in sync?.syncNow(deviceID: deviceID) })
+        nudge = SyncNudge(events: events, nudge: { [weak sync] in sync?.syncNow() })
         // The Live Activity of a recording follows it to the server.
         let recorder = MeetingRecorder.shared(for: backend.recordings)
         let reported = MeetingProcessingReport(transport: client) { [weak recorder] id, stage, final in

@@ -3,7 +3,7 @@ import XCTest
 @testable import IronPetRemote
 
 /// The mock Mac serves the sync routes (#927, part 1a), so a phone paired with it syncs and lists the Mac's session, and what the phone
-/// pushes reaches the mock. The chat and tab tests that move onto the standalone path rely on this.
+/// edits it queues reach the mock as API calls. The chat and tab tests that move onto the standalone path rely on this.
 final class MockMacSyncTests: XCTestCase {
     private var server: MockIronPetServer!
     private var directory: URL!
@@ -19,9 +19,21 @@ final class MockMacSyncTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    private var queue: PhoneEditQueue!
+    private var edits: PhoneEdits!
+
+    /// The phone's cache and client for the mock. The client sends no node id, and the phone pushes nothing.
     private func phone() -> (StandaloneDatabase, IronPetClient) {
         let database = StandaloneDatabase(directory: directory)
-        return (database, IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, node: database.nodeID))
+        queue = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "mock")
+        edits = PhoneEdits(database: database, queue: queue)
+        return (database, IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token))
+    }
+
+    /// One run of the phone: queued edits first, then the pull.
+    @discardableResult
+    private func run(_ database: StandaloneDatabase, _ client: IronPetClient) async throws -> PhoneSync.Report {
+        try await PhoneSync.run(database: database, client: client, queue: queue, edits: edits)
     }
 
     func testAPhoneSyncsTheMacsSessionAndItsName() async throws {
@@ -31,7 +43,7 @@ final class MockMacSyncTests: XCTestCase {
         ])
         let (database, client) = phone()
 
-        let report = try await PeerSync.run(local: database, peer: client)
+        let report = try await run(database, client)
         XCTAssertGreaterThan(report.pulled, 0)
 
         let chats = LocalChatStore(database: database)
@@ -47,45 +59,35 @@ final class MockMacSyncTests: XCTestCase {
     func testAnInboxItemTheMacHasReachesThePhonesInbox() async throws {
         server.syncLog.addInboxItem(id: "s-1", title: "Send the notes to Bo")
         let (database, client) = phone()
-        _ = try await PeerSync.run(local: database, peer: client)
+        try await run(database, client)
         let items = try await LocalInboxRemote(database: database).items()
-        XCTAssertEqual(items.map(\.title), ["Send the notes to Bo"])
+        XCTAssertTrue(items.map(\.title).contains("Send the notes to Bo"))
     }
 
     func testALineTheMacAddsLaterComesWithTheNextRun() async throws {
         server.syncLog.addSession(id: "mac-thread-1", title: "Plan the week", lines: [.init(role: .user, text: "Hello")])
         let (database, client) = phone()
-        _ = try await PeerSync.run(local: database, peer: client)
+        try await run(database, client)
         server.syncLog.addLine(.init(role: .assistant, text: "Hi there"), to: "mac-thread-1")
-        _ = try await PeerSync.run(local: database, peer: client)
+        try await run(database, client)
         XCTAssertEqual(LocalChatStore(database: database).conversation(id: "mac-thread-1")?.messages.map(\.text), ["Hello", "Hi there"])
     }
 
-    func testWhatThePhoneWritesReachesTheMock() async throws {
+    /// What the phone adds while the Mac is away waits in the queue and reaches the mock as an API call, once, with no push.
+    func testWhatThePhoneAddsReachesTheMockAsAnApiCall() async throws {
         let (database, client) = phone()
-        let inbox = LocalInboxRemote(database: database)
-        try await inbox.deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna"))
-        let report = try await PeerSync.run(local: database, peer: client)
-        XCTAssertGreaterThan(report.pushed, 0)
-        XCTAssertTrue(server.syncLog.all.contains { $0.recordType == "inbox_item" && $0.recordID == "phone-1" && $0.nodeID == database.nodeID })
-
-        let again = try await PeerSync.run(local: database, peer: client)
-        XCTAssertEqual([again.pulled, again.pushed], [0, 0], "a second run finds nothing to send")
-    }
-
-    /// #1315 S3: the same batch pushed twice, as when the first answer was lost with the server going away, changes nothing the second time.
-    func testPushingTheSameBatchTwiceChangesNothing() async throws {
-        let (database, _) = phone()
-        let inbox = LocalInboxRemote(database: database)
-        try await inbox.deliver(QueuedInboxItem(id: "phone-1", title: "Call Anna"))
-        let batch = SyncPush(since: [:], changes: try database.changes().filter { !["chat_thread", "chat_current", "device"].contains($0.recordType) }, stream: .records)
-        let first = try XCTUnwrap(server.syncLog.push(batch))
-        XCTAssertGreaterThan(first.accepted, 0)
-        let held = server.syncLog.all.count
-        let second = try XCTUnwrap(server.syncLog.push(batch))
-        XCTAssertEqual(second.accepted, 0, "the server already has every change of the batch")
-        XCTAssertEqual(server.syncLog.all.count, held)
-        XCTAssertEqual(server.syncLog.all.filter { $0.recordType == "inbox_item" && $0.recordID == "phone-1" && $0.field == "title" }.count, 1)
+        let added = try edits.addTask(InboxForm(title: "Call Anna"))
+        XCTAssertEqual(queue.count, 1)
+        let report = try await run(database, client)
+        XCTAssertEqual(report.sent, 1)
+        XCTAssertEqual(queue.count, 0)
+        XCTAssertEqual(server.suggestions.filter { $0.title == "Call Anna" }.count, 1)
+        XCTAssertEqual(server.count("POST /v1/suggestions/manual"), 1, "one manual add")
+        XCTAssertEqual(server.requests.last { $0.line == "POST /v1/suggestions/manual" }?.json["id"] as? String, added.id,
+                       "the add carries the id the phone chose")
+        XCTAssertEqual(server.count("POST /v1/sync/push"), 0, "the phone pushes nothing")
+        let again = try await run(database, client)
+        XCTAssertEqual(again.sent, 0, "a second run finds nothing to send")
     }
 
     /// #1315 S6: a fact the Mac has is on the phone after a sync, and a search for a word of it lists the page from the phone's copy, with
@@ -95,10 +97,10 @@ final class MockMacSyncTests: XCTestCase {
         server.syncLog.addMemoryPage(id: "e-oslo", type: "project", name: "Oslo trip", ref: "page_0510a0")
         server.syncLog.addMemoryFact(page: "e-oslo", ref: "claim-1", text: "Book the ferry on Friday")
         let (database, client) = phone()
-        _ = try await PeerSync.run(local: database, peer: client)
+        try await run(database, client)
         server.stop()
 
-        let source = LocalMemorySource(memory: LocalMemory(database: database))
+        let source = LocalMemorySource(memory: LocalMemory(database: database), edits: .test(database, in: FileManager.default.temporaryDirectory))
         let hit = source.list(filter: .all, query: "ferry")
         XCTAssertEqual(hit.pages.map(\.name), ["Oslo trip"])
         XCTAssertEqual(hit.pages.first?.matchedInFact, true)
@@ -117,22 +119,20 @@ final class MockMacSyncTests: XCTestCase {
     func testAMeetingTheMacHasListsOnThePhoneWithTheServerGone() async throws {
         server.syncLog.addMeeting(ref: "meeting_aa11bb22cc33", title: "Planning sync", transcript: "We agreed to ship on Friday.", summary: "Ship on Friday.")
         let (database, client) = phone()
-        _ = try await PeerSync.run(local: database, peer: client)
+        try await run(database, client)
         server.stop()
         let meetings = LocalMeetingStore(database: database).meetings()
         XCTAssertEqual(meetings.map(\.title), ["Planning sync"])
         XCTAssertEqual(meetings.first?.summary, "Ship on Friday.")
     }
 
-    /// #1356 S3: a task added from the Inbox form, with a due date and a label, reaches the Mac at the next sync.
+    /// #1356 S3: a task added from the Inbox form, with a due date and a label, reaches the Mac as one add with the client id.
     func testATaskAddedFromTheInboxFormReachesTheMock() async throws {
         let (database, client) = phone()
-        let inbox = LocalInboxRemote(database: database)
-        let added = try await inbox.addItem(InboxForm(title: "Book a room", notes: "for the team day", due: "2026-12-30", labels: ["work"]))
-        _ = try await PeerSync.run(local: database, peer: client)
-        let changes = server.syncLog.all.filter { $0.recordType == "inbox_item" && $0.recordID == added.id }
-        XCTAssertFalse(changes.isEmpty, "the added item is on the server")
-        let text = changes.map { String(describing: $0) }.joined()
-        for expected in ["Book a room", "2026-12-30", "work"] { XCTAssertTrue(text.contains(expected), "the server has \(expected)") }
+        let added = try edits.addTask(InboxForm(title: "Book a room", notes: "for the team day", due: "2026-12-30", labels: ["work"]))
+        try await run(database, client)
+        let item = try XCTUnwrap(server.suggestions.first { $0.title == "Book a room" })
+        XCTAssertEqual([item.title, item.notes, item.due ?? ""], ["Book a room", "for the team day", "2026-12-30"])
+        XCTAssertEqual(item.labels, ["work"])
     }
 }

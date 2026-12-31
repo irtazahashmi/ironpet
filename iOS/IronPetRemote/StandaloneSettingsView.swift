@@ -26,9 +26,7 @@ struct PhoneSettingsSections: View {
                                  serverName: app.server?.displayName,
                                  remove: { id in Task { await sync.remove(deviceID: id) } },
                                  pair: {},
-                                 pairSheet: { [database = agent.database, sync] in
-                                     AnyView(PairDeviceSheet(nodeID: { database.nodeID }, paired: { try sync.add($0) }))
-                                 })
+                                 pairSheet: { [sync] in AnyView(PairDeviceSheet(paired: { try sync.add($0) })) })
             if let device = app.device { WatchPairingSection(device: device) }
             Section {
                 Picker("Keep recordings", selection: $keepRecordings) {

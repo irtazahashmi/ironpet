@@ -23,6 +23,8 @@ struct IronPetRemoteApp: App {
             StandaloneAgentModel.removeFiles()
         }
         #endif
+        // The requests to forget this phone that a removed Mac had not answered are not kept any more.
+        store.removeLegacyForgets()
         // Keys and choices of the agent that used to run on the phone go once, whatever the pairing is.
         LegacyAgentCleanup.run()
         // The speech models and the voice key of the phone's own voice go the same way.
@@ -109,13 +111,17 @@ struct RootView: View {
                 if let demo = model.demo { DemoTabs(model: model, demo: demo).id(demo.host) }
             }
         }
-        // The phone syncs its data with each paired Mac: when the app opens and each time it comes back to the front. The loop also runs
-        // every 60 s and shortly after each change made on the phone. The demo's sample Mac syncs nothing.
+        // The phone sends its edits to its server and pulls what changed there: when the app opens and each time it comes back to the
+        // front. A run also happens every 60 s and shortly after each edit. The demo's sample Mac syncs nothing.
         // The tool channels follow the same rule, so a Mac reaches the phone's tools only while the app is in front.
         .onAppear { phone.sync.start(); phone.toolLinks.start() }
         .onDisappear { phone.sync.stop(); phone.toolLinks.stop() }
-        // A Mac paired or removed in Settings, or a token renewed, gets its loop started or stopped here.
-        .onChange(of: model.syncDevices) { _, devices in phone.sync.follow(devices); phone.toolLinks.follow(model.server.map { [$0] } ?? []) }
+        // A server paired or removed in Settings, or a token renewed, starts the next run against it with its own queue.
+        .onChange(of: model.server) { _, server in
+            phone.sync.followPairing()
+            phone.toolLinks.follow(server.map { [$0] } ?? [])
+            phone.sync.syncNow()
+        }
         .onChange(of: scenePhase) { _, next in
             switch next {
             case .active: phone.sync.start(); phone.toolLinks.start()

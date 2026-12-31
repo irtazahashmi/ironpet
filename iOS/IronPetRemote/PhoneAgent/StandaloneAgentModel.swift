@@ -53,12 +53,15 @@ final class StandaloneAgentModel {
     /// One recorder and one meetings model for the whole session. A second recorder would close the recording the first one is making.
     @ObservationIgnored private(set) lazy var meetingRecorder = MeetingRecorder.shared(for: recordings)
     @ObservationIgnored private(set) lazy var meetingsModel = StandaloneMeetingsModel(agent: self)
-    /// The paired Macs, read at each request. `PhoneCore` sets it to the Macs the phone is paired with.
-    @ObservationIgnored var macDevices: @MainActor () -> [PairedDevice] = { [] }
+    /// The folder the cache, the edit queue and the files next to them live in.
+    @ObservationIgnored let directory: URL
 
     init(settings: StandaloneSettings = StandaloneSettings(), directory: URL = StandaloneAgentModel.defaultDirectory,
          recordings: MeetingRecordingQueue? = nil) {
         self.settings = settings
+        self.directory = directory
+        // The database of the build that kept the phone's own node id and unsent changes is deleted, not read. The cache is a new file.
+        StandaloneDatabase.removeLegacyDatabase(in: directory)
         database = StandaloneDatabase(directory: directory)
         chats = LocalChatStore(database: database)
         meetings = LocalMeetingStore(database: database)
@@ -67,10 +70,8 @@ final class StandaloneAgentModel {
         Self.moveLegacyRecordings(from: directory.appendingPathComponent("standalone-recordings", isDirectory: true), into: queue)
         self.recordings = queue
         memory = LocalMemory(database: database)
-        // Pages that earlier versions wrote as "About me: <question>" move into the `me` page.
-        memory.moveAboutMePages()
         inbox = LocalInboxRemote(database: database)
-        mergeLegacyPet()
+        refreshPet()
     }
 
     /// Recordings an earlier version kept next to its database, and never processed, go to the queue the server's upload model sends.
@@ -100,12 +101,8 @@ final class StandaloneAgentModel {
 
     // MARK: Pet
 
-    /// Reads the pet again after a sync brought a computer's, and merges the pet this phone stored before the pet was shared.
-    func mergeLegacyPet() {
-        if let legacy = settings.legacyPet {
-            let synced = database.peers.all().contains { $0.lastSuccess != nil }
-            if database.mergeLegacyPet(legacy, computerSynced: !macDevices().isEmpty && synced) { settings.clearLegacyPet() }
-        }
+    /// Reads the pet again after a pull brought the server's. Before any pull, the pet this phone picked before the pet was shared, else Ghost.
+    func refreshPet() {
         let record = database.pet
         recordedPetName = record?.name
         pet = record ?? settings.legacyPet ?? .ghost

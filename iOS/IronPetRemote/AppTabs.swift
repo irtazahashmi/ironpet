@@ -26,14 +26,15 @@ struct AppTabs: View {
     init(model: AppModel, phone: PhoneCore, pairing: PairedDevice) {
         self.model = model
         self.phone = phone
+        phone.sync.queue.use(pairing: StandaloneSync.key(pairing))
         // Nothing here talks to a computer: the models have no client of their own to use and read the phone's data.
         let client = Self.inertClient
         let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
-        inbox.local = LocalInboxSource(database: phone.agent.database)
+        inbox.local = LocalInboxSource(database: phone.agent.database, edits: phone.sync.edits)
         inbox.localOnly = true
         _inbox = State(initialValue: inbox)
         let memory = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
-        memory.local = LocalMemorySource(memory: phone.agent.memory)
+        memory.local = LocalMemorySource(memory: phone.agent.memory, edits: phone.sync.edits)
         memory.localOnly = true
         _memory = State(initialValue: memory)
         let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
@@ -55,7 +56,7 @@ struct AppTabs: View {
         agents.localOnly = true
         _agents = State(initialValue: agents)
         let alerts = AlertsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
-        alerts.local = LocalAlerts(database: phone.agent.database, node: macNode)
+        alerts.local = PhoneAlerts(database: phone.agent.database, queue: phone.sync.queue, node: macNode)
         alerts.localOnly = true
         _alerts = State(initialValue: alerts)
         let today = TodayModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
@@ -155,7 +156,6 @@ struct AppTabs: View {
         .sheet(item: Binding(get: { phone.sync.health.problem }, set: { phone.sync.health.problem = $0 })) { problem in
             ProblemSheet(problem: problem) { phone.sync.health.problem = nil }
         }
-        .pairingSummarySheet(phone.sync)
     }
 
     /// The Pet tab: the pet the paired Mac synced (#942).

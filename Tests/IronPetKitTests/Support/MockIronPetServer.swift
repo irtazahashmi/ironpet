@@ -576,6 +576,7 @@ final class MockIronPetServer: @unchecked Sendable {
         let stream = (body["stream"] as? String).flatMap(SyncStream.init(rawValue:)) ?? .records
         syncLog.setSessions(agents)
         syncLog.setAlerts(alerts)
+        syncLog.setInbox(suggestions)
         lock.lock(); let today = Array(_today.values); lock.unlock()
         syncLog.setToday(today)
         lock.lock()

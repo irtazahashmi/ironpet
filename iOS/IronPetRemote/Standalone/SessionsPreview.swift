@@ -34,21 +34,18 @@ struct SessionsPreview: View {
             try? app.addPairing(mac)
             self.mac = mac
             agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
-            sync = StandaloneSync(model: app, database: agent.database)
-            agent.macDevices = { [app] in app.server.map { [$0] } ?? [] }
+            sync = StandaloneSync(model: app, database: agent.database, directory: directory)
             // The computer's pet, as a sync brought it (`--preview-mac-pet bunny:Bunny`).
             if let pet = value("--preview-mac-pet")?.split(separator: ":", maxSplits: 1).map(String.init), pet.count == 2 {
                 agent.database.setPet(SyncedPet(id: pet[0], name: pet[1]))
-                agent.mergeLegacyPet()
+                agent.refreshPet()
             }
             let now = Date()
             let seen = arguments.contains("--preview-mac-unreachable") ? now.addingTimeInterval(-600) : now
             try? agent.database.peers.recordSuccess(SyncPeerRecord(nodeID: SessionsPreview.macA, name: "MacBook Pro", kind: .mac, direction: .outbound,
                                                                    deviceID: "dev-a"), at: seen)
-            if arguments.contains("--preview-pairing-summary") { SessionsPreview.seedPairingSummary(in: agent) }
             if arguments.contains("--preview-meetings") { SessionsPreview.seedMeetings(in: agent, now: now) }
             _ = try? agent.database.apply(SessionsPreview.changes(now: now))
-            sync.follow(app.syncDevices)
         }
     }
 
@@ -70,7 +67,7 @@ struct SessionsPreview: View {
                 }
         } else if ProcessInfo.processInfo.arguments.contains("--preview-pairing-summary") {
             // The sheet after a first sync with the MacBook Pro, with sample counts.
-            StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac).pairingSummarySheet(seeded.sync)
+            StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac)
         } else {
             StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac)
                 .environment(\.macBackground, MacBackground(id: Self.argument("--preview-background") ?? ChatBackgrounds.defaultID))
@@ -81,13 +78,6 @@ struct SessionsPreview: View {
     private static func argument(_ name: String) -> String? {
         let arguments = ProcessInfo.processInfo.arguments
         return arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-    }
-
-    /// The first sync with Mac A brought 18 inbox items and the like, and merged the pet and two pages.
-    @MainActor fileprivate static func seedPairingSummary(in agent: StandaloneAgentModel) {
-        agent.database.peers.openSummary(nodeID: macA)
-        agent.database.peers.addToSummary(SyncSummary(added: ["inbox": 18, "chats": 6, "pages": 9, "facts": 41, "meetings": 3],
-                                                      merged: .init(pet: true, pages: 2, automations: 1)), nodeID: macA)
     }
 
     /// A string as JSON text, as the change log holds a value.

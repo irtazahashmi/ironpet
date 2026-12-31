@@ -35,7 +35,7 @@ struct PairedDevicesSection: View {
                     Button("Pair a new computer") { startPairing() }.accessibilityIdentifier("pair-replace-confirm")
                     Button("Cancel", role: .cancel) {}.accessibilityIdentifier("pair-replace-cancel")
                 } message: {
-                    Text("This iPhone syncs with one computer. \(serverName ?? "") gets this iPhone's latest changes and is then removed. Everything stays on this iPhone.")
+                    Text("This iPhone works with one computer. Pairing a new one removes \(serverName ?? ""). What this iPhone already pulled stays until the new computer's data replaces it.")
                 }
         } header: {
             Text("Paired devices")
@@ -105,12 +105,11 @@ struct PairDeviceSheet: View {
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    /// `nodeID` is this phone's node id, sent so the Mac lists it as a sync peer. `paired` keeps the new Mac; when it throws the sheet
-    /// stays open with the reason.
-    init(nodeID: @escaping () -> String?, paired: @escaping (PairedDevice) throws -> Void) {
+    /// `paired` keeps the new Mac; when it throws the sheet stays open with the reason.
+    init(paired: @escaping (PairedDevice) throws -> Void) {
         self.paired = paired
-        _pairing = State(initialValue: PairingModel(deviceName: PhoneDeviceName().current, nodeID: nodeID, onPaired: { _ in }))
-        _ask = State(initialValue: AskPairingModel(deviceName: PhoneDeviceName().current, nodeID: nodeID, onPaired: { _ in }))
+        _pairing = State(initialValue: PairingModel(deviceName: PhoneDeviceName().current, onPaired: { _ in }))
+        _ask = State(initialValue: AskPairingModel(deviceName: PhoneDeviceName().current, onPaired: { _ in }))
     }
 
     var body: some View {
@@ -152,10 +151,8 @@ struct UnpairedView: View {
 
     init(app: AppModel) {
         self.app = app
-        // The node id of the phone's own data, so the computer lists this phone as a sync peer. Read without opening the database for writing.
-        let nodeID: () -> String? = { StandaloneDatabase.existingNodeID(in: StandaloneAgentModel.defaultDirectory) }
-        _pairing = State(initialValue: PairingModel(deviceName: PhoneDeviceName().current, nodeID: nodeID, onPaired: { [weak app] in app?.completePairing($0) }))
-        _ask = State(initialValue: AskPairingModel(deviceName: PhoneDeviceName().current, nodeID: nodeID, onPaired: { [weak app] in app?.completePairing($0) }))
+        _pairing = State(initialValue: PairingModel(deviceName: PhoneDeviceName().current, onPaired: { [weak app] in app?.completePairing($0) }))
+        _ask = State(initialValue: AskPairingModel(deviceName: PhoneDeviceName().current, onPaired: { [weak app] in app?.completePairing($0) }))
     }
 
     var body: some View {
@@ -211,13 +208,12 @@ struct DevicesPreview: View {
             SyncPeerRecord(nodeID: "node_00000000000000bb", name: "Studio test", kind: .mac, direction: .outbound, deviceID: "b", lastSuccess: morning,
                            unreachableSince: morning),
         ]
-        // "a" is the server, "b" is leaving.
-        let pairings = PairedDevices(records.map {
+        let pairings = PairedDevices(records.prefix(1).map {
             PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.20:7443")!), token: "", deviceID: $0.deviceID ?? "", nodeID: $0.nodeID, name: $0.name)
         })
         return NavigationStack {
             Form {
-                PairedDevicesSection(rows: DeviceRow.rows(thisDevice: "iPhone", pairings: pairings, records: records, now: now), serverName: "MacBook Pro", remove: { _ in }, pair: {})
+                PairedDevicesSection(rows: DeviceRow.remoteRows(thisDevice: "iPhone", pairings: pairings, currentReachable: true), serverName: "MacBook Pro", remove: { _ in }, pair: {})
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

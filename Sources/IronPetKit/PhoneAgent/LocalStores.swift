@@ -57,7 +57,7 @@ public final class LocalInboxRemote: InboxRemote, @unchecked Sendable {
     }
 
     /// A row selected with the columns of `entries()`.
-    private static func entry(_ row: [Database.Value]) -> InboxEntry? {
+    package static func entry(_ row: [Database.Value]) -> InboxEntry? {
         guard let id = row[0] as? String, let title = row[1] as? String else { return nil }
         func time(_ value: Database.Value) -> Date? { (value as? Double).map { Date(timeIntervalSince1970: $0) } }
         var entry = InboxEntry(id: id, title: title, due: row[2] as? String, notes: row[3] as? String ?? "", labels: InboxLabels.parse(row[4] as? String),
@@ -199,7 +199,7 @@ public final class LocalInboxRemote: InboxRemote, @unchecked Sendable {
     }
 
     /// The row of `id` with everything `entries()` reads, whether it is open or done.
-    private static func stored(_ id: String, _ db: Database.Connection) throws -> InboxEntry? {
+    package static func stored(_ id: String, _ db: Database.Connection) throws -> InboxEntry? {
         try db.rows("""
             SELECT id, title, due, notes, labels, created, url, sources, meeting, automation, automation_name, waiting_on, source_ref, done_at
             FROM standalone_inbox WHERE id = ?
@@ -211,7 +211,7 @@ public final class LocalInboxRemote: InboxRemote, @unchecked Sendable {
     }
 
     /// The column value for labels: NULL until a label is first set, as on the Mac, and `[]` once they were cleared.
-    private static func storedLabels(_ labels: [String], hadLabels: Bool) -> String? {
+    package static func storedLabels(_ labels: [String], hadLabels: Bool) -> String? {
         labels.isEmpty && !hadLabels ? nil : InboxLabels.encode(labels)
     }
 

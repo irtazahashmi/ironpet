@@ -23,15 +23,12 @@ final class PairingModel {
     private(set) var state: State = .idle
     @ObservationIgnored var pollInterval: Duration = .seconds(1)
     @ObservationIgnored let deviceName: String
-    /// The phone's node id, sent so the Mac lists it as a sync peer. Read when pairing starts.
-    @ObservationIgnored let nodeID: () -> String?
     /// Called with the new pairing. A sheet that owns the model sets it once it is on screen.
     @ObservationIgnored var onPaired: (PairedDevice) -> Void
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(deviceName: String, nodeID: @escaping () -> String? = { nil }, onPaired: @escaping (PairedDevice) -> Void) {
+    init(deviceName: String, onPaired: @escaping (PairedDevice) -> Void) {
         self.deviceName = deviceName
-        self.nodeID = nodeID
         self.onPaired = onPaired
     }
 
@@ -49,7 +46,7 @@ final class PairingModel {
             return
         }
         state = .connecting
-        let flow = PairingFlow(link: link, deviceName: deviceName, nodeID: nodeID(), kind: .phone, pollInterval: pollInterval)
+        let flow = PairingFlow(link: link, deviceName: deviceName, nodeID: nil, kind: .phone, pollInterval: pollInterval)
         task = Task { [weak self] in
             do {
                 let device = try await flow.run { Task { @MainActor in self?.markWaiting() } }

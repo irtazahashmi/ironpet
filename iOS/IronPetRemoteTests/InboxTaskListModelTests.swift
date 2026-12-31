@@ -21,7 +21,7 @@ final class InboxTaskListModelTests: XCTestCase {
         let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "none")
         let model = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalInboxSource(database: agent.database)
+        model.local = LocalInboxSource(database: agent.database, edits: .test(agent.database, in: directory))
         model.localOnly = true
         // The phone keeps the grouping in the app's defaults, which an earlier run on this simulator may have changed.
         model.grouping = .date

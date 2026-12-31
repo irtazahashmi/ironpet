@@ -36,10 +36,6 @@ final class IronPetRemoteUITests: XCTestCase {
         paste(server.pairingLink)
         // The unpaired phone has the same tabs, so the paired Pet screen says when pairing is done.
         XCTAssertTrue(app.buttons["device-button"].appears(timeout: 20), "the paired tabs replace the pairing screen")
-        // The first sync merged the Mac's items, so its summary opens over the tabs. Done closes it.
-        let done = app.buttons["pairing-summary-done"]
-        XCTAssertTrue(done.appears(timeout: 20), "the first sync shows its summary")
-        done.tap()
         openTab("Inbox")
 
         XCTAssertTrue(app.staticTexts["Send the notes to Bo"].appears(timeout: 20), "the Inbox opens after Allow")

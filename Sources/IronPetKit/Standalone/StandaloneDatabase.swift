@@ -7,7 +7,10 @@ import Foundation
 /// The phone kept this data in four JSON files before. The first open imports each file once, then renames it to `<name>.imported`.
 // @unchecked Sendable: `Database` serializes every write on its own queue, and nothing else here changes after init.
 public final class StandaloneDatabase: @unchecked Sendable {
-    public static let fileName = "standalone.db"
+    /// The cache of the paired server, `phone-cache.db`. The database an earlier build kept under `legacyFileName` is deleted, not read.
+    public static let fileName = "phone-cache.db"
+    /// The file of the build that kept the phone's own node id and unsent changes.
+    public static let legacyFileName = "standalone.db"
 
     /// The files the phone used before this database, in the order they are imported.
     public static let legacyFiles = [memoryFile, inboxFile, chatsFile, meetingsFile]
@@ -178,10 +181,12 @@ public final class StandaloneDatabase: @unchecked Sendable {
     /// The phone's node id, made by the first open: `node_` and 16 hex digits, as the Mac's.
     public var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
-    /// The node id of the standalone database in `directory`, read without opening it for writing. Nil when the phone never opened
-    /// the database. Pairing sends it, so the Mac knows the phone's node before its first sync.
-    public static func existingNodeID(in directory: URL) -> String? {
-        Database.peek(path: directory.appendingPathComponent(fileName)) { NodeIdentity.nodeID($0) } ?? nil
+    /// Deletes the database of the build before the cache (`standalone.db` and its write-ahead files). Its node id and the changes it had
+    /// not sent are gone with it. Does nothing when there is no such file.
+    public static func removeLegacyDatabase(in directory: URL) {
+        for name in [legacyFileName, legacyFileName + "-wal", legacyFileName + "-shm"] {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     /// Removes the database, its write-ahead log and the imported JSON files, for "erase standalone data". Open stores keep the file open
@@ -189,7 +194,7 @@ public final class StandaloneDatabase: @unchecked Sendable {
     public static func removeFiles(in directory: URL) {
         let contents = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         let imported = contents.filter { name in legacyFiles.contains { name.hasPrefix($0 + importedSuffix) } }
-        for name in [fileName, fileName + "-wal", fileName + "-shm"] + imported {
+        for name in [fileName, fileName + "-wal", fileName + "-shm", legacyFileName, legacyFileName + "-wal", legacyFileName + "-shm"] + imported {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
     }
