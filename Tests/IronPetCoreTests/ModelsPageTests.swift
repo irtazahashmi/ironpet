@@ -33,6 +33,16 @@ final class ModelsPageTests: XCTestCase {
         XCTAssertEqual(stt.rows[1].model.rating(for: "en"), AccuracyGrade.grade(wer: 7.83).map(LanguageRating.grade))
     }
 
+    /// The Mac footer says what needs Parakeet and that voice input uses the chosen model. The server footer keeps to the helper's models.
+    func testTheSpeechToTextFooterNamesWhatNeedsParakeet() {
+        let footer = ModelGroup.speechToText.footer
+        XCTAssertTrue(footer.contains("uses the speech-to-text model you chose"), footer)
+        XCTAssertTrue(footer.contains("works without Parakeet"), footer)
+        XCTAssertTrue(footer.contains("The wake word, the desktop agent and live text need Parakeet"), footer)
+        XCTAssertFalse(ModelGroup.speechToText.hostFooter.contains("wake"))
+        XCTAssertEqual(group(ModelsPage.groups(states: [:], config: onDevice(), desktopOnDevice: true), .speechToText).footer, footer)
+    }
+
     /// S2
     func testThereAreThreeGroupsInOrderAndNoModelTwice() {
         let groups = ModelsPage.groups(states: [:], config: Config(), desktopOnDevice: false)

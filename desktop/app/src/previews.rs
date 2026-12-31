@@ -2497,7 +2497,7 @@ fn sample_models_page(case: PagesCase) -> ironpet_shell_core::models_page::Model
                 group(
                     "speechToText",
                     "Speech to text",
-                    "Dictation, voice notes, voice mode and meetings share one speech-to-text model. The wake word and the desktop agent always use Parakeet. Deleting the model you use turns these off until you download it again or pick another.",
+                    "Voice input (dictation, voice notes, voice mode and meetings) uses the speech-to-text model you chose, and works without Parakeet. The wake word, the desktop agent and live text need Parakeet. Deleting the model you use turns voice input off until you download it again or pick another.",
                     line.clone(),
                     vec![parakeet, turbo, large],
                 ),

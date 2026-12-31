@@ -651,6 +651,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func setUpAutomations() {
         // Before the engine and the away checks: they read the idle time from this client's session.
         registerLocalClient()
+        // The app's one database. Features add their migrations to this list, in version order.
+        let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
+        // Scripts that came from another computer name its home folder. Fix them before the automation and dashboard stores read their
+        // files (`DataFolderPaths`).
+        DataFolderPaths.rewrite(database: database)
         let store = AutomationStore()
         // After the store has copied `mail-calendar.md` into a kept automation.
         PromptStore.removeUnknown()
@@ -675,8 +680,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let r = config.config.reminders
             return .init(idleResetMinutes: r.idleResetMinutes, snoozeMinutes: r.snoozeMinutes)
         }
-        // The app's one database. Features add their migrations to this list, in version order.
-        let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         UsageStore.shared = UsageStore(database: database)
         DesktopUsageReporter.live = DesktopUsageReporter(
             store: { UsageStore.shared },

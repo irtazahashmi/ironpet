@@ -63,7 +63,7 @@ package actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// The model the user chose. A Whisper model that is not downloaded fails with "not set up". It never falls back to Parakeet.
     private static func usable(_ model: SpeechModelID) throws -> SpeechModelID {
         guard let store = WhisperModelStore.store(for: model) else { return model }
-        guard store.isDownloaded() else { throw OnDeviceSpeechError.notSetUp }
+        guard store.isDownloaded() else { throw OnDeviceSpeechError.modelNotDownloaded(model: SpeechModelCatalog.model(model).name) }
         return model
     }
 
@@ -112,7 +112,7 @@ package actor ParakeetV3Transcriber: SpeechTranscribing {
     private var asr: AsrManager?
 
     package func transcribe(samples: [Float]) async throws -> [TimedSegment] {
-        let manager = try await loadedASR()
+        let manager = try await loadedASR(missing: .modelNotDownloaded(model: SpeechModelCatalog.macParakeet.name))
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
@@ -122,20 +122,21 @@ package actor ParakeetV3Transcriber: SpeechTranscribing {
 
     /// The text of `samples` alone, for live transcription: no tokens and no segments.
     package func transcribeText(samples: [Float]) async throws -> String {
-        let manager = try await loadedASR()
+        let manager = try await loadedASR(missing: .needsParakeet(feature: "Live text"))
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
         return try await manager.transcribe(padded, decoderState: &state).text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    package func warmUp() async throws { _ = try await loadedASR() }
+    package func warmUp() async throws { _ = try await loadedASR(missing: .modelNotDownloaded(model: SpeechModelCatalog.macParakeet.name)) }
 
     package func unload() async { asr = nil }
 
-    private func loadedASR() async throws -> AsrManager {
+    /// `missing` is what to throw when Parakeet is not downloaded, so each caller names what needs it.
+    private func loadedASR(missing: OnDeviceSpeechError) async throws -> AsrManager {
         if let asr { return asr }
         guard AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .v3), version: .v3) else {
-            throw OnDeviceSpeechError.notSetUp
+            throw missing
         }
         do {
             let models = try await AsrModels.loadFromCache(version: .v3)

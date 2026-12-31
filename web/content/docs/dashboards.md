@@ -28,6 +28,8 @@ A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashbo
 - **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `SecureField`, `Toggle`, `Picker`, `DatePicker`, `Stepper`, `Slider`, `Image`, `Progress`, `Tabs`, `More`, `Range`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
+A dashboard or automation that came from another computer can name a script under that computer's home folder, such as `/Users/olduser/.ironpet/scripts/claude-usage.sh`. At every start the server rewrites such a path to the same file in its own data folder, when the old file is missing and the new one exists. This covers the manifest, `main.js`, the dashboard approvals and `automations.json`. The approvals stay valid, and the rewrite is not synced. A `run` of an absolute path that does not exist returns the error `<path> does not exist`.
+
 A small `main.js`:
 
 ```js

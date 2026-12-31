@@ -35,10 +35,12 @@ package struct HelperSpeechEngine: OnDeviceSpeechEngine {
     }
 
     /// Maps what the helper said to what the callers know. A model that is not downloaded says where to download it.
-    static func translate(_ error: Error) -> Error {
+    /// `transcribing` is true for speech to text, whose missing model is said the way the Mac says it.
+    static func translate(_ error: Error, transcribing: Bool = false) -> Error {
         guard let failure = error as? SpeechHelperError else { return error }
         switch failure.code {
         case "not_set_up":
+            if transcribing { return OnDeviceSpeechError.unsupported("Voice input needs a speech-to-text model. Download Whisper in Settings > Models.") }
             return OnDeviceSpeechError.unsupported("On-device voice is not set up. Download the models in Settings, Models.")
         case "unsupported":
             return OnDeviceSpeechError.unsupported(failure.message)
@@ -55,7 +57,7 @@ package struct HelperSpeechEngine: OnDeviceSpeechEngine {
         let words = prompt()
         if !words.isEmpty { fields["prompt"] = words }
         let answer: [String: Any]
-        do { answer = try await helper.request("transcribe", fields) } catch { throw Self.translate(error) }
+        do { answer = try await helper.request("transcribe", fields) } catch { throw Self.translate(error, transcribing: true) }
         return Self.segments(from: answer)
     }
 

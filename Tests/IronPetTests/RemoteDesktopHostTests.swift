@@ -42,6 +42,27 @@ final class RemoteDesktopHostTests: XCTestCase {
         try await h.request(method, path, token: token, body: body, headers: headers)
     }
 
+    /// #1377 S2: `GET /v1/settings/job-host` names a recorded host this Mac no longer knows in `stale_host`, lists only named computers,
+    /// and leaves the field out when the host is known.
+    func testJobHostStateCarriesStaleHostAndNoUnknownNode() async throws {
+        let database = APITestSupport.memoryDatabase()
+        let api = APITestSupport.makeAPI(database: database)
+        api.attach(jobHost: database, thisName: { "This Mac" })
+        let host = RemoteDesktopHost(api: api, desktop: true, sameMachine: true)
+        let fresh = try host.jobHostState()
+        XCTAssertNil(fresh["stale_host"])
+        let gone = "node_0000000000000fff"
+        try database.write { try JobHost.record($0, node: gone) }
+        let old = FieldVersion(wallMs: Int64(Date().addingTimeInterval(-2 * 3600).timeIntervalSince1970 * 1000), counter: 0, node: gone)
+        try database.write { try $0.execute("UPDATE sync_versions SET version = ? WHERE record_type = ? AND record_id = ?", [old.description, SyncLog.setting, JobHost.recordID]) }
+        let state = try host.jobHostState()
+        XCTAssertEqual(state["stale_host"] as? String, gone)
+        let choices = try XCTUnwrap(state["choices"] as? [[String: Any]])
+        XCTAssertFalse(choices.contains { $0["node"] as? String == gone })
+        XCTAssertTrue(choices.allSatisfy { !(($0["name"] as? String) ?? "").hasPrefix("node_") })
+        XCTAssertEqual(choices.filter { $0["host"] as? Bool == true }.count, 1)
+    }
+
     func testUsageCarriesTheTurnLengthTheTokenSplitTheBucketsAndTheUncostedCount() async throws {
         usageStore.record(UsageEvent(at: Date(), feature: .chat, model: "claude-opus", duration: 20, inputTokens: 4000, outputTokens: 600, cost: 0.9))
         usageStore.record(UsageEvent(at: Date(), feature: .automations, model: "claude-sonnet", duration: 40, inputTokens: 8000, outputTokens: 1200))

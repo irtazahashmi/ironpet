@@ -27,6 +27,8 @@ final class RemoteController: ObservableObject {
     @Published private(set) var keychainAccessNeeded = false
     /// The Macs the job host picker lists, this one first. Empty until the app has attached the job host.
     @Published private(set) var jobHostChoices: [JobHostChoice] = []
+    /// Set when the computer chosen as the job host is gone: says which computer runs the jobs now.
+    @Published private(set) var jobHostStaleNote: String?
     /// The code on screen. It goes away when it is used, expires or five wrong codes close the pairing screen.
     @Published private(set) var pairing: RemotePairingCode?
     @Published private(set) var pairingNote: String?
@@ -475,6 +477,11 @@ final class RemoteController: ObservableObject {
                                   summaries: service.store.peers.unseenSummaries(), now: rowsRead)
         keychainAccessNeeded = syncClients?.keychainAccessNeeded ?? false
         jobHostChoices = jobHost?.choices() ?? []
+        if jobHost?.staleHost != nil, let host = jobHostChoices.first(where: \.isHost) {
+            jobHostStaleNote = "The computer chosen before is gone. \(host.isThisMac ? "This Mac" : host.name) runs the background jobs now."
+        } else {
+            jobHostStaleNote = nil
+        }
     }
 
     /// The Devices page closed: the summaries it showed are not shown again (#796).

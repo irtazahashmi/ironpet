@@ -42,17 +42,19 @@ package final class JobHostAPI {
         return hostNode == thisNode
     }
 
-    /// The Macs this Mac knows, this one first, then by name, with the host marked. A host that no Mac in the list matches (its record
-    /// arrived before the Mac's own device record) is listed under its node id.
+    /// The node id the recorded host names when no known Mac matches it any more, so the picker can say the computer chosen before is
+    /// gone. Nil when the recorded host is known, or still young enough that its device record may be on the way.
+    package var staleHost: String? { JobHost.staleHost(database, thisNode: thisNode) }
+
+    /// The Macs this Mac knows, this one first, then by name, with the host marked. Every entry has a computer name, so a node id of a
+    /// Mac this one does not know is never listed (see `staleHost`).
     package func choices() -> [JobHostChoice] {
         let host = hostNode
         var names: [String: String] = [:]
         for peer in SyncPeerStore(database: database).all() where peer.kind == .mac { names[peer.nodeID] = peer.name }
         for device in (try? database.read { try SyncLog.devices($0) }) ?? [] where device.kind == .mac { names[device.node] = device.name }
-        var nodes = Set(JobHost.macs(database, thisNode: thisNode))
-        if let host { nodes.insert(host) }
-        let choices = nodes.map { node in
-            JobHostChoice(node: node, name: node == thisNode ? thisName() : names[node] ?? node, isThisMac: node == thisNode, isHost: node == host)
+        let choices = JobHost.macs(database, thisNode: thisNode).map { node in
+            JobHostChoice(node: node, name: node == thisNode ? thisName() : names[node] ?? "Another Mac", isThisMac: node == thisNode, isHost: node == host)
         }
         return choices.sorted { ($0.isThisMac ? 0 : 1, $0.name, $0.node) < ($1.isThisMac ? 0 : 1, $1.name, $1.node) }
     }

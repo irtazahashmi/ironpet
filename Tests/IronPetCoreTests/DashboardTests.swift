@@ -182,6 +182,20 @@ final class DashboardTests: XCTestCase {
     }
 
     // S3: until the user approves, the command does not run.
+    /// #1377 S7: an approved command that is an absolute path with no file behind it answers with `<path> does not exist` and never starts.
+    func testAMissingAbsoluteCommandSaysItDoesNotExist() async throws {
+        let ran = Counter()
+        let host = DashboardRuntime.Host(run: { _, _, _ in ran.value += 1; return CommandResult(code: 0, stdout: "ran") })
+        let missing = "/Users/olduser/.ironpet/scripts/claude-usage.sh"
+        let script = "export default { view() { const r = ironpet.run(\"\(missing)\", []); return Column([Text(String(r.error))]); } };"
+        let out = try await DashboardRuntime.render(script: script, data: [:], allowed: ["run:\(missing)"], host: host)
+        XCTAssertEqual(out.root.children?.first?.text, "\(missing) does not exist")
+        XCTAssertEqual(ran.value, 0)
+        let there = try await DashboardRuntime.render(script: script.replacingOccurrences(of: missing, with: "/bin/sh"), data: [:], allowed: ["run:/bin/sh"], host: host)
+        XCTAssertEqual(there.root.children?.first?.text, "null", "a file that exists runs as before")
+        XCTAssertEqual(ran.value, 1)
+    }
+
     func testACommandDoesNotRunUntilItIsApproved() async throws {
         let ran = Counter()
         let host = DashboardRuntime.Host(run: { command, args, _ in

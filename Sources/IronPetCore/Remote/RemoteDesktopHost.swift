@@ -827,9 +827,13 @@ package struct RemoteDesktopHost {
     package func jobHostState() throws -> [String: Any] {
         try requireDesktop()
         let jobHost = try jobHostAPI()
-        return ["runs_jobs": jobHost.runsJobs, "choices": jobHost.choices().map {
+        let choices = jobHost.choices()
+        var state: [String: Any] = ["runs_jobs": jobHost.runsJobs, "choices": choices.map {
             ["node": $0.node, "name": $0.name, "this_mac": $0.isThisMac, "host": $0.isHost] as [String: Any]
         }]
+        // The computer chosen before is gone: its node id, so a client can say so and name the computer that runs the jobs now.
+        if let stale = jobHost.staleHost { state["stale_host"] = stale }
+        return state
     }
 
     /// `PUT /v1/settings/job-host` with `{node}`.

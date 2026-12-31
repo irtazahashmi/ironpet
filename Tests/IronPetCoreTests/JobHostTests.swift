@@ -94,10 +94,51 @@ final class JobHostTests: XCTestCase {
     func testResolveRule() async {
         XCTAssertEqual(JobHost.resolve(recorded: nil, macs: ["node_b", "node_a"]), "node_a")
         XCTAssertEqual(JobHost.resolve(recorded: "node_b", macs: ["node_b", "node_a"]), "node_b")
-        XCTAssertEqual(JobHost.resolve(recorded: "node_z", macs: ["node_a"]), "node_z", "a recorded host wins even when this Mac does not know it")
+        XCTAssertEqual(JobHost.resolve(recorded: "node_z", macs: ["node_a"]), "node_a", "a recorded host no known Mac matches is ignored")
+        XCTAssertEqual(JobHost.resolve(recorded: "node_z", macs: ["node_b", "node_a"]), "node_a", "the lowest known node runs the jobs instead")
         XCTAssertNil(JobHost.resolve(recorded: nil, macs: []))
         XCTAssertTrue(JobHost.isHost("node_a", recorded: nil, macs: ["node_b", "node_a"]))
         XCTAssertFalse(JobHost.isHost("node_b", recorded: nil, macs: ["node_b", "node_a"]))
+    }
+
+    /// A host's device record can arrive after its `job_host` record, so a record made less than an hour ago keeps an unknown host.
+    func testAnUnknownHostIsIgnoredOnceItsRecordIsAnHourOld() async {
+        let now = Date()
+        XCTAssertEqual(JobHost.resolve(recorded: "node_z", recordedAt: now.addingTimeInterval(-60), macs: ["node_a"], now: now), "node_z")
+        XCTAssertFalse(JobHost.isStale(recorded: "node_z", recordedAt: now.addingTimeInterval(-60), macs: ["node_a"], now: now))
+        XCTAssertEqual(JobHost.resolve(recorded: "node_z", recordedAt: now.addingTimeInterval(-3601), macs: ["node_a"], now: now), "node_a")
+        XCTAssertTrue(JobHost.isStale(recorded: "node_z", recordedAt: now.addingTimeInterval(-3601), macs: ["node_a"], now: now))
+        XCTAssertFalse(JobHost.isStale(recorded: "node_a", recordedAt: now.addingTimeInterval(-9999), macs: ["node_a"], now: now))
+        XCTAssertFalse(JobHost.isStale(recorded: nil, macs: ["node_a"]))
+    }
+
+    /// S1 and S2: a recorded host that no known server matches runs nothing, the lowest known node runs the jobs, and the picker lists
+    /// only computers with names and says the host is gone.
+    func testAStaleHostFallsBackAndTheChoicesNameEveryComputer() async throws {
+        // The record is made first, on a log with no later version, so its time is the one given.
+        let a = try mac("Mac A"), b = try mac("Mac B")
+        let gone = "node_0000000000000fff"
+        try a.database.write { try JobHost.record($0, node: gone) }
+        // Age the record: its version is a clock value, so a version two hours old says it was made two hours ago.
+        let old = FieldVersion(wallMs: Int64(Date().addingTimeInterval(-2 * 3600).timeIntervalSince1970 * 1000), counter: 0, node: a.node)
+        try a.database.write { try $0.execute("UPDATE sync_versions SET version = ? WHERE record_type = ? AND record_id = ?", [old.description, SyncLog.setting, JobHost.recordID]) }
+        try SyncPeerStore(database: a.database).recordSuccess(
+            SyncPeerRecord(nodeID: b.node, name: "Mac B", kind: .mac, direction: .inbound, deviceID: "dev-b"), at: Date())
+        XCTAssertEqual(a.api.hostNode, min(a.node, b.node))
+        XCTAssertEqual(a.api.runsJobs, a.node == min(a.node, b.node))
+        XCTAssertEqual(a.api.staleHost, gone)
+        let choices = a.api.choices()
+        XCTAssertEqual(Set(choices.map(\.node)), [a.node, b.node], "the unknown node is not listed")
+        XCTAssertFalse(choices.contains { $0.name == gone || $0.name.hasPrefix("node_") })
+        XCTAssertEqual(choices.filter(\.isHost).map(\.node), [min(a.node, b.node)])
+        XCTAssertNil(b.api.staleHost, "a Mac that never saw the record has nothing to say")
+    }
+
+    func testAFreshRecordOfAnUnknownHostIsNotStaleYet() async throws {
+        let a = try mac("Mac A")
+        try a.database.write { try JobHost.record($0, node: "node_0000000000000fff") }
+        XCTAssertNil(a.api.staleHost)
+        XCTAssertEqual(a.api.hostNode, "node_0000000000000fff")
     }
 
     /// A phone never becomes the host by default, and a node this Mac does not know cannot be chosen.

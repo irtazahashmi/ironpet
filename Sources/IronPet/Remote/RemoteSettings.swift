@@ -208,6 +208,9 @@ private struct RemoteSettingsBody: View {
                 }
             }
             .accessibilityIdentifier("job-host-picker")
+            if let note = remote.jobHostStaleNote {
+                Text(note).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("job-host-stale")
+            }
         } header: {
             Text("Background jobs")
         } footer: {

@@ -24,7 +24,7 @@ package struct HelperDiarizer: SpeakerDiarizing {
 
     package func diarize(wav: URL) async throws -> ChunkDiarization {
         let spoken: [String: Any]
-        do { spoken = try await helper.request("transcribe", ["wav": wav.path, "model": await model()]) } catch { throw HelperSpeechEngine.translate(error) }
+        do { spoken = try await helper.request("transcribe", ["wav": wav.path, "model": await model()]) } catch { throw HelperSpeechEngine.translate(error, transcribing: true) }
         let segments = HelperSpeechEngine.segments(from: spoken)
         let turns = segments.filter { $0.end - $0.start >= Self.minimumSeconds }
         guard !turns.isEmpty else { return ChunkDiarization(speakers: []) }

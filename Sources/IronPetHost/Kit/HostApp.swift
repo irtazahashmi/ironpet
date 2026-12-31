@@ -191,6 +191,8 @@ package final class HostApp {
         let syncFiles = SyncFiles(database: database)
         syncLog = syncFiles
         SyncFiles.shared = syncFiles
+        // Scripts that came from another computer name its home folder. Fix them before the stores read the files (`DataFolderPaths`).
+        DataFolderPaths.rewrite(database: database)
         let config = ConfigStore.shared
         let migration = StorageMigration.run(appSupport: Self.legacyAppSupport, defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }
