@@ -70,7 +70,7 @@ Chats are saved in `~/.ironpet/threads` and can be reopened from **Previous chat
 
 ## Chats from your other devices
 
-When this Mac is paired with other Macs or phones (see [Several devices](/docs/iphone/#several-devices)), every chat on any of them syncs to every device. Each chat belongs to the device that runs it, and only that device's agent answers in it.
+When this Mac is paired with other Macs or phones (see [Server with server](/docs/iphone/#server-with-server)), every chat on any of them syncs to every device. Each chat belongs to the device that runs it, and only that device's agent answers in it.
 
 - **Where they show.** **Previous chats** in agent 1's chat window lists this Mac's chats and the chats synced from the other devices, newest first. The chat of another pet, picked in the sidebar, lists only its own.
 - **The device label.** The chat that is open on each device right now shows that device's icon and name on the right of its row. The header of an open chat from another device names that device. A device that is not paired with this Mac, such as a phone paired only with your other Mac, is labelled with the name it gave itself, once its chats have come through.
