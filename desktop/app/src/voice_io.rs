@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream};
-use ironpet_shell_core::voice::{parse_wav, to_i16, Resampler, SAMPLE_RATE};
+use ironpet_shell_core::voice::{parse_wav, MicInput, RawCapture};
 
 /// What the microphone thread reports.
 pub enum MicEvent {
@@ -21,6 +21,28 @@ pub enum MicEvent {
 pub struct Mic {
     _stream: Stream,
     pub events: Receiver<MicEvent>,
+    capture: Option<Capture>,
+}
+
+/// `IRONPET_MIC_CAPTURE`: where the first ten seconds of the device's stream go, and what has been kept of them.
+type Capture = (std::path::PathBuf, Arc<Mutex<RawCapture>>);
+
+impl Drop for Mic {
+    fn drop(&mut self) {
+        if let Some((path, capture)) = &self.capture {
+            let wav = capture.lock().unwrap_or_else(|e| e.into_inner()).finish();
+            save_capture(path, wav);
+        }
+    }
+}
+
+fn save_capture(path: &std::path::Path, wav: Option<Vec<u8>>) {
+    if let Some(wav) = wav {
+        match std::fs::write(path, wav) {
+            Ok(()) => eprintln!("ironpet: microphone capture written to {}", path.display()),
+            Err(e) => eprintln!("ironpet: microphone capture to {} failed: {e}", path.display()),
+        }
+    }
 }
 
 impl Mic {
@@ -35,31 +57,52 @@ impl Mic {
         let rate = supported.sample_rate().0;
         let channels = supported.channels();
         let config = supported.config();
+        eprintln!(
+            "ironpet: microphone {:?}, {:?} samples, {channels} channels, {rate} Hz",
+            device.name().unwrap_or_else(|_| "unknown".into()),
+            supported.sample_format()
+        );
+        let capture: Option<Capture> = std::env::var_os("IRONPET_MIC_CAPTURE")
+            .filter(|p| !p.is_empty())
+            .map(|p| (p.into(), Arc::new(Mutex::new(RawCapture::new(rate, channels)))));
+        let raw = capture.clone();
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => input::<f32>(&device, &config, tx, rate, channels),
-            SampleFormat::I16 => input::<i16>(&device, &config, tx, rate, channels),
-            SampleFormat::U16 => input::<u16>(&device, &config, tx, rate, channels),
-            SampleFormat::I32 => input::<i32>(&device, &config, tx, rate, channels),
+            SampleFormat::F32 => input::<f32>(&device, &config, tx, rate, channels, raw),
+            SampleFormat::I16 => input::<i16>(&device, &config, tx, rate, channels, raw),
+            SampleFormat::U16 => input::<u16>(&device, &config, tx, rate, channels, raw),
+            SampleFormat::I32 => input::<i32>(&device, &config, tx, rate, channels, raw),
             other => Err(format!("The microphone gives {other:?} samples, which ironpet cannot read.")),
         }?;
         stream.play().map_err(|e| format!("The microphone did not start: {e}"))?;
-        Ok(Self { _stream: stream, events })
+        Ok(Self { _stream: stream, events, capture })
     }
 }
 
-fn input<T>(device: &cpal::Device, config: &cpal::StreamConfig, tx: Sender<MicEvent>, rate: u32, channels: u16) -> Result<Stream, String>
+fn input<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    tx: Sender<MicEvent>,
+    rate: u32,
+    channels: u16,
+    capture: Option<Capture>,
+) -> Result<Stream, String>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let mut resampler = Resampler::new(rate, SAMPLE_RATE, channels);
+    let mut input = MicInput::new(rate, channels);
     let failed = tx.clone();
     device
         .build_input_stream(
             config,
             move |data: &[T], _| {
                 let floats: Vec<f32> = data.iter().map(|s| f32::from_sample(*s)).collect();
-                let samples = to_i16(&resampler.process(&floats));
+                if let Some((path, capture)) = &capture {
+                    // Only memory until the ten seconds are full, then one write.
+                    let full = capture.lock().unwrap_or_else(|e| e.into_inner()).push(&floats);
+                    save_capture(path, full);
+                }
+                let samples = input.push(&floats);
                 if !samples.is_empty() {
                     let _ = tx.send(MicEvent::Samples(samples));
                 }

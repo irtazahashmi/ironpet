@@ -128,6 +128,8 @@ pub struct Resampler {
     pos: f64,
     /// The start of a frame a buffer ended in the middle of.
     carry: Vec<f32>,
+    /// Keep channel 0 instead of the average of the channels.
+    first_only: bool,
 }
 
 impl Resampler {
@@ -138,7 +140,14 @@ impl Resampler {
             buf: Vec::new(),
             pos: 0.0,
             carry: Vec::new(),
+            first_only: false,
         }
+    }
+
+    /// As `new`, but it keeps channel 0 and drops the others, as the Mac's microphone does. The average of the channels cancels out
+    /// when two of them are in opposite polarity, and it lowers the voice when the others are quiet.
+    pub fn first_channel(in_rate: u32, out_rate: u32, channels: u16) -> Self {
+        Self { first_only: true, ..Self::new(in_rate, out_rate, channels) }
     }
 
     /// The mono samples at the output rate this buffer of interleaved samples completes.
@@ -146,7 +155,7 @@ impl Resampler {
         self.carry.extend_from_slice(interleaved);
         let whole = self.carry.len() / self.channels * self.channels;
         for frame in self.carry[..whole].chunks(self.channels) {
-            self.buf.push(frame.iter().sum::<f32>() / self.channels as f32);
+            self.buf.push(if self.first_only { frame[0] } else { frame.iter().sum::<f32>() / self.channels as f32 });
         }
         self.carry.drain(..whole);
 
@@ -188,6 +197,89 @@ impl Resampler {
 /// Samples in -1 to 1 as 16-bit, clipped.
 pub fn to_i16(samples: &[f32]) -> Vec<i16> {
     samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32_767.0).round() as i16).collect()
+}
+
+// The microphone.
+
+/// One device buffer to 16 kHz mono 16-bit: the one path the microphone takes, so a test can start at the device's own format. It
+/// keeps channel 0, as the Mac does (`ConversationMic.firstChannel`).
+#[derive(Debug)]
+pub struct MicInput {
+    resampler: Resampler,
+}
+
+impl MicInput {
+    pub fn new(rate: u32, channels: u16) -> Self {
+        Self { resampler: Resampler::first_channel(rate, SAMPLE_RATE, channels) }
+    }
+
+    /// The samples this buffer of interleaved device floats completes.
+    pub fn push(&mut self, interleaved: &[f32]) -> Vec<i16> {
+        to_i16(&self.resampler.process(interleaved))
+    }
+}
+
+/// Seconds of the raw microphone stream `RawCapture` keeps.
+pub const CAPTURE_SECONDS: usize = 10;
+
+/// The first ten seconds of the device's stream, as the device hands it over, for a bug report about a microphone. It only buffers in
+/// memory, with room for all ten seconds taken up front, so there is no allocation per buffer: `push` gives the WAV once when the ten seconds are full, `finish` when the
+/// recording ended sooner.
+#[derive(Debug)]
+pub struct RawCapture {
+    rate: u32,
+    channels: u16,
+    samples: Vec<f32>,
+    limit: usize,
+    done: bool,
+}
+
+impl RawCapture {
+    pub fn new(rate: u32, channels: u16) -> Self {
+        let limit = CAPTURE_SECONDS * rate as usize * usize::from(channels.max(1));
+        Self { rate, channels: channels.max(1), samples: Vec::with_capacity(limit), limit, done: false }
+    }
+
+    /// Adds a buffer. Returns the WAV file when this buffer completed the ten seconds.
+    pub fn push(&mut self, interleaved: &[f32]) -> Option<Vec<u8>> {
+        if self.done {
+            return None;
+        }
+        let room = self.limit - self.samples.len();
+        self.samples.extend_from_slice(&interleaved[..interleaved.len().min(room)]);
+        (self.samples.len() >= self.limit).then(|| self.finish())?
+    }
+
+    /// The WAV of what was kept, once. None when it was handed over already or nothing arrived.
+    pub fn finish(&mut self) -> Option<Vec<u8>> {
+        if self.done || self.samples.is_empty() {
+            return None;
+        }
+        self.done = true;
+        Some(wav_f32(self.rate, self.channels, &self.samples))
+    }
+}
+
+/// A 32-bit float WAV file (format tag 3) of interleaved samples.
+pub fn wav_f32(rate: u32, channels: u16, samples: &[f32]) -> Vec<u8> {
+    let bytes = samples.len() * 4;
+    let mut out = Vec::with_capacity(44 + bytes);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + bytes as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&3u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * u32::from(channels) * 4).to_le_bytes());
+    out.extend_from_slice(&(channels * 4).to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(bytes as u32).to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
 }
 
 // WAV.
