@@ -21,6 +21,7 @@ package struct Config: Codable, Equatable {
         integrations: Integrations = Integrations(),
         automations: Automations = Automations(),
         skills: Skills = Skills(),
+        terminal: Terminal = Terminal(),
         tasks: Tasks = Tasks(),
         jobs: Jobs = Jobs(),
         welcomeBack: WelcomeBack = WelcomeBack(),
@@ -52,6 +53,7 @@ package struct Config: Codable, Equatable {
         self.integrations = integrations
         self.automations = automations
         self.skills = skills
+        self.terminal = terminal
         self.tasks = tasks
         self.jobs = jobs
         self.welcomeBack = welcomeBack
@@ -692,6 +694,18 @@ package struct Config: Codable, Equatable {
         package var autoUpdate = true
     }
 
+    /// The terminal node of a dashboard that runs on this computer.
+    package struct Terminal: Codable, Equatable {
+        package init(windowsShell: String = Terminal.defaultWindowsShell) {
+            self.windowsShell = windowsShell
+        }
+
+        package static let defaultWindowsShell = "powershell"
+        /// Windows only: the shell that runs a terminal node's command. `"powershell"` is `pwsh.exe` when it is on the PATH, else Windows
+        /// PowerShell. `"cmd"` is `cmd.exe`. Any other value is read as `"powershell"`. There is no settings screen for it.
+        package var windowsShell = Terminal.defaultWindowsShell
+    }
+
     package struct Tasks: Codable, Equatable {
         package init(meetingSuggestions: Bool = true, meetingSuggestionBubbles: Bool = true, inboxScan: Bool = false,
                      inboxScanMinutes: Int = Tasks.defaultInboxScanMinutes, inboxScanScreen: Bool = false, inboxScanBubbles: Bool = true,
@@ -1230,6 +1244,7 @@ package struct Config: Codable, Equatable {
     package var integrations = Integrations()
     package var automations = Automations()
     package var skills = Skills()
+    package var terminal = Terminal()
     package var tasks = Tasks()
     package var jobs = Jobs()
     package var welcomeBack = WelcomeBack()
@@ -1314,6 +1329,8 @@ package struct Config: Codable, Equatable {
     /// The config with every value clamped into its range and every text trimmed. Loading and every change go through it.
     package func sanitized() -> Config {
         var c = self
+        c.terminal.windowsShell = c.terminal.windowsShell.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !["powershell", "cmd"].contains(c.terminal.windowsShell) { c.terminal.windowsShell = Terminal.defaultWindowsShell }
         c.pet.name = c.pet.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.pet.name.isEmpty { c.pet.name = Pet().name }
         if let origin = c.pet.origin, !origin.isFinite { c.pet.origin = nil }
