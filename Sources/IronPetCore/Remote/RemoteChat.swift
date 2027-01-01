@@ -221,6 +221,8 @@ package struct RemoteChat {
             }
         }
         if let mode = options.mode { object["mode"] = mode }
+        // The model a spoken message runs on. No key is "Same as chat".
+        if let voiceModel = options.voiceModel { object["voiceModel"] = voiceModel }
         // No `folder` means no project, so the scratch folder the Mac uses for general questions is left out.
         if let folder = options.folder, folder != ChatSession.scratchWorkspace.path { object["folder"] = folder }
         return object
@@ -228,8 +230,8 @@ package struct RemoteChat {
 
     // MARK: Settings
 
-    /// `{agent?, model?, folder?, no_project?, mode?}`, the same choices as the Mac's chat settings, applied through the same API.
-    /// `model: null` returns to the agent's default. The agent, model and folder cannot change while a turn runs, as on the Mac, and the
+    /// `{agent?, model?, voiceModel?, folder?, no_project?, mode?}`, the same choices as the Mac's chat settings, applied through the same API.
+    /// `model: null` returns to the agent's default, and `voiceModel: null` to "Same as chat". The agent, model and folder cannot change while a turn runs, as on the Mac, and the
     /// folder must be one the Mac chat already lists. Everything is checked before anything changes.
     package func setOptions(_ body: [String: Any]) async throws -> [String: Any] {
         let options = await chat.options()
@@ -241,6 +243,9 @@ package struct RemoteChat {
         let changesModel = body.keys.contains("model")
         let model = body["model"] as? String
         if changesModel, !(body["model"] is NSNull), model == nil { throw RemoteFailure.invalid("model must be a model id or null") }
+        let changesVoiceModel = body.keys.contains("voiceModel")
+        let voiceModel = body["voiceModel"] as? String
+        if changesVoiceModel, !(body["voiceModel"] is NSNull), voiceModel == nil { throw RemoteFailure.invalid("voiceModel must be a model id or null") }
         if let raw = body["folder"] {
             guard let path = raw as? String, options.recentFolders.contains(path) else { throw RemoteFailure.invalid("choose one of the Mac's recent folders") }
             folder = path
@@ -253,19 +258,20 @@ package struct RemoteChat {
             guard let id = raw as? String, options.modes.contains(where: { $0.id == id }) else { throw RemoteFailure.invalid("choose one of the modes the agent offers") }
             mode = id
         }
-        if let model {
-            // A model belongs to an agent, so it is checked against the list of the agent that will run it.
+        // A model belongs to an agent, so it is checked against the list of the agent that will run it. The voice model is checked the same way.
+        for picked in [model, voiceModel].compactMap({ $0 }) {
             let target = agent ?? options.agent.id
             let offered = target == options.agent.id ? options.models.map(\.id) : AgentCatalog.agent(id: target).map { ChatSession.cachedModels(for: $0).map(\.id) } ?? []
-            guard offered.contains(model) else { throw RemoteFailure.invalid("this agent does not offer that model") }
+            guard offered.contains(picked) else { throw RemoteFailure.invalid("this agent does not offer that model") }
         }
-        if agent != nil || changesModel || folder != nil || noProject {
+        if agent != nil || changesModel || changesVoiceModel || folder != nil || noProject {
             if await chat.status().running {
                 throw RemoteFailure(status: 409, code: "conflict", message: "The agent is working. Stop it first, or wait for it to finish.")
             }
         }
         if let agent { try await chat.setAgent(agent) }
         if changesModel { await chat.setModel(model) }
+        if changesVoiceModel { await chat.setVoiceModel(voiceModel) }
         if let folder { try await chat.useFolder(folder) }
         if noProject { await chat.useNoProject() }
         if let mode { await chat.setMode(mode) }

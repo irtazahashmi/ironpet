@@ -206,6 +206,35 @@ final class HostDesktopAgentTests: XCTestCase {
         XCTAssertEqual(refused.status, 403)
     }
 
+    /// The view carries how many earlier requests the next one remembers, and "New desktop conversation" forgets them. A phone has no such right.
+    func testTheViewCountsTheEarlierRequestsAndNewConversationForgetsThem() async throws {
+        let app = try await startHost()
+        let device = try await pair(app)
+        let socket = try await open(app, device)
+        serve(socket)
+        let fresh = try await request(app, device.token, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(fresh.json["earlierRequests"] as? Int, 0)
+        agent?.model = { ScriptModel([self.press("Archive"), self.done("Archived the note.")]) }
+        try await say(app, device.token, "archive the note")
+        try await XCTUnwrap(app.api.desktopAgent?.currentRun).value
+        try await waitUntil("the owner is released") { app.api.desktopAgent?.owner == nil }
+        let after = try await request(app, device.token, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(after.json["earlierRequests"] as? Int, 1)
+
+        let phone = try await pair(app, kind: .phone)
+        let refused = try await request(app, phone.token, "POST", "/v1/desktop-agent/new-conversation")
+        XCTAssertEqual(refused.status, 403, "the same refusal as the other desktop-agent routes")
+        let unpaired = try await request(app, nil, "POST", "/v1/desktop-agent/new-conversation")
+        XCTAssertNotEqual(unpaired.status, 200)
+        XCTAssertEqual(app.api.desktopAgent?.runner.agent.earlierRequests, 1, "the refused calls forgot nothing")
+
+        let cleared = try await request(app, device.token, "POST", "/v1/desktop-agent/new-conversation")
+        XCTAssertEqual(cleared.status, 200, "\(cleared.json)")
+        XCTAssertEqual(app.api.desktopAgent?.runner.agent.earlierRequests, 0)
+        let again = try await request(app, device.token, "GET", "/v1/desktop-agent")
+        XCTAssertEqual(again.json["earlierRequests"] as? Int, 0)
+    }
+
     // MARK: S5
 
     /// No voice key and no speech model on this computer: the request ends with the sentence that says what to do, and no tool is called.
