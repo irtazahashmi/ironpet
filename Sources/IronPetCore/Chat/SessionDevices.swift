@@ -61,6 +61,8 @@ package struct SessionDevices: Equatable, Sendable {
     package var thisName: String
     package var devices: [String: SessionDevice]
     package var now: Date
+    /// The paired desktop apps, which can run an automation's commands (`device`). A desktop app has no node id, so it is not in `devices`.
+    package var desktopApps: [DeviceChoice] = []
 
     /// `devices` are the rows of `remote_devices`, `peers` those of `sync_peers`, `tokens` the nodes this Mac holds a token for, and
     /// `named` the devices' own `device` records. A paired device keeps the name its row shows on the Devices page.
@@ -85,6 +87,14 @@ package struct SessionDevices: Equatable, Sendable {
                                         hasToken: mapped == .mac && tokens.contains(node))
         }
         self.devices = found
+        self.desktopApps = devices.filter { $0.kind == .windows }.map { DeviceChoice(id: $0.id, name: $0.name, connected: false) }
+    }
+
+    /// The same devices with the desktop apps in `ids` marked connected.
+    package func withConnectedDesktops(_ ids: Set<String>) -> SessionDevices {
+        var copy = self
+        copy.desktopApps = desktopApps.map { DeviceChoice(id: $0.id, name: $0.name, connected: ids.contains($0.id)) }
+        return copy
     }
 
     /// The device that runs a session of `owner`. Nil is this Mac, as for a thread saved before sync step 4.
@@ -106,6 +116,12 @@ package struct SessionDevices: Equatable, Sendable {
             for mac in macs {
                 let reachable: Bool = { if case .reachable = mac.state { return true } else { return false } }()
                 lines.append("- \(mac.name) (\(mac.node)), \(reachable ? "reachable" : "not reachable")")
+            }
+        }
+        if !desktopApps.isEmpty {
+            lines.append("Paired desktop apps (pass the id as device to automations_create or automations_update, to run a script's sh(cmd, {device: true}) or a shell action there):")
+            for app in desktopApps.sorted(by: { $0.name < $1.name }) {
+                lines.append("- \(app.name) (\(app.id)), \(app.connected ? "connected" : "not connected")")
             }
         }
         lines.append("</devices>")
@@ -160,6 +176,8 @@ package struct SessionDevices: Equatable, Sendable {
 @MainActor
 package final class ChatDevices {
     package static var shared: ChatDevices?
+    /// The ids of the desktop apps with an open tool channel now. The server sets it. Without one none counts as connected.
+    package static var connectedDesktops: @MainActor () -> Set<String> = { [] }
 
     private let database: Database
     private weak var clients: SyncClients?
@@ -205,6 +223,7 @@ package final class ChatDevices {
         let named = (try? database.read { try SyncLog.devices($0) }) ?? []
         return SessionDevices(thisNode: NodeIdentity.nodeID(in: database), thisName: name, devices: RemoteStore(database: database).devices(),
                               peers: peers, tokens: tokens, named: named, now: now())
+            .withConnectedDesktops(Self.connectedDesktops())
     }
 
     /// `current` for a request that must not wait for the tables on the main thread: the rows are read on another thread. No Mac counts
@@ -214,6 +233,7 @@ package final class ChatDevices {
         logThisMac(name: name)
         let rows = await ChatDevicesRows.read(database)
         return SessionDevices(thisNode: rows.node, thisName: name, devices: rows.devices, peers: rows.peers, tokens: [], named: rows.named, now: now())
+            .withConnectedDesktops(Self.connectedDesktops())
     }
 
     /// A client for the Mac `node` with a token this Mac holds for it. Nil without one.

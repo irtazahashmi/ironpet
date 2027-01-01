@@ -850,6 +850,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpScreenCapture(database)
         setUpDesktopControl()
         setUpDeviceTools()
+        ChatDevices.connectedDesktops = { [weak self] in Set(self?.remote?.server?.toolChannels.reachable.map(\.id) ?? []) }
+        service.deviceCommands = DeviceCommands(channels: { [weak self] in self?.remote?.server?.toolChannels },
+                                                devices: { [weak self] in self?.remote?.service.store.devices() ?? [] })
         setUpMemory(database)
         setUpJournal(database)
         setUpInboxScan(database, tasks: tasks)

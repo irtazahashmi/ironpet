@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use super::Failure;
 
@@ -31,6 +31,13 @@ pub const HEAD_BYTES: usize = 4 * 1024;
 pub const TAIL_BYTES: usize = 28 * 1024;
 /// What a run keeps of each stream in memory.
 pub const KEPT_BYTES: usize = 1024 * 1024;
+/// What `shell_exec` keeps of each stream: the first 256 KiB.
+pub const EXEC_STREAM_BYTES: usize = 256 * 1024;
+/// The longest `shell_exec` may run. The server gives up on a call after 60 s.
+/// The most the JSON reply of `shell_exec` may hold. The channel limit is 1 MiB.
+pub const EXEC_REPLY_BYTES: usize = 900 * 1024;
+pub const EXEC_MAX_TIMEOUT: i64 = 55;
+pub const EXEC_DEFAULT_TIMEOUT: i64 = 30;
 pub const RETENTION: Duration = Duration::from_secs(3600);
 /// Seconds between the stop signal and the kill.
 pub const DEFAULT_GRACE: Duration = Duration::from_secs(2);
@@ -57,6 +64,9 @@ struct Stream {
     dropped: usize,
     /// The offset the agent has been shown up to.
     read: usize,
+    /// For `shell_exec`: keep only the first this many bytes and count the rest in `overflow`.
+    head_limit: Option<usize>,
+    overflow: usize,
 }
 
 impl Stream {
@@ -65,6 +75,12 @@ impl Stream {
     }
 
     fn append(&mut self, chunk: &[u8]) {
+        if let Some(limit) = self.head_limit {
+            let room = limit.saturating_sub(self.data.len()).min(chunk.len());
+            self.data.extend_from_slice(&chunk[..room]);
+            self.overflow += chunk.len() - room;
+            return;
+        }
         self.data.extend_from_slice(chunk);
         if self.data.len() > KEPT_BYTES {
             let excess = self.data.len() - KEPT_BYTES;
@@ -488,6 +504,64 @@ impl Registry {
     /// `started` is called once with the id before the command is spawned, and `ended` once with the code (the negated signal number
     /// for a signal, `None` when the command never started).
     pub fn run(&self, request: &RunRequest, gate: &Gate, started: impl FnOnce(&str), ended: Hook) -> Result<String, Failure> {
+        let (run, from_start) = self.start(request, gate, started, ended, None)?;
+        self.wait_for(&run, request.wait, false);
+        Ok(self.reply(&run, from_start))
+    }
+
+    /// `shell_exec`: runs the command to its end or `request.timeout` and answers one JSON object
+    /// `{code, signal, stdout, stderr, timedOut, truncated}`. Each stream keeps its first `EXEC_STREAM_BYTES`. The run is forgotten
+    /// when it ends, because nothing reads it again.
+    pub fn exec(&self, request: &RunRequest, gate: &Gate, started: impl FnOnce(&str), ended: Hook) -> Result<String, Failure> {
+        let (run, _) = self.start(request, gate, started, ended, Some(EXEC_STREAM_BYTES))?;
+        // The timeout stops the command. The grace and the wait for the pipes come after it, so the wait allows for both.
+        self.wait_for(&run, request.timeout + self.grace.as_secs() as i64 + 2, false);
+        if run.running() {
+            Self::mark_stopped(&run);
+            run.killer.terminate(self.grace);
+            self.wait_for(&run, self.grace.as_secs() as i64 + 1, false);
+        }
+        let text = Self::exec_reply(&run);
+        if let Some(runs) = self.lock().runs.get_mut(&request.key) {
+            runs.remove(&run.id);
+        }
+        Ok(text)
+    }
+
+    fn exec_reply(run: &Run) -> String {
+        let data = run.lock();
+        let (code, signal) = match data.exit {
+            Some(Exit::Code(code)) => (Some(code as i64), None),
+            Some(Exit::Signal(signal)) => (None, Some(signal as i64)),
+            None => (None, None),
+        };
+        let timed_out = data.timed_out || data.exit.is_none();
+        // JSON escaping can grow a stream several times (a control byte becomes six characters), and the channel drops a
+        // message past 1 MiB. Halve both streams until the reply fits.
+        let mut limit = EXEC_STREAM_BYTES;
+        let mut cut = false;
+        loop {
+            let out = &data.out.data[..data.out.data.len().min(limit)];
+            let err = &data.err.data[..data.err.data.len().min(limit)];
+            let text = json!({
+                "code": code,
+                "signal": signal,
+                "stdout": String::from_utf8_lossy(out),
+                "stderr": String::from_utf8_lossy(err),
+                "timedOut": timed_out,
+                "truncated": cut || data.out.overflow > 0 || data.err.overflow > 0,
+            })
+            .to_string();
+            if text.len() <= EXEC_REPLY_BYTES || limit <= 1024 {
+                return text;
+            }
+            limit /= 2;
+            cut = true;
+        }
+    }
+
+    /// Checks the gate, starts the command and registers it. The flag is true when `run_id` named a run that was known already.
+    fn start(&self, request: &RunRequest, gate: &Gate, started: impl FnOnce(&str), ended: Hook, head_limit: Option<usize>) -> Result<(Arc<Run>, bool), Failure> {
         let run: Arc<Run>;
         let from_start;
         {
@@ -520,7 +594,11 @@ impl Registry {
                     id: id.clone(),
                     started: (self.now)(),
                     timeout: request.timeout,
-                    data: Mutex::new(RunData::default()),
+                    data: Mutex::new(RunData {
+                        out: Stream { head_limit, ..Stream::default() },
+                        err: Stream { head_limit, ..Stream::default() },
+                        ..RunData::default()
+                    }),
                     changed: Condvar::new(),
                     killer: spawned.killer,
                 });
@@ -529,8 +607,7 @@ impl Registry {
                 from_start = false;
             }
         }
-        self.wait_for(&run, request.wait, false);
-        Ok(self.reply(&run, from_start))
+        Ok((run, from_start))
     }
 
     /// `shell_output`: only what is new since the last read, or everything kept with `from_start`.

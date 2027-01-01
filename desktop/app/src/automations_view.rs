@@ -435,6 +435,7 @@ impl AutomationsView {
             return div().into_any_element();
         };
         let meta = meta_line(&row, next.as_deref(), now);
+        let commands_on = row.commands_on.clone();
         let device = if self.device.is_empty() { "the host".to_string() } else { self.device.clone() };
         let on = row.enabled;
         let (run_id, edit_id, edit_name, delete_id, copy_id, toggle_id) =
@@ -547,8 +548,9 @@ impl AutomationsView {
                                 .child(summary_row(0, "icons/power.svg", "Enabled", enabled_value))
                                 .child(summary_row(1, "icons/clock.svg", "Schedule", text_value(meta)))
                                 .child(summary_row(2, "icons/laptop.svg", "Host", text_value(device)))
-                                .child(summary_row(3, "icons/play.svg", "Runs", text_value(if action.is_empty() { "nothing".into() } else { action })))
-                                .child(summary_row(4, "icons/person.svg", "Created by", text_value(if created_by.is_empty() { "user".into() } else { created_by }))),
+                                .when_some(commands_on, |card, line| card.child(summary_row(3, "icons/laptop.svg", "Device", text_value(line))))
+                                .child(summary_row(4, "icons/play.svg", "Runs", text_value(if action.is_empty() { "nothing".into() } else { action })))
+                                .child(summary_row(5, "icons/person.svg", "Created by", text_value(if created_by.is_empty() { "user".into() } else { created_by }))),
                         ),
                     ),
             )

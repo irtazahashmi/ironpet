@@ -372,6 +372,12 @@ pub struct Automation {
     /// `user`, or `agent:<name>`.
     #[serde(default)]
     pub created_by: String,
+    /// The paired desktop app whose computer runs this automation's shell commands, and its name. Missing from a server that has
+    /// no command devices, and when the commands run on the server.
+    #[serde(default)]
+    pub device: Option<String>,
+    #[serde(default)]
+    pub device_name: Option<String>,
 }
 
 /// One line of an automation's log, from `GET /v1/automations/:id/log`.

@@ -152,7 +152,7 @@ final class AutomationChatReportTests: AutomationTestCase {
         let rig = makeRig([script()])
         var posted: [Posted] = []
         rig.service.postNotice = { posted.append(Posted(kind: $0, title: $1, text: $2, triggersTurn: $3)) }
-        rig.engine.runScript = { _, _ in
+        rig.engine.runScript = { _, _, _ in
             AutomationScript.Output(state: "{}", actions: [["type": .init(value: "chat"), "text": .init(value: "hello")]], logs: [])
         }
         await rig.engine.pollNow("ci")
@@ -185,7 +185,7 @@ final class AutomationChatReportTests: AutomationTestCase {
         let rig = makeRig([script()])
         var posted: [Posted] = []
         rig.service.postNotice = { posted.append(Posted(kind: $0, title: $1, text: $2, triggersTurn: $3)) }
-        rig.engine.runScript = { _, _ in
+        rig.engine.runScript = { _, _, _ in
             AutomationScript.Output(state: "{}", actions: [["type": .init(value: "chat"), "text": .init(value: "PR merged")]], logs: [], done: true)
         }
         await rig.engine.pollNow("ci")

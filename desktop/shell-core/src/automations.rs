@@ -121,6 +121,8 @@ pub struct AutomationRow {
     pub enabled: bool,
     /// Approve and Reject are on the row: it waits for approval and this app is on the server's own computer.
     pub decide: bool,
+    /// "Commands run on <name>" when the automation's shell commands run on a paired desktop app.
+    pub commands_on: Option<String>,
 }
 
 pub fn row(automation: &Automation) -> AutomationRow {
@@ -165,6 +167,11 @@ pub fn row(automation: &Automation) -> AutomationRow {
         action,
         enabled: automation.enabled && automation.approval.is_none(),
         decide: false,
+        commands_on: automation
+            .device_name
+            .as_deref()
+            .or(automation.device.as_deref())
+            .map(|name| format!("Commands run on {name}")),
     }
 }
 
@@ -287,7 +294,21 @@ mod tests {
             approval: None,
             action: String::new(),
             created_by: String::new(),
+            device: None,
+            device_name: None,
         }
+    }
+
+    #[test]
+    fn a_row_says_where_the_commands_run() {
+        let plain = row(&automation("a", true));
+        assert_eq!(plain.commands_on, None);
+        let named = Automation { device: Some("dev-1".into()), device_name: Some("Office PC".into()), ..automation("a", true) };
+        assert_eq!(row(&named).commands_on.as_deref(), Some("Commands run on Office PC"));
+        let unnamed = Automation { device: Some("dev-1".into()), ..automation("a", true) };
+        assert_eq!(row(&unnamed).commands_on.as_deref(), Some("Commands run on dev-1"));
+        let wire: Automation = serde_json::from_str(r#"{"id":"a","name":"A","device":"dev-1","device_name":"Office PC"}"#).unwrap();
+        assert_eq!(wire.device_name.as_deref(), Some("Office PC"));
     }
 
     struct FakeApi {

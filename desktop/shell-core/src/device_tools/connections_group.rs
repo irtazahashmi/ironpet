@@ -37,7 +37,8 @@ pub const MAX_NAME: usize = 38;
 /// The most tools listed in all.
 pub const MAX_TOOLS_LISTED: usize = 100;
 /// Tools of other groups that are not in `TOOL_NAMES`, so a local server never lists or owns a name of theirs.
-const OTHER_GROUP_TOOLS: [&str; 10] = [
+const OTHER_GROUP_TOOLS: [&str; 11] = [
+    "shell_exec",
     "screen_capture",
     "desktop_snapshot",
     "desktop_find",

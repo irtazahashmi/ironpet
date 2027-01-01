@@ -70,18 +70,28 @@ package enum AutomationScript {
 
     /// What `sh` does. Replaced in tests.
     package struct HostIO {
-        package init(sh: @escaping (_ command: String, _ timeout: TimeInterval) -> CommandResult) {
+        package init(sh: @escaping (_ command: String, _ timeout: TimeInterval) -> CommandResult, device: String? = nil,
+                     runOnDevice: @escaping (_ deviceID: String, _ command: String, _ timeout: TimeInterval) -> DeviceCommandResult = { _, _, _ in
+                         .failure("not available here") }) {
             self.sh = sh
+            self.device = device
+            self.runOnDevice = runOnDevice
         }
 
         package var sh: (_ command: String, _ timeout: TimeInterval) -> CommandResult
+        /// The device the automation declares. `sh(cmd, {device: true})` runs there, and only there.
+        package var device: String?
+        /// Runs a command on `device`. Blocks the script's thread until the device answers.
+        package var runOnDevice: (_ deviceID: String, _ command: String, _ timeout: TimeInterval) -> DeviceCommandResult
 
-        package static func system(spawner: ProcessSpawner) -> HostIO {
+        package static func system(spawner: ProcessSpawner, device: String? = nil,
+                                   runOnDevice: @escaping (_ deviceID: String, _ command: String, _ timeout: TimeInterval) -> DeviceCommandResult = { _, _, _ in
+                                       .failure("not available here") }) -> HostIO {
             HostIO(sh: { command, timeout in
                 let shell = ProcessSpec.shellInvocation(command)
                 return CommandRunner.runBlocking(executable: shell.executable, arguments: shell.arguments, spawner: spawner, timeout: timeout,
                                           environment: CommandRunner.defaultEnvironment(), stdin: nil, maxBytes: CommandRunner.maxOutput)
-            })
+            }, device: device, runOnDevice: runOnDevice)
         }
     }
 
@@ -208,9 +218,13 @@ package enum AutomationScript {
                 guard let argv, index < argc else { return nil }
                 return String(context, value: argv[index])
             }
-            func reply(_ result: CommandResult) -> String {
-                let object: [String: Any] = ["code": result.code.map { Int($0) } as Any? ?? NSNull(), "stdout": result.stdout, "stderr": result.stderr,
+            func reply(_ result: CommandResult, device: DeviceCommandResult? = nil) -> String {
+                var object: [String: Any] = ["code": result.code.map { Int($0) } as Any? ?? NSNull(), "stdout": result.stdout, "stderr": result.stderr,
                                              "timedOut": result.timedOut, "truncated": result.truncated, "error": result.spawnError as Any? ?? NSNull()]
+                if let device {
+                    object["device"] = device.device as Any? ?? NSNull()
+                    if device.offline { object["offline"] = true }
+                }
                 return String(decoding: (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8), as: UTF8.self)
             }
             context.module("host") {
@@ -218,9 +232,19 @@ package enum AutomationScript {
                     guard let command = arg(context, argc, argv, 0) else { return JSError.exception("sh needs a command string") }
                     guard self.calls < AutomationScript.maxHostCalls else { return JSError.exception("too many sh calls in one run (\(AutomationScript.maxHostCalls))") }
                     self.calls += 1
-                    let options = (arg(context, argc, argv, 1)).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [:]
+                    let options = (arg(context, argc, argv, 1)).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } ?? [String: Any]()
                     let timeout = min(max(1, (options["timeoutSeconds"] as? Double) ?? 30), self.remaining)
-                    return reply(host.sh(command, timeout))
+                    guard let wanted = options["device"], !(wanted is NSNull), (wanted as? Bool) != false else { return reply(host.sh(command, timeout)) }
+                    // A device command runs only on the device the automation declares, so an agent's approval covers where it runs.
+                    guard let declared = host.device else {
+                        return reply(CommandResult(spawnError: "this automation has no device. Set the automation's device field to the id of a paired desktop app to run commands there"))
+                    }
+                    if let id = wanted as? String, id != declared {
+                        return reply(CommandResult(spawnError: "sh can only run on the automation's own device (\(declared)), not on \"\(id)\". Set the automation's device field to change it"))
+                    }
+                    guard wanted is String || (wanted as? Bool) == true else { return JSError.exception("sh option device must be true or a device id") }
+                    let answer = host.runOnDevice(declared, command, min(timeout, DeviceCommands.maxSeconds))
+                    return reply(answer.result, device: answer)
                 }
                 JSModuleFunction("log", argc: 1) { [unowned self] context, _, argc, argv in
                     if self.logs.joined().utf8.count < AutomationScript.maxLogBytes, let line = arg(context, argc, argv, 0) { self.logs.append(String(line.prefix(500))) }

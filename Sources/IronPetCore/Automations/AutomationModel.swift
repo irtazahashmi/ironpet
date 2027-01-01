@@ -268,6 +268,9 @@ package struct Automation: Codable, Equatable, Identifiable {
     /// The node (device) that runs it, `node_…`. Set to the node that created it, so a synced automation runs on one device only.
     /// Missing until the store fills it in, which it does on its next read or write.
     package var host: String?
+    /// The paired desktop client (its device id) where this automation's shell commands run: a script's `sh(cmd, {device: true})` and a
+    /// shell action. Missing means every command runs on this node.
+    package var device: String?
 
     /// Whether it runs on the node `node`: its host is that node, or it has none yet. Every automation runs where there is no node id.
     package func runs(on node: String?) -> Bool { host == nil || node == nil || host == node }
@@ -284,7 +287,7 @@ package struct Automation: Codable, Equatable, Identifiable {
     package var isBreakReminder: Bool { trigger.countsKeyboardTime && action.type == "bubble" }
 
     package init(id: String, name: String, enabled: Bool = true, trigger: Trigger, action: Action, presentation: Presentation = Presentation(),
-         createdBy: String = "user", note: String? = nil, until: String? = nil, agentId: String? = nil, host: String? = nil) {
+         createdBy: String = "user", note: String? = nil, until: String? = nil, agentId: String? = nil, host: String? = nil, device: String? = nil) {
         self.id = id
         self.name = name
         self.enabled = enabled
@@ -296,9 +299,10 @@ package struct Automation: Codable, Equatable, Identifiable {
         self.until = until
         self.agentId = agentId
         self.host = host
+        self.device = device
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, enabled, trigger, action, presentation, createdBy, note, until, agentId, host }
+    private enum CodingKeys: String, CodingKey { case id, name, enabled, trigger, action, presentation, createdBy, note, until, agentId, host, device }
 
     /// A script automation has no `action`: the script returns its own actions.
     package func encode(to encoder: Encoder) throws {
@@ -314,6 +318,7 @@ package struct Automation: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(until, forKey: .until)
         try c.encodeIfPresent(agentId, forKey: .agentId)
         try c.encodeIfPresent(host, forKey: .host)
+        try c.encodeIfPresent(device, forKey: .device)
     }
 
     /// `enabled`, `presentation` and `createdBy` may be left out of the file.
@@ -330,6 +335,7 @@ package struct Automation: Codable, Equatable, Identifiable {
         until = try c.decodeIfPresent(String.self, forKey: .until)
         agentId = try c.decodeIfPresent(String.self, forKey: .agentId)
         host = try c.decodeIfPresent(String.self, forKey: .host)
+        device = try c.decodeIfPresent(String.self, forKey: .device)
     }
 
     /// The session settings of a prompt, which decide what it may do. Empty for the default, so an automation written before
@@ -353,6 +359,8 @@ package struct Automation: Codable, Equatable, Identifiable {
         if trigger.type == "poll", trigger.source?.type == "http" {
             parts.append("http:" + (trigger.source?.url ?? "") + "|" + (trigger.source?.headers ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))
         }
+        // The device decides where the commands run, so changing it needs a new approval. An automation without one keeps its hash.
+        if let device, !parts.isEmpty { parts.append("device:" + device) }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 }
@@ -379,7 +387,7 @@ package enum AutomationValidator {
     package static let buttons = ["done", "snooze"]
 
     private static let keys: [String: Set<String>] = [
-        "automation": ["id", "name", "enabled", "trigger", "action", "presentation", "createdBy", "note", "until", "agentId", "host"],
+        "automation": ["id", "name", "enabled", "trigger", "action", "presentation", "createdBy", "note", "until", "agentId", "host", "device"],
         "trigger": ["type", "minutes", "clock", "times", "weekdays", "at", "source", "mode", "items", "id", "version", "script", "cooldownMinutes", "catchUpMinutes", "command", "when", "debounceSeconds", "throttleSeconds"],
         "source": ["type", "command", "timeoutSeconds", "url", "headers"],
         "action": ["type", "title", "body", "prompt", "agent", "model", "command", "timeoutSeconds", "digest", "quiet", "session", "report", "allowedTools", "disallowedTools"],
@@ -461,6 +469,12 @@ package enum AutomationValidator {
         host.range(of: #"^node_[A-Za-z0-9]+$"#, options: .regularExpression) == nil ? "host must be a node id such as node_0123456789abcdef" : nil
     }
 
+    /// Why `device` is not a device id, or nil when it is one. The ids the server assigns are UUIDs, so any safe id passes.
+    package static func deviceProblem(_ device: String) -> String? {
+        device.range(of: #"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"#, options: .regularExpression) == nil
+            ? "device must be the id of a paired desktop app, as letters, digits, dashes and underscores" : nil
+    }
+
     /// Problems with one automation.
     package static func validate(_ a: Automation, now: Date = Date(), isNew: Bool = false) -> [String] {
         var errors: [String] = []
@@ -472,6 +486,10 @@ package enum AutomationValidator {
         errors += validate(action: a.action, trigger: a.trigger)
         errors += validate(presentation: a.presentation)
         if let host = a.host, let problem = hostProblem(host) { errors.append(problem) }
+        if let device = a.device {
+            if let problem = deviceProblem(device) { errors.append(problem) }
+            else if a.trigger.type != "script", a.action.type != "shell" { errors.append("device only applies to a script trigger or a shell action") }
+        }
         if let until = a.until {
             if !untilValues.contains(until) { errors.append("until must be one of \(untilValues.joined(separator: ", "))") }
             else if a.trigger.type == "script" { errors.append("until does not apply to a script trigger. Return done: true from the script to delete the automation") }

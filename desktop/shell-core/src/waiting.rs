@@ -257,6 +257,8 @@ mod tests {
             approval: approval.map(String::from),
             action: "shell".into(),
             created_by: "remote:phone".into(),
+            device: None,
+            device_name: None,
         }
     }
 

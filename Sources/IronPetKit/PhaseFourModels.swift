@@ -41,9 +41,13 @@ public struct RemoteAutomation: Codable, Equatable, Hashable, Identifiable, Send
     public var definition: String?
     /// The public `auto_<hex>` id. Nil from a Mac older than record ids.
     public var ref: String?
+    /// The paired desktop app the automation's commands run on, and its name. Nil from a server older than command devices.
+    public var device: String?
+    public var deviceName: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, enabled, trigger, action, approval, stream, definition, ref
+        case id, name, enabled, trigger, action, approval, stream, definition, ref, device
+        case deviceName = "device_name"
         case triggerType = "trigger_type"
         case createdBy = "created_by"
         case nextRun = "next_run"
@@ -55,10 +59,11 @@ public struct RemoteAutomation: Codable, Equatable, Hashable, Identifiable, Send
     public init(id: String, name: String, enabled: Bool = true, trigger: String = "", triggerType: String = "daily", action: String = "bubble",
                 createdBy: String = "user", nextRun: Date? = nil, lastRun: RemoteAutomationRun? = nil, approval: String? = nil,
                 stream: String? = nil, lastEvent: Date? = nil, approvalDetail: String? = nil, definition: String? = nil,
-                ref: String? = nil) {
+                ref: String? = nil, device: String? = nil, deviceName: String? = nil) {
         self.id = id; self.name = name; self.enabled = enabled; self.trigger = trigger; self.triggerType = triggerType; self.action = action
         self.createdBy = createdBy; self.nextRun = nextRun; self.lastRun = lastRun; self.approval = approval; self.stream = stream
         self.lastEvent = lastEvent; self.approvalDetail = approvalDetail; self.definition = definition; self.ref = ref
+        self.device = device; self.deviceName = deviceName
     }
 
     /// The Mac still has to press Approve before this runs.

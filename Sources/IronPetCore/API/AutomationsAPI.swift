@@ -31,7 +31,9 @@ package struct AutomationStatus: Codable, Equatable {
         stream: String? = nil,
         lastEvent: Date? = nil,
         host: String? = nil,
-        hostName: String? = nil
+        hostName: String? = nil,
+        device: String? = nil,
+        deviceName: String? = nil
     ) {
         self.id = id
         self.trigger = trigger
@@ -42,12 +44,17 @@ package struct AutomationStatus: Codable, Equatable {
         self.lastEvent = lastEvent
         self.host = host
         self.hostName = hostName
+        self.device = device
+        self.deviceName = deviceName
     }
 
     package var id: String
     /// The node that runs it and that device's name, as this Mac knows it. Nil for an automation with no host yet.
     package var host: String?
     package var hostName: String?
+    /// The paired desktop app the automation's commands run on, and its name. Nil when they run on this node.
+    package var device: String?
+    package var deviceName: String?
     /// One line about the trigger, such as "daily at 09:00".
     package var trigger: String
     package var nextRun: Date?
@@ -224,7 +231,8 @@ package final class AutomationsAPI {
 
     private func status(_ id: String, hostName: (String) -> String) throws -> AutomationStatus {
         let a = try get(id)
-        var status = AutomationStatus(id: id, trigger: service.describe(a.trigger), host: a.host, hostName: a.host.map(hostName))
+        var status = AutomationStatus(id: id, trigger: service.describe(a.trigger), host: a.host, hostName: a.host.map(hostName),
+                                  device: a.device, deviceName: a.device.map(service.deviceName))
         status.nextRun = a.enabled ? service.engine.nextRun(a) : nil
         status.lastRun = service.lastRun(id).map { AutomationRunInfo(date: $0.date, outcome: $0.outcome, output: $0.output) }
         if service.needsApproval(a) { status.approval = service.isRejected(a) ? .rejected : .pending }

@@ -22,6 +22,9 @@ pub const FILES_WRITE: &str = "files_write";
 pub const FILES_EDIT: &str = "files_edit";
 pub const FILES_LIST: &str = "files_list";
 pub const FILES_SEARCH: &str = "files_search";
+/// Runs a command for a server's automation and answers one JSON text. It is called by name only and is not in `TOOL_NAMES`, so
+/// `tools/list` never shows it and an agent never picks it.
+pub const SHELL_EXEC: &str = "shell_exec";
 pub const TOOL_NAMES: [&str; 8] = [SHELL_RUN, SHELL_OUTPUT, SHELL_STOP, FILES_READ, FILES_WRITE, FILES_EDIT, FILES_LIST, FILES_SEARCH];
 
 /// What a call answers.
@@ -135,6 +138,30 @@ impl ToolHost {
         self.registry.run(&request, &gate, started, ended)
     }
 
+    /// `shell_exec`: runs the command to its end (at most `timeout_seconds`, 1 to 55) and answers `{code, signal, stdout, stderr, timedOut, truncated}`.
+    fn exec_shell(&self, arguments: &Map<String, Value>, agent: Option<&str>, generation: u64) -> Result<String, Failure> {
+        let command = match arguments.get("command").and_then(Value::as_str) {
+            Some(c) if !c.trim().is_empty() => c.to_string(),
+            _ => return Err(Failure("command is required".into())),
+        };
+        let timeout = shell::seconds(arguments.get("timeout_seconds"), shell::EXEC_DEFAULT_TIMEOUT, 1..=shell::EXEC_MAX_TIMEOUT);
+        let cwd = shell::resolve_folder(arguments.get("cwd"))?;
+        let request = RunRequest { key: self.context.key.clone(), command: command.clone(), cwd: cwd.clone(), run_id: None, wait: timeout, timeout };
+        let key = self.context.key.clone();
+        let switch = &self.switch;
+        let retired = self.retired.clone();
+        let allowed = move || !retired.load(std::sync::atomic::Ordering::SeqCst) && switch.is_on(&key);
+        let gate = Gate { generation, allowed: &allowed };
+        let log = self.log.clone();
+        let row = self.row(agent, SHELL_EXEC).with_command(&command, &cwd);
+        let started = {
+            let log = self.log.clone();
+            move |id: &str| log.append(&row.with_run_id(id))
+        };
+        let ended: Arc<EndHook> = Arc::new(move |id, code| log.set_exit(id, code));
+        self.registry.exec(&request, &gate, started, ended)
+    }
+
     /// Runs the tool and logs the call. The switch is on when this runs.
     fn run_tool(&self, name: &str, arguments: &Map<String, Value>, agent: Option<&str>, generation: u64) -> Answer {
         let key = self.context.key.as_str();
@@ -151,6 +178,20 @@ impl ToolHost {
                         self.log.append(&self.row(agent, SHELL_RUN).with_command(command, cwd).refused(message));
                     }
                 }
+                Self::text(result)
+            }
+            SHELL_EXEC => {
+                let before = self.log.recent(1).first().cloned();
+                let result = self.exec_shell(arguments, agent, generation);
+                if let Err(Failure(message)) = &result {
+                    let started = self.log.recent(1).first().cloned() != before;
+                    if !started {
+                        let command = arguments.get("command").and_then(Value::as_str).unwrap_or("");
+                        let cwd = arguments.get("cwd").and_then(Value::as_str).unwrap_or("");
+                        self.log.append(&self.row(agent, SHELL_EXEC).with_command(command, cwd).refused(message));
+                    }
+                }
+                // A command that ran answers its JSON even when it failed. Only a command that could not start is an error result.
                 Self::text(result)
             }
             SHELL_OUTPUT | SHELL_STOP => {
@@ -204,7 +245,7 @@ impl ToolHost {
 
 impl Handler for ToolHost {
     fn owns(&self, name: &str) -> bool {
-        TOOL_NAMES.contains(&name)
+        TOOL_NAMES.contains(&name) || name == SHELL_EXEC
     }
 
     fn list(&self) -> Vec<Value> {
@@ -212,7 +253,7 @@ impl Handler for ToolHost {
     }
 
     fn call(&self, name: &str, arguments: &Map<String, Value>, agent: Option<&str>) -> Answer {
-        if !TOOL_NAMES.contains(&name) {
+        if !TOOL_NAMES.contains(&name) && name != SHELL_EXEC {
             return Answer::Unknown(format!("this computer has no tool named {}", super::text::clean(name)));
         }
         // The generation is read before the switch, so a switch that goes off after this read stops the start (see `shell::Gate`).
@@ -500,6 +541,60 @@ mod tests {
         assert!(matches!(missing, Answer::Result { is_error: true, ref text } if text == "command is required"));
         let bad_id = host.call(SHELL_RUN, &args(json!({"command": "true", "run_id": "has space"})), None);
         assert!(matches!(bad_id, Answer::Result { is_error: true, ref text } if text.contains("run_id must be")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_exec_runs_answers_one_json_text_and_logs_the_automation() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = test_host(dir.path(), true);
+        let ran = host.call(SHELL_EXEC, &args(json!({"command": "echo hi; echo err >&2; exit 3", "timeout_seconds": 10})), Some("automation:feeder"));
+        let Answer::Result { text, is_error } = ran else { panic!() };
+        assert!(!is_error, "{text}");
+        let reply: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(reply, json!({"code": 3, "signal": null, "stdout": "hi\n", "stderr": "err\n", "timedOut": false, "truncated": false}));
+        let rows = Log::in_dir(dir.path()).recent(5);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].tool.as_str(), rows[0].agent.as_str(), rows[0].exit_code), (SHELL_EXEC, "automation:feeder", Some(3)));
+        assert_eq!(rows[0].command.as_deref(), Some("echo hi; echo err >&2; exit 3"));
+        // The run is not kept for shell_output.
+        assert_eq!(host.registry.count("key-1"), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_exec_stops_a_command_past_its_timeout_and_cuts_long_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = test_host(dir.path(), true);
+        let started = std::time::Instant::now();
+        let slow = host.call(SHELL_EXEC, &args(json!({"command": "echo start; sleep 30", "timeout_seconds": 1})), None);
+        let Answer::Result { text, is_error: false } = slow else { panic!("{slow:?}") };
+        let reply: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((reply["timedOut"].as_bool(), reply["stdout"].as_str()), (Some(true), Some("start\n")));
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        let big = host.call(SHELL_EXEC, &args(json!({"command": "head -c 300000 /dev/zero | tr '\\0' a", "timeout_seconds": 10})), None);
+        let Answer::Result { text, .. } = big else { panic!() };
+        let reply: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((reply["stdout"].as_str().map(str::len), reply["truncated"].as_bool(), reply["code"].as_i64()), (Some(256 * 1024), Some(true), Some(0)));
+    }
+
+    #[test]
+    fn shell_exec_is_not_listed_and_with_the_switch_off_is_refused_and_logged() {
+        let on_dir = tempfile::tempdir().unwrap();
+        assert!(!names(&test_host(on_dir.path(), true).list()).contains(&SHELL_EXEC.to_string()));
+        let dir = tempfile::tempdir().unwrap();
+        let host = test_host(dir.path(), false);
+        assert!(host.owns(SHELL_EXEC));
+        let marker = dir.path().join("marker");
+        let refused = host.call(SHELL_EXEC, &args(json!({"command": format!("touch {}", marker.display())})), Some("automation:feeder"));
+        let Answer::Result { text, is_error } = refused else { panic!() };
+        assert!(is_error && text.contains("Commands and files"), "{text}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!marker.exists());
+        let rows = Log::in_dir(dir.path()).recent(5);
+        assert_eq!((rows.len(), rows[0].ok, rows[0].tool.as_str(), rows[0].agent.as_str()), (1, false, SHELL_EXEC, "automation:feeder"));
+        let missing = test_host(on_dir.path(), true).call(SHELL_EXEC, &args(json!({"command": " "})), None);
+        assert!(matches!(missing, Answer::Result { is_error: true, ref text } if text == "command is required"));
     }
 
     // MARK: Tools, the two groups together
