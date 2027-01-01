@@ -1,0 +1,16 @@
+[package]
+name = "ironpet-hook"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ironpet-hook: the program a coding agent runs on Windows for each hook event. It posts the event to the server's agent listener on 127.0.0.1 and always exits 0. The Mac and Linux builds use the bash script instead."
+
+[[bin]]
+name = "ironpet-hook"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
