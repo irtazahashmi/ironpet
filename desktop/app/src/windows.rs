@@ -196,14 +196,19 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
     windows.borrow_mut().pet_size = Some(pet_size);
     let display = cx.primary_display().map(|b| b.bounds());
     let saved = state.read(cx).pet_origin;
-    let displays: Vec<_> = cx
-        .displays()
-        .iter()
-        .map(|d| {
-            let b = d.bounds();
-            ironpet_shell_core::pet_place::Area::new(f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
-        })
-        .collect();
+    // A window's origin is read on the display it is on (macOS relative to that display), so the saved spot is placed on that display
+    // when it is still connected, and on the list of all of them when it is not.
+    let area = |d: &std::rc::Rc<dyn gpui::PlatformDisplay>| {
+        let b = d.bounds();
+        ironpet_shell_core::pet_place::Area::new(f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
+    };
+    let all = cx.displays();
+    let saved_display = state.read(cx).pet_display.clone().and_then(|id| all.iter().find(|d| d.uuid().ok().map(|u| u.to_string()).as_deref() == Some(id.as_str())).cloned());
+    let display_id = saved_display.as_ref().map(|d| d.id());
+    let displays: Vec<_> = match &saved_display {
+        Some(d) => vec![area(d)],
+        None => all.iter().map(area).collect(),
+    };
     let (width, height) = {
         let (w, h) = pet_size.window();
         (px(w), px(h))
@@ -225,6 +230,7 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
     let menu_windows = windows.clone();
     let handle = cx.open_window(
         WindowOptions {
+            display_id: remembered.and(display_id),
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                 origin,
                 size(width, height),

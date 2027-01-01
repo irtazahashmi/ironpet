@@ -110,6 +110,10 @@ pub struct DesktopSettings {
     /// computer, because each computer has its own screens. None until the pet is first moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pet_origin: Option<(i32, i32)>,
+    /// The display the origin is on, by its stable id. macOS reports a window's origin relative to its own display, so the origin
+    /// alone does not say which display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pet_display: Option<String>,
     /// "Keep pet always on top" is off, so other windows cover the pet. Stored as "off" so the default, on, needs no field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pet_below_others: bool,

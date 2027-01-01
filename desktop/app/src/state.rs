@@ -119,6 +119,8 @@ pub struct AppState {
     pub pet_size: ironpet_shell_core::desktop_settings::PetSize,
     /// Where the person left the pet window, as its top-left corner. None until it was first moved.
     pub pet_origin: Option<(i32, i32)>,
+    /// The stable id of the display the spot is on.
+    pub pet_display: Option<String>,
     /// "Show system notifications" is off. Shared with the notifier of bubbles and approvals, which reads it when each one arrives.
     pub system_notifications_off: Arc<std::sync::atomic::AtomicBool>,
     /// The background, the pet's name and the journal switch, read from the host's settings.
@@ -174,6 +176,7 @@ impl AppState {
             pet_on_top: true,
             pet_size: Default::default(),
             pet_origin: None,
+            pet_display: None,
             system_notifications_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chrome: Chrome::default(),
             counts: Badges::default(),
@@ -231,6 +234,7 @@ impl AppState {
         self.pet_on_top = !saved.pet_below_others;
         self.pet_size = saved.pet_size;
         self.pet_origin = saved.pet_origin;
+        self.pet_display = saved.pet_display.clone();
         self.system_notifications_off.store(saved.system_notifications_off, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -281,12 +285,17 @@ impl AppState {
     }
 
     /// The pet window stopped at a new spot. Called once the window has been still for a moment, not on every move event.
-    pub fn set_pet_origin(&mut self, origin: (i32, i32)) {
-        if self.pet_origin == Some(origin) {
+    pub fn set_pet_origin(&mut self, origin: (i32, i32), display: Option<String>) {
+        if self.pet_origin == Some(origin) && self.pet_display == display {
             return;
         }
-        self.save_setting(|s| s.pet_origin = Some(origin));
+        let saved = display.clone();
+        self.save_setting(|s| {
+            s.pet_origin = Some(origin);
+            s.pet_display = saved;
+        });
         self.pet_origin = Some(origin);
+        self.pet_display = display;
     }
 
     pub fn set_system_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -877,17 +886,17 @@ mod tests {
             state.setup = Some(Setup { client: Arc::new(Client::new("http://127.0.0.1:9", None)), settings: store.clone(), host_name: String::new() });
             state
         });
-        state.update(cx, |state, _| state.set_pet_origin((812, 430)));
+        state.update(cx, |state, _| state.set_pet_origin((812, 430), Some("D1".into())));
         assert_eq!(store.load().pet_origin, Some((812, 430)), "saved on this computer");
         // The same spot again writes nothing.
         std::fs::remove_file(&path).unwrap();
-        state.update(cx, |state, _| state.set_pet_origin((812, 430)));
+        state.update(cx, |state, _| state.set_pet_origin((812, 430), Some("D1".into())));
         assert!(!path.exists(), "an unchanged spot is not written");
-        state.update(cx, |state, _| state.set_pet_origin((10, 20)));
+        state.update(cx, |state, _| state.set_pet_origin((10, 20), Some("D2".into())));
         let (commands, _unused) = std::sync::mpsc::channel();
         let mut restarted = AppState::new(commands);
         restarted.load_window_settings(&store.load());
-        assert_eq!(restarted.pet_origin, Some((10, 20)));
+        assert_eq!((restarted.pet_origin, restarted.pet_display.as_deref()), (Some((10, 20)), Some("D2")));
     }
 
     #[test]

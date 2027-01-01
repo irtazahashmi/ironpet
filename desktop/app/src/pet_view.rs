@@ -62,10 +62,11 @@ impl PetView {
         self._bounds_watch = Some(cx.observe_window_bounds(window, |this, window, cx| {
             let origin = window.bounds().origin;
             let origin = (f32::from(origin.x).round() as i32, f32::from(origin.y).round() as i32);
+            let display = window.display(cx).and_then(|d| d.uuid().ok()).map(|u| u.to_string());
             this.save_spot = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SAVE_SPOT_AFTER).await;
                 let _ = this.update(cx, |this, cx| {
-                    this.state.update(cx, |state, _| state.set_pet_origin(origin));
+                    this.state.update(cx, |state, _| state.set_pet_origin(origin, display.clone()));
                 });
             }));
         }));
