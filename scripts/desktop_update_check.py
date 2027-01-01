@@ -499,7 +499,7 @@ class Signed:
         def new_code():
             return os.path.exists(host_log) and loopback_pairing_code(open(host_log).read()[old_size:])
         sc.expect(sc.wait(new_code, 120), "the server printed no pairing code")
-        self.token = self.pair_made_up_device(new_code())
+        self.token = self.pair_made_up_device()
         log = os.path.join(self.tmp, "access.log")
         self.wait_for_sparkle(log)
 
@@ -534,13 +534,21 @@ class Signed:
                 return False
         sc.expect(sc.wait(answers, 120), "the server does not answer the token from before the update")
 
-    def pair_made_up_device(self, code):
+    def pair_made_up_device(self):
+        """Pairs a made-up device with the "ask" flow. A first start runs the server with --auto-allow, so the ask is allowed at once.
+        The loopback code in host.log cannot be used: the app pairs itself with it while it starts, and a code works once."""
+        import hashlib
+        import secrets
         base = "http://127.0.0.1:47380"
-        status, ask = sc.http("POST", base, "/v1/pair", {"code": code, "device_name": "Update check device"})
+        nonce = secrets.token_hex(16)
+        status, ask = sc.http("POST", base, "/v1/pair/ask", {"device_name": "Update check device", "nonce_commit": hashlib.sha256(nonce.encode()).hexdigest()})
         sc.expect(status == 202, f"the pairing request answered {status}: {ask}")
+        headers = {"X-Pairing-Secret": ask["secret"]}
+        status, answer = sc.http("POST", base, f"/v1/pair/{ask['pairing_id']}/reveal", {"nonce": nonce}, headers=headers)
+        sc.expect(status == 200, f"the nonce reveal answered {status}: {answer}")
         poll = {}
         for _ in range(30):
-            _, poll = sc.http("GET", base, f"/v1/pair/{ask['pairing_id']}", headers={"X-Pairing-Secret": ask["secret"]})
+            _, poll = sc.http("GET", base, f"/v1/pair/{ask['pairing_id']}", headers=headers)
             if poll.get("status") != "pending":
                 break
             time.sleep(1)

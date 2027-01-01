@@ -1,7 +1,0 @@
-## row 8, first try with the script from main (before the fixes on this branch), same VM, 2026-12-30
-The old build opened on a new account shows 'Where should IronPet run?' (screenshot row8-first-run-prompt.jpg) and Sparkle did not read the feed in 120 seconds.
-
-steps: install OLD; set SUFeedURL; serve NEW; wait for Sparkle's check; quit so Sparkle installs; open again; check version, server token and requirements
-PASS 1 install OLD
-PASS 2 serve NEW
-FAIL 3 old app opens and checks: Sparkle did not read the feed

@@ -1,0 +1,16 @@
+# desktop_update_check.py signed, old 0.1.15-test.8 (DMG) to new 0.1.15-test.9 (zip), a fresh macOS 27.3.1 VM (build 26C91), SIP enabled (csrutil: System Integrity Protection status: enabled.), kern.hv_vmm_present=1, 2027-01-01
+# Command: SPARKLE_SIGN_UPDATE=<sign_update> python3 -I scripts/desktop_update_check.py signed --old <test.8 DMG> --new <test.9 zip> --key-file <throwaway key outside the repo>
+# No click was needed: the script printed no 'Sparkle has not checked yet' hint.
+# The script run here includes the pairing fix of this branch (the first-start code is used up by the app).
+
+steps: install OLD; set SUFeedURL; serve NEW; wait for Sparkle's check; quit so Sparkle installs; open again; check version, server token and requirements
+PASS 1 install OLD
+PASS 2 serve NEW
+PASS 3 old app opens and checks
+PASS 4 quit installs the update
+PASS 5 new app opens
+PASS app: identifier ai.ironpet.desktop, team HQWC8SCC63, the new build satisfies the old one's requirement
+PASS server: identifier ai.ironpet.desktop.server, team HQWC8SCC63, the new build satisfies the old one's requirement
+PASS front: identifier ai.ironpet.desktop.front, team HQWC8SCC63, the new build satisfies the old one's requirement
+PASS 6 requirement
+EXIT 0

@@ -1,0 +1,44 @@
+# Keys on the wire, desktop test build 0.1.15-test.8 in a macOS VM (SIP on), made-up keys and a local test server on 127.0.0.1:18081.
+# Setup: the Mac app 0.1.15 held two made-up provider keys (Anthropic ...-aaaa, OpenAI ...-bbbb) and a made-up legacy ironpet.voice item (...-cccc).
+# Import result sent by a client that waits for the prompts (two Keychain prompts, both answered with Allow):
+{"imported":["ironpet.api-keys/39633657-c6be-4616-8c99-7020bab3f60e","ironpet.api-keys/fbf60b3a-8d5c-4c50-a00d-3faf7054b7b0","ironpet.voice/api-key"],"legacy_prompts":1,"refused":[]}
+# Request log of the test server (each line is one request the desktop server or its built-in agent sent):
+mark
+mark2
+mark3
+09:28:46 POST /v1/audio/transcriptions Authorization=Bearer sk-made-up-legacy-voice-1301-cccc
+mark openai turn
+09:30:34 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+09:30:36 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+09:30:40 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+09:30:48 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+mark anthropic turn (the switch to Anthropic was refused for a desktop client, so this turn still used OpenAI)
+09:31:09 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+09:31:11 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+09:31:15 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+09:31:23 POST /v1/responses Authorization=Bearer sk-made-up-openai-1301-bbbb x-api-key=None
+mark anthropic turn 2
+09:31:44 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:31:46 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:31:50 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:31:58 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:26 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:26 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:28 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:28 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:32 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:32 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:40 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:40 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:41 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:43 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:47 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:55 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:55 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:34:57 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:35:01 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:35:09 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:35:09 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:35:11 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:35:15 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
+09:35:23 POST /v1/messages?beta=true Authorization=None x-api-key=sk-made-up-anthropic-1301-aaaa
