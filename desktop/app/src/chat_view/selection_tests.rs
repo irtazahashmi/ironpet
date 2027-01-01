@@ -923,3 +923,42 @@ fn the_chat_menu_has_the_switch_and_it_changes_the_setting(cx: &mut TestAppConte
     rig.click(switch.center(), 1, Modifiers::none());
     assert!(rig.state.read_with(&rig.vcx, |state, _| state.send_after_dictation), "and on again");
 }
+
+fn options_with_models(models: &[(&str, &str)]) -> ironpet_shell_core::chat_options::ChatOptions {
+    use ironpet_shell_core::chat_options::{ChatOptions, Choice};
+    ChatOptions {
+        agents: vec![Choice { id: "claude".into(), name: "Claude Code".into(), detail: String::new() }],
+        models: models.iter().map(|(id, name)| Choice { id: (*id).into(), name: (*name).into(), detail: String::new() }).collect(),
+        agent: Some("claude".into()),
+        ..Default::default()
+    }
+}
+
+#[gpui::test]
+fn the_chat_menu_has_a_voice_model_row_after_model(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    let options = options_with_models(&[("sonnet", "Sonnet"), ("opus", "Opus")]);
+    rig.view(|view, _, _| view.popover = Some(ironpet_shell_core::chat_options::OptionsModel::with_options(options)));
+    rig.draw();
+    let model = rig.vcx.debug_bounds("chat-section-Model").expect("the menu has the Model row");
+    let voice = rig.vcx.debug_bounds("chat-section-Voice model").expect("the menu has the Voice model row");
+    assert!(voice.origin.y > model.origin.y, "Voice model follows Model");
+    let mode_less_rows = ["chat-section-Project", "chat-section-Agent"].map(|id| rig.vcx.debug_bounds(id).expect(id).origin.y);
+    assert!(mode_less_rows.iter().all(|y| *y < model.origin.y), "Project and Agent stay above");
+    // A click lists "Same as chat", a divider and the models.
+    rig.click(voice.center(), 1, Modifiers::none());
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("chat-choices").is_some(), "the row opens its list");
+}
+
+#[gpui::test]
+fn an_agent_with_no_models_shows_the_voice_model_row_as_not_available(cx: &mut TestAppContext) {
+    let mut rig = Rig::new(cx, &[]);
+    rig.view(|view, _, _| view.popover = Some(ironpet_shell_core::chat_options::OptionsModel::with_options(options_with_models(&[]))));
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("chat-section-Model").is_none(), "no models, no Model row");
+    let voice = rig.vcx.debug_bounds("chat-section-Voice model").expect("the Voice model row stays");
+    rig.click(voice.center(), 1, Modifiers::none());
+    rig.draw();
+    assert!(rig.vcx.debug_bounds("chat-choices").is_none(), "there is nothing to pick from");
+}

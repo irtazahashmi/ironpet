@@ -749,6 +749,19 @@ impl SettingsView {
         self.open_tab(SettingsTab::DesktopAgent, cx);
     }
 
+    /// Shows the Screen tab, where the pet menu's Screen settings sends the person.
+    pub fn open_screen_tab(&mut self, cx: &mut Context<Self>) {
+        self.open_tab(SettingsTab::Screen, cx);
+    }
+
+    /// The pet menu's meeting items: shows the Meetings tab and presses its Start button, so the first start shows the consent notice,
+    /// a refusal shows its line, and a call the app's own audio cannot record opens the choose card, as a press in Settings does.
+    /// `app` is `None` for the picker's default and `meeting_live::ROOM_APP` for a meeting in the room.
+    pub fn open_meetings_and_start(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+        self.open_tab(SettingsTab::Meetings, cx);
+        self.press_start_meeting(app, cx);
+    }
+
     /// The system's permission states. Tests and previews do not read the computer's real ones.
     fn read_permissions() -> Permissions<Box<dyn StatusSource>> {
         let kind = Kind::current();
@@ -1486,7 +1499,8 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .child(content)
-                    .child(ui::pinned(ui::view_header(self.tab.label()))),
+                    // The dialog's own fill sits under the bar's faint veil, so rows that scroll under the title do not show through it.
+                    .child(ui::pinned(div().bg(ui::dialog_bg()).child(ui::view_header(self.tab.label())))),
             )
             .children(sheet)
             .children(remove_sheet)

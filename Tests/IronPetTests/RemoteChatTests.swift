@@ -573,6 +573,31 @@ final class RemoteChatTests: XCTestCase {
         XCTAssertEqual(chat.agentMode, "default")
     }
 
+    func testAPhoneSetsAndClearsTheVoiceModelAndAnUnknownOneIsRefused() async throws {
+        defer {
+            UserDefaults.standard.removeObject(forKey: "chatVoiceModel.\(chat.agent.id)"); UserDefaults.standard.removeObject(forKey: "cachedModels.\(chat.agent.id)")
+            try? ChatStateStore.shared?.saveCachedModels([], for: chat.agent.id)
+        }
+        try await offerModels()
+        let picked = try await patch(["voiceModel": "m2"])
+        XCTAssertEqual(picked.status, 200, "\(picked.json)")
+        XCTAssertEqual(chat.voiceModel, "m2")
+        XCTAssertNil(chat.model, "the chat's own model is not touched")
+        var options = try await get("/v1/chat/current").json["options"] as? [String: Any] ?? [:]
+        XCTAssertEqual(options["voiceModel"] as? String, "m2")
+        let refused = try await patch(["voiceModel": "nope"])
+        XCTAssertEqual(refused.status, 400)
+        XCTAssertEqual(refused.json["message"] as? String ?? (refused.json["error"] as? [String: Any])?["message"] as? String, "this agent does not offer that model")
+        let wrongType = try await patch(["voiceModel": 3])
+        XCTAssertEqual(wrongType.status, 400)
+        XCTAssertEqual(chat.voiceModel, "m2", "a refused change changes nothing")
+        let cleared = try await patch(["voiceModel": NSNull()])
+        XCTAssertEqual(cleared.status, 200)
+        XCTAssertNil(chat.voiceModel)
+        options = try await get("/v1/chat/current").json["options"] as? [String: Any] ?? [:]
+        XCTAssertNil(options["voiceModel"], "Same as chat is an absent key")
+    }
+
     func testBadSettingsAreRefusedBeforeAnythingChanges() async throws {
         try await offerModels()
         chat.receiveModes(current: "default", modes: [AgentMode(id: "default", name: "Default")])

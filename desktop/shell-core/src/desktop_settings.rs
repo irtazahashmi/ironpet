@@ -106,6 +106,14 @@ pub struct DesktopSettings {
     /// The Pet size. Kept on this computer, because each computer has its own screen. Medium needs no field.
     #[serde(default, skip_serializing_if = "is_medium_pet")]
     pub pet_size: PetSize,
+    /// Where the pet window's top-left corner was when the person last moved it, in the window system's logical points. Kept on this
+    /// computer, because each computer has its own screens. None until the pet is first moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pet_origin: Option<(i32, i32)>,
+    /// The display the origin is on, by its stable id. macOS reports a window's origin relative to its own display, so the origin
+    /// alone does not say which display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pet_display: Option<String>,
     /// "Keep pet always on top" is off, so other windows cover the pet. Stored as "off" so the default, on, needs no field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pet_below_others: bool,
@@ -293,6 +301,15 @@ mod tests {
         assert_eq!((w.round(), h.round()), (115.0, 125.0), "Medium is 0.6 of 192 by 208");
         assert!(PetSize::Small.window().0 < w && w < PetSize::Large.window().0);
         assert_eq!(PetSize::default(), PetSize::Medium);
+    }
+
+    #[test]
+    fn the_pet_origin_round_trips_and_a_fresh_file_has_none() {
+        let with = serde_json::to_string(&DesktopSettings { pet_origin: Some((-120, 340)), ..Default::default() }).unwrap();
+        assert!(with.contains("\"pet_origin\":[-120,340]"), "{with}");
+        assert_eq!(serde_json::from_str::<DesktopSettings>(&with).unwrap().pet_origin, Some((-120, 340)));
+        assert_eq!(serde_json::from_str::<DesktopSettings>("{}").unwrap().pet_origin, None);
+        assert!(!serde_json::to_string(&DesktopSettings::default()).unwrap().contains("pet_origin"));
     }
 
     #[test]

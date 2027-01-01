@@ -2665,6 +2665,7 @@ fn sample_chat_options() -> ironpet_shell_core::chat_options::ChatOptions {
         folder: Some("C:\\Users\\me\\code\\ironpet".into()),
         folder_label: "ironpet".into(),
         running: false,
+        ..Default::default()
     }
 }
 
@@ -7260,11 +7261,16 @@ pub fn run(dir: PathBuf) {
                 (name, cx.open_window(options(w, h, true), move |_, cx| cx.new(|cx| PetView::new(own, |_, _| {}, cx))))
             })
             .collect();
-            // The pet's right-click menu with the Actions submenu open.
+            // The pet's right-click menu with the Actions submenu open, and with the Screen capture submenu open.
+            state.update(cx, |s, _| crate::pet_menu::preview_facts(s));
             let (pet_menu_w, pet_menu_h) = crate::pet_menu::preview_size(&state, cx);
             let pet_menu = cx.open_window(options(pet_menu_w, pet_menu_h, true), {
                 let state = state.clone();
-                move |_, cx| crate::pet_menu::preview(&state, cx)
+                move |_, cx| crate::pet_menu::preview(&state, "Actions", cx)
+            });
+            let pet_menu_capture = cx.open_window(options(pet_menu_w, pet_menu_h, true), {
+                let state = state.clone();
+                move |_, cx| crate::pet_menu::preview(&state, "Screen capture", cx)
             });
             let menu = cx.open_window(options(220.0, 250.0, false), |_, cx| {
                 cx.new(|_| MenuPreview { pet_visible: true, waiting: 2 })
@@ -7531,6 +7537,13 @@ pub fn run(dir: PathBuf) {
                     Ok(handle) => images.push(("pet-menu".into(), shoot(cx, handle))),
                     Err(e) => {
                         eprintln!("ironpet: the pet menu window did not open: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                match pet_menu_capture.await {
+                    Ok(handle) => images.push(("pet-menu-capture".into(), shoot(cx, handle))),
+                    Err(e) => {
+                        eprintln!("ironpet: the pet menu window with the capture submenu did not open: {e}");
                         std::process::exit(1);
                     }
                 }

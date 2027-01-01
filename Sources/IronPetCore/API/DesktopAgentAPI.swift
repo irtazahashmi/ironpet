@@ -101,7 +101,16 @@ package final class DesktopAgentAPI {
         let config = settings.config
         if let home = config.desktopControl.flameHome { object["flame_home"] = ["display_id": home.displayID, "x": home.x, "y": home.y] }
         if let name = config.desktopWakeName { object["wake_name"] = name }
+        // How many earlier requests the next one carries along, for the pet menu's "New desktop conversation". It is a count, not words.
+        object["earlierRequests"] = runner.agent.earlierRequests
         return object
+    }
+
+    /// "New desktop conversation": the next request starts with no history. The run that is going on is not touched.
+    package func newConversation(caller: DesktopAgentCaller? = nil) throws {
+        try requireOwner(caller)
+        runner.agent.newConversation()
+        events.publish(.desktopAgentChanged, id: String(runner.view.revision), part: "state")
     }
 
     /// The x on the big message clears the ink, or only the message when marks are left (`messageOnly`).

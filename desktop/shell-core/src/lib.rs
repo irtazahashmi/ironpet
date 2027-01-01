@@ -75,6 +75,7 @@ pub mod pet_gallery;
 pub mod pet_menu;
 pub mod pet_records;
 pub mod pairing;
+pub mod pet_place;
 pub mod permissions;
 pub mod prompts;
 pub mod qr;

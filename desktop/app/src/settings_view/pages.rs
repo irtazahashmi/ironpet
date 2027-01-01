@@ -4118,7 +4118,7 @@ impl SettingsView {
     }
 
     /// A Start button. The first one on this computer shows the notice and sends nothing.
-    fn press_start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
+    pub(crate) fn press_start_meeting(&mut self, app: Option<&'static str>, cx: &mut Context<Self>) {
         use ironpet_shell_core::meeting_recorder::{press_start, Press, Route};
         self.meeting_refusal = None;
         self.meeting_switch_flash = false;

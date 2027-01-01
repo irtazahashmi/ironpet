@@ -61,7 +61,7 @@ The desktop app records the microphone and the audio of one app, and offers to r
 
 The desktop app shows a notice the first time you start a recording, titled "Tell the people on the call". It says that ironpet records your microphone and the audio of the app you pick, sends it to the transcription server from **Settings → Voice**, and writes the transcript to `~/.ironpet/meetings` on the server's computer. It also says that recording other people without their consent is illegal in many places, and asks you to tell everyone first. Choose **I will tell them** to start. The server records with no prompt of its own, so the notice comes from the app. The recording panel stays on screen for as long as ironpet records.
 
-In the desktop app, **Start meeting transcript** and **Record meeting in the room** are on the Meetings page. They appear only when the server can record, transcripts are on and nothing is recording. **Stop recording** ends it, and **Who is this?** in **Settings → Meetings** asks about voices the server could not name.
+In the desktop app, **Start meeting transcript** and **Record meeting in the room** are on the Meetings page and in the pet's right-click menu, which opens Settings on Meetings and presses the same Start button. They appear only when the server can record, transcripts are on and nothing is recording. **Stop recording** ends it, and **Who is this?** in **Settings → Meetings** asks about voices the server could not name.
 
 ## A server on another computer
 

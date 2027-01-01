@@ -140,6 +140,13 @@ extension RemoteServer {
             }
             return reply.status.code == 200 && !accepted ? Response(status: .noContent) : reply
         }
+        // "New desktop conversation" of the pet menu: the next request starts with no earlier ones.
+        router.post("/v1/desktop-agent/new-conversation") { [self] _, context in
+            let gated = await voiceGate(context)
+            guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }
+            let api = api
+            return await Self.reply(200) { try Self.agent(api).newConversation(caller: caller); return ["cleared": true] }
+        }
         router.post("/v1/desktop-agent/resume") { [self] _, context in
             let gated = await voiceGate(context)
             guard let caller = gated.caller else { return gated.refusal ?? Self.error(403, "forbidden", "forbidden") }

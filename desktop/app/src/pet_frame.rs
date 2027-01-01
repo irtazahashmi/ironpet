@@ -176,6 +176,114 @@ pub fn on_top_row(platform: Platform, pet_shown: bool) -> OnTopRow {
     }
 }
 
+/// Moves and resizes the open pet window in place, to `bounds` in GPUI's coordinates (points, origin at the top left). Returns false
+/// where the system has no such call here (Linux, and GPUI's test platform), and the caller opens the window again instead.
+pub fn set_frame(window: &gpui::Window, bounds: gpui::Bounds<gpui::Pixels>) -> bool {
+    apply_frame(window, bounds)
+}
+
+/// AppKit's origin is the bottom left of the screen and its y grows upward, GPUI's is the top left. Given the window's screen as
+/// (x, y, height) this gives the AppKit frame origin for GPUI's `origin` and the window's `height`, as GPUI's own `bounds` reads it.
+pub fn appkit_origin(origin: (f64, f64), height: f64, screen: (f64, f64, f64)) -> (f64, f64) {
+    let (screen_x, screen_y, screen_height) = screen;
+    (origin.0 + screen_x, screen_height - height - (origin.1 - screen_y))
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Point64 {
+    x: f64,
+    y: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Size64 {
+    width: f64,
+    height: f64,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect64 {
+    origin: Point64,
+    size: Size64,
+}
+#[cfg(target_os = "macos")]
+unsafe impl objc2::Encode for Point64 {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGPoint", &[objc2::Encoding::Double, objc2::Encoding::Double]);
+}
+#[cfg(target_os = "macos")]
+unsafe impl objc2::Encode for Size64 {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGSize", &[objc2::Encoding::Double, objc2::Encoding::Double]);
+}
+#[cfg(target_os = "macos")]
+unsafe impl objc2::Encode for Rect64 {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGRect", &[Point64::ENCODING, Size64::ENCODING]);
+}
+
+#[cfg(target_os = "macos")]
+fn apply_frame(window: &gpui::Window, bounds: gpui::Bounds<gpui::Pixels>) -> bool {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return false;
+    };
+    let (x, y) = (f32::from(bounds.origin.x) as f64, f32::from(bounds.origin.y) as f64);
+    let (width, height) = (f32::from(bounds.size.width) as f64, f32::from(bounds.size.height) as f64);
+    // SAFETY: the handle holds the window's NSView, alive while `window` is borrowed, and this runs on the main thread.
+    unsafe {
+        let view = appkit.ns_view.as_ptr() as *mut AnyObject;
+        let panel: *mut AnyObject = msg_send![view, window];
+        if panel.is_null() {
+            return false;
+        }
+        let screen: *mut AnyObject = msg_send![panel, screen];
+        if screen.is_null() {
+            return false;
+        }
+        let screen_frame: Rect64 = msg_send![screen, frame];
+        let (left, bottom) = appkit_origin((x, y), height, (screen_frame.origin.x, screen_frame.origin.y, screen_frame.size.height));
+        let frame = Rect64 { origin: Point64 { x: left, y: bottom }, size: Size64 { width, height } };
+        let _: () = msg_send![panel, setFrame: frame, display: Bool::YES];
+    }
+    true
+}
+
+/// Windows: `SetWindowPos` takes device pixels, and GPUI's bounds are points, so they are scaled by the window's DPI.
+#[cfg(windows)]
+fn apply_frame(window: &gpui::Window, bounds: gpui::Bounds<gpui::Pixels>) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return false;
+    };
+    let hwnd = win32.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: the handle is of a window of this process, alive while `window` is borrowed, and this runs on its thread.
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd);
+        let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        let px = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
+        SetWindowPos(hwnd, std::ptr::null_mut(), px(bounds.origin.x), px(bounds.origin.y), px(bounds.size.width), px(bounds.size.height), SWP_NOZORDER | SWP_NOACTIVATE) != 0
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn apply_frame(_window: &gpui::Window, _bounds: gpui::Bounds<gpui::Pixels>) -> bool {
+    false
+}
+
 /// Puts the pet window above the other windows or level with them.
 pub fn set_on_top(window: &gpui::Window, keep_on_top: bool) {
     let Some(stacking) = stacking(keep_on_top, Platform::current()) else {
@@ -243,6 +351,18 @@ fn apply_stacking(_window: &gpui::Window, _stacking: Stacking) {}
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn appkit_origin_flips_the_y_axis_so_the_window_keeps_its_place() {
+        use super::appkit_origin;
+        // A 1440 x 900 screen at the origin: a 240 high window with its top at 100 has its bottom at 900 - 240 - 100 from the bottom.
+        assert_eq!(appkit_origin((300.0, 100.0), 240.0, (0.0, 0.0, 900.0)), (300.0, 560.0));
+        // A window at the very top sits against the top edge, and one at the very bottom against the bottom edge.
+        assert_eq!(appkit_origin((0.0, 0.0), 240.0, (0.0, 0.0, 900.0)).1, 660.0);
+        assert_eq!(appkit_origin((0.0, 660.0), 240.0, (0.0, 0.0, 900.0)).1, 0.0);
+        // GPUI reads a window on a second screen as (frame.x - screen.x, frame.y' + screen.y), so the inverse adds and subtracts them.
+        assert_eq!(appkit_origin((100.0, 50.0), 240.0, (1440.0, 0.0, 1080.0)), (1540.0, 790.0));
+    }
+
     use super::*;
 
     #[test]

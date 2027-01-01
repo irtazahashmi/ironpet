@@ -21,6 +21,12 @@ pub enum Target {
     Settings,
     /// The Agents list. The pet's right-click menu opens it while ironpet tracks coding agents.
     Agents,
+    /// The Screen page, with what capture stored. The pet menu's Show captures opens it.
+    Screen,
+    /// Settings, Screen. The pet menu's Screen settings opens it.
+    ScreenSettings,
+    /// Settings, Meetings, where the pet menu's start of a meeting transcript goes on: consent, a refusal or the choose card.
+    Meetings,
 }
 
 impl Target {
@@ -30,6 +36,8 @@ impl Target {
             Self::Integrations => Some(crate::setup::SettingsTab::Integrations),
             Self::DesktopAgent => Some(crate::setup::SettingsTab::DesktopAgent),
             Self::Settings => Some(crate::setup::SettingsTab::General),
+            Self::ScreenSettings => Some(crate::setup::SettingsTab::Screen),
+            Self::Meetings => Some(crate::setup::SettingsTab::Meetings),
             _ => None,
         }
     }
