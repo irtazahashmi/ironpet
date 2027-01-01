@@ -7,6 +7,8 @@
 #   DESKTOP_EXE  ironpet.exe
 #   FRONT_EXE    ironpet-front.exe, the phone front the app starts
 #   SPEECH_EXE   ironpet-speech.exe, the helper the server runs for speech on its own computer. It sits beside IronPetHost.exe.
+#   HOOK_EXE     ironpet-hook.exe, the status hook the coding agents run on a Windows server. The host copies it from beside IronPetHost.exe
+#                to %LOCALAPPDATA%\IronPet\bin when it installs the agents' hooks, so a zip without it shows no agent sessions.
 #   IRONPET_VERSION the release version ironpet.exe was built with, and IRONPET_BUILD its build number if any. Optional. When set,
 #                   `DESKTOP_EXE --version` has to print it, and it is written to <stage>/IronPetHost.version for the server.
 #   IRONPET_SCHEMA  the schema ironpet.exe was built for. Optional. When set it has to be what `HOST_EXE --schema-version`
@@ -24,7 +26,7 @@
 set -euo pipefail
 
 stage="${1:?usage: package.sh <stage-dir>}"
-: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${FRONT_EXE:?}" "${SPEECH_EXE:?}" "${PETS_DIR:?}" "${ACP_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
+: "${HOST_EXE:?}" "${DESKTOP_EXE:?}" "${FRONT_EXE:?}" "${SPEECH_EXE:?}" "${HOOK_EXE:?}" "${PETS_DIR:?}" "${ACP_DIR:?}" "${DLL_DIRS:?}" "${SYSTEM_DIR:?}"
 OBJDUMP="${OBJDUMP:-llvm-objdump}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
@@ -57,6 +59,7 @@ if [ -n "${IRONPET_VERSION:-}" ]; then printf '%s\n' "$version_line" > "$stage/I
 cp "$DESKTOP_EXE" "$stage/ironpet.exe"
 cp "$FRONT_EXE" "$stage/ironpet-front.exe"
 cp "$SPEECH_EXE" "$stage/ironpet-speech.exe"
+cp "$HOOK_EXE" "$stage/ironpet-hook.exe"
 cp "$PETS_DIR"/*.png "$stage/pets/"
 cp "$ACP_DIR/claude.mjs" "$ACP_DIR/codex.mjs" "$ACP_DIR/pi.mjs" "$stage/acp/"
 cp "$here/IronPet.cmd" "$here/IronPet.ps1" "$here/README.txt" "$stage/"
@@ -74,7 +77,7 @@ find_dll() {
   done
 }
 
-queue=("$stage/IronPetHost.exe" "$stage/ironpet.exe" "$stage/ironpet-front.exe" "$stage/ironpet-speech.exe")
+queue=("$stage/IronPetHost.exe" "$stage/ironpet.exe" "$stage/ironpet-front.exe" "$stage/ironpet-speech.exe" "$stage/ironpet-hook.exe")
 missing=()
 i=0
 while [ "$i" -lt "${#queue[@]}" ]; do
