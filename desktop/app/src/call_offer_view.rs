@@ -108,7 +108,8 @@ pub struct OfferView {
 }
 
 impl Render for OfferView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        ui::follow_appearance(window);
         ui::set_text_scale(1.0);
         let on_press = self.on_press.clone();
         div().size_full().p_1().child(card(&self.card, move |press, window, cx| on_press(press, window, cx)))
@@ -139,7 +140,10 @@ pub fn open(cx: &mut App, pet: Option<Bounds<gpui::Pixels>>, card: Card, on_pres
         },
         move |window, cx| {
             crate::pet_frame::strip_frame(window);
-            cx.new(|_| OfferView { card, on_press })
+            cx.new(|cx| {
+                ui::redraw_on_appearance_change(window, cx);
+                OfferView { card, on_press }
+            })
         },
     );
     Some(async move { task.await.ok() })

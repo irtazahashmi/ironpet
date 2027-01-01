@@ -76,7 +76,8 @@ pub struct Model {
 use ironpet_shell_core::inbox::now;
 
 impl Render for PanelView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::follow_appearance(window);
         // The Text size is the main window's. The stop button this panel shares with it draws at Medium.
         ui::set_text_scale(1.0);
         let model = self.model.clone();
@@ -216,7 +217,10 @@ fn open(cx: &mut App, model: &Entity<Model>, slot: &std::rc::Rc<std::cell::RefCe
         },
         move |window, cx| {
             crate::pet_frame::strip_frame(window);
-            cx.new(|_| PanelView { model })
+            cx.new(|cx| {
+                ui::redraw_on_appearance_change(window, cx);
+                PanelView { model }
+            })
         },
     );
     let slot = slot.clone();

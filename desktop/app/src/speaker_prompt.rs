@@ -75,7 +75,8 @@ impl SpeakerPrompt {
 }
 
 impl Render for SpeakerPrompt {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        ui::follow_appearance(window);
         // The Text size is the main window's. The buttons this window shares with it draw at Medium.
         ui::set_text_scale(1.0);
         let p = ui::palette();
@@ -170,8 +171,9 @@ pub fn open(cx: &mut App) {
                     app_id: Some("ai.ironpet.desktop".into()),
                     ..Default::default()
                 },
-                move |_, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
+                        crate::ui::redraw_on_appearance_change(window, cx);
                         let mut prompt = SpeakerPrompt::new(state);
                         prompt.sync_inputs(cx);
                         prompt

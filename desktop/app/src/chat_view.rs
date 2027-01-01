@@ -1736,15 +1736,16 @@ impl ChatView {
             )
     }
 
-    /// The chat settings popover, under the header button: the project, agent, model and mode the host offers, and a link to Settings.
-    fn popover_panel(&self, model: &OptionsModel, cx: &mut Context<Self>) -> gpui::Div {
+    /// The chat settings popover, hung from the header button's bottom right corner by `ui::dropdown`: the project, agent, model and mode the host offers, and a link to Settings.
+    fn popover_panel(&self, model: &OptionsModel, room: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let mut panel = div()
             .id("chat-popover")
             .debug_selector(|| "chat-popover".to_string())
             .occlude()
             .w(px(360.0))
-            .max_h(px(560.0))
+            // Never taller than the room under the button, so a short window scrolls the panel and does not push it over the button.
+            .max_h(px(room.clamp(120.0, 560.0)))
             .overflow_y_scroll()
             .p_3()
             .flex()
@@ -1954,52 +1955,15 @@ impl ChatView {
                 }
             }
         }
-        // The backdrop closes the popover on a click outside it. The panel is in front, so a click inside never reaches it.
-        div()
-            .absolute()
-            .top(px(0.0))
-            .left(px(0.0))
-            .size_full()
-            .child(
-                ui::claims_press(
-                    div()
-                        .id("chat-popover-backdrop")
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .size_full()
-                        // The backdrop takes the click, so it does not reach the button under it and open the popover again.
-                        .occlude(),
-                )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.popover = None;
-                        cx.notify();
-                    })),
-            )
-            .child({
-                let panel = panel.child(
-                    div().flex().child(
-                        ui::button("popover-settings", "Open Settings", p.text).bg(crate::ui::popover_button()).on_click(cx.listener(|this, _, _, cx| {
-                            this.popover = None;
-                            cx.emit(OpenSettings);
-                            cx.notify();
-                        })),
-                    ),
-                );
-                // The panel hangs from the header button's corner, floats over the chat and stays inside the window.
-                let view = cx.entity().downgrade();
-                ui::overlay_layer("chat-popover-overlay", gpui::Anchor::TopRight, panel, None, move |_, app| {
-                    let _ = view.update(app, |this, cx| {
-                        // A press on a picker's list is outside the panel's own box. The picker closes first.
-                        if this.open_section.is_none() {
-                            this.popover = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .top(px(46.0))
-                .right(crate::ui::gutter(12.0))
-            })
+        panel.child(
+            div().flex().child(
+                ui::button("popover-settings", "Open Settings", p.text).bg(crate::ui::popover_button()).on_click(cx.listener(|this, _, _, cx| {
+                    this.popover = None;
+                    cx.emit(OpenSettings);
+                    cx.notify();
+                })),
+            ),
+        )
     }
 }
 
@@ -2452,8 +2416,8 @@ impl Render for ChatView {
                             .child(SharedString::from(title)),
                     )
                     .child(div().flex_1())
-                    .child(
-                        crate::ui::claims_press(div().id("chat-settings"))
+                    .child({
+                        let trigger = crate::ui::claims_press(div().id("chat-settings"))
                             .debug_selector(|| "chat-settings".to_string())
                             .p_1p5()
                             .rounded_md()
@@ -2466,10 +2430,23 @@ impl Render for ChatView {
                                     .path("icons/sliders.svg")
                                     .size(px(18.0))
                                     .text_color(rgb(p.muted)),
-                            ),
-                    ),
+                            );
+                        let room = f32::from(window.viewport_size().height) - crate::ui::HEADER_HEIGHT - 16.0;
+                        let panel = popover.as_ref().map(|model| self.popover_panel(model, room, cx).into_any_element());
+                        let view = cx.entity().downgrade();
+                        // The panel hangs from the button's bottom right corner. A press on the button is not "outside", so the
+                        // button's own click closes the popover and does not reopen it.
+                        crate::ui::dropdown("chat-popover-overlay", trigger, crate::ui::Edge::Right, panel, move |_, app| {
+                            let _ = view.update(app, |this, cx| {
+                                // A press on a picker's list is outside the panel's own box. The picker closes first.
+                                if this.open_section.is_none() {
+                                    this.popover = None;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                    }),
             )
-            .children(popover.map(|model| self.popover_panel(&model, cx)))
             .children(self.menu.clone().map(|menu| self.row_menu(&menu, cx)))
     }
 }
@@ -2653,6 +2630,53 @@ mod tests {
         assert!(composer.size.width <= px(840.0), "the message field stays in its column, it is {:?} wide", composer.size.width);
         assert!(composer.size.width < bar.size.width);
         assert_eq!(transcript.top(), bar.top(), "the messages scroll under the bar");
+        crate::ui::set_content_width(0.0);
+    }
+
+    /// The settings popover hangs from the header button: its top is at or below the button's bottom, its right edge is within 4 px of
+    /// the button's right edge, and it lies inside the window, in a narrow and in a wide window. A second press on the button closes it.
+    #[gpui::test]
+    fn the_settings_popover_hangs_from_its_button_at_any_window_width(cx: &mut TestAppContext) {
+        for width in [900.0f32, 1400.0] {
+            let (_state, window, mut vcx, _received) = with_background(cx, serde_json::json!([]));
+            crate::ui::set_content_width(width);
+            vcx.simulate_resize(gpui::size(px(width), px(900.0)));
+            window
+                .update(&mut vcx, |v, _, cx| {
+                    v.popover = Some(OptionsModel::with_options(sample_options()));
+                    cx.notify();
+                })
+                .unwrap();
+            vcx.run_until_parked();
+            let button = vcx.debug_bounds("chat-settings").expect("the settings button is drawn");
+            let panel = vcx.debug_bounds("chat-popover").expect("the popover is drawn");
+            assert!(panel.top() >= button.bottom(), "{width}: the popover starts under the button, {panel:?} vs {button:?}");
+            assert!((panel.right() - button.right()).abs() <= px(4.0), "{width}: right edges line up, {panel:?} vs {button:?}");
+            assert!(panel.left() >= px(0.0) && panel.right() <= px(width) && panel.bottom() <= px(900.0), "{width}: inside the window");
+            vcx.simulate_click(button.center(), Modifiers::none());
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("chat-popover").is_none(), "{width}: a second press on the button closes the popover");
+            crate::ui::set_content_width(0.0);
+        }
+    }
+
+    /// In a window shorter than the panel, the panel scrolls under the button and does not slide up over it.
+    #[gpui::test]
+    fn the_settings_popover_in_a_short_window_stays_under_its_button(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, _received) = with_background(cx, serde_json::json!([]));
+        crate::ui::set_content_width(780.0);
+        vcx.simulate_resize(gpui::size(px(780.0), px(560.0)));
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.popover = Some(OptionsModel::with_options(sample_options()));
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        let button = vcx.debug_bounds("chat-settings").unwrap();
+        let panel = vcx.debug_bounds("chat-popover").unwrap();
+        assert!(panel.top() >= button.bottom(), "{panel:?} vs {button:?}");
+        assert!(panel.bottom() <= px(560.0));
         crate::ui::set_content_width(0.0);
     }
 

@@ -91,6 +91,8 @@ package final class HostApp {
     package let bubbles: BubbleStore
     /// The pass at launch that installs and updates skills. Tests wait for it.
     package var skillsPass: Task<Void, Never>?
+    /// Runs one chat per enabled agent. It stops with the host, before the open chats are saved.
+    private var supervisor: AgentSupervisor?
     /// Called after `POST /v1/server/quit` has answered. `IronPetHost` stops the host and exits there.
     package var onQuit: (() -> Void)?
     /// What a platform adds to the host. `main.swift` registers these before `start`: on macOS `IronPetMacServer` adds its services
@@ -233,6 +235,11 @@ package final class HostApp {
             session.spawner = spawner
             return session
         }
+        // One chat per enabled agent, as the Mac app's `AppDelegate+Agents.swift` does. Without it, a second pet the desktop app enables
+        // has no chat to serve and its sidebar row disappears.
+        let supervisor = AgentSupervisor(registry: registry, launcher: api.chats)
+        self.supervisor = supervisor
+        supervisor.reconcile()
         // The server has no pet window. A trick goes to the desktop apps that show the pet, as a `pet.trick` event.
         api.pet.trickNames = { PetTrick.allCases.map(\.rawValue) }
         api.pet.tricksPlayOnClients = true
@@ -580,6 +587,8 @@ package final class HostApp {
         stopFileWatching()
         hostJobs.stop()
         skillsPass?.cancel()
+        supervisor?.stopAll()
+        supervisor = nil
         for id in api.chats.runningAgents { api.chats.session(for: id)?.persistForRelaunch() }
         hooks.stop()
         stopSync()

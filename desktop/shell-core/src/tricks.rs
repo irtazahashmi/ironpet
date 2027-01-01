@@ -3,7 +3,8 @@
 
 use crate::atlas::AtlasRow;
 
-/// The name the host knows, and the icon file the app draws on the button.
+/// The icon of each trick the Mac knows, by the name the host uses, in the Mac's order (`PetTrick.allCases`). The Actions view lists
+/// the host's own `tricks` and draws these icons. The tray menu still lists this table.
 pub const TRICKS: [(&str, &str); 11] = [
     ("Wave", "icons/trick-wave.svg"),
     ("Jump", "icons/trick-jump.svg"),
@@ -17,6 +18,21 @@ pub const TRICKS: [(&str, &str); 11] = [
     ("Take a nap", "icons/trick-nap.svg"),
     ("Say something", "icons/trick-speak.svg"),
 ];
+
+/// The icon of a trick name this app has no icon for.
+pub const FALLBACK_ICON: &str = "icons/sparkle.svg";
+
+/// The Actions grid for the tricks a host lists: each name with its icon, in the host's order. A name with no icon here gets the
+/// fallback. A host that lists none gives none.
+pub fn entries(host_tricks: &[String]) -> Vec<(String, &'static str)> {
+    host_tricks
+        .iter()
+        .map(|name| (name.clone(), TRICKS.iter().find(|(known, _)| known == name).map_or(FALLBACK_ICON, |(_, icon)| icon)))
+        .collect()
+}
+
+/// What the Actions view says when the host lists no tricks (an older server).
+pub const NO_TRICKS: &str = "This computer's pet knows no tricks yet";
 
 /// One stretch of a trick: the sprite row the pet plays and for how long.
 #[derive(Debug, Clone, PartialEq)]
@@ -105,13 +121,26 @@ pub fn prompt(pet_name: &str) -> String {
 mod tests {
     use super::*;
 
+    const MAC_TRICKS: [&str; 11] =
+        ["Wave", "Jump", "Dance", "Zoomies", "Stretch", "Drink water", "Write some code", "Look curious", "Sulk", "Take a nap", "Say something"];
+
     #[test]
-    fn the_tricks_are_the_macs_in_order() {
+    fn the_icon_table_covers_the_macs_eleven_tricks() {
         let names: Vec<_> = TRICKS.iter().map(|t| t.0).collect();
+        assert_eq!(names, MAC_TRICKS);
+        assert!(TRICKS.iter().all(|(_, icon)| *icon != FALLBACK_ICON));
+    }
+
+    #[test]
+    fn the_grid_follows_the_hosts_list_in_its_order_with_a_fallback_icon() {
+        let host: Vec<String> = ["Sulk", "Moonwalk", "Wave"].iter().map(|s| s.to_string()).collect();
         assert_eq!(
-            names,
-            ["Wave", "Jump", "Dance", "Zoomies", "Stretch", "Drink water", "Write some code", "Look curious", "Sulk", "Take a nap", "Say something"]
+            entries(&host),
+            [("Sulk".to_string(), "icons/trick-sulk.svg"), ("Moonwalk".to_string(), FALLBACK_ICON), ("Wave".to_string(), "icons/trick-wave.svg")]
         );
+        assert!(entries(&[]).is_empty());
+        let all: Vec<String> = MAC_TRICKS.iter().map(|s| s.to_string()).collect();
+        assert_eq!(entries(&all).len(), 11);
     }
 
     fn rows(name: &str) -> Vec<(u32, f64)> {
