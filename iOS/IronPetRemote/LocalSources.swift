@@ -17,11 +17,11 @@ struct LocalInboxSource {
     /// Where the Add and Edit form saves while the Inbox shows the cache.
     let editor: any InboxEditBackend
 
-    private let local: LocalInboxRemote
+    private let local: CachedInboxRemote
     private let edits: PhoneEdits
 
-    init(database: StandaloneDatabase, edits: PhoneEdits) {
-        local = LocalInboxRemote(database: database)
+    init(database: PhoneCacheDatabase, edits: PhoneEdits) {
+        local = CachedInboxRemote(database: database)
         self.edits = edits
         editor = edits
     }
@@ -44,7 +44,7 @@ struct LocalInboxSource {
 /// The cached memory of the server, shaped as the server's pages and facts so the Memory screen shows it unchanged. A fact is one line
 /// of a page. A change writes the cache and queues the edit.
 struct LocalMemorySource {
-    let memory: LocalMemory
+    let memory: CachedMemory
     let edits: PhoneEdits
 
     func list(filter: RemoteMemoryFilter, query: String) -> RemoteMemoryList {

@@ -64,7 +64,7 @@ public struct SyncPeerRecord: Equatable, Sendable {
     }
 }
 
-/// The peer registry: `sync_peers` in the Mac's `ironpet.db` and in the standalone phone's `standalone.db`, with the same migration on
+/// The peer registry: `sync_peers` in the Mac's `ironpet.db` and in the phone cache's `phone-cache.db`, with the same migration on
 /// both. The Mac records a phone when it allows the pairing and each time a sync route answers it; the phone records each Mac it
 /// syncs with after every run. Thread safe through `Database`.
 // @unchecked Sendable: `Database` serializes every write on its own queue, and nothing else here changes after init.

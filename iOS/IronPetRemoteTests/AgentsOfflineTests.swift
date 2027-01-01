@@ -58,7 +58,7 @@ final class AgentsOfflineTests: XCTestCase {
 
     private func model(_ agent: StandaloneAgentModel, node: String?, actions: IronPetClient?) -> AgentsModel {
         let model = AgentsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalCodingSessions(database: agent.database, node: { node })
+        model.local = CachedCodingSessions(database: agent.database, node: { node })
         model.actions = actions
         return model
     }

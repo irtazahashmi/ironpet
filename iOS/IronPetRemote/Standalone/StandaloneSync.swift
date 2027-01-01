@@ -8,7 +8,7 @@ import UIKit
 /// after the user makes an edit, and when the server says something changed (`SyncNudge`). A phone with no server makes none.
 @MainActor @Observable
 final class StandaloneSync {
-    @ObservationIgnored let database: StandaloneDatabase
+    @ObservationIgnored let database: PhoneCacheDatabase
     /// The edits that wait for the server, and what writes them with the cache row they change.
     @ObservationIgnored let queue: PhoneEditQueue
     @ObservationIgnored let edits: PhoneEdits
@@ -44,7 +44,7 @@ final class StandaloneSync {
 
     /// `applied` is called after a run that changed something here, so the inbox count follows.
     /// `audio`, when given, runs after each run that worked: the audio of meetings follows their records (sync step 7c).
-    init(model: AppModel, database: StandaloneDatabase, directory: URL, recordings: MeetingRecordingQueue? = nil,
+    init(model: AppModel, database: PhoneCacheDatabase, directory: URL, recordings: MeetingRecordingQueue? = nil,
          audio: MeetingAudioSync? = nil, interval: Duration = .seconds(60), debounce: Duration = .seconds(2), applied: @escaping () -> Void = {}) {
         self.model = model
         self.database = database
@@ -227,7 +227,7 @@ final class StandaloneSync {
     func sessionDevices(thisDevice: String, now: Date = Date()) -> PhoneSessionDevices {
         _ = revision
         return PhoneSessionDevices(thisNode: database.nodeID, thisName: thisDevice, pairings: model?.server.map { PairedDevices([$0]) } ?? PairedDevices(),
-                                   records: database.peers.all(), named: LocalChatStore(database: database).devices(), now: now)
+                                   records: database.peers.all(), named: CachedChatStore(database: database).devices(), now: now)
     }
 
     /// The user renamed this phone. The name is kept in `PhoneDeviceName`, which the pairing sends; nothing is logged.

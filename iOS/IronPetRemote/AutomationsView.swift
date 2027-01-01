@@ -260,7 +260,7 @@ struct AutomationEditor: View {
 
 /// The automations synced to this phone, read-only. The phone runs none of them: each runs on the device that hosts it.
 struct LocalAutomationsView: View {
-    let items: [LocalAutomation]
+    let items: [CachedAutomation]
     /// Takes the taps on an automation's actions. They cannot sync, so it says they need the Mac. Nil shows the list with no actions.
     var model: AutomationsModel?
 

@@ -30,8 +30,6 @@ struct PhoneSessionDevice: Equatable {
 
 /// What the phone can do in a chat session.
 enum PhoneSessionAccess: Equatable {
-    /// The phone runs it.
-    case local
     /// A paired Mac runs it and is reachable: messages go to that Mac by session id and its agent answers there (decision 1).
     case online(PairedDevice)
     /// Nothing can be sent. The text says why, for the notice above the input.
@@ -85,7 +83,6 @@ struct PhoneSessionDevices {
     /// Whether the phone can chat in a session of `owner`, and the notice when it cannot.
     func access(owner: String?) -> PhoneSessionAccess {
         let device = device(owner)
-        if device.isThisPhone { return .local }
         guard let pairing = device.pairing else {
             // Another phone has no server, so nothing can send into its sessions (decision 2).
             if device.kind == .phone { return .readOnly("This chat runs on \(device.name). Continue it there.") }

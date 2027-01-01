@@ -61,7 +61,7 @@ final class DashboardsOfflineTests: XCTestCase {
     func testTheListShowsTheSyncedDashboardsWhenNoComputerIsReachable() async throws {
         let agent = try syncedPhone(view: tree("Build is green"))
         let model = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalDashboards(database: agent.database)
+        model.local = CachedDashboards(database: agent.database)
         await model.reload()
         XCTAssertTrue(model.showsLocal)
         XCTAssertEqual(model.dashboards.map(\.title), ["Work"])
@@ -73,12 +73,12 @@ final class DashboardsOfflineTests: XCTestCase {
     func testTheTabsOfThePhoneReadOnlyTheSyncedCopy() async throws {
         let agent = try syncedPhone(view: tree("Build is green"))
         let list = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
-        list.local = LocalDashboards(database: agent.database)
+        list.local = CachedDashboards(database: agent.database)
         await list.reload()
         XCTAssertEqual(list.dashboards.map(\.title), ["Work"])
         XCTAssertTrue(list.showsLocal)
         let one = DashboardViewModel(id: "work", client: unreachable, events: NoEvents(), onUnauthorized: {})
-        one.local = LocalDashboards(database: agent.database)
+        one.local = CachedDashboards(database: agent.database)
         await one.reload()
         XCTAssertNotNil(one.view)
         XCTAssertTrue(one.showsLocal)
@@ -96,7 +96,7 @@ final class DashboardsOfflineTests: XCTestCase {
     func testAnOpenDashboardShowsTheLastViewReadOnlyAndATapSendsNothing() async throws {
         let agent = try syncedPhone(view: tree("Build is green"))
         let model = DashboardViewModel(id: "work", client: unreachable, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalDashboards(database: agent.database)
+        model.local = CachedDashboards(database: agent.database)
         await model.reload()
         XCTAssertTrue(model.showsLocal)
         XCTAssertEqual(model.view?.root, tree("Build is green"))
@@ -112,10 +112,10 @@ final class DashboardsOfflineTests: XCTestCase {
     func testADashboardWithNoSavedViewSaysSo() async throws {
         let agent = try syncedPhone(view: nil)
         let model = DashboardViewModel(id: "work", client: unreachable, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalDashboards(database: agent.database)
+        model.local = CachedDashboards(database: agent.database)
         await model.reload()
         XCTAssertNil(model.view?.root)
-        XCTAssertEqual(model.view?.error, LocalDashboards.noView)
+        XCTAssertEqual(model.view?.error, CachedDashboards.noView)
     }
 
     // MARK: S5
@@ -127,7 +127,7 @@ final class DashboardsOfflineTests: XCTestCase {
         try server.start()
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let model = DashboardViewModel(id: "work", client: client, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalDashboards(database: agent.database)
+        model.local = CachedDashboards(database: agent.database)
 
         server.stop()
         await model.reload()

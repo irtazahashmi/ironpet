@@ -73,13 +73,12 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(agent.pet, SyncedPet(id: "bunny", name: "Bunny"))
     }
 
-    /// #793 S2: the pet this phone picked before pairing shows until a computer's pet arrives, then it is replaced and the setting is gone.
+    /// #793 S2: a pet an earlier build stored on this phone is not read, so Ghost shows until a computer's pet arrives.
     func testTheComputersPetReplacesThePetStoredBeforePairing() {
-        defaults.set("ghost", forKey: StandaloneSettings.petKey)
-        defaults.set("Ghost", forKey: StandaloneSettings.petNameKey)
+        defaults.set("bear", forKey: StandaloneSettings.petKey)
+        defaults.set("Bear", forKey: StandaloneSettings.petNameKey)
         let agent = phoneAgent(paired: true)
-        XCTAssertEqual(agent.pet, .ghost, "the stored pet shows while no computer has synced")
-        XCTAssertNotNil(StandaloneSettings(defaults: defaults).legacyPet)
+        XCTAssertEqual(agent.pet, .ghost, "the stored pet is not read while no computer has synced")
         agent.database.setPet(SyncedPet(id: "bunny", name: "Bunny"))
         agent.refreshPet()
         XCTAssertEqual(agent.pet, SyncedPet(id: "bunny", name: "Bunny"))
@@ -179,7 +178,7 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertEqual(memory.list?.pages.map(\.name), ["Anna"], "Memory shows the phone's copy")
 
         let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        automations.local = LocalAutomations(database: agent.database)
+        automations.local = CachedAutomations(database: agent.database)
         await automations.reload()
         XCTAssertTrue(automations.showsLocal, "Automations switch to the read-only copy")
         XCTAssertTrue(automations.automations.isEmpty, "the Mac's list is not invented")

@@ -4,7 +4,7 @@ import XCTest
 @testable import IronPetCore
 
 /// Sync step 3 end to end (#668) with three devices in one process: Mac A and Mac B each serve the real remote API on loopback, and a
-/// standalone phone (`StandaloneDatabase`) pairs through `/v1/pair` with `PairingFlow` and runs one `SyncLoop` per Mac in `SyncLoops`,
+/// standalone phone (`PhoneCacheDatabase`) pairs through `/v1/pair` with `PairingFlow` and runs one `SyncLoop` per Mac in `SyncLoops`,
 /// over `IronPetClient`, as `StandaloneSync` does in the app. A Mac pairs to the other with the pasted link (`pairWithMac`), as the
 /// Devices page does. Each test names the acceptance scenario of the step it covers.
 ///
@@ -16,7 +16,7 @@ final class SyncThreeDeviceTests: XCTestCase {
     private var macA: RemoteServerHarness!
     private var macB: RemoteServerHarness!
     private var directory: URL!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     /// The phone's Keychain list, in pairing order.
     private var pairings: [PairedDevice] = []
     private var loops: SyncLoops!
@@ -32,7 +32,7 @@ final class SyncThreeDeviceTests: XCTestCase {
         macB.api.attach(syncClients: InMemorySecretStore(), database: macB.database)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("sync-three-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        phone = StandaloneDatabase(directory: directory.appendingPathComponent("phone", isDirectory: true))
+        phone = PhoneCacheDatabase(directory: directory.appendingPathComponent("phone", isDirectory: true))
         pairings = []
         forgets = PendingForgets(storage: InMemoryPendingForgets(), interval: .milliseconds(100))
         let phone = phone!
@@ -145,10 +145,10 @@ final class SyncThreeDeviceTests: XCTestCase {
     private func phoneLoop(_ device: PairedDevice) throws -> SyncLoop { try XCTUnwrap(loops.loop(deviceID: device.deviceID)) }
 
     private func addOnPhone(_ id: String, _ title: String) async throws {
-        try await LocalInboxRemote(database: phone).deliver(QueuedInboxItem(id: id, title: title))
+        try await CachedInboxRemote(database: phone).deliver(QueuedInboxItem(id: id, title: title))
     }
 
-    private func phoneTitles() async throws -> [String] { try await LocalInboxRemote(database: phone).items().map(\.title) }
+    private func phoneTitles() async throws -> [String] { try await CachedInboxRemote(database: phone).items().map(\.title) }
 
     @discardableResult
     private func suggest(_ mac: RemoteServerHarness, _ title: String) -> TaskSuggestion? {
@@ -543,11 +543,11 @@ final class SyncThreeDeviceTests: XCTestCase {
         }
         ThreadStore.save(ChatThread(id: "a-chat", title: "On A", workspace: "", updatedAt: Date(), items: [.init(kind: .user("Hello from A"))],
                                     agent: "claude"))
-        LocalChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [.init(role: .user, text: "Hello from the phone")]))
+        CachedChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [.init(role: .user, text: "Hello from the phone")]))
 
         try await pairPhone(with: macA)
-        try await poll { LocalChatStore(database: self.phone).conversation(id: "a-chat") != nil }
-        let synced = try XCTUnwrap(LocalChatStore(database: phone).sessions().first { $0.id == "a-chat" })
+        try await poll { CachedChatStore(database: self.phone).conversation(id: "a-chat") != nil }
+        let synced = try XCTUnwrap(CachedChatStore(database: phone).sessions().first { $0.id == "a-chat" })
         XCTAssertEqual(synced.owner, try node(macA))
         XCTAssertFalse(synced.isLocal)
         try await poll { ThreadStore.load("phone-chat") != nil }

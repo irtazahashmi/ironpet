@@ -2,33 +2,20 @@ import Foundation
 import IronPetKit
 import Observation
 
-/// Where the phone keeps its choices. They are not secret, so they sit in `UserDefaults`.
+/// The `UserDefaults` keys an earlier build kept the phone's own pet in. Nothing reads them, and the app removes them at launch.
 struct StandaloneSettings {
     let defaults: UserDefaults
     static let petKey = "standalone.pet"
     static let petNameKey = "standalone.petName"
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
-
-    /// The pet this phone picked before the pet was shared (`standalone.pet`, `standalone.petName`). Nil when it has none or it was merged.
-    var legacyPet: SyncedPet? {
-        guard defaults.string(forKey: Self.petKey) != nil || defaults.string(forKey: Self.petNameKey) != nil else { return nil }
-        let id = defaults.string(forKey: Self.petKey) ?? "ghost"
-        let name = defaults.string(forKey: Self.petNameKey).flatMap { $0.isEmpty ? nil : $0 } ?? "Ghost"
-        return SyncedPet(id: id, name: name)
-    }
-
-    func clearLegacyPet() {
-        defaults.removeObject(forKey: Self.petKey)
-        defaults.removeObject(forKey: Self.petNameKey)
-    }
 }
 
 /// What the paired phone keeps on itself: its database with the chats, meetings, memory and inbox it synced, the pet, and the recordings
 /// that wait for the server. The phone has no agent and does no speech. The server answers every chat and transcribes every recording.
 @MainActor @Observable
 final class StandaloneAgentModel {
-    /// The pet every device shows: the synced `pet` record, else the pet this phone picked before it was shared, else Ghost.
+    /// The pet every device shows: the synced `pet` record, else Ghost.
     private(set) var pet: SyncedPet = .ghost
     /// The name in the synced `pet` record, nil while no device logged a pet. `pet` falls back to the bundled Ghost then, this does not.
     private(set) var recordedPetName: String?
@@ -36,15 +23,15 @@ final class StandaloneAgentModel {
     /// or as a chat with the Mac that runs it while that Mac is reachable.
     private(set) var syncedSession: StoredConversation?
 
-    @ObservationIgnored let memory: LocalMemory
-    @ObservationIgnored let inbox: LocalInboxRemote
+    @ObservationIgnored let memory: CachedMemory
+    @ObservationIgnored let inbox: CachedInboxRemote
     @ObservationIgnored let settings: StandaloneSettings
     /// The phone's node id and its chats, meetings, memory and inbox, with their change log.
-    @ObservationIgnored let database: StandaloneDatabase
-    @ObservationIgnored let chats: LocalChatStore
+    @ObservationIgnored let database: PhoneCacheDatabase
+    @ObservationIgnored let chats: CachedChatStore
     /// The chats with Mac sessions, kept while a message in one of them still waits to be sent.
     @ObservationIgnored let sessionChats = SessionChats()
-    @ObservationIgnored let meetings: LocalMeetingStore
+    @ObservationIgnored let meetings: CachedMeetingStore
     /// The compressed audio of the meetings (sync step 7c): a copy of each recording made here, and the audio of meetings other devices
     /// recorded. The Keep recordings setting will age these files out.
     @ObservationIgnored let meetingAudio: PhoneMeetingAudio
@@ -61,16 +48,16 @@ final class StandaloneAgentModel {
         self.settings = settings
         self.directory = directory
         // The database of the build that kept the phone's own node id and unsent changes is deleted, not read. The cache is a new file.
-        StandaloneDatabase.removeLegacyDatabase(in: directory)
-        database = StandaloneDatabase(directory: directory)
-        chats = LocalChatStore(database: database)
-        meetings = LocalMeetingStore(database: database)
+        PhoneCacheDatabase.removeLegacyDatabase(in: directory)
+        database = PhoneCacheDatabase(directory: directory)
+        chats = CachedChatStore(database: database)
+        meetings = CachedMeetingStore(database: database)
         meetingAudio = PhoneMeetingAudio(directory: directory.appendingPathComponent("standalone-meeting-audio", isDirectory: true), database: database)
         let queue = recordings ?? MeetingUploadsModel.defaultRecordings()
         Self.moveLegacyRecordings(from: directory.appendingPathComponent("standalone-recordings", isDirectory: true), into: queue)
         self.recordings = queue
-        memory = LocalMemory(database: database)
-        inbox = LocalInboxRemote(database: database)
+        memory = CachedMemory(database: database)
+        inbox = CachedInboxRemote(database: database)
         refreshPet()
     }
 
@@ -89,10 +76,10 @@ final class StandaloneAgentModel {
     /// The files of the phone: its database with the change log, the JSON files it imported or has yet to import, and the recordings.
     /// Tests that start from nothing remove them.
     nonisolated static func removeFiles(in directory: URL = defaultDirectory) {
-        for name in StandaloneDatabase.legacyFiles + ["standalone-recordings", "standalone-meeting-work", "standalone-meeting-audio", "standalone-voices.enc"] {
+        for name in PhoneCacheDatabase.legacyFiles + ["standalone-recordings", "standalone-meeting-work", "standalone-meeting-audio", "standalone-voices.enc"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
-        StandaloneDatabase.removeFiles(in: directory)
+        PhoneCacheDatabase.removeFiles(in: directory)
     }
 
     nonisolated static var defaultDirectory: URL {
@@ -101,11 +88,11 @@ final class StandaloneAgentModel {
 
     // MARK: Pet
 
-    /// Reads the pet again after a pull brought the server's. Before any pull, the pet this phone picked before the pet was shared, else Ghost.
+    /// Reads the pet again after a pull brought the server's. Before any pull, Ghost.
     func refreshPet() {
         let record = database.pet
         recordedPetName = record?.name
-        pet = record ?? settings.legacyPet ?? .ghost
+        pet = record ?? .ghost
     }
 
     // MARK: Chats

@@ -86,8 +86,8 @@ struct SessionsPreview: View {
     /// arrived (a made-up 95 seconds), the audio of "Design review" has not.
     fileprivate static func seedMeetings(in agent: StandaloneAgentModel, now: Date) {
         let arrived = "meeting_00000000a001", waiting = "meeting_00000000a002"
-        func synced(_ id: String, ref: String, title: String, summary: String, ago: TimeInterval) -> LocalMeeting {
-            LocalMeeting(id: id, startedAt: now.addingTimeInterval(-ago), duration: 95, lines: [], speakers: [], summary: summary, recorder: macA, ref: ref,
+        func synced(_ id: String, ref: String, title: String, summary: String, ago: TimeInterval) -> CachedMeeting {
+            CachedMeeting(id: id, startedAt: now.addingTimeInterval(-ago), duration: 95, lines: [], speakers: [], summary: summary, recorder: macA, ref: ref,
                          title: title, syncedTranscript: "# Meeting\n[10:30:05] Me: Shall we ship on Friday?\n[10:31:40] Them: Yes.\n")
         }
         agent.meetings.save(synced("synced-1", ref: arrived, title: "Release planning", summary: "Ship on Friday.", ago: 3600))

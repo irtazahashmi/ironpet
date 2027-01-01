@@ -40,7 +40,7 @@ struct SyncedSessionView: View {
             switch devices.access(owner: session.owner) {
             case .readOnly(let notice): return notice
             // A reachable Mac's session is a chat with that Mac, which the root shows instead. Until it does, nothing is sent from here.
-            case .online, .local: return "\(device.name) runs this chat."
+            case .online: return "\(device.name) runs this chat."
             }
         }()
         VStack(spacing: 0) {

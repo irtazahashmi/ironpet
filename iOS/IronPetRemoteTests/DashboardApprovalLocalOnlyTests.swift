@@ -53,10 +53,10 @@ final class DashboardApprovalLocalOnlyTests: XCTestCase {
         let agent = try syncedPhone()
         // The list reads the phone's copy, because its own server does not answer. The host that runs the dashboard is `client`.
         let list = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
-        list.local = LocalDashboards(database: agent.database)
+        list.local = CachedDashboards(database: agent.database)
         list.hostClient = { _ in client }
         let model = DashboardViewModel(id: "work", client: client, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalDashboards(database: agent.database)
+        model.local = CachedDashboards(database: agent.database)
         await list.reload()
         await model.reload()
         return (list, model)
@@ -106,7 +106,7 @@ final class DashboardApprovalLocalOnlyTests: XCTestCase {
 
         let agent = try syncedPhone()
         let saved = DashboardViewModel(id: "work", client: host, events: NoEvents(), onUnauthorized: {})
-        saved.local = LocalDashboards(database: agent.database)
+        saved.local = CachedDashboards(database: agent.database)
         saved.localOnly = true
         await saved.reload()
         XCTAssertTrue(saved.showsLocal)

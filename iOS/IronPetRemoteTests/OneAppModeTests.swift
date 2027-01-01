@@ -96,12 +96,12 @@ final class OneAppModeTests: XCTestCase {
         XCTAssertEqual(memory.list?.pages.map(\.name), ["Anna"])
 
         let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        automations.local = LocalAutomations(database: agent.database)
+        automations.local = CachedAutomations(database: agent.database)
         await automations.reload()
         XCTAssertTrue(automations.showsLocal)
 
         let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        dashboards.local = LocalDashboards(database: agent.database)
+        dashboards.local = CachedDashboards(database: agent.database)
         await dashboards.reload()
         XCTAssertTrue(dashboards.showsLocal)
         XCTAssertTrue(dashboards.loaded)
@@ -193,13 +193,13 @@ extension OneAppModeTests {
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
 
         let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        automations.local = LocalAutomations(database: agent.database)
+        automations.local = CachedAutomations(database: agent.database)
         await automations.reload()
         automations.needsMac()
         XCTAssertEqual(automations.notice, NeedsMac.message)
 
         let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        dashboards.local = LocalDashboards(database: agent.database)
+        dashboards.local = CachedDashboards(database: agent.database)
         await dashboards.reload()
         let dashboard = RemoteDashboard(id: "d", title: "T", icon: "star", color: "blue")
         await dashboards.approve(dashboard)
@@ -211,7 +211,7 @@ extension OneAppModeTests {
         XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
 
         let view = DashboardViewModel(id: "d", client: client, events: NoEvents(), onUnauthorized: {})
-        view.local = LocalDashboards(database: agent.database)
+        view.local = CachedDashboards(database: agent.database)
         view.localOnly = true
         await view.reload()
         await view.tap("handler")

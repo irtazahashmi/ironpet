@@ -89,10 +89,10 @@ final class MeetingNotesTests: XCTestCase {
         return Mac(database: database, log: SyncFiles(database: database), root: root)
     }
 
-    private func phone() throws -> StandaloneDatabase {
+    private func phone() throws -> PhoneCacheDatabase {
         let folder = dir.appendingPathComponent("phone", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return StandaloneDatabase(directory: folder)
+        return PhoneCacheDatabase(directory: folder)
     }
 
     private func apply(_ batch: [Change], to mac: Mac) throws {
@@ -101,11 +101,11 @@ final class MeetingNotesTests: XCTestCase {
     }
 
     private func sync(_ from: Mac, to: Mac) throws { try apply(try from.database.read { try SyncLog.changes($0) }, to: to) }
-    private func sync(_ phone: StandaloneDatabase, to mac: Mac) throws { try apply(try phone.changes(), to: mac) }
-    private func sync(_ mac: Mac, to phone: StandaloneDatabase) throws { try phone.apply(try mac.database.read { try SyncLog.changes($0) }) }
+    private func sync(_ phone: PhoneCacheDatabase, to mac: Mac) throws { try apply(try phone.changes(), to: mac) }
+    private func sync(_ mac: Mac, to phone: PhoneCacheDatabase) throws { try phone.apply(try mac.database.read { try SyncLog.changes($0) }) }
 
-    private func waitingMeeting() -> LocalMeeting {
-        LocalMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 30, lines: [], speakers: [], notes: notes)
+    private func waitingMeeting() -> CachedMeeting {
+        CachedMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 30, lines: [], speakers: [], notes: notes)
     }
 
     /// The host has the notes before it starts, and its summary prompt is built from them.
@@ -115,7 +115,7 @@ final class MeetingNotesTests: XCTestCase {
         let node = mac.node
         try mac.database.write { try JobHost.record($0, node: node) }
         try sync(mac, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         // One batch holds the meeting and its notes, so a host that can claim it has them.
         try sync(phone, to: mac)
@@ -151,7 +151,7 @@ final class MeetingNotesTests: XCTestCase {
     func testTheLaterEditWinsBetweenThePhoneAndTheMac() async throws {
         let mac = try mac("a")
         let phone = try phone()
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let folder = try XCTUnwrap(MeetingProcessingMac.folder(ref: try XCTUnwrap(store.meetings().first?.ref), root: mac.root))
@@ -177,7 +177,7 @@ final class MeetingNotesTests: XCTestCase {
         try MeetingNotes.save("typed on the Mac", in: folder)
         mac.log.meeting(folder)
         try sync(mac, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         let id = try XCTUnwrap(store.meetings().first?.id)
         XCTAssertEqual(store.meetings().first?.notes, "typed on the Mac")
 
@@ -198,7 +198,7 @@ final class MeetingNotesTests: XCTestCase {
     func testNotesTypedOnTheMacAndNotLoggedYetSurviveAChangeFromThePhone() async throws {
         let mac = try mac("a")
         let phone = try phone()
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let folder = try XCTUnwrap(MeetingProcessingMac.folder(ref: try XCTUnwrap(store.meetings().first?.ref), root: mac.root))
@@ -221,7 +221,7 @@ final class MeetingNotesTests: XCTestCase {
         let node = mac.node
         try mac.database.write { try JobHost.record($0, node: node) }
         try sync(mac, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let ref = try XCTUnwrap(store.meetings().first?.ref)
@@ -258,7 +258,7 @@ final class MeetingNotesTests: XCTestCase {
     func testNotesWrittenFromTheLogAreNotMistakenForTypedOnes() async throws {
         let mac = try mac("a")
         let phone = try phone()
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let ref = try XCTUnwrap(store.meetings().first?.ref)

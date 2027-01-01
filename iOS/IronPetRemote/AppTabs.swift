@@ -162,7 +162,7 @@ struct AppTabs: View {
 
     /// The model of one dashboard that is opened. A tap that sent the pet a prompt switches to the Chat tab.
     private func makeDashboardModel(_ id: String) -> DashboardViewModel {
-        let local = LocalDashboards(database: phone.agent.database)
+        let local = CachedDashboards(database: phone.agent.database)
         // The Mac that runs the dashboard answers it, whichever Mac the phone chats with. Without a pairing to it, or while it does
         // not answer, the saved view shows read-only.
         let saved = (try? local.view(id))?.dashboard
@@ -226,16 +226,16 @@ struct PairedTabModels {
         memory.hasWaitingEdits = waiting
         self.memory = memory
         let automations = AutomationsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        automations.local = LocalAutomations(database: phone.agent.database)
+        automations.local = CachedAutomations(database: phone.agent.database)
         automations.petName = resolveName
         self.automations = automations
         let dashboards = DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        dashboards.local = LocalDashboards(database: phone.agent.database)
+        dashboards.local = CachedDashboards(database: phone.agent.database)
         let pairings = { [weak sync = phone.sync] in sync?.pairings ?? [] }
         dashboards.hostClient = { DashboardHostRoute.resolve(host: $0.host, hostName: $0.hostName, pairings: pairings()).client }
         self.dashboards = dashboards
         let agents = AgentsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        agents.local = LocalCodingSessions(database: phone.agent.database, node: macNode)
+        agents.local = CachedCodingSessions(database: phone.agent.database, node: macNode)
         agents.petName = resolveName
         self.agents = agents
         let alerts = AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
@@ -244,7 +244,7 @@ struct PairedTabModels {
         alerts.petName = resolveName
         self.alerts = alerts
         let today = TodayModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        today.local = LocalToday(database: phone.agent.database, node: macNode)
+        today.local = CachedToday(database: phone.agent.database, node: macNode)
         today.hasWaitingEdits = waiting
         self.today = today
         self.live = live

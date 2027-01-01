@@ -328,7 +328,7 @@ final class SyncMergeTests: XCTestCase {
     func testMergeWritesThePhonesLogAndIsIdempotent() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-merge-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         let local = try XCTUnwrap(phone.nodeID)
         var mac = Replica("node_mac")
         mac.make(.set, "item", "title", value: "\"Reply\"", at: 1_000)

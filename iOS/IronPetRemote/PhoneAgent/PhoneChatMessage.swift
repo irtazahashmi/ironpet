@@ -4,7 +4,7 @@ import SwiftUI
 /// One line of a synced session, as `PhoneAgentRow` draws it.
 struct PhoneChatMessage: Identifiable, Equatable {
     enum Role: Equatable { case user, assistant, tool, error }
-    /// Kept with the stored line, so a reopened conversation logs each line once (`LocalChatStore`).
+    /// Kept with the stored line, so a reopened conversation logs each line once (`CachedChatStore`).
     var id = UUID()
     var role: Role
     var text: String

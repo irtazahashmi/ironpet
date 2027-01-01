@@ -242,7 +242,7 @@ final class PetModel: SocketModel {
     @ObservationIgnored private var backgroundHash: String?
 
     /// The state the phone's database holds for the paired Mac. It shows when the Mac does not answer.
-    @ObservationIgnored var local: LocalPet?
+    @ObservationIgnored var local: CachedPet?
     /// True while the pet comes from the phone's copy. A Mac that answers again turns it off.
     private(set) var showsLocal = false
     /// The hashes of the sheet and the background the synced state names, which the cache may hold from an earlier download.
@@ -424,7 +424,7 @@ final class AgentsModel: SocketModel {
     var finished: [RemoteAgent] { agents.filter { $0.status == .done || $0.status == .failed } }
 
     /// The sessions the phone's database holds for the paired Mac. They show when the Mac does not answer.
-    @ObservationIgnored var local: LocalCodingSessions?
+    @ObservationIgnored var local: CachedCodingSessions?
     /// True while the list comes from the phone's copy. A Mac that answers again turns it off.
     private(set) var showsLocal = false
     /// Where Mark as seen and Ask Ghost go. Nil goes to the model's own client.
@@ -566,7 +566,7 @@ final class TodayModel: SocketModel {
     private(set) var today: RemoteToday?
 
     /// The lists the phone's database holds for the paired Mac. They show when the Mac does not answer, and while edits wait in the queue.
-    @ObservationIgnored var local: LocalToday?
+    @ObservationIgnored var local: CachedToday?
     /// True while the lists come from the phone's copy.
     private(set) var showsLocal = false
 
@@ -588,7 +588,7 @@ final class TodayModel: SocketModel {
         }
     }
 
-    private func showLocal(_ local: LocalToday, _ wanted: Kind) {
+    private func showLocal(_ local: CachedToday, _ wanted: Kind) {
         today = (try? local.today(kind: wanted.rawValue)) ?? nil
         showsLocal = true
         loaded = true

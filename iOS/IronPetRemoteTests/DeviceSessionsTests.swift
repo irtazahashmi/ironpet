@@ -73,7 +73,7 @@ final class DeviceSessionsTests: XCTestCase {
     }
 
     /// Decision 3: a paired Mac is online while it synced within two minutes; then the notice says since when it is unreachable. A
-    /// device that is not paired with the phone is read-only and says so; the phone's own sessions are its own.
+    /// device that is not paired with the phone is read-only and says so.
     func testEachSessionsDeviceDecidesWhatThePhoneCanDo() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let pairings = PairedDevices([pairing()])
@@ -82,8 +82,6 @@ final class DeviceSessionsTests: XCTestCase {
         XCTAssertEqual(reachable.access(owner: mac), .online(pairing()))
         XCTAssertEqual(reachable.device(mac).name, "MacBook Pro")
         XCTAssertEqual(reachable.device(mac).symbol, SharedSymbols.sourceMac)
-        XCTAssertEqual(reachable.access(owner: "node_phone"), .local)
-        XCTAssertEqual(reachable.access(owner: nil), .local)
         XCTAssertEqual(reachable.device("node_phone").symbol, SharedSymbols.sourceIPhone)
 
         let lastSeen = now.addingTimeInterval(-300)
@@ -130,7 +128,7 @@ final class DeviceSessionsTests: XCTestCase {
                                      + macSession("mac-old", title: "Review PR comments", items: [("u2", "user", "Group them")], wall: 1_600_000_000_000))
         let sessions = agent.chats.sessions()
         XCTAssertEqual(sessions.map(\.id), ["mac-open", "mine", "mac-old"])
-        XCTAssertEqual(sessions.map(\.isLocal), [false, true, false])
+        XCTAssertEqual(sessions.map(\.isLocal), [false, false, false], "the server runs every session in the cache")
 
         let now = Date()
         let devices = PhoneSessionDevices(thisNode: agent.database.nodeID, thisName: "iPhone", pairings: PairedDevices([pairing()]),

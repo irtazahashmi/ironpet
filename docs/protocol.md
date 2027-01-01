@@ -663,7 +663,7 @@ Not on the wire. Settings → Devices on the Mac reads and changes it, and the o
 
 ### `chatsessions`
 
-`ChatSessionsAPI.list(limit:)` returns every chat session on the Mac, its own threads and those synced from paired devices, as `ChatSessionSummary`: `id`, `title`, `owner` (the node id of the device that runs it), `is_local` and `updated`. `current()` returns the chat each device has open, per agent, as `CurrentChatSession`: `node`, `agent` and `session`. The standalone phone answers the same from `LocalChatStore.sessions` and `currentSessions`.
+`ChatSessionsAPI.list(limit:)` returns every chat session on the Mac, its own threads and those synced from paired devices, as `ChatSessionSummary`: `id`, `title`, `owner` (the node id of the device that runs it), `is_local` and `updated`. `current()` returns the chat each device has open, per agent, as `CurrentChatSession`: `node`, `agent` and `session`. The standalone phone answers the same from `CachedChatStore.sessions` and `currentSessions`.
 
 Not on the RPC wire or a REST route yet: the Mac's chat window and remote mode will read it (sync step 4).
 

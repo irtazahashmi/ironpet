@@ -14,9 +14,9 @@ final class AutomationsModel: SocketModel {
     var notice: String?
     /// The automations the phone synced, shown read-only when the paired Mac does not answer. The phone runs none of them, so nothing here
     /// can be changed.
-    @ObservationIgnored var local: LocalAutomations?
+    @ObservationIgnored var local: CachedAutomations?
     private(set) var showsLocal = false
-    private(set) var localItems: [LocalAutomation] = []
+    private(set) var localItems: [CachedAutomation] = []
 
     override func reload() async {
         if let list = await read({ try await self.client.automations() }) {
@@ -28,7 +28,7 @@ final class AutomationsModel: SocketModel {
         }
     }
 
-    private func showLocal(_ local: LocalAutomations) {
+    private func showLocal(_ local: CachedAutomations) {
         localItems = (try? local.list()) ?? []
         showsLocal = true
         loaded = true

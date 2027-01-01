@@ -9,7 +9,7 @@ final class DashboardsModel: SocketModel {
     private(set) var dashboards: [RemoteDashboard] = []
 
     /// The dashboards the phone synced. They show when the Mac does not answer.
-    @ObservationIgnored var local: LocalDashboards?
+    @ObservationIgnored var local: CachedDashboards?
     /// True while the list comes from the phone's copy. A Mac that answers again turns it off.
     private(set) var showsLocal = false
 
@@ -89,7 +89,7 @@ final class DashboardViewModel: SocketModel {
     let id: String
     private(set) var view: RemoteDashboardView?
     /// The phone's copy of the dashboards. When the Mac does not answer, the last view it rendered shows from here, read-only.
-    @ObservationIgnored var local: LocalDashboards?
+    @ObservationIgnored var local: CachedDashboards?
     /// True while `view` is the phone's copy of the Mac's last view. Taps do nothing then.
     private(set) var showsLocal = false
     /// The phone's tabs read only the synced copy: the view never asks a Mac.

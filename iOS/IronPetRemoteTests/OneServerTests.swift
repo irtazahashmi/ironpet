@@ -85,13 +85,13 @@ final class OneServerTests: XCTestCase {
         a.stop()
 
         let fresh = agent()
-        XCTAssertNotNil(try LocalPet(database: fresh.database, node: { pairing.nodeID }).state())
+        XCTAssertNotNil(try CachedPet(database: fresh.database, node: { pairing.nodeID }).state())
         let inbox = await LocalInboxSource(database: fresh.database, edits: .test(fresh.database, in: directory)).items()
         XCTAssertTrue(inbox.map(\.title).contains("Call Anna"))
         let memory = LocalMemorySource(memory: fresh.memory, edits: .test(fresh.database, in: directory))
         XCTAssertEqual(memory.list(filter: .all, query: "ferry").pages.map(\.name), ["Oslo trip"])
-        XCTAssertEqual(LocalMeetingStore(database: fresh.database).meetings().map(\.title), ["Planning sync"])
-        let today = LocalToday(database: fresh.database, node: { pairing.nodeID })
+        XCTAssertEqual(CachedMeetingStore(database: fresh.database).meetings().map(\.title), ["Planning sync"])
+        let today = CachedToday(database: fresh.database, node: { pairing.nodeID })
         XCTAssertEqual(try today.today(kind: "brief")?.title, "Morning brief")
     }
 
@@ -158,7 +158,7 @@ final class OneServerTests: XCTestCase {
     /// loses the old database, and pulls into a fresh cache from an empty vector. It sends no node id and no push.
     func testAnOldPairingAndDatabaseUpdateWithoutPairingAgain() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let old = directory.appendingPathComponent(StandaloneDatabase.legacyFileName)
+        let old = directory.appendingPathComponent(PhoneCacheDatabase.legacyFileName)
         try Data("not a database any more".utf8).write(to: old)
         try Data("wal".utf8).write(to: URL(fileURLWithPath: old.path + "-wal"))
         let store = MemoryCredentialStore(pairing("b", b))

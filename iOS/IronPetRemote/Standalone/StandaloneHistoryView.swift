@@ -81,8 +81,7 @@ struct StandaloneHistoryView: View {
     }
 
     private func reload() {
-        // The phone runs no chat of its own any more, so a chat from before stays out of the list.
-        sessions = agent.chats.sessions().filter { !$0.isLocal }
+        sessions = agent.chats.sessions()
         labels = sync.sessionDevices(thisDevice: thisDevice).labels(current: agent.chats.currentSessions())
     }
 }

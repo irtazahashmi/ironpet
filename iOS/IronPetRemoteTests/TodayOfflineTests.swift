@@ -54,7 +54,7 @@ final class TodayOfflineTests: XCTestCase {
 
     private func model(_ agent: StandaloneAgentModel, node: String?, health: NetworkHealth? = nil) -> TodayModel {
         let model = TodayModel(client: unreachable, events: NoEvents(), network: health, onUnauthorized: {})
-        model.local = LocalToday(database: agent.database, node: { node })
+        model.local = CachedToday(database: agent.database, node: { node })
         return model
     }
 

@@ -62,7 +62,7 @@ final class PetOfflineTests: XCTestCase {
 
     private func model(_ agent: StandaloneAgentModel, node: String?, client: IronPetClient? = nil, health: NetworkHealth? = nil) -> PetModel {
         let model = PetModel(client: client ?? unreachable, events: NoEvents(), cache: AssetCache(directory: assets), network: health, onUnauthorized: {})
-        model.local = LocalPet(database: agent.database, node: { node })
+        model.local = CachedPet(database: agent.database, node: { node })
         return model
     }
 
@@ -185,7 +185,7 @@ final class PetOfflineTests: XCTestCase {
         let empty = directory.appendingPathComponent("empty-assets")
         let live = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let model = PetModel(client: live, events: NoEvents(), cache: AssetCache(directory: empty), onUnauthorized: {})
-        model.local = LocalPet(database: try phone().database, node: { self.mac })
+        model.local = CachedPet(database: try phone().database, node: { self.mac })
         await model.reload()
         for _ in 0..<300 where model.atlas == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNotNil(model.atlas)

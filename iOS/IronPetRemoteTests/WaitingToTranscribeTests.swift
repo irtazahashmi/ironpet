@@ -72,7 +72,7 @@ final class WaitingToTranscribeTests: XCTestCase {
         XCTAssertEqual(model.waitingRecordings.map(\.id), [recording.id], "the row stays until the server's meeting arrives")
 
         // The server's meeting has its own id and the start of the recording. It arrives by sync into the local copy.
-        agent.meetings.save(LocalMeeting(id: "server-meeting", startedAt: recording.startedAt, duration: 60,
+        agent.meetings.save(CachedMeeting(id: "server-meeting", startedAt: recording.startedAt, duration: 60,
                                          lines: [.init(start: 0, speakerID: nil, speaker: "Room", text: "Ship on Friday.")], speakers: [], summary: "Ship Friday."))
         model.reload()
         XCTAssertTrue(model.waitingRecordings.isEmpty)

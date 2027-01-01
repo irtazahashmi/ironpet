@@ -10,7 +10,7 @@ enum WaitingToTranscribe {
 /// answers, and the server's transcript and summary come back through sync.
 @MainActor @Observable
 final class StandaloneMeetingsModel {
-    private(set) var meetings: [LocalMeeting] = []
+    private(set) var meetings: [CachedMeeting] = []
     /// Recordings that wait for the server to transcribe: the ones whose audio is still on the phone, and the ones the server has the
     /// audio of and has not sent a meeting for yet. A running recording is not listed.
     private(set) var waitingRecordings: [PendingRecording] = []
@@ -67,7 +67,7 @@ final class StandaloneMeetingsModel {
         reload()
     }
 
-    func delete(_ meeting: LocalMeeting) {
+    func delete(_ meeting: CachedMeeting) {
         if let ref = meeting.ref { agent.meetingAudio.remove(ref: ref) }
         agent.meetings.delete(id: meeting.id)
         reload()
@@ -75,7 +75,7 @@ final class StandaloneMeetingsModel {
 
     /// The audio file of a meeting if it is here. For a meeting another device recorded that has none, the notice names that device
     /// (`device`). A meeting this phone recorded before audio was kept has nothing to wait for.
-    func audioState(_ meeting: LocalMeeting, device: String?) -> MeetingAudioState {
+    func audioState(_ meeting: CachedMeeting, device: String?) -> MeetingAudioState {
         guard let ref = meeting.ref else { return .none }
         if agent.meetingAudio.hasAudio(ref: ref) { return .ready(agent.meetingAudio.url(ref: ref)) }
         if agent.meetingAudio.wasRemoved(ref: ref) { return .removed }
@@ -87,7 +87,7 @@ final class StandaloneMeetingsModel {
 }
 
 /// The device that recorded a meeting, as the phone's chat history shows the device of a session. This phone for a meeting it recorded.
-func meetingDevice(_ meeting: LocalMeeting, _ devices: PhoneSessionDevices?) -> RemoteDeviceLabel? {
+func meetingDevice(_ meeting: CachedMeeting, _ devices: PhoneSessionDevices?) -> RemoteDeviceLabel? {
     devices.map { $0.device(meeting.recorder).label }
 }
 
@@ -180,7 +180,7 @@ struct StandaloneMeetingDetail: View {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
-    private var meeting: LocalMeeting? { model.meetings.first { $0.id == meetingID } }
+    private var meeting: CachedMeeting? { model.meetings.first { $0.id == meetingID } }
 
     var body: some View {
         List {

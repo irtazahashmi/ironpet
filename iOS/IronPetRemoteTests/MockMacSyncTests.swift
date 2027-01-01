@@ -23,8 +23,8 @@ final class MockMacSyncTests: XCTestCase {
     private var edits: PhoneEdits!
 
     /// The phone's cache and client for the mock. The client sends no node id, and the phone pushes nothing.
-    private func phone() -> (StandaloneDatabase, IronPetClient) {
-        let database = StandaloneDatabase(directory: directory)
+    private func phone() -> (PhoneCacheDatabase, IronPetClient) {
+        let database = PhoneCacheDatabase(directory: directory)
         queue = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "mock")
         edits = PhoneEdits(database: database, queue: queue)
         return (database, IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token))
@@ -32,7 +32,7 @@ final class MockMacSyncTests: XCTestCase {
 
     /// One run of the phone: queued edits first, then the pull.
     @discardableResult
-    private func run(_ database: StandaloneDatabase, _ client: IronPetClient) async throws -> PhoneSync.Report {
+    private func run(_ database: PhoneCacheDatabase, _ client: IronPetClient) async throws -> PhoneSync.Report {
         try await PhoneSync.run(database: database, client: client, queue: queue, edits: edits)
     }
 
@@ -46,7 +46,7 @@ final class MockMacSyncTests: XCTestCase {
         let report = try await run(database, client)
         XCTAssertGreaterThan(report.pulled, 0)
 
-        let chats = LocalChatStore(database: database)
+        let chats = CachedChatStore(database: database)
         let session = try XCTUnwrap(chats.sessions().first { $0.id == "mac-thread-1" })
         XCTAssertEqual(session.title, "Plan the week")
         XCTAssertEqual(session.owner, server.macNodeID)
@@ -60,7 +60,7 @@ final class MockMacSyncTests: XCTestCase {
         server.syncLog.addInboxItem(id: "s-1", title: "Send the notes to Bo")
         let (database, client) = phone()
         try await run(database, client)
-        let items = try await LocalInboxRemote(database: database).items()
+        let items = try await CachedInboxRemote(database: database).items()
         XCTAssertTrue(items.map(\.title).contains("Send the notes to Bo"))
     }
 
@@ -70,7 +70,7 @@ final class MockMacSyncTests: XCTestCase {
         try await run(database, client)
         server.syncLog.addLine(.init(role: .assistant, text: "Hi there"), to: "mac-thread-1")
         try await run(database, client)
-        XCTAssertEqual(LocalChatStore(database: database).conversation(id: "mac-thread-1")?.messages.map(\.text), ["Hello", "Hi there"])
+        XCTAssertEqual(CachedChatStore(database: database).conversation(id: "mac-thread-1")?.messages.map(\.text), ["Hello", "Hi there"])
     }
 
     /// What the phone adds while the Mac is away waits in the queue and reaches the mock as an API call, once, with no push.
@@ -100,7 +100,7 @@ final class MockMacSyncTests: XCTestCase {
         try await run(database, client)
         server.stop()
 
-        let source = LocalMemorySource(memory: LocalMemory(database: database), edits: .test(database, in: FileManager.default.temporaryDirectory))
+        let source = LocalMemorySource(memory: CachedMemory(database: database), edits: .test(database, in: FileManager.default.temporaryDirectory))
         let hit = source.list(filter: .all, query: "ferry")
         XCTAssertEqual(hit.pages.map(\.name), ["Oslo trip"])
         XCTAssertEqual(hit.pages.first?.matchedInFact, true)
@@ -120,7 +120,7 @@ final class MockMacSyncTests: XCTestCase {
         let (database, client) = phone()
         try await run(database, client)
         server.stop()
-        let meetings = LocalMeetingStore(database: database).meetings()
+        let meetings = CachedMeetingStore(database: database).meetings()
         XCTAssertEqual(meetings.map(\.title), ["Planning sync"])
         XCTAssertEqual(meetings.first?.summary, "Ship on Friday.")
     }

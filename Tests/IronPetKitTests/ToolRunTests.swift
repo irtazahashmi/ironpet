@@ -29,10 +29,10 @@ final class ToolRunTests: XCTestCase {
     }
 
     func testAPhoneLineIsLoggedInTheMacItemShape() throws {
-        let json = LocalChatStore.item(StoredChatMessage(id: "t1", role: .tool, text: "Reading", run: run))
+        let json = CachedChatStore.item(StoredChatMessage(id: "t1", role: .tool, text: "Reading", run: run))
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         XCTAssertEqual(ToolRun(object: object["run"]), run)
-        let user = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(LocalChatStore.item(StoredChatMessage(id: "u", role: .user, text: "Hi")).utf8)) as? [String: Any])
+        let user = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(CachedChatStore.item(StoredChatMessage(id: "u", role: .user, text: "Hi")).utf8)) as? [String: Any])
         XCTAssertNil(user["run"])
     }
 

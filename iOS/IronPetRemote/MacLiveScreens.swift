@@ -22,7 +22,7 @@ final class MacLiveScreens {
     private let nudge: SyncNudge
 
     /// `network` is the phone's own health, the one the strip on the tabs follows, so a read that fails here and a sync that fails say the same thing.
-    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync, database: StandaloneDatabase, recordings: MeetingRecordingQueue,
+    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync, database: PhoneCacheDatabase, recordings: MeetingRecordingQueue,
          node: @escaping () -> String?) {
         self.pairing = pairing
         self.network = network
@@ -35,7 +35,7 @@ final class MacLiveScreens {
         let unauthorized: () -> Void = { [weak model] in model?.handleUnauthorized() }
         // The pet reads the server and follows the shared event socket. The phone's database shows while the server does not answer.
         let pet = PetModel(client: client, events: events, cache: AssetCache(directory: backend.assetsDirectory), network: network, onUnauthorized: unauthorized)
-        pet.local = LocalPet(database: database, node: node)
+        pet.local = CachedPet(database: database, node: node)
         // The Home Screen widget and the Live Activity show the real pet, from the synced state while the Mac is away.
         pet.publishesPresence = true
         self.pet = pet
