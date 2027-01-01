@@ -16,7 +16,8 @@ pub fn state_of(state: &AppState, recording: bool) -> MenuBarState {
     let badge = state.pet.as_ref().map_or(0, |p| p.badge);
     let hosts_badge = state.pet.as_ref().is_some_and(|p| p.badge_label().is_some());
     let inbox = if hosts_badge { 0 } else { state.waiting.count() as i64 };
-    MenuBarState::make(name, mood, badge, inbox, false, recording)
+    // Desktop mode shows the working dot, as the Mac's menu bar item does (`desktopActive`).
+    MenuBarState::make(name, mood, badge, inbox, state.desktop_agent.mode_on(), recording)
 }
 
 /// What the last tray icon was drawn from. The tray draws again when this changes: another pet's name, mood or count, or another
@@ -99,6 +100,21 @@ mod tests {
             sprite: None,
         });
         assert_eq!(state_of(&state, false).accessibility_label(), "Ghost \u{2014} 2 items need attention");
+    }
+
+    #[test]
+    fn desktop_mode_shows_the_working_dot_and_turning_it_off_takes_it_away() {
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut state = AppState::new(commands);
+        let idle = state_of(&state, false);
+        assert!(!idle.activity.shows_indicator(), "nothing is going on");
+        let sheet = ghost();
+        state.desktop_agent.apply(serde_json::from_str(r#"{"mode":"idle","look":"listening","mode_on":true}"#).unwrap());
+        let on = state_of(&state, false);
+        assert!(on.activity.shows_indicator(), "desktop mode is on");
+        assert_ne!(image(Some(&sheet), &idle), image(Some(&sheet), &on), "the icon has the dot");
+        state.desktop_agent.apply(serde_json::from_str(r#"{"mode":"idle","look":"idle"}"#).unwrap());
+        assert_eq!(state_of(&state, false), idle, "the dot goes with the mode");
     }
 
     /// Writes the tray bitmaps as PNGs, 8 times larger on a light and a dark menu bar. Run with `IRONPET_EVIDENCE_DIR=<dir>`.
