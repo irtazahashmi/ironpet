@@ -28,7 +28,15 @@ pub struct PetView {
     on_context_menu: Option<MenuHandler>,
     /// The timer for the next frame change. A new render replaces it.
     next_frame: Option<gpui::Task<()>>,
+    /// The wait before the spot the window stopped at is saved. Another move replaces it, so a drag writes the file once, when it ends.
+    save_spot: Option<gpui::Task<()>>,
+    /// The window's bounds change for a drag, a resize and a move by the system. This keeps the subscription alive.
+    _bounds_watch: Option<gpui::Subscription>,
 }
+
+/// How long the window stays still before its spot is saved. GPUI does not report the end of a native window move, so a drag
+/// ends when the bounds stop changing.
+const SAVE_SPOT_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl PetView {
     pub fn new(
@@ -44,7 +52,23 @@ impl PetView {
             on_click: Box::new(on_click),
             on_context_menu: None,
             next_frame: None,
+            save_spot: None,
+            _bounds_watch: None,
         }
+    }
+
+    /// Saves where the window rests after it moves, so the pet opens there after a restart.
+    pub fn remember_spot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._bounds_watch = Some(cx.observe_window_bounds(window, |this, window, cx| {
+            let origin = window.bounds().origin;
+            let origin = (f32::from(origin.x).round() as i32, f32::from(origin.y).round() as i32);
+            this.save_spot = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SAVE_SPOT_AFTER).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.state.update(cx, |state, _| state.set_pet_origin(origin));
+                });
+            }));
+        }));
     }
 
     /// What a right-click on the pet does, given where the click was in the pet window.

@@ -117,6 +117,8 @@ pub struct AppState {
     pub pet_on_top: bool,
     /// "Pet size": how much of the sprite cell the pet window covers. The loop in `windows.rs` resizes the window to match.
     pub pet_size: ironpet_shell_core::desktop_settings::PetSize,
+    /// Where the person left the pet window, as its top-left corner. None until it was first moved.
+    pub pet_origin: Option<(i32, i32)>,
     /// "Show system notifications" is off. Shared with the notifier of bubbles and approvals, which reads it when each one arrives.
     pub system_notifications_off: Arc<std::sync::atomic::AtomicBool>,
     /// The background, the pet's name and the journal switch, read from the host's settings.
@@ -171,6 +173,7 @@ impl AppState {
             pet_shown: true,
             pet_on_top: true,
             pet_size: Default::default(),
+            pet_origin: None,
             system_notifications_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chrome: Chrome::default(),
             counts: Badges::default(),
@@ -227,6 +230,7 @@ impl AppState {
         crate::backend::PET_SHOWN.store(self.pet_shown, std::sync::atomic::Ordering::Relaxed);
         self.pet_on_top = !saved.pet_below_others;
         self.pet_size = saved.pet_size;
+        self.pet_origin = saved.pet_origin;
         self.system_notifications_off.store(saved.system_notifications_off, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -274,6 +278,15 @@ impl AppState {
         self.save_setting(|s| s.pet_size = size);
         self.pet_size = size;
         cx.notify();
+    }
+
+    /// The pet window stopped at a new spot. Called once the window has been still for a moment, not on every move event.
+    pub fn set_pet_origin(&mut self, origin: (i32, i32)) {
+        if self.pet_origin == Some(origin) {
+            return;
+        }
+        self.save_setting(|s| s.pet_origin = Some(origin));
+        self.pet_origin = Some(origin);
     }
 
     pub fn set_system_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -845,6 +858,36 @@ mod tests {
         let mut restarted = AppState::new(commands);
         restarted.load_window_settings(&store.load());
         assert_eq!(restarted.pet_size, PetSize::Large);
+    }
+
+    #[gpui::test]
+    fn the_pet_spot_is_none_on_a_fresh_install_and_kept_after_a_restart_and_written_once_per_stop(cx: &mut gpui::TestAppContext) {
+        use ironpet_shell_core::desktop_settings::SettingsStore;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let store = Arc::new(SettingsStore::new(path.clone()));
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut fresh = AppState::new(commands);
+        fresh.load_window_settings(&store.load());
+        assert_eq!(fresh.pet_origin, None);
+
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup { client: Arc::new(Client::new("http://127.0.0.1:9", None)), settings: store.clone(), host_name: String::new() });
+            state
+        });
+        state.update(cx, |state, _| state.set_pet_origin((812, 430)));
+        assert_eq!(store.load().pet_origin, Some((812, 430)), "saved on this computer");
+        // The same spot again writes nothing.
+        std::fs::remove_file(&path).unwrap();
+        state.update(cx, |state, _| state.set_pet_origin((812, 430)));
+        assert!(!path.exists(), "an unchanged spot is not written");
+        state.update(cx, |state, _| state.set_pet_origin((10, 20)));
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut restarted = AppState::new(commands);
+        restarted.load_window_settings(&store.load());
+        assert_eq!(restarted.pet_origin, Some((10, 20)));
     }
 
     #[test]

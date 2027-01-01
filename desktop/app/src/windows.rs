@@ -150,8 +150,22 @@ pub fn sync_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
         PetSync::Keep => {
             if let Some(handle) = open {
                 if windows.borrow().pet_size != Some(pet_size) {
-                    // GPUI resizes a window from its top-left corner and cannot move it, so the window is opened again with its
-                    // bottom-right corner (the one nearest the dock or task bar) where it was.
+                    // GPUI resizes a window from its top-left corner, so the new frame puts the bottom-right corner (the one nearest
+                    // the dock or task bar) where it was. Where the system can place the window, it keeps its handle, so a drag in
+                    // progress goes on. Elsewhere the window is opened again.
+                    let (width, height) = pet_size.window();
+                    let moved = handle
+                        .update(cx, |_, window, _| {
+                            let corner = window.bounds().bottom_right();
+                            let frame = Bounds::new(gpui::point(corner.x - px(width), corner.y - px(height)), size(px(width), px(height)));
+                            crate::pet_frame::set_frame(window, frame).then_some(corner)
+                        })
+                        .ok()
+                        .flatten();
+                    if moved.is_some() {
+                        windows.borrow_mut().pet_size = Some(pet_size);
+                        return;
+                    }
                     let corner = handle.update(cx, |_, window, _| window.bounds().bottom_right()).ok();
                     {
                         let mut w = windows.borrow_mut();
@@ -181,16 +195,28 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
     windows.borrow_mut().pet_on_top = Some(on_top);
     windows.borrow_mut().pet_size = Some(pet_size);
     let display = cx.primary_display().map(|b| b.bounds());
+    let saved = state.read(cx).pet_origin;
+    let displays: Vec<_> = cx
+        .displays()
+        .iter()
+        .map(|d| {
+            let b = d.bounds();
+            ironpet_shell_core::pet_place::Area::new(f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
+        })
+        .collect();
     let (width, height) = {
         let (w, h) = pet_size.window();
         (px(w), px(h))
     };
     let anchor = windows.borrow_mut().pet_anchor.take();
-    let origin = match (anchor, display) {
-        (Some(corner), _) => gpui::point(corner.x - width, corner.y - height),
+    // The spot the person left the pet at, moved onto a display that is still there.
+    let remembered = saved.and_then(|spot| ironpet_shell_core::pet_place::place(spot, (f32::from(width), f32::from(height)), &displays));
+    let origin = match (anchor, remembered, display) {
+        (Some(corner), _, _) => gpui::point(corner.x - width, corner.y - height),
+        (None, Some((x, y)), _) => gpui::point(px(x), px(y)),
         // The bottom-right corner of the screen, above the task bar.
-        (None, Some(b)) => gpui::point(b.right() - width - px(48.0), b.bottom() - height - px(96.0)),
-        (None, None) => gpui::point(px(100.0), px(100.0)),
+        (None, None, Some(b)) => gpui::point(b.right() - width - px(48.0), b.bottom() - height - px(96.0)),
+        (None, None, None) => gpui::point(px(100.0), px(100.0)),
     };
     let state = state.clone();
     let click_state = state.clone();
@@ -219,7 +245,7 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
         move |window, cx| {
             crate::pet_frame::strip_frame(window);
             crate::pet_frame::set_on_top(window, on_top);
-            cx.new(|cx| {
+            let view = cx.new(|cx| {
                 PetView::new(
                     state,
                     move |_, cx| open_target(cx, &click_state, &click_windows, Target::Chat),
@@ -230,7 +256,9 @@ pub fn open_pet(cx: &mut App, state: &gpui::Entity<AppState>, windows: &Rc<RefCe
                     let click = window.bounds().origin + position;
                     crate::pet_menu::toggle(cx, &menu_state, &menu_windows, click);
                 })
-            })
+            });
+            view.update(cx, |view, cx| view.remember_spot(window, cx));
+            view
         },
     );
     let windows = windows.clone();
