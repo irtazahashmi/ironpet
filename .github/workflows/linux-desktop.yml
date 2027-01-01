@@ -31,7 +31,8 @@ jobs:
       - uses: actions/checkout@v4
 
       # libasound2-dev is for cpal (voice). The X11, Wayland, xkbcommon and fontconfig libraries are for GPUI. cmake and clang are for
-      # whisper-rs, which compiles whisper.cpp and runs bindgen.
+      # whisper-rs, which compiles whisper.cpp and runs bindgen. xvfb, openbox, at-spi2-core, python3-gi and gir1.2-gtk-3.0 are for the
+      # desktop tools' real-source test (below): a virtual X server, a window manager, the accessibility bus and a GTK 3 window.
       - name: Install system packages
         run: |
           sudo apt-get update
@@ -40,7 +41,8 @@ jobs:
             libasound2-dev libfontconfig-dev libfreetype-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
-            libvulkan-dev libssl-dev libdbus-1-dev libzstd-dev dbus-daemon
+            libvulkan-dev libssl-dev libdbus-1-dev libzstd-dev dbus-daemon \
+            xvfb openbox at-spi2-core python3-gi gir1.2-gtk-3.0
 
       # The Rust toolchain and cargo are on the runner image. The cache holds the downloaded crates and the build output.
       - name: Cache the desktop build
@@ -59,6 +61,22 @@ jobs:
       - name: Test the desktop shell
         working-directory: desktop
         run: cargo test --workspace --locked
+
+      # The desktop tools on Linux, against a real GTK 3 window. A session bus, a virtual X server and openbox (an EWMH window manager)
+      # run for this step only. The ignored tests open their own window and close it by its process id.
+      - name: Test the desktop tools against a real window
+        working-directory: desktop
+        run: |
+          cat > "$RUNNER_TEMP/linux-real.sh" <<'SCRIPT'
+          set -eu
+          unset GTK_MODULES NO_AT_BRIDGE
+          export GTK_A11Y=atspi
+          /usr/libexec/at-spi-bus-launcher --launch-immediately &
+          openbox &
+          sleep 1
+          cargo test -p ironpet-desktop --locked linux_real -- --ignored --test-threads=1 --nocapture
+          SCRIPT
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" bash "$RUNNER_TEMP/linux-real.sh"
 
       # The speech helper the server runs for speech on its own computer. The test above runs its protocol tests. This starts the
       # program, sends one request and reads the answer. Nothing is downloaded.

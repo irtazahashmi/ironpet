@@ -311,11 +311,10 @@ impl ToolService {
         }
     }
 
-    fn desktop_state(&self, platform: Platform) -> DesktopState {
+    fn desktop_state(&self) -> DesktopState {
         match self.desktop.get() {
             None => {
-                let reason = if platform == Platform::Linux { "ironpet cannot read or operate other apps on Linux yet." } else { "This computer cannot read or operate other apps." };
-                DesktopState { unavailable: Some(reason.into()), permission: ScreenPermission::Unknown }
+                DesktopState { unavailable: Some("This computer cannot read or operate other apps.".into()), permission: ScreenPermission::Unknown }
             }
             Some(source) => match source.support() {
                 DesktopSupport::Unavailable(reason) => DesktopState { unavailable: Some(reason), permission: ScreenPermission::Unknown },
@@ -562,7 +561,7 @@ impl ToolService {
             public_certificate: state.public_certificate,
             rows: self.log.recent(rows),
             screen: self.screen_state(),
-            desktop: self.desktop_state(Platform::current()),
+            desktop: self.desktop_state(),
             calendar: self.calendar_state(),
         }
     }
@@ -1271,14 +1270,13 @@ mod tests {
     }
 
     #[test]
-    fn the_snapshot_says_whether_this_computer_can_operate_apps_and_on_linux_with_no_source_says_not_yet() {
+    fn the_snapshot_says_whether_this_computer_can_operate_apps() {
         let dir = tempfile::tempdir().unwrap();
         let service = ToolService::new(dir.path());
-        let state = service.desktop_state(Platform::Linux);
-        assert_eq!((state.unavailable.as_deref(), state.permission), (Some("ironpet cannot read or operate other apps on Linux yet."), ScreenPermission::Unknown));
-        assert_eq!(service.desktop_state(Platform::Mac).unavailable.as_deref(), Some("This computer cannot read or operate other apps."));
+        let state = service.desktop_state();
+        assert_eq!((state.unavailable.as_deref(), state.permission), (Some("This computer cannot read or operate other apps."), ScreenPermission::Unknown));
         service.set_desktop_source(desktop_source(ScreenPermission::NotAllowed, DesktopSupport::Available));
-        let state = service.desktop_state(Platform::Mac);
+        let state = service.desktop_state();
         assert_eq!((state.unavailable, state.permission), (None, ScreenPermission::NotAllowed));
         let other = ToolService::new(tempfile::tempdir().unwrap().path());
         other.set_desktop_source(desktop_source(ScreenPermission::Unknown, DesktopSupport::Unavailable("nope".into())));

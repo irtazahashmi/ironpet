@@ -2073,7 +2073,7 @@ impl SettingsView {
         let model = {
             let mut state = self.commands.borrow_mut();
             state.refresh(false);
-            ironpet_shell_core::permissions::tools_section(&state.snapshot)
+            ironpet_shell_core::permissions::tools_section(&state.snapshot, self.permissions.kind())
         };
         let mut sections = Vec::new();
         for block in &model.groups {

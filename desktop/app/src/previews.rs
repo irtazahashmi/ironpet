@@ -2887,8 +2887,10 @@ enum PagesCase {
     CalendarElsewhere,
     /// Permissions on a Mac with Calendar and Reminders allowed and its switch on.
     CalendarOn,
-    /// Permissions on Linux: the Desktop control block says it is not there yet and has no toggle.
+    /// Permissions on Linux with no accessibility bus: the Desktop control block shows the reason and has no toggle.
     DesktopLinux,
+    /// Permissions on Linux Wayland with Desktop control on: the block has its toggle and the line about keys, clicks and scrolling.
+    DesktopLinuxWayland,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
     /// No Composio account. Direct apps and custom servers still list and connect.
@@ -5107,6 +5109,20 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-settings-permissions-desktop-linux-wayland",
+        item: NavItem::Chat,
+        settings_open: true,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::DesktopLinuxWayland,
+        panel: PanelCase::None,
+    },
+    Shot {
         name: "main-settings-permissions-public",
         item: NavItem::Chat,
         settings_open: true,
@@ -6882,7 +6898,15 @@ fn open_shot(
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::LinuxX11, Status::Unknown);
                         let mut snapshot = commands_snapshot(false, false, false, false);
-                        snapshot.desktop.unavailable = Some("ironpet cannot read or operate other apps on Linux yet.".into());
+                        snapshot.desktop.unavailable = Some("This session has no accessibility bus, so ironpet cannot read or operate other apps.".into());
+                        view.preview_commands(snapshot);
+                        view.preview_scroll(640.0);
+                    }
+                    PagesCase::DesktopLinuxWayland => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::LinuxWayland, Status::Unknown);
+                        let mut snapshot = commands_snapshot(false, false, false, false);
+                        snapshot.switches[4].1 = true;
                         view.preview_commands(snapshot);
                         view.preview_scroll(640.0);
                     }
