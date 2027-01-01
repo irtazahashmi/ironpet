@@ -1,6 +1,5 @@
-## on-device speech, build 0.1.15-test.5, a macOS VM with SIP enabled, 2026-12-30
-Settings, Models: Parakeet TDT 0.6B v3 downloaded in the desktop app (progress 8%, 45%, then Downloaded 492 MB; screenshot models-downloaded.jpg).
-parakeet-tdt-0.6b-v3
-"provider":"onDevice"
-server restarted, then a spoken 16 kHz WAV (made with the say command, made-up sentence) sent to /v1/voice over the phone front:
-{"id":"v1","message":"On-device voice is not set up. Download the models in Settings (Models on a Mac, Voice on an iPhone).","type":"voice.error"}
+## on-device speech, build 0.1.15-test.8, a macOS 27.3.1 VM with SIP enabled, 2027-01-01
+Settings, Models: Parakeet TDT 0.6B v3 downloaded in the desktop app (progress 12%, 49%, then Downloaded 492 MB; screenshot models-downloaded.jpg).
+Voice provider set to onDevice in config.json, server restarted, then a spoken 16 kHz WAV (made with the say command, made-up sentence "made up sentence for the voice check") sent to /v1/voice over the phone front:
+{"id":"v1","text":"Made up sentence for the voice check.","type":"voice.transcript"}
+(test.5 answered 'On-device voice is not set up' for the same steps, #1383.)

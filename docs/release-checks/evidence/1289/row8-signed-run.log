@@ -1,9 +1,0 @@
-## row 8, signed run, a macOS VM with SIP enabled, 2026-12-30
-old: IronPet-Desktop 0.1.15-test.5 (run 52775273493), new: 0.1.15-test.6 zip (run 52775301001), both signed with the same throwaway update key (not in the repository). python3 and the Swift toolchain were copied into the VM.
-Before this run: the old build had been opened once from /Applications with made-up data (automation folders, a saved key, a paired device) and the three folder prompts allowed (evidence/1289/row8-before.log).
-Script: scripts/desktop_update_check.py on this branch (it writes the first-start answer and pairs a made-up device with the loopback code, see #1385). Step 3 still fails because nothing starts Sparkle's check.
-
-steps: install OLD; set SUFeedURL; serve NEW; wait for Sparkle's check; quit so Sparkle installs; open again; check version, server token and requirements
-PASS 1 install OLD
-PASS 2 serve NEW
-FAIL 3 old app opens and checks: Sparkle did not read the feed

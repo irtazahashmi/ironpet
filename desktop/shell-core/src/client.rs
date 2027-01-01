@@ -251,6 +251,11 @@ impl Client {
         Self::decode(self.finish(self.request("POST", path).send_json(body))?)
     }
 
+    /// A `POST` that may wait longer than the 30 s of the other calls, for a route that waits on the person (a macOS Keychain prompt).
+    pub(crate) fn post_waiting<T: DeserializeOwned>(&self, path: &str, body: serde_json::Value, wait: Duration) -> Result<T, ClientError> {
+        Self::decode(self.finish(self.request("POST", path).timeout(wait).send_json(body))?)
+    }
+
     /// A `POST` whose body is raw bytes, such as a recording.
     pub(crate) fn post_bytes<T: DeserializeOwned>(&self, path: &str, content_type: &str, bytes: &[u8]) -> Result<T, ClientError> {
         let request = self.request("POST", path).set("Content-Type", content_type).timeout(Duration::from_secs(60));

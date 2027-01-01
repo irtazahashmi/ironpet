@@ -1181,9 +1181,17 @@ pub fn expected_key_prompts(client: &Client) -> Result<u64, ClientError> {
     client.get::<Prompts>("/v1/server/import-keys").map(|p| p.prompts)
 }
 
+/// How long `import_keys` waits. The server answers after the person has answered every Keychain prompt, and the calls of a
+/// `Client` give up after 30 s.
+pub const IMPORT_KEYS_WAIT: Duration = Duration::from_secs(600);
+
 /// `POST /v1/server/import-keys`: the server reads the old app's Keychain item once. macOS shows its prompt while this waits.
 pub fn import_keys(client: &Client) -> Result<ImportResult, ClientError> {
-    client.post::<ImportResult>("/v1/server/import-keys", serde_json::json!({}))
+    import_keys_within(client, IMPORT_KEYS_WAIT)
+}
+
+fn import_keys_within(client: &Client, wait: Duration) -> Result<ImportResult, ClientError> {
+    client.post_waiting::<ImportResult>("/v1/server/import-keys", serde_json::json!({}), wait)
 }
 
 // MARK: The system
@@ -1470,6 +1478,44 @@ pub fn quit_and_stop(pairing: Option<&Pairing>, port: u16, front: &FrontFile) {
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    /// A server that answers the import after `delay`, as the real one does once the Keychain prompts are answered.
+    fn slow_import_server(delay: Duration) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // Read the whole request, body included, so closing the socket does not reset the connection under the client.
+            let mut request = Vec::new();
+            let mut buf = [0u8; 2048];
+            while !request.ends_with(b"{}") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            std::thread::sleep(delay);
+            let body = r#"{"imported":["ironpet.voice/api-key"],"refused":[],"legacy_prompts":1}"#;
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = stream.write_all(reply.as_bytes());
+        });
+        (url, handle)
+    }
+
+    #[test]
+    fn the_key_import_waits_longer_than_a_normal_call_for_the_keychain_prompts() {
+        assert!(IMPORT_KEYS_WAIT > Duration::from_secs(120), "a person needs minutes to answer two Keychain prompts");
+        let (url, server) = slow_import_server(Duration::from_millis(600));
+        let client = Client::new(&url, Some("t".into()));
+        let result = import_keys_within(&client, Duration::from_secs(10)).expect("the answer arrives after the delay");
+        assert_eq!(result.imported, vec!["ironpet.voice/api-key".to_string()]);
+        server.join().unwrap();
+        let (url, server) = slow_import_server(Duration::from_millis(1500));
+        let client = Client::new(&url, Some("t".into()));
+        assert!(import_keys_within(&client, Duration::from_millis(200)).is_err(), "a shorter wait gives up");
+        server.join().unwrap();
+    }
 
     #[test]
     fn the_server_gets_a_hidden_console_not_none() {

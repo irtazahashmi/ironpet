@@ -1,4 +1,5 @@
-# before the take-over, Swift app 0.1.15, 2026-12-30
+access 0
+list 0
 service=ironpet account=secrets acl_entries=5
 entry 0: authorizations=[ACLAuthorizationDecrypt,ACLAuthorizationDerive,ACLAuthorizationExportClear,ACLAuthorizationExportWrapped,ACLAuthorizationMAC,ACLAuthorizationSign] description=ironpet prompt_selector=SecKeychainPromptSelector(rawValue: 0)
   trusted_apps=1 data_sha256_prefix=["a14a748286b03ac5"]

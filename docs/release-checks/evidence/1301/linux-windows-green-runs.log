@@ -1,4 +1,4 @@
-Newest green runs on main at commit c7dd8190 (checked 2026-12-30):
-Windows            https://github.com/irtazahashmi/ironpet/actions/runs/52734773077  success
-Linux desktop      https://github.com/irtazahashmi/ironpet/actions/runs/52734772967  success
-CI                 https://github.com/irtazahashmi/ironpet/actions/runs/52734772964  success
+Newest green runs on main at commit 6622d0fe (checked 2027-01-01), output of: gh run list --branch main --limit 30
+Linux desktop	https://github.com/irtazahashmi/ironpet/actions/runs/53125927979	success	2027-01-01T10:30:49Z
+Windows	https://github.com/irtazahashmi/ironpet/actions/runs/53125927972	success	2027-01-01T10:30:49Z
+CI	https://github.com/irtazahashmi/ironpet/actions/runs/53125927961	success	2027-01-01T10:30:49Z
