@@ -5,7 +5,8 @@ import IronPetServer
 /// The live status of coding agents on a host. The hook script posts each agent event to the agent listener, which folds it into the
 /// sessions the pet and the Agents list show. This class keeps the agents' hook files installed as the Mac app does, drops sessions
 /// whose agent went quiet, and lets the Agents list focus a session's terminal where the host can open one.
-/// The hook script is bash, so Windows installs none, as before.
+/// The hook is the bash script on a Mac and Linux and `ironpet-hook.exe` on Windows. A Windows host installs hooks only when that
+/// program sits beside `IronPetHost.exe`; a host started without it logs that once and installs none.
 @MainActor
 package final class HostHooks {
     private var installer: HookInstaller?
@@ -39,9 +40,8 @@ package final class HostHooks {
         api.agents.isAppInstalled = HostWindows.isAppInstalled
         // The pet's mood and badge follow the sessions, so the desktop app's pet shows a running agent and a question.
         petTokens = api.pet.follow(agents: api.agents, alerts: api.alerts)
-        #if !os(Windows)
         // A copy of the host with its own IRONPET_ROOT must not rewrite the user's real agent configs.
-        if let locations = settings.hookLocations ?? (Paths.isIsolated ? nil : HookInstaller.Locations()) {
+        if var locations = settings.hookLocations ?? (Paths.isIsolated ? nil : HookInstaller.Locations()), Self.hasProgram(&locations) {
             installer = HookInstaller(locations: locations)
             applyingTracking = api.settings.config.integrations.trackAgents
             applied = api.settings.config.integrations.activeAgents
@@ -50,7 +50,6 @@ package final class HostHooks {
                 DispatchQueue.main.async { MainActor.assumeIsolated { if let api { self?.configChanged(api.settings.config) } } }
             }
         }
-        #endif
         sweeper?.cancel()
         sweeper = Task { [weak api] in
             while !Task.isCancelled {
@@ -59,6 +58,21 @@ package final class HostHooks {
             }
         }
     }
+
+    /// On Windows the installer copies `ironpet-hook.exe` from beside the host, so it needs that file. Returns false, after one log line,
+    /// when there is none. Elsewhere the script is part of the installer and this is always true.
+    private static func hasProgram(_ locations: inout HookInstaller.Locations) -> Bool {
+        guard locations.windows else { return true }
+        if locations.hookSource == nil { locations.hookSource = HookInstaller.bundledProgram() }
+        if locations.hookSource != nil { return true }
+        if !loggedMissingProgram {
+            loggedMissingProgram = true
+            NSLog("ironpet: \(HookInstaller.programName) is not beside the host, so no agent hooks are installed")
+        }
+        return false
+    }
+
+    private static var loggedMissingProgram = false
 
     func stop() {
         sweeper?.cancel()

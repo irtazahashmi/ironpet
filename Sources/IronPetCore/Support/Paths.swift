@@ -7,7 +7,8 @@ package enum Paths {
     package static let root = DataFolder.resolve(environment: ProcessInfo.processInfo.environment, home: home, platform: .current)
     package static let isIsolated = ProcessInfo.processInfo.environment["IRONPET_ROOT"] != nil
     package static let bin = root.appendingPathComponent("bin")
-    package static let hookScript = bin.appendingPathComponent("ironpet-hook")
+    /// The status hook the agents run: a bash script, and `ironpet-hook.exe` on Windows.
+    package static let hookScript = bin.appendingPathComponent(DataFolder.OS.current == .windows ? "ironpet-hook.exe" : "ironpet-hook")
     package static let portFile = root.appendingPathComponent("port")
     package static let tokenFile = root.appendingPathComponent("token")
     /// One folder per meeting: the chunk WAVs, `transcript.md` and `summary.md`.

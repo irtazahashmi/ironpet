@@ -38,13 +38,21 @@ final class HostHooksTests: XCTestCase {
             piExtension: home.appendingPathComponent(".pi/agent/extensions/ironpet.ts"))
     }
 
-    private func startHost(hooksIn home: URL? = nil) async throws -> HostApp {
+    private func startHost(hooksIn home: URL? = nil, locations explicit: HookInstaller.Locations? = nil) async throws -> HostApp {
         var settings = HostSettings(port: 0, bindAddress: "none", name: "Hooks host", autoAllowPairing: true)
-        settings.hookLocations = home.map(locations(in:)) ?? locations(in: scratch.appendingPathComponent("unused-home"))
+        settings.hookLocations = explicit ?? home.map(locations(in:)) ?? locations(in: scratch.appendingPathComponent("unused-home"))
         let app = try HostApp(settings: settings)
         try await app.start()
         host = app
         return app
+    }
+
+    private func waitForSession(_ id: String, status: AgentStatus, in app: HostApp) async throws -> AgentSession? {
+        for _ in 0..<150 {
+            if let session = app.api.agents.list().first(where: { $0.id == id }), session.status == status { return session }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return app.api.agents.list().first { $0.id == id }
     }
 
     #if !os(Windows)
@@ -68,14 +76,6 @@ final class HostHooksTests: XCTestCase {
         try input.fileHandleForWriting.close()
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0, "the hook script always exits 0")
-    }
-
-    private func waitForSession(_ id: String, status: AgentStatus, in app: HostApp) async throws -> AgentSession? {
-        for _ in 0..<150 {
-            if let session = app.api.agents.list().first(where: { $0.id == id }), session.status == status { return session }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        return app.api.agents.list().first { $0.id == id }
     }
 
     // MARK: S1
@@ -125,6 +125,53 @@ final class HostHooksTests: XCTestCase {
         let accepted = try await post(token: token, session: "tracking-off")
         XCTAssertEqual(accepted, 204, "the hook still gets its answer")
         XCTAssertTrue(app.api.agents.list().filter { $0.id.hasSuffix("tracking-off") }.isEmpty, "with tracking off the event is ignored")
+    }
+    #endif
+
+    #if os(Windows)
+    /// S4 on Windows: the host installs the hooks and copies `ironpet-hook.exe`, and the copy that the agents' config names reports to the
+    /// host's listener. `IRONPET_HOOK_EXE` names the built program, so the test is skipped where nothing built it.
+    func testTheInstalledHookProgramMakesASessionRunningAndStopMakesItDone() async throws {
+        guard let built = ProcessInfo.processInfo.environment["IRONPET_HOOK_EXE"], !built.isEmpty else {
+            throw XCTSkip("IRONPET_HOOK_EXE names the built ironpet-hook.exe")
+        }
+        ConfigStore.shared.update { $0.integrations.claudeHooks = true }
+        let home = scratch.appendingPathComponent("home-exe")
+        var wanted = locations(in: home)
+        wanted.hookScript = home.appendingPathComponent("IronPet/bin/ironpet-hook.exe")
+        wanted.hookSource = URL(fileURLWithPath: built)
+        let app = try await startHost(locations: wanted)
+        let installer = HookInstaller(locations: wanted)
+        XCTAssertTrue(installer.isInstalled(.claude), "the host installed the Claude Code hook")
+        XCTAssertEqual(try Data(contentsOf: wanted.hookScript), try Data(contentsOf: wanted.hookSource!), "the program was copied")
+
+        let session = "s-\(UUID().uuidString.prefix(8))"
+        func run(_ event: String, _ payload: [String: Any]) async throws {
+            try await Task.detached {
+                let process = Process()
+                process.executableURL = wanted.hookScript
+                process.arguments = ["claude", event]
+                process.environment = ProcessInfo.processInfo.environment.merging(["IRONPET_ROOT": Paths.root.path], uniquingKeysWith: { $1 })
+                let input = Pipe()
+                process.standardInput = input
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                let started = Date()
+                try process.run()
+                input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: payload))
+                try input.fileHandleForWriting.close()
+                process.waitUntilExit()
+                XCTAssertEqual(process.terminationStatus, 0, "the hook always exits 0")
+                XCTAssertLessThan(Date().timeIntervalSince(started), 1.0, "the hook ends within its 1 s limit")
+            }.value
+        }
+        try await run("PreToolUse", ["session_id": session, "cwd": "C:/made-up-project", "tool_name": "Bash"])
+        let running = try await waitForSession("claude:\(session)", status: .running, in: app)
+        XCTAssertEqual(running?.status, .running)
+        XCTAssertEqual(running?.detail, "Bash")
+        try await run("Stop", ["session_id": session, "cwd": "C:/made-up-project", "last_assistant_message": "Done."])
+        let done = try await waitForSession("claude:\(session)", status: .done, in: app)
+        XCTAssertEqual(done?.status, .done)
     }
     #endif
 

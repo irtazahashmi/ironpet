@@ -2,7 +2,8 @@ import Foundation
 
 /// Adds ironpet's status hooks to the global config of each agent the user chose to watch, leaving every other
 /// tool's hooks untouched. The agents differ in file and format, so each `Agent` names its own way in; they all run
-/// the same `ironpet-hook <source> <event>` script, and `SessionStore` turns the events into session status.
+/// the same `ironpet-hook <source> <event>` program, and `SessionStore` turns the events into session status. The program is the bash
+/// script on a Mac and Linux, and `ironpet-hook.exe` (the Rust crate in `desktop/hook`) on Windows.
 package struct HookInstaller {
     package static let cursorEvents = ["sessionStart", "beforeSubmitPrompt", "postToolUse", "afterAgentResponse", "stop", "sessionEnd"]
     /// Events that older versions installed for chat approvals. Installing removes them.
@@ -71,7 +72,13 @@ package struct HookInstaller {
         package var isPresent: Bool {
             let fm = FileManager.default
             if fm.fileExists(atPath: Paths.home.appendingPathComponent(settingsFolder).path) || LoginShell.find(command) != nil { return true }
-            return self == .cursor && fm.fileExists(atPath: "/Applications/Cursor.app")
+            guard self == .cursor else { return false }
+            // The Mac app, and the Windows app that the Cursor installer puts under the user's local programs.
+            if fm.fileExists(atPath: "/Applications/Cursor.app") { return true }
+            if let local = ProcessInfo.processInfo.environment["LOCALAPPDATA"], !local.isEmpty {
+                return fm.fileExists(atPath: URL(fileURLWithPath: local).appendingPathComponent("Programs/cursor/Cursor.exe").path)
+            }
+            return false
         }
 
         /// A note shown next to the switch when watching needs a step in the agent itself.
@@ -93,10 +100,23 @@ package struct HookInstaller {
         package var geminiSettings = Agent.gemini.configFile
         package var copilotHooks = Agent.copilot.configFile
         package var piExtension = Agent.pi.configFile
+        /// Whether the agents run `hookScript` as a Windows program. Tests set it to check the Windows command forms on any platform.
+        package var windows = Locations.onWindows
+        /// Windows only: the `ironpet-hook.exe` to copy to `hookScript`, the one that ships beside the host.
+        package var hookSource: URL?
+
+        package static var onWindows: Bool {
+            #if os(Windows)
+            return true
+            #else
+            return false
+            #endif
+        }
 
         package init(cursorHooks: URL = Paths.cursorHooks, claudeSettings: URL = Paths.claudeSettings, hookScript: URL = Paths.hookScript,
              codexHooks: URL = Agent.codex.configFile, geminiSettings: URL = Agent.gemini.configFile,
-             copilotHooks: URL = Agent.copilot.configFile, piExtension: URL = Agent.pi.configFile) {
+             copilotHooks: URL = Agent.copilot.configFile, piExtension: URL = Agent.pi.configFile,
+             windows: Bool = Locations.onWindows, hookSource: URL? = nil) {
             self.cursorHooks = cursorHooks
             self.claudeSettings = claudeSettings
             self.hookScript = hookScript
@@ -104,6 +124,8 @@ package struct HookInstaller {
             self.geminiSettings = geminiSettings
             self.copilotHooks = copilotHooks
             self.piExtension = piExtension
+            self.windows = windows
+            self.hookSource = hookSource
         }
     }
 
@@ -141,7 +163,51 @@ package struct HookInstaller {
 
     package func isInstalled(_ agent: Agent) -> Bool {
         guard let data = fm.contents(atPath: file(for: agent).path) else { return false }
-        return String(decoding: data, as: UTF8.self).contains("/.ironpet/bin/ironpet-hook")
+        return Self.mentionsHook(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Whether a command or a whole config file runs ironpet's hook. The folder is `~/.ironpet/bin` on a Mac and Linux and
+    /// `%LOCALAPPDATA%\IronPet\bin` on Windows, and JSON writes a backslash as two, so each backslash or pair of them becomes a slash and the
+    /// case is ignored. The same text also matches `/.ironpet/bin/ironpet-hook`.
+    package static func mentionsHook(_ text: String) -> Bool {
+        text.lowercased().replacingOccurrences(of: "\\\\", with: "/").replacingOccurrences(of: "\\", with: "/").contains("ironpet/bin/ironpet-hook")
+    }
+
+    /// The file name of the Windows hook program.
+    package static let programName = "ironpet-hook.exe"
+
+    /// Windows: `IRONPET_HOOK_EXE` (a test or a custom install), else `ironpet-hook.exe` beside the host's executable. Nil when neither exists,
+    /// and then the host installs no hooks.
+    package static func bundledProgram(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                       executableFolder: URL? = Bundle.main.executableURL?.deletingLastPathComponent(),
+                                       fileManager: FileManager = .default) -> URL? {
+        if let path = environment["IRONPET_HOOK_EXE"], !path.isEmpty {
+            return fileManager.isExecutableFile(atPath: path) ? URL(fileURLWithPath: path) : nil
+        }
+        guard let beside = executableFolder?.appendingPathComponent(programName), fileManager.isExecutableFile(atPath: beside.path) else { return nil }
+        return beside
+    }
+
+    /// A config file's path for display: the home folder shortened to `~`, on Windows whichever way the slashes and the case of the
+    /// drive letter are written.
+    package static func displayPath(_ path: String, home: String, windows: Bool) -> String {
+        guard windows else { return path.replacingOccurrences(of: home, with: "~") }
+        func normal(_ text: String) -> String {
+            var text = text.replacingOccurrences(of: "\\", with: "/")
+            if text.hasPrefix("/"), text.dropFirst().dropFirst().first == ":" { text.removeFirst() }
+            return text
+        }
+        let (path, home) = (normal(path), normal(home))
+        guard !home.isEmpty, path.lowercased().hasPrefix(home.lowercased()) else { return path }
+        return "~" + path.dropFirst(home.count)
+    }
+
+    /// A path the way a Windows command names it: forward slashes, which Git Bash, cmd and PowerShell all accept, and no slash before
+    /// the drive letter that `URL.path` may put there.
+    package static func windowsPath(_ url: URL) -> String {
+        var path = url.path.replacingOccurrences(of: "\\", with: "/")
+        if path.count > 2, path.hasPrefix("/"), path.dropFirst().dropFirst().first == ":" { path.removeFirst() }
+        return path
     }
 
     private func update(_ agent: Agent, install: Bool) throws -> Bool {
@@ -157,6 +223,7 @@ package struct HookInstaller {
 
     private func writeScript() throws {
         try fm.createDirectory(at: locations.hookScript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if locations.windows { return try copyProgram() }
         let data = Data(HookScript.contents.utf8)
         if fm.contents(atPath: locations.hookScript.path) != data {
             try data.write(to: locations.hookScript, options: .atomic)
@@ -164,12 +231,36 @@ package struct HookInstaller {
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locations.hookScript.path)
     }
 
+    /// Windows: copies `ironpet-hook.exe` to where the agents' configs name it, when the bytes differ. An exe that a running agent holds
+    /// open cannot be replaced, so a failed copy is logged and the older copy stays. Only a missing program is an error.
+    private func copyProgram() throws {
+        let target = locations.hookScript
+        let exists = fm.fileExists(atPath: target.path)
+        guard let source = locations.hookSource, let data = fm.contents(atPath: source.path) else {
+            if exists { return }
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: locations.hookSource?.path ?? target.path])
+        }
+        guard fm.contents(atPath: target.path) != data else { return }
+        do { try data.write(to: target, options: .atomic) } catch {
+            if !exists { throw error }
+            NSLog("ironpet: could not update \(target.path), the older copy stays: \(error)")
+        }
+    }
+
+    /// What an agent runs. Claude Code and Cursor run it through Git Bash or cmd on Windows, so the path is in double quotes with
+    /// forward slashes. Everywhere else the bash script path is in single quotes.
     private func command(_ source: String, _ event: String) -> String {
-        "'\(locations.hookScript.path)' \(source) \(event)"
+        if locations.windows { return "\"\(Self.windowsPath(locations.hookScript))\" \(source) \(event)" }
+        return "'\(locations.hookScript.path)' \(source) \(event)"
+    }
+
+    /// Copilot CLI's `powershell` key: the call operator and a single-quoted path, in which a single quote is doubled.
+    private func powershellCommand(_ source: String, _ event: String) -> String {
+        "& '\(Self.windowsPath(locations.hookScript).replacingOccurrences(of: "'", with: "''"))' \(source) \(event)"
     }
 
     private func isOurs(_ command: Any?) -> Bool {
-        (command as? String)?.contains("/.ironpet/bin/ironpet-hook") == true
+        (command as? String).map(Self.mentionsHook) == true
     }
 
     private func updateCursor(install: Bool) throws -> Bool {
@@ -210,6 +301,8 @@ package struct HookInstaller {
                 var groups = hooks[event] as? [[String: Any]] ?? []
                 var entry: [String: Any] = ["type": "command", "command": command(agent.rawValue, event), "timeout": timeout]
                 if named { entry["name"] = "ironpet" }
+                // Codex reads `commandWindows` in place of `command` on Windows, so it gets the same command.
+                if agent == .codex, locations.windows { entry["commandWindows"] = command(agent.rawValue, event) }
                 var group: [String: Any] = ["hooks": [entry]]
                 if matchAllTools, Self.claudeToolEvents.contains(event) { group["matcher"] = "*" }
                 groups.append(group)
@@ -231,7 +324,9 @@ package struct HookInstaller {
         }
         var hooks: [String: Any] = [:]
         for event in Self.copilotEvents {
-            hooks[event] = [["type": "command", "bash": command("copilot", event), "timeoutSec": 5] as [String: Any]]
+            let entry: [String: Any] = locations.windows ? ["type": "command", "powershell": powershellCommand("copilot", event), "timeoutSec": 5]
+                : ["type": "command", "bash": command("copilot", event), "timeoutSec": 5]
+            hooks[event] = [entry]
         }
         return try writeIfChanged(["version": 1, "hooks": hooks], to: url)
     }
@@ -245,7 +340,8 @@ package struct HookInstaller {
             try fm.removeItem(at: url)
             return true
         }
-        let script = locations.hookScript.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let path = locations.windows ? Self.windowsPath(locations.hookScript) : locations.hookScript.path
+        let script = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let text = Self.piExtension(script: script)
         if let existing = fm.contents(atPath: url.path), existing == Data(text.utf8) { return false }
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -290,7 +386,9 @@ package struct HookInstaller {
     }
 
     private func writeIfChanged(_ object: [String: Any], to url: URL) throws -> Bool {
-        if let existing = try readJSON(url), NSDictionary(dictionary: existing).isEqual(to: object) { return false }
+        // Compared as text: `NSDictionary.isEqual` does not see two nested Swift arrays as equal on Windows.
+        let canonical: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
+        if let existing = try readJSON(url), try JSONSerialization.data(withJSONObject: existing, options: canonical) == JSONSerialization.data(withJSONObject: object, options: canonical) { return false }
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let backup = url.appendingPathExtension("ironpet-backup")
         if fm.fileExists(atPath: url.path), !fm.fileExists(atPath: backup.path) {
