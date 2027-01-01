@@ -4,12 +4,12 @@ import XCTest
 @testable import IronPetRemote
 
 @MainActor
-final class StandaloneModeTests: XCTestCase {
+final class PhoneCacheTests: XCTestCase {
     private var defaults: UserDefaults!
     private var directory: URL!
 
     override func setUpWithError() throws {
-        let name = "standalone-\(UUID().uuidString)"
+        let name = "phone-cache-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: name)
         defaults.removePersistentDomain(forName: name)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -38,16 +38,16 @@ final class StandaloneModeTests: XCTestCase {
     }
 
     /// A phone that ran on its own keeps its sessions, memory and inbox after the update, whatever mode it stored.
-    func testAStandaloneModePhoneKeepsItsDataAfterTheUpdate() async throws {
+    func testAPhoneThatRanItsOwnChatsKeepsItsDataAfterTheUpdate() async throws {
         defaults.set("standalone", forKey: "usage-mode")
-        let before = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let before = PhoneCache(directory: directory)
         before.chats.save(StoredConversation(id: "c1", messages: [.init(role: .user, text: "Plan my week")]))
         _ = before.memory.write(title: "Anna", body: "Leads the Oslo team.")
         try await before.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
 
         XCTAssertEqual(app().phase, .unpaired)
         XCTAssertEqual(app(device: device).phase, .paired(device))
-        let after = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let after = PhoneCache(directory: directory)
         XCTAssertEqual(after.chats.sessions().map(\.id), ["c1"])
         let kept = try await after.inbox.items()
         XCTAssertEqual(kept.map(\.title), ["Call Anna"])
@@ -55,13 +55,13 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertTrue(found.contains("Anna"))
     }
 
-    private func phoneAgent(paired: Bool, defaults custom: UserDefaults? = nil) -> StandaloneAgentModel {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: custom ?? defaults), directory: directory)
+    private func phoneAgent(paired: Bool, defaults custom: UserDefaults? = nil) -> PhoneCache {
+        let agent = PhoneCache(directory: directory)
         return agent
     }
 
-    /// The edits the Inbox and Memory screens make, over the agent's cache and a queue file in the test directory.
-    private func edits(_ agent: StandaloneAgentModel) -> PhoneEdits {
+    /// The edits the Inbox and Memory screens make, over the cache and a queue file in the test directory.
+    private func edits(_ agent: PhoneCache) -> PhoneEdits {
         PhoneEdits(database: agent.database, queue: PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test"))
     }
 
@@ -75,8 +75,8 @@ final class StandaloneModeTests: XCTestCase {
 
     /// #793 S2: a pet an earlier build stored on this phone is not read, so Ghost shows until a computer's pet arrives.
     func testTheComputersPetReplacesThePetStoredBeforePairing() {
-        defaults.set("bear", forKey: StandaloneSettings.petKey)
-        defaults.set("Bear", forKey: StandaloneSettings.petNameKey)
+        defaults.set("bear", forKey: LegacyAgentCleanup.petKey)
+        defaults.set("Bear", forKey: LegacyAgentCleanup.petNameKey)
         let agent = phoneAgent(paired: true)
         XCTAssertEqual(agent.pet, .ghost, "the stored pet is not read while no computer has synced")
         agent.database.setPet(SyncedPet(id: "bunny", name: "Bunny"))
@@ -86,7 +86,7 @@ final class StandaloneModeTests: XCTestCase {
 
     /// #704: a phone without a computer reads its inbox and memory from its own data, in the shapes the screens already show.
     func testThePhonesOwnInboxAndMemoryFillTheSameScreens() async throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
         try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
         let items = await LocalInboxSource(database: agent.database, edits: edits(agent)).items()
@@ -102,7 +102,7 @@ final class StandaloneModeTests: XCTestCase {
 
     /// #1315 S1, S3 and S6: with no computer paired, Add and Edit work on the phone's own copy and the list shows them at once.
     func testNotesAreAddedAndEditedOnThePhonesOwnCopyWithNoComputer() async throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x")
         let model = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
         let queue = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test")
@@ -136,7 +136,7 @@ final class StandaloneModeTests: XCTestCase {
 
     /// #1356 S13: with no computer paired, the phone's Inbox still adds, edits, marks done and removes, and now reopens an item it marked done.
     func testAPhoneWithNoComputerReopensAnItemItMarkedDone() async throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let source = LocalInboxSource(database: agent.database, edits: edits(agent))
         let added = try await source.editor.addItem(InboxForm(title: "Call Anna", notes: "about Oslo", due: "2026-12-30", labels: ["work"]))
         try await source.done(added.id)
@@ -161,7 +161,7 @@ final class StandaloneModeTests: XCTestCase {
     /// #704 S4 and S10: with a paired Mac that does not answer, Inbox, Memory and Automations show what the phone synced, in the same
     /// screens, and the Automations are read-only. Dashboards fall back the same way (#706, `DashboardsOfflineTests`). Meetings are not part of this fallback.
     func testTheTabsFallBackToThePhonesCopyWhenThePairedMacDoesNotAnswer() async throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")
         try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
         // Nothing listens on port 9, so every request to this Mac fails to connect, as when the Mac is off.
@@ -249,9 +249,9 @@ final class StandaloneModeTests: XCTestCase {
     func testRemovingTheServerKeepsTheCacheAndShowsThePairingScreen() async throws {
         let store = MemoryCredentialStore()
         let model = AppModel(store: store, resumeDefaults: defaults)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         try sync.add(mac("a"))
         model.removePairing(deviceID: "a")
         sync.followPairing()
@@ -265,9 +265,9 @@ final class StandaloneModeTests: XCTestCase {
     func testAServerThatRevokedThePhoneIsForgotten() async throws {
         let store = MemoryCredentialStore()
         let model = AppModel(store: store, resumeDefaults: defaults)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         try sync.add(mac("a"))
         sync.revoked(deviceID: "a")
         XCTAssertEqual(store.loadAll().devices, [])
@@ -292,7 +292,7 @@ final class StandaloneModeTests: XCTestCase {
     }
 
     /// S5b: a new chat starts on the Mac without asking, and the phone is never offered.
-    func testANewChatStartsOnTheMacAndTheListOffersNoPhoneAgent() {
+    func testANewChatStartsOnTheMacAndTheListOffersNoPhone() {
         let options = plan(reachable: true)
         XCTAssertEqual(NewChatPlan.onlyChoice(options)?.target, .macDefault)
         XCTAssertEqual(options.map(\.deviceName), ["MacBook"])

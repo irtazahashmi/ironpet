@@ -26,7 +26,7 @@ struct AppTabs: View {
     init(model: AppModel, phone: PhoneCore, pairing: PairedDevice) {
         self.model = model
         self.phone = phone
-        phone.sync.queue.use(pairing: StandaloneSync.key(pairing))
+        phone.sync.queue.use(pairing: ServerSync.key(pairing))
         let models = PairedTabModels(model: model, phone: phone, pairing: pairing)
         _inbox = State(initialValue: models.inbox)
         _memory = State(initialValue: models.memory)
@@ -44,7 +44,7 @@ struct AppTabs: View {
     /// Opens the Mac's own chat when nothing else is open. It runs once when the tabs appear, not in `init`, which SwiftUI runs again on
     /// every re-evaluation of the root view and would pull the person back from a chat they picked.
     static func openDefaultMacChat(phone: PhoneCore, pairing: PairedDevice) {
-        guard phone.sync.macChats.open == nil, phone.agent.syncedSession == nil else { return }
+        guard phone.sync.macChats.open == nil, phone.cache.syncedSession == nil else { return }
         phone.sync.macChats.show(MacChatTarget(pairing: pairing, agentID: nil))
     }
 
@@ -55,7 +55,7 @@ struct AppTabs: View {
     private var petName: String { Self.petName(live: live, phone: phone) }
 
     fileprivate static func petName(live: MacLiveScreens, phone: PhoneCore?) -> String {
-        PetDisplayName.resolve(mac: live.pet.pet?.name, synced: phone?.agent.recordedPetName, lastKnown: PetSnapshotStore.load()?.name, paired: true)
+        PetDisplayName.resolve(mac: live.pet.pet?.name, synced: phone?.cache.recordedPetName, lastKnown: PetSnapshotStore.load()?.name, paired: true)
     }
 
     /// Whether the Mac tracks coding agents. Off removes the Agents tab. Reads as on until the Mac has answered.
@@ -110,7 +110,7 @@ struct AppTabs: View {
             Self.openDefaultMacChat(phone: phone, pairing: live.pairing)
             inbox.start(); memory.start(); dashboards.start(); automations.start(); agents.start(); alerts.start(); today.start()
             // Set here and not in `init`, which SwiftUI runs for instances it drops: only the one that starts may own the recorder's hooks.
-            phone.agent.meetingsModel.attach(live.uploads)
+            phone.cache.meetingsModel.attach(live.uploads)
             live.start()
             Self.prepareMacChat(phone: phone, live: live)
             sendWaitingSessionMessages()
@@ -132,7 +132,7 @@ struct AppTabs: View {
 
     /// The chat of the paired Mac: its own chat, or a session of the Chats list.
     private var chatTab: some View {
-        StandaloneContent(agent: phone.agent, sync: phone.sync, pairing: live.pairing)
+        PairedChatContent(cache: phone.cache, sync: phone.sync, pairing: live.pairing)
     }
 
     /// The Mac's own chat, made at launch whatever tab is open. Voice from the Pet tab or the Action button needs a chat to land in before
@@ -142,12 +142,12 @@ struct AppTabs: View {
     static func prepareMacChat(phone: PhoneCore, live: MacLiveScreens) -> ChatModel {
         let target = MacChatTarget(pairing: live.pairing, agentID: nil)
         let label = RemoteDeviceLabel(name: live.pairing.displayName, symbol: SharedSymbols.sourceMac)
-        let chat = phone.agent.sessionChats.model(pairing: target.pairing, agentID: nil, device: label)
+        let chat = phone.cache.sessionChats.model(pairing: target.pairing, agentID: nil, device: label)
         chat.wireVoice(live.voice)
         if !FileOutboxStore.forToken(live.pairing.token, pruning: false).load().isEmpty {
             chat.start()
             // On screen, the chat releases itself when it goes. Otherwise it keeps sending until nothing waits, then stops.
-            if phone.sync.macChats.open?.key != target.key { phone.agent.sessionChats.release(session: target.key) }
+            if phone.sync.macChats.open?.key != target.key { phone.cache.sessionChats.release(session: target.key) }
         }
         return chat
     }
@@ -155,14 +155,14 @@ struct AppTabs: View {
     /// Messages typed into a Mac's session or agent chat while the Mac was away wait in files. They go out at launch and when a Mac
     /// answers again, whether or not the person opens that chat.
     private func sendWaitingSessionMessages() {
-        let agent = phone.agent
-        agent.sessionChats.sendWaiting(pairings: phone.sync.pairings, agentID: { agent.chats.agentID(of: $0) },
+        let cache = phone.cache
+        cache.sessionChats.sendWaiting(pairings: phone.sync.pairings, agentID: { cache.chats.agentID(of: $0) },
                                        device: { RemoteDeviceLabel(name: $0.displayName, symbol: SharedSymbols.sourceMac) })
     }
 
     /// The model of one dashboard that is opened. A tap that sent the pet a prompt switches to the Chat tab.
     private func makeDashboardModel(_ id: String) -> DashboardViewModel {
-        let local = CachedDashboards(database: phone.agent.database)
+        let local = CachedDashboards(database: phone.cache.database)
         // The Mac that runs the dashboard answers it, whichever Mac the phone chats with. Without a pairing to it, or while it does
         // not answer, the saved view shows read-only.
         let saved = (try? local.view(id))?.dashboard
@@ -211,40 +211,40 @@ struct PairedTabModels {
         }
         // Every tab reads the server through the client of `live`, and they share its one event socket. The phone's database is the cache:
         // a tab reads it when the server does not answer, and while edits wait in the queue.
-        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: phone.agent.database,
-                                  recordings: phone.agent.recordings, node: macNode)
+        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: phone.cache.database,
+                                  recordings: phone.cache.recordings, node: macNode)
         let (client, events, network) = (live.client, live.events, live.network)
         let unauthorized: () -> Void = { [weak model] in model?.handleUnauthorized() }
         let waiting: () -> Bool = { [weak queue = phone.sync.queue] in (queue?.count ?? 0) > 0 }
         let resolveName: () -> String = { [weak phone] in AppTabs.petName(live: live, phone: phone) }
         let inbox = InboxModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        inbox.local = LocalInboxSource(database: phone.agent.database, edits: phone.sync.edits)
+        inbox.local = LocalInboxSource(database: phone.cache.database, edits: phone.sync.edits)
         inbox.hasWaitingEdits = waiting
         self.inbox = inbox
         let memory = MemoryModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        memory.local = LocalMemorySource(memory: phone.agent.memory, edits: phone.sync.edits)
+        memory.local = LocalMemorySource(memory: phone.cache.memory, edits: phone.sync.edits)
         memory.hasWaitingEdits = waiting
         self.memory = memory
         let automations = AutomationsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        automations.local = CachedAutomations(database: phone.agent.database)
+        automations.local = CachedAutomations(database: phone.cache.database)
         automations.petName = resolveName
         self.automations = automations
         let dashboards = DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        dashboards.local = CachedDashboards(database: phone.agent.database)
+        dashboards.local = CachedDashboards(database: phone.cache.database)
         let pairings = { [weak sync = phone.sync] in sync?.pairings ?? [] }
         dashboards.hostClient = { DashboardHostRoute.resolve(host: $0.host, hostName: $0.hostName, pairings: pairings()).client }
         self.dashboards = dashboards
         let agents = AgentsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        agents.local = CachedCodingSessions(database: phone.agent.database, node: macNode)
+        agents.local = CachedCodingSessions(database: phone.cache.database, node: macNode)
         agents.petName = resolveName
         self.agents = agents
         let alerts = AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        alerts.local = PhoneAlerts(database: phone.agent.database, queue: phone.sync.queue, node: macNode)
+        alerts.local = PhoneAlerts(database: phone.cache.database, queue: phone.sync.queue, node: macNode)
         alerts.hasWaitingEdits = waiting
         alerts.petName = resolveName
         self.alerts = alerts
         let today = TodayModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        today.local = CachedToday(database: phone.agent.database, node: macNode)
+        today.local = CachedToday(database: phone.cache.database, node: macNode)
         today.hasWaitingEdits = waiting
         self.today = today
         self.live = live
@@ -323,7 +323,7 @@ struct AppMoreView: View {
                 switch destination {
                 case .alerts: AlertsView(model: alerts)
                 case .automations: LocalAutomationsScreen(model: automations)
-                case .meetings: StandaloneMeetingsView(agent: phone.agent, sync: phone.sync)
+                case .meetings: CachedMeetingsView(cache: phone.cache, sync: phone.sync)
                 case .memory: MemoryView(model: memory)
                 case .screen: ScreenView(model: live.screen)
                 case .settings: PhoneSettingsView(model: live.settings, phone: (model, phone))

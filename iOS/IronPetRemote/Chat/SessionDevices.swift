@@ -1,7 +1,7 @@
 import Foundation
 import IronPetKit
 
-/// A device that runs chat sessions, as the standalone phone knows it (sync step 4d): its name and kind for the labels of the Chats list
+/// A device that runs chat sessions, as the paired phone knows it (sync step 4d): its name and kind for the labels of the Chats list
 /// and the chat header, and the pairing the phone talks to it through.
 struct PhoneSessionDevice: Equatable {
     enum Kind: Equatable {
@@ -36,7 +36,7 @@ enum PhoneSessionAccess: Equatable {
     case readOnly(String)
 }
 
-/// The devices whose sessions the standalone phone shows: itself, each Mac in the Keychain with its row in `sync_peers`, each other
+/// The devices whose sessions the paired phone shows: itself, each Mac in the Keychain with its row in `sync_peers`, each other
 /// device that synced its name (`SyncLog.device`), and an unnamed device for any other node. A Mac is reachable exactly when the Devices
 /// section says so (decision 3: a direct peer that synced within `SyncPeerRecord.reachableWindow`). The phone has no other phone as a
 /// peer, so another phone's sessions are read-only with that phone's name.
@@ -71,6 +71,12 @@ struct PhoneSessionDevices {
     func device(_ owner: String?) -> PhoneSessionDevice {
         guard let owner, owner != thisNode else { return PhoneSessionDevice(node: thisNode ?? "", name: thisName, kind: .phone, isThisPhone: true) }
         return devices[owner] ?? PhoneSessionDevice(node: owner, name: Self.unknownName, kind: .unknown)
+    }
+
+    /// The sessions the Chats list shows: the ones a Mac or another device of the server runs. A chat that ran on a phone, this one
+    /// before the update or another one, cannot be continued by anything, so it is left out.
+    func listed(_ sessions: [ChatSessionSummary]) -> [ChatSessionSummary] {
+        sessions.filter { device($0.owner.isEmpty ? nil : $0.owner).kind != .phone }
     }
 
     /// The labels for the tool rows of a session of `owner`: this phone and every device it knows, by node id.

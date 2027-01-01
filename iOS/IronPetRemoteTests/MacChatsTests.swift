@@ -2,10 +2,10 @@ import IronPetKit
 import XCTest
 @testable import IronPetRemote
 
-/// #927: on the standalone path, the syncs with the paired Macs drive the strip and the last-sync time, and the Chats list can
+/// #927: the syncs with the paired Macs drive the strip and the last-sync time, and the Chats list can
 /// start a chat on a Mac and open the Mac's own chat. Run against the mock Mac, which serves the sync and chat routes.
 @MainActor
-final class StandaloneMacChatTests: XCTestCase {
+final class MacChatsTests: XCTestCase {
     private var server: MockIronPetServer!
     private var defaults: UserDefaults!
     private var directory: URL!
@@ -13,7 +13,7 @@ final class StandaloneMacChatTests: XCTestCase {
     override func setUpWithError() throws {
         server = MockIronPetServer()
         try server.start()
-        let name = "standalone-mac-chat-\(UUID().uuidString)"
+        let name = "mac-chats-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: name)
         defaults.removePersistentDomain(forName: name)
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -29,8 +29,8 @@ final class StandaloneMacChatTests: XCTestCase {
                      nodeID: server.macNodeID, name: server.macName)
     }
 
-    private func phone() -> (agent: StandaloneAgentModel, model: AppModel) {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func phone() -> (agent: PhoneCache, model: AppModel) {
+        let agent = PhoneCache(directory: directory)
         return (agent, AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults))
     }
 
@@ -47,7 +47,7 @@ final class StandaloneMacChatTests: XCTestCase {
     /// A Mac that answers its sync gives the tabs the time of the sync and no strip.
     func testASyncThatWorksShowsTheTimeAndNoStrip() async throws {
         let (agent, model) = phone()
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         sync.start()
         defer { sync.stop() }
         try await waitUntil { sync.health.lastSync != nil }
@@ -65,7 +65,7 @@ final class StandaloneMacChatTests: XCTestCase {
         try agent.database.peers.recordSuccess(try XCTUnwrap(pairing.peerRecord), at: hourAgo)
         server.stop()
 
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         XCTAssertEqual(sync.health.lastSync.map { Int($0.timeIntervalSince1970) }, Int(hourAgo.timeIntervalSince1970), "a launch starts from the saved time")
         XCTAssertEqual(sync.health.updatedText(), "Updated 1 h ago")
         XCTAssertFalse(sync.health.stripVisible, "nothing failed yet")
@@ -95,7 +95,7 @@ final class StandaloneMacChatTests: XCTestCase {
     func testRemovingTheMacClearsTheStripAndItsOpenChat() async throws {
         let (agent, model) = phone()
         server.stop()
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         sync.health.stripDelay = .milliseconds(10)
         sync.start()
         try await waitUntil { sync.health.stripVisible }

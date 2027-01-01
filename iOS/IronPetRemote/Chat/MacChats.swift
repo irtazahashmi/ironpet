@@ -13,7 +13,7 @@ struct MacChatTarget: Equatable {
 }
 
 /// One place the Chats list can start a chat: a Mac's chat or one of its agents.
-struct StandaloneChatChoice: Equatable, Identifiable {
+struct MacChatChoice: Equatable, Identifiable {
     var option: NewChatPlan.Option
     /// The Mac the choice runs on.
     var mac: PairedDevice
@@ -37,15 +37,15 @@ final class MacChats {
 
     /// The places a new chat can start. Each reachable Mac offers its own chat, or its agents when it runs several. Two Macs list under
     /// their own names.
-    static func choices(macs: [Mac], macChatName: String) -> [StandaloneChatChoice] {
-        var choices: [StandaloneChatChoice] = []
+    static func choices(macs: [Mac], macChatName: String) -> [MacChatChoice] {
+        var choices: [MacChatChoice] = []
         for mac in macs {
             let options = NewChatPlan.options(macReachable: mac.reachable, macName: mac.pairing.displayName, macChatName: macChatName,
                                               macAgents: mac.agents)
             choices += options.map { option in
                 var option = option
                 option.id = "\(mac.pairing.deviceID)-\(option.id)"
-                return StandaloneChatChoice(option: option, mac: mac.pairing)
+                return MacChatChoice(option: option, mac: mac.pairing)
             }
         }
         return choices

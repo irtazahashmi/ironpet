@@ -15,8 +15,8 @@ struct SessionsPreview: View {
     @MainActor private static let seeded = Seeded()
 
     @MainActor private final class Seeded {
-        let agent: StandaloneAgentModel
-        let sync: StandaloneSync
+        let cache: PhoneCache
+        let sync: ServerSync
         let app: AppModel
         let mac: PairedDevice
 
@@ -33,19 +33,19 @@ struct SessionsPreview: View {
                                    token: value("--preview-mac-token") ?? "ipt_preview", deviceID: "dev-a", nodeID: SessionsPreview.macA, name: "MacBook Pro")
             try? app.addPairing(mac)
             self.mac = mac
-            agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
-            sync = StandaloneSync(model: app, database: agent.database, directory: directory)
+            cache = PhoneCache(directory: directory)
+            sync = ServerSync(model: app, database: cache.database, directory: directory)
             // The computer's pet, as a sync brought it (`--preview-mac-pet bunny:Bunny`).
             if let pet = value("--preview-mac-pet")?.split(separator: ":", maxSplits: 1).map(String.init), pet.count == 2 {
-                agent.database.setPet(SyncedPet(id: pet[0], name: pet[1]))
-                agent.refreshPet()
+                cache.database.setPet(SyncedPet(id: pet[0], name: pet[1]))
+                cache.refreshPet()
             }
             let now = Date()
             let seen = arguments.contains("--preview-mac-unreachable") ? now.addingTimeInterval(-600) : now
-            try? agent.database.peers.recordSuccess(SyncPeerRecord(nodeID: SessionsPreview.macA, name: "MacBook Pro", kind: .mac, direction: .outbound,
+            try? cache.database.peers.recordSuccess(SyncPeerRecord(nodeID: SessionsPreview.macA, name: "MacBook Pro", kind: .mac, direction: .outbound,
                                                                    deviceID: "dev-a"), at: seen)
-            if arguments.contains("--preview-meetings") { SessionsPreview.seedMeetings(in: agent, now: now) }
-            _ = try? agent.database.apply(SessionsPreview.changes(now: now))
+            if arguments.contains("--preview-meetings") { SessionsPreview.seedMeetings(in: cache, now: now) }
+            _ = try? cache.database.apply(SessionsPreview.changes(now: now))
         }
     }
 
@@ -53,20 +53,20 @@ struct SessionsPreview: View {
         let seeded = Self.seeded
         if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
             // Settings of a phone paired with a computer.
-            NavigationStack { Form { PhoneSettingsSections(app: seeded.app, agent: seeded.agent, sync: seeded.sync) }.themedScreen() }
+            NavigationStack { Form { PhoneSettingsSections(app: seeded.app, cache: seeded.cache, sync: seeded.sync) }.themedScreen() }
         } else if ProcessInfo.processInfo.arguments.contains("--preview-meeting-detail") {
             // The page of "Release planning", with its notes. Needs `--preview-meetings` for the sample meetings.
-            NavigationStack { StandaloneMeetingDetail(model: seeded.agent.meetingsModel, meetingID: "synced-1") }
+            NavigationStack { CachedMeetingDetail(model: seeded.cache.meetingsModel, meetingID: "synced-1") }
         } else if ProcessInfo.processInfo.arguments.contains("--preview-meetings") {
             // The Meetings screen on its own, with the sample meetings of `seedMeetings`.
-            NavigationStack { StandaloneMeetingsView(agent: seeded.agent, sync: seeded.sync) }
+            NavigationStack { CachedMeetingsView(cache: seeded.cache, sync: seeded.sync) }
                 .onAppear {
                     if ProcessInfo.processInfo.arguments.contains("--preview-meeting-recording") {
-                        seeded.agent.meetingRecorder.loadPreview(notes: "- ship Friday, not Monday\n- ask Ana about pricing")
+                        seeded.cache.meetingRecorder.loadPreview(notes: "- ship Friday, not Monday\n- ask Ana about pricing")
                     }
                 }
         } else {
-            StandaloneContent(agent: seeded.agent, sync: seeded.sync, pairing: seeded.mac)
+            PairedChatContent(cache: seeded.cache, sync: seeded.sync, pairing: seeded.mac)
                 .environment(\.macBackground, MacBackground(id: Self.argument("--preview-background") ?? ChatBackgrounds.defaultID))
         }
     }
@@ -84,15 +84,15 @@ struct SessionsPreview: View {
 
     /// Two meetings the MacBook Pro recorded, as the records sync wrote them (sync step 7c): the audio of "Release planning" has
     /// arrived (a made-up 95 seconds), the audio of "Design review" has not.
-    fileprivate static func seedMeetings(in agent: StandaloneAgentModel, now: Date) {
+    fileprivate static func seedMeetings(in cache: PhoneCache, now: Date) {
         let arrived = "meeting_00000000a001", waiting = "meeting_00000000a002"
         func synced(_ id: String, ref: String, title: String, summary: String, ago: TimeInterval) -> CachedMeeting {
             CachedMeeting(id: id, startedAt: now.addingTimeInterval(-ago), duration: 95, lines: [], speakers: [], summary: summary, recorder: macA, ref: ref,
                          title: title, syncedTranscript: "# Meeting\n[10:30:05] Me: Shall we ship on Friday?\n[10:31:40] Them: Yes.\n")
         }
-        agent.meetings.save(synced("synced-1", ref: arrived, title: "Release planning", summary: "Ship on Friday.", ago: 3600))
-        agent.meetings.setNotes(id: "synced-1", "- ship Friday, not Monday\n- ask Ana about pricing")
-        agent.meetings.save(synced("synced-2", ref: waiting, title: "Design review", summary: "Keep Settings in its own window.", ago: 90_000))
+        cache.meetings.save(synced("synced-1", ref: arrived, title: "Release planning", summary: "Ship on Friday.", ago: 3600))
+        cache.meetings.setNotes(id: "synced-1", "- ship Friday, not Monday\n- ask Ana about pricing")
+        cache.meetings.save(synced("synced-2", ref: waiting, title: "Design review", summary: "Keep Settings in its own window.", ago: 90_000))
         let speech: [Int16] = (0..<WAV.sampleRate * 95).map { index in
             let frequency: Double = 180 + Double(index % 16_000) / 80
             let phase: Double = Double(index) * 2 * Double.pi * frequency / 16_000
@@ -100,8 +100,8 @@ struct SessionsPreview: View {
         }
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("preview-meeting-\(UUID().uuidString).wav")
         try? WAV.encode(speech).write(to: wav)
-        try? FileManager.default.createDirectory(at: agent.meetingAudio.url(ref: arrived).deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? AACMeetingAudio().encode(groups: [[wav]], to: agent.meetingAudio.url(ref: arrived))
+        try? FileManager.default.createDirectory(at: cache.meetingAudio.url(ref: arrived).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? AACMeetingAudio().encode(groups: [[wav]], to: cache.meetingAudio.url(ref: arrived))
         try? FileManager.default.removeItem(at: wav)
     }
 

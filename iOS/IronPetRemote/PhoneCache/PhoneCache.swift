@@ -2,19 +2,10 @@ import Foundation
 import IronPetKit
 import Observation
 
-/// The `UserDefaults` keys an earlier build kept the phone's own pet in. Nothing reads them, and the app removes them at launch.
-struct StandaloneSettings {
-    let defaults: UserDefaults
-    static let petKey = "standalone.pet"
-    static let petNameKey = "standalone.petName"
-
-    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
-}
-
 /// What the paired phone keeps on itself: its database with the chats, meetings, memory and inbox it synced, the pet, and the recordings
 /// that wait for the server. The phone has no agent and does no speech. The server answers every chat and transcribes every recording.
 @MainActor @Observable
-final class StandaloneAgentModel {
+final class PhoneCache {
     /// The pet every device shows: the synced `pet` record, else Ghost.
     private(set) var pet: SyncedPet = .ghost
     /// The name in the synced `pet` record, nil while no device logged a pet. `pet` falls back to the bundled Ghost then, this does not.
@@ -25,7 +16,6 @@ final class StandaloneAgentModel {
 
     @ObservationIgnored let memory: CachedMemory
     @ObservationIgnored let inbox: CachedInboxRemote
-    @ObservationIgnored let settings: StandaloneSettings
     /// The phone's node id and its chats, meetings, memory and inbox, with their change log.
     @ObservationIgnored let database: PhoneCacheDatabase
     @ObservationIgnored let chats: CachedChatStore
@@ -39,13 +29,12 @@ final class StandaloneAgentModel {
     @ObservationIgnored let recordings: MeetingRecordingQueue
     /// One recorder and one meetings model for the whole session. A second recorder would close the recording the first one is making.
     @ObservationIgnored private(set) lazy var meetingRecorder = MeetingRecorder.shared(for: recordings)
-    @ObservationIgnored private(set) lazy var meetingsModel = StandaloneMeetingsModel(agent: self)
+    @ObservationIgnored private(set) lazy var meetingsModel = CachedMeetingsModel(cache: self)
     /// The folder the cache, the edit queue and the files next to them live in.
     @ObservationIgnored let directory: URL
 
-    init(settings: StandaloneSettings = StandaloneSettings(), directory: URL = StandaloneAgentModel.defaultDirectory,
+    init(directory: URL = PhoneCache.defaultDirectory,
          recordings: MeetingRecordingQueue? = nil) {
-        self.settings = settings
         self.directory = directory
         // The database of the build that kept the phone's own node id and unsent changes is deleted, not read. The cache is a new file.
         PhoneCacheDatabase.removeLegacyDatabase(in: directory)

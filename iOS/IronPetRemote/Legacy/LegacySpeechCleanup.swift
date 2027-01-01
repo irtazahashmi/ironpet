@@ -15,7 +15,7 @@ enum LegacySpeechCleanup {
     static let doneKey = "legacySpeech.removed"
 
     /// Runs the cleanup unless it ran before. `removeService` deletes every Keychain item of one service.
-    static func run(support: URL = StandaloneAgentModel.defaultDirectory, defaults: UserDefaults = .standard,
+    static func run(support: URL = PhoneCache.defaultDirectory, defaults: UserDefaults = .standard,
                     removeService: (String) -> Void = LegacyAgentCleanup.removeKeychainService) {
         guard !defaults.bool(forKey: doneKey) else { return }
         for path in folders + files { try? FileManager.default.removeItem(at: support.appendingPathComponent(path)) }

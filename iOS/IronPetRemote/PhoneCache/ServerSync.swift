@@ -7,7 +7,7 @@ import UIKit
 /// server into the cache (`PhoneSync`). It runs when the app opens or comes to the front, every 60 s while it is in front, shortly
 /// after the user makes an edit, and when the server says something changed (`SyncNudge`). A phone with no server makes none.
 @MainActor @Observable
-final class StandaloneSync {
+final class ServerSync {
     @ObservationIgnored let database: PhoneCacheDatabase
     /// The edits that wait for the server, and what writes them with the cache row they change.
     @ObservationIgnored let queue: PhoneEditQueue

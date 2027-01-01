@@ -5,11 +5,11 @@ import XCTest
 
 /// Sync step 3 end to end (#668) with three devices in one process: Mac A and Mac B each serve the real remote API on loopback, and a
 /// standalone phone (`PhoneCacheDatabase`) pairs through `/v1/pair` with `PairingFlow` and runs one `SyncLoop` per Mac in `SyncLoops`,
-/// over `IronPetClient`, as `StandaloneSync` does in the app. A Mac pairs to the other with the pasted link (`pairWithMac`), as the
+/// over `IronPetClient`, as `ServerSync` does in the app. A Mac pairs to the other with the pasted link (`pairWithMac`), as the
 /// Devices page does. Each test names the acceptance scenario of the step it covers.
 ///
 /// Automations and dashboards live in files that `SyncFiles.shared` writes for one process, so their Mac to Mac case is in
-/// `SyncMacToMacTests`, which switches that log per Mac. The phone's Devices rows are iOS code, tested in `StandaloneModeTests`; here
+/// `SyncMacToMacTests`, which switches that log per Mac. The phone's Devices rows are iOS code, tested in `PhoneCacheTests`; here
 /// the phone's side is the `sync_peers` state those rows read.
 @MainActor
 final class SyncThreeDeviceTests: XCTestCase {
@@ -98,7 +98,7 @@ final class SyncThreeDeviceTests: XCTestCase {
     }
 
     /// The phone scans `mac`'s code from standalone Settings, the Mac lets it in at once, and the phone keeps the pairing and starts
-    /// its loop, as `StandaloneSync.add` does. Returns once that loop's first sync finished.
+    /// its loop, as `ServerSync.add` does. Returns once that loop's first sync finished.
     @discardableResult
     private func pairPhone(with mac: RemoteServerHarness) async throws -> PairedDevice {
         let flow = PairingFlow(link: try PairingLink(parsing: try link(mac)), deviceName: "Ana's phone", nodeID: phone.nodeID, kind: .phone,
@@ -113,14 +113,14 @@ final class SyncThreeDeviceTests: XCTestCase {
         return device
     }
 
-    /// As `StandaloneSync.follow`: the known Macs go into `sync_peers` and the loops match the list.
+    /// As `ServerSync.follow`: the known Macs go into `sync_peers` and the loops match the list.
     private func follow() {
         for record in pairings.compactMap(\.peerRecord) { try? phone.peers.upsert(record) }
         loops.update(pairings)
         loops.start()
     }
 
-    /// As `StandaloneSync.remove` and `AppModel.forget`: the pairing goes, the Mac is asked to forget this phone (and asked again
+    /// As `ServerSync.remove` and `AppModel.forget`: the pairing goes, the Mac is asked to forget this phone (and asked again
     /// while it cannot be reached), its loop stops and its row goes.
     private func removeOnPhone(_ device: PairedDevice) async {
         pairings.removeAll { $0.deviceID == device.deviceID }
@@ -132,7 +132,7 @@ final class SyncThreeDeviceTests: XCTestCase {
         await forgets.settled()
     }
 
-    /// As `StandaloneSync.revoked`: the Mac answered 401, so the phone drops the pairing, its loop and its row, and sends nothing.
+    /// As `ServerSync.revoked`: the Mac answered 401, so the phone drops the pairing, its loop and its row, and sends nothing.
     private func revokedOnPhone(_ deviceID: String) async {
         guard let device = pairings.first(where: { $0.deviceID == deviceID }) else { return }
         pairings.removeAll { $0.deviceID == deviceID }

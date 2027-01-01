@@ -1,7 +1,7 @@
 import IronPetKit
 import SwiftUI
 
-/// One line of a synced session, as `PhoneAgentRow` draws it.
+/// One line of a synced session, as `SyncedLineRow` draws it.
 struct PhoneChatMessage: Identifiable, Equatable {
     enum Role: Equatable { case user, assistant, tool, error }
     /// Kept with the stored line, so a reopened conversation logs each line once (`CachedChatStore`).
@@ -12,7 +12,7 @@ struct PhoneChatMessage: Identifiable, Equatable {
     var run: ToolRun?
 }
 
-struct PhoneAgentRow: View {
+struct SyncedLineRow: View {
     let message: PhoneChatMessage
     /// "Ran on <device name>" for a tool line that ran on another device than the one that runs the session.
     var ranOn: String?

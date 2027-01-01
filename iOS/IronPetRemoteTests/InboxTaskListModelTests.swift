@@ -18,7 +18,7 @@ final class InboxTaskListModelTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
 
     private func localModel() -> InboxModel {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "none")
         let model = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
         model.local = LocalInboxSource(database: agent.database, edits: .test(agent.database, in: directory))

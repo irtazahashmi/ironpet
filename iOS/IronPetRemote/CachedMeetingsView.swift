@@ -9,7 +9,7 @@ enum WaitingToTranscribe {
 /// Meetings on the paired phone. Recording uses the microphone and keeps the audio on the phone. The audio goes to the server whenever it
 /// answers, and the server's transcript and summary come back through sync.
 @MainActor @Observable
-final class StandaloneMeetingsModel {
+final class CachedMeetingsModel {
     private(set) var meetings: [CachedMeeting] = []
     /// Recordings that wait for the server to transcribe: the ones whose audio is still on the phone, and the ones the server has the
     /// audio of and has not sent a meeting for yet. A running recording is not listed.
@@ -17,16 +17,16 @@ final class StandaloneMeetingsModel {
     /// Recordings the server refused, with its words, until the person dismisses them.
     private(set) var failedRecordings: [PendingRecording] = []
     let recorder: MeetingRecorder
-    @ObservationIgnored private let agent: StandaloneAgentModel
+    @ObservationIgnored private let cache: PhoneCache
     @ObservationIgnored private var lastPending: [PendingRecording] = []
     /// Recordings the server accepted in full during this launch. A row stays for each until the meeting it makes arrives by sync, so the
     /// recording does not vanish between the upload and the transcript.
     @ObservationIgnored private var uploaded: [PendingRecording] = []
 
-    init(agent: StandaloneAgentModel, recorder: MeetingRecorder? = nil) {
-        self.agent = agent
-        self.recorder = recorder ?? agent.meetingRecorder
-        lastPending = agent.recordings.pending
+    init(cache: PhoneCache, recorder: MeetingRecorder? = nil) {
+        self.cache = cache
+        self.recorder = recorder ?? cache.meetingRecorder
+        lastPending = cache.recordings.pending
         reload()
     }
 
@@ -44,8 +44,8 @@ final class StandaloneMeetingsModel {
     }
 
     func reload() {
-        meetings = agent.meetings.meetings()
-        let pending = agent.recordings.pending
+        meetings = cache.meetings.meetings()
+        let pending = cache.recordings.pending
         // A recording that left the queue with all its chunks was sent and completed. One that left with a failure was dismissed.
         for gone in lastPending where gone.failure == nil && gone.stopped && gone.chunkCount > 0 && !pending.contains(where: { $0.id == gone.id }) {
             uploaded.append(gone)
@@ -58,18 +58,18 @@ final class StandaloneMeetingsModel {
     }
 
     func dismiss(_ recording: PendingRecording) {
-        agent.recordings.discard(recording.id)
+        cache.recordings.discard(recording.id)
         reload()
     }
 
     func saveNotes(_ id: String, _ notes: String) {
-        agent.meetings.setNotes(id: id, notes)
+        cache.meetings.setNotes(id: id, notes)
         reload()
     }
 
     func delete(_ meeting: CachedMeeting) {
-        if let ref = meeting.ref { agent.meetingAudio.remove(ref: ref) }
-        agent.meetings.delete(id: meeting.id)
+        if let ref = meeting.ref { cache.meetingAudio.remove(ref: ref) }
+        cache.meetings.delete(id: meeting.id)
         reload()
     }
 
@@ -77,11 +77,11 @@ final class StandaloneMeetingsModel {
     /// (`device`). A meeting this phone recorded before audio was kept has nothing to wait for.
     func audioState(_ meeting: CachedMeeting, device: String?) -> MeetingAudioState {
         guard let ref = meeting.ref else { return .none }
-        if agent.meetingAudio.hasAudio(ref: ref) { return .ready(agent.meetingAudio.url(ref: ref)) }
-        if agent.meetingAudio.wasRemoved(ref: ref) { return .removed }
-        if meeting.recorder == agent.database.nodeID || meeting.recorder == nil { return .none }
+        if cache.meetingAudio.hasAudio(ref: ref) { return .ready(cache.meetingAudio.url(ref: ref)) }
+        if cache.meetingAudio.wasRemoved(ref: ref) { return .removed }
+        if meeting.recorder == cache.database.nodeID || meeting.recorder == nil { return .none }
         // Audio older than the limit is not fetched, so the notice must not promise it.
-        if agent.database.keepRecordings.expired(startedAt: meeting.startedAt, now: Date()) { return .removed }
+        if cache.database.keepRecordings.expired(startedAt: meeting.startedAt, now: Date()) { return .removed }
         return .waiting(device: device ?? "the recording device")
     }
 }
@@ -91,11 +91,11 @@ func meetingDevice(_ meeting: CachedMeeting, _ devices: PhoneSessionDevices?) ->
     devices.map { $0.device(meeting.recorder).label }
 }
 
-struct StandaloneMeetingsView: View {
-    let agent: StandaloneAgentModel
-    let sync: StandaloneSync
+struct CachedMeetingsView: View {
+    let cache: PhoneCache
+    let sync: ServerSync
     @State private var devices: PhoneSessionDevices?
-    private var model: StandaloneMeetingsModel { agent.meetingsModel }
+    private var model: CachedMeetingsModel { cache.meetingsModel }
 
     var body: some View {
         List {
@@ -131,7 +131,7 @@ struct StandaloneMeetingsView: View {
                 }
                 ForEach(model.meetings) { meeting in
                     NavigationLink {
-                        StandaloneMeetingDetail(model: model, meetingID: meeting.id, devices: devices)
+                        CachedMeetingDetail(model: model, meetingID: meeting.id, devices: devices)
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(meeting.title ?? meeting.startedAt.formatted(date: .abbreviated, time: .shortened))
@@ -166,8 +166,8 @@ struct StandaloneMeetingsView: View {
     }
 }
 
-struct StandaloneMeetingDetail: View {
-    let model: StandaloneMeetingsModel
+struct CachedMeetingDetail: View {
+    let model: CachedMeetingsModel
     let meetingID: String
     var devices: PhoneSessionDevices?
     @State private var notes = ""

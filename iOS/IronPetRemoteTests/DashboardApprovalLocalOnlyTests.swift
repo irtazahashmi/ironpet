@@ -33,8 +33,8 @@ final class DashboardApprovalLocalOnlyTests: XCTestCase {
                       version: FieldVersion(wallMs: 1_800_000_000_000 + sequence, counter: 0, node: hostNode), nodeID: hostNode, agentID: "\(hostNode)/agent_default")
     }
 
-    private func syncedPhone() throws -> StandaloneAgentModel {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func syncedPhone() throws -> PhoneCache {
+        let agent = PhoneCache(directory: directory)
         try agent.database.apply([change("title", #""Work""#), change("icon", #""chart.bar""#), change("color", #""green""#),
                                   change("count", "false"), change("host", "\"\(hostNode)\"")])
         return agent

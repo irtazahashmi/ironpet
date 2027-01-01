@@ -40,11 +40,11 @@ final class TodayOfflineTests: XCTestCase {
         }
     }
 
-    private func syncedPhone() throws -> StandaloneAgentModel {
+    private func syncedPhone() throws -> PhoneCache {
         let name = "today-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         try agent.database.apply(changes(brief()) + changes(recap()))
         return agent
     }
@@ -52,7 +52,7 @@ final class TodayOfflineTests: XCTestCase {
     /// Nothing listens on port 9, so every request fails to connect, as when the Mac is off.
     private var unreachable: IronPetClient { IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x") }
 
-    private func model(_ agent: StandaloneAgentModel, node: String?, health: NetworkHealth? = nil) -> TodayModel {
+    private func model(_ agent: PhoneCache, node: String?, health: NetworkHealth? = nil) -> TodayModel {
         let model = TodayModel(client: unreachable, events: NoEvents(), network: health, onUnauthorized: {})
         model.local = CachedToday(database: agent.database, node: { node })
         return model
@@ -71,7 +71,7 @@ final class TodayOfflineTests: XCTestCase {
         await model.reload()
         XCTAssertEqual(model.today, recap())
 
-        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "today-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = PhoneCache(directory: directory)
         let again = self.model(relaunched, node: mac)
         await again.reload()
         XCTAssertEqual(again.today, brief())
@@ -134,7 +134,7 @@ final class TodayOfflineTests: XCTestCase {
 
     /// S3: a Mac that sent no Today leaves the list empty, without an error.
     func testAMacThatSendsNoTodayLeavesTheListEmpty() async throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "today-offline-\(UUID().uuidString)")!), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let model = model(agent, node: mac)
         await model.reload()
         XCTAssertNil(model.today)

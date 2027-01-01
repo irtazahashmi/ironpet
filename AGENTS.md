@@ -27,7 +27,7 @@ A feature with no UI lands in `IronPetCore` (`Sources/IronPetCore`), the Foundat
 - Put a test at the cheapest level that fails without your change. A label, text, enabled state, VoiceOver value, network state or format is logic. Test it with a unit test on the model, store or formatter that computes it, in `iOS/IronPetRemoteTests` or `Tests/`.
 - Write a UI test only when the bug needs the running app: navigation between screens, a gesture, the keyboard, paste, a system sheet, rotation or relaunch. Add steps to that screen's existing test before adding a method. Every method launches and pairs the app, which costs about 25 s per CI run. Dark mode alone does not justify a second method.
 - UI tests find elements by accessibility identifier and scroll until the element is hittable, with a bounded loop and an assertion that names the element. Do not tap at normalized coordinates inside lists, assume an element is on the first screen, or compare frames to point constants.
-- When you change a screen, run every UI class that opens it, on the CI destination (`IOS_DESTINATION` in `.github/workflows/ci.yml`, see CONTRIBUTING.md). Find them with `git grep -l '<identifier>' iOS/IronPetRemoteUITests`. Settings, for example, is opened by Standalone, Background, ChatTextSize, DemoMode and PhaseFour.
+- When you change a screen, run every UI class that opens it, on the CI destination (`IOS_DESTINATION` in `.github/workflows/ci.yml`, see CONTRIBUTING.md). Find them with `git grep -l '<identifier>' iOS/IronPetRemoteUITests`. Settings, for example, is opened by Background, ChatTextSize, DemoMode and PhaseFour.
 
 ## Screenshots in pull requests
 

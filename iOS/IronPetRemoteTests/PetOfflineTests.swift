@@ -48,11 +48,11 @@ final class PetOfflineTests: XCTestCase {
         }
     }
 
-    private func phone(_ synced: [Change]? = nil) throws -> StandaloneAgentModel {
+    private func phone(_ synced: [Change]? = nil) throws -> PhoneCache {
         let name = "pet-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         try agent.database.apply(synced ?? changes(pet()))
         return agent
     }
@@ -60,7 +60,7 @@ final class PetOfflineTests: XCTestCase {
     /// Nothing listens on port 9, so every request fails to connect, as when the Mac is off.
     private var unreachable: IronPetClient { IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x") }
 
-    private func model(_ agent: StandaloneAgentModel, node: String?, client: IronPetClient? = nil, health: NetworkHealth? = nil) -> PetModel {
+    private func model(_ agent: PhoneCache, node: String?, client: IronPetClient? = nil, health: NetworkHealth? = nil) -> PetModel {
         let model = PetModel(client: client ?? unreachable, events: NoEvents(), cache: AssetCache(directory: assets), network: health, onUnauthorized: {})
         model.local = CachedPet(database: agent.database, node: { node })
         return model
@@ -83,7 +83,7 @@ final class PetOfflineTests: XCTestCase {
         XCTAssertNotNil(model.accent)
         XCTAssertNotNil(model.atlas, "the sheet comes from the cache, not from the Mac")
 
-        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = PhoneCache(directory: directory)
         let again = self.model(relaunched, node: mac)
         await again.reload()
         XCTAssertEqual(again.mood, "needsInput")
@@ -242,7 +242,7 @@ final class PetOfflineTests: XCTestCase {
         let agent = try phone()
         let pairing = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x", deviceID: "d1", nodeID: mac, name: "Mac")
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!)
-        let phone = PhoneCore(model: model, agent: agent)
+        let phone = PhoneCore(model: model, cache: agent)
         let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, recordings: agent.recordings, node: { self.mac })
         XCTAssertTrue((live.pet.events as? SharedEventSource) === live.events, "the pet follows the shared event socket")
         XCTAssertNotNil(live.pet.local)

@@ -3,7 +3,7 @@ import XCTest
 @testable import IronPetRemote
 
 /// The mock Mac serves the sync routes (#927, part 1a), so a phone paired with it syncs and lists the Mac's session, and what the phone
-/// edits it queues reach the mock as API calls. The chat and tab tests that move onto the standalone path rely on this.
+/// edits it queues reach the mock as API calls. The chat and tab tests that use the cache rely on this.
 final class MockMacSyncTests: XCTestCase {
     private var server: MockIronPetServer!
     private var directory: URL!

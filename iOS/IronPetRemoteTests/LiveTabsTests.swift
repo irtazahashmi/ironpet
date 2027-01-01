@@ -30,12 +30,12 @@ final class LiveTabsTests: XCTestCase {
     }
 
     /// The phone and the tab models, built the way `AppTabs` builds them.
-    private func tabs(reachable: Bool = true) -> (PairedTabModels, PhoneCore, StandaloneAgentModel) {
+    private func tabs(reachable: Bool = true) -> (PairedTabModels, PhoneCore, PhoneCache) {
         let pairing = pairing(reachable: reachable)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
-        let phone = PhoneCore(model: model, agent: agent)
-        phone.sync.queue.use(pairing: StandaloneSync.key(pairing))
+        let phone = PhoneCore(model: model, cache: agent)
+        phone.sync.queue.use(pairing: ServerSync.key(pairing))
         return (PairedTabModels(model: model, phone: phone, pairing: pairing), phone, agent)
     }
 
@@ -112,7 +112,7 @@ final class LiveTabsTests: XCTestCase {
         XCTAssertEqual(ServerStatus.line(lastPulled: nil, offline: true, waiting: phone.sync.queue.count), "Offline, 3 changes waiting")
 
         // A relaunch reads the same file.
-        let relaunched = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: StandaloneSync.key(pairing(reachable: false)))
+        let relaunched = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: ServerSync.key(pairing(reachable: false)))
         XCTAssertEqual(relaunched.count, 3)
 
         // The server answers: each edit goes once and the queue is empty.

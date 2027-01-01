@@ -80,7 +80,7 @@ final class OneAppModeTests: XCTestCase {
     /// phone's copy and never ask a Mac, so no read fails and the tabs show no full-page error. The strip is the sync's.
     func testThePairedPhoneReadsItsCopyWithTheMacAway() async throws {
         server.stop()
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")
         try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
@@ -110,18 +110,18 @@ final class OneAppModeTests: XCTestCase {
 
     /// A phone paired with a Mac has the Mac's own chat open when it launches.
     func testTheMacsOwnChatIsTheDefaultChatOfAPairedPhone() {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
-        let phone = PhoneCore(model: model, agent: agent)
+        let phone = PhoneCore(model: model, cache: agent)
         AppTabs.openDefaultMacChat(phone: phone, pairing: pairing)
         XCTAssertEqual(phone.sync.macChats.open, MacChatTarget(pairing: pairing, agentID: nil))
     }
 
     /// Voice from the Pet tab or the Action button before the Chat tab has appeared lands in the Mac's chat: `prepareMacChat` wires it at launch.
     func testTheVoiceModelIsWiredToTheMacChatBeforeTheChatTabAppears() {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
-        let phone = PhoneCore(model: model, agent: agent)
+        let phone = PhoneCore(model: model, cache: agent)
         let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, recordings: agent.recordings, node: { nil })
         // The voice model is shared with the Action button, so an earlier test may have wired it.
         var sent = 0
@@ -134,7 +134,7 @@ final class OneAppModeTests: XCTestCase {
         XCTAssertEqual(sent, 0, "a spoken message goes to the chat, not to the earlier handler")
         XCTAssertEqual(transcribed, 0)
         let key = MacChatTarget(pairing: pairing, agentID: nil).key
-        XCTAssertTrue(phone.agent.sessionChats.isKept(key), "the chat is the one the Chat tab shows later")
+        XCTAssertTrue(phone.cache.sessionChats.isKept(key), "the chat is the one the Chat tab shows later")
         _ = chat
     }
 
@@ -162,8 +162,8 @@ final class OneAppModeTests: XCTestCase {
 // MARK: Actions with the Mac away (#938)
 
 extension OneAppModeTests {
-    private func agentModel() -> StandaloneAgentModel {
-        StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func agentModel() -> PhoneCache {
+        PhoneCache(directory: directory)
     }
 
     /// S1 and S2: forgetting and pinning a fact on a phone that shows its own copy writes to the phone's database and sends nothing.

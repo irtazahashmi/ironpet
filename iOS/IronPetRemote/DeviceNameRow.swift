@@ -2,7 +2,7 @@ import IronPetKit
 import SwiftUI
 
 /// The field that renames this iPhone. Empty means the model name ("iPhone 16 Pro"), which the placeholder shows. `changed` runs with
-/// the name now in use, so the standalone phone logs it for the other devices to read on their next sync.
+/// the name now in use, so the paired phone logs it for the other devices to read on their next sync.
 struct DeviceNameRow: View {
     var changed: (String) -> Void = { _ in }
     @State private var text: String

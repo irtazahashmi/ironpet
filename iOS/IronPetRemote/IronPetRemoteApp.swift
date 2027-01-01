@@ -19,8 +19,8 @@ struct IronPetRemoteApp: App {
             // Older builds kept the voice button mode between launches. Drop the saved value.
             UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
             // The phone's own data starts empty too, and a build that still holds an old agent's keys loses them.
-            for key in [StandaloneSettings.petKey, StandaloneSettings.petNameKey, LegacyAgentCleanup.doneKey, LegacySpeechCleanup.doneKey] { UserDefaults.standard.removeObject(forKey: key) }
-            StandaloneAgentModel.removeFiles()
+            for key in [LegacyAgentCleanup.petKey, LegacyAgentCleanup.petNameKey, LegacyAgentCleanup.doneKey, LegacySpeechCleanup.doneKey] { UserDefaults.standard.removeObject(forKey: key) }
+            PhoneCache.removeFiles()
         }
         #endif
         // The requests to forget this phone that a removed Mac had not answered are not kept any more.
@@ -37,7 +37,7 @@ struct IronPetRemoteApp: App {
         RecordingActivity.endLeftovers()
         // The Action button can start a recording in the background, with no tabs. The recorder is the phone's own, whether a Mac is
         // paired or not. The closure holds the model and the phone, so it works before any view exists.
-        RecordingLaunch.shared.installFallback(isDemo: { model.phase == .demo }, phone: { phone.agent.meetingsModel.recorder })
+        RecordingLaunch.shared.installFallback(isDemo: { model.phase == .demo }, phone: { phone.cache.meetingsModel.recorder })
         // The control in Control Center runs `SetRoomRecordingIntent` from `IronPetIntents` here, in the app.
         if #available(iOS 18.0, *) { RecordingLaunch.shared.installControlHandler() }
         // The Action button can start the app in the background, where no view exists. The launch code reads the pairing itself.

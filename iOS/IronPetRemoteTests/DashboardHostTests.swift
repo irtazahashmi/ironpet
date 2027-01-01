@@ -41,8 +41,8 @@ final class DashboardHostTests: XCTestCase {
     }
 
     /// A phone that synced one dashboard hosted on `hostNode`, with the view that Mac last logged and the name that Mac gave itself.
-    private func syncedPhone() throws -> StandaloneAgentModel {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func syncedPhone() throws -> PhoneCache {
+        let agent = PhoneCache(directory: directory)
         let view = String(data: try JSONEncoder().encode(tree("Build is green")), encoding: .utf8) ?? ""
         try agent.database.apply([
             change(hostNode, "work", "title", #""Work""#), change(hostNode, "work", "icon", #""chart.bar""#), change(hostNode, "work", "color", #""green""#),

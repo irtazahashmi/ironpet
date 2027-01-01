@@ -3,24 +3,24 @@ import SwiftUI
 
 /// The chat of a paired phone. A session of a reachable Mac is a chat with that Mac (mockup 02), which brings its own navigation. Any
 /// other synced session shows read-only (mockup 03). With nothing picked from the Chats list, the chat is the paired Mac's own.
-struct StandaloneContent: View {
-    let agent: StandaloneAgentModel
-    let sync: StandaloneSync
+struct PairedChatContent: View {
+    let cache: PhoneCache
+    let sync: ServerSync
     let pairing: PairedDevice
 
     var body: some View {
-        if let session = agent.syncedSession, sync.macChats.open == nil {
+        if let session = cache.syncedSession, sync.macChats.open == nil {
             let devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current)
             if case .online(let online) = devices.access(owner: session.owner) {
-                MacSessionChatView(agent: agent, sync: sync, session: session, pairing: online, device: devices.device(session.owner).label)
+                MacSessionChatView(cache: cache, sync: sync, session: session, pairing: online, device: devices.device(session.owner).label)
                     .id("\(session.id)-\(online.deviceID)-\(online.token.hashValue)")
             } else {
-                NavigationStack { SyncedSessionView(agent: agent, sync: sync, session: session) }
+                NavigationStack { SyncedSessionView(cache: cache, sync: sync, session: session) }
             }
         } else {
             // The Mac's own chat or one of its agents, opened from the Chats list. Without one picked, the paired Mac's own chat.
             let target = sync.macChats.open ?? MacChatTarget(pairing: pairing, agentID: nil)
-            MacOwnChatView(agent: agent, sync: sync, target: target)
+            MacOwnChatView(cache: cache, sync: sync, target: target)
                 .id("\(target.key)-\(target.pairing.token.hashValue)")
         }
     }
@@ -28,8 +28,8 @@ struct StandaloneContent: View {
 
 /// A session of another device that no device can send into from here: its lines, the notice that says why, and a dimmed input.
 struct SyncedSessionView: View {
-    let agent: StandaloneAgentModel
-    let sync: StandaloneSync
+    let cache: PhoneCache
+    let sync: ServerSync
     let session: StoredConversation
     @State private var showsHistory = false
 
@@ -51,12 +51,12 @@ struct SyncedSessionView: View {
                     }
                 }.padding(16)
             }.defaultScrollAnchor(.bottom)
-            SessionNotice(text: notice, symbol: device.symbol, newChat: { agent.closeSyncedSession() })
+            SessionNotice(text: notice, symbol: device.symbol, newChat: { cache.closeSyncedSession() })
             // The input stays where it is, dimmed, as in mockup 03.
             TextField("Message", text: .constant(""), axis: .vertical).lineLimit(1...5).textFieldStyle(.roundedBorder)
                 .disabled(true).padding(12).accessibilityIdentifier("standalone-input")
         }
-        .navigationTitle(agent.pet.name)
+        .navigationTitle(cache.pet.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -70,7 +70,7 @@ struct SyncedSessionView: View {
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("standalone-menu")
             }
         }
-        .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync) }
+        .sheet(isPresented: $showsHistory) { ChatsListView(cache: cache, sync: sync) }
         .themedScreen()
         // A container, so the notice and the rows keep their own identifiers under this one.
         .accessibilityElement(children: .contain)
@@ -94,7 +94,7 @@ struct SyncedSessionRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("synced-image-placeholder")
         } else {
-            PhoneAgentRow(message: PhoneChatMessage(role: Self.role(message.role), text: message.text, run: message.run),
+            SyncedLineRow(message: PhoneChatMessage(role: Self.role(message.role), text: message.text, run: message.run),
                           ranOn: ranOn?.label(message.run))
         }
     }
@@ -108,29 +108,29 @@ struct SyncedSessionRow: View {
 /// runs every turn and streams its reply over the event socket. Nothing is stored here; the session comes back through sync. The menu's
 /// Chats opens the phone's own Chats list.
 struct MacSessionChatView: View {
-    let agent: StandaloneAgentModel
-    let sync: StandaloneSync
+    let cache: PhoneCache
+    let sync: ServerSync
     @State private var model: ChatModel
     @State private var showsChats = false
     private let sessionID: String
     @Environment(VoiceModel.self) private var voice: VoiceModel?
 
-    init(agent: StandaloneAgentModel, sync: StandaloneSync, session: StoredConversation, pairing: PairedDevice, device: RemoteDeviceLabel) {
-        self.agent = agent
+    init(cache: PhoneCache, sync: ServerSync, session: StoredConversation, pairing: PairedDevice, device: RemoteDeviceLabel) {
+        self.cache = cache
         self.sync = sync
         sessionID = session.id
         // The chat outlives this screen while a message in it waits for the Mac, and comes back when the session is opened again.
-        let model = agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device)
+        let model = cache.sessionChats.model(session: session.id, pairing: pairing, agentID: cache.chats.agentID(of: session.id), device: device)
         model.ranOnLabels = sync.sessionDevices(thisDevice: PhoneDeviceName().current).ranOnLabels(sessionOwner: session.owner)
         model.showSyncedCopy(session.messages)
         _model = State(initialValue: model)
     }
 
     var body: some View {
-        ChatView(model: model, petName: agent.pet.name, showChats: { showsChats = true })
-            .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync) }
+        ChatView(model: model, petName: cache.pet.name, showChats: { showsChats = true })
+            .sheet(isPresented: $showsChats) { ChatsListView(cache: cache, sync: sync) }
             .onAppear { if let voice { model.wireVoice(voice) } }
-            .onDisappear { agent.sessionChats.release(session: sessionID) }
+            .onDisappear { cache.sessionChats.release(session: sessionID) }
             .accessibilityIdentifier("mac-session-chat")
     }
 }
@@ -138,26 +138,26 @@ struct MacSessionChatView: View {
 /// The Mac's own chat, or one of its agents, as the Chats list opens it (`MacChats`): the remote chat screen with no session id, so it
 /// follows the chat the Mac has open. The menu's Chats opens the phone's own Chats list.
 struct MacOwnChatView: View {
-    let agent: StandaloneAgentModel
-    let sync: StandaloneSync
+    let cache: PhoneCache
+    let sync: ServerSync
     private let target: MacChatTarget
     @State private var model: ChatModel
     @State private var showsChats = false
     @Environment(VoiceModel.self) private var voice: VoiceModel?
 
-    init(agent: StandaloneAgentModel, sync: StandaloneSync, target: MacChatTarget) {
-        self.agent = agent
+    init(cache: PhoneCache, sync: ServerSync, target: MacChatTarget) {
+        self.cache = cache
         self.sync = sync
         self.target = target
         let device = RemoteDeviceLabel(name: target.pairing.displayName, symbol: SharedSymbols.sourceMac)
-        _model = State(initialValue: agent.sessionChats.model(pairing: target.pairing, agentID: target.agentID, device: device))
+        _model = State(initialValue: cache.sessionChats.model(pairing: target.pairing, agentID: target.agentID, device: device))
     }
 
     var body: some View {
-        ChatView(model: model, petName: agent.pet.name, showChats: { showsChats = true })
-            .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync) }
+        ChatView(model: model, petName: cache.pet.name, showChats: { showsChats = true })
+            .sheet(isPresented: $showsChats) { ChatsListView(cache: cache, sync: sync) }
             .onAppear { if let voice { model.wireVoice(voice) } }
-            .onDisappear { agent.sessionChats.release(session: target.key) }
+            .onDisappear { cache.sessionChats.release(session: target.key) }
             .accessibilityIdentifier("mac-own-chat")
     }
 }

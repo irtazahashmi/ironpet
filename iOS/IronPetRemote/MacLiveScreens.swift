@@ -22,7 +22,7 @@ final class MacLiveScreens {
     private let nudge: SyncNudge
 
     /// `network` is the phone's own health, the one the strip on the tabs follows, so a read that fails here and a sync that fails say the same thing.
-    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync, database: PhoneCacheDatabase, recordings: MeetingRecordingQueue,
+    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: ServerSync, database: PhoneCacheDatabase, recordings: MeetingRecordingQueue,
          node: @escaping () -> String?) {
         self.pairing = pairing
         self.network = network

@@ -3,7 +3,7 @@ import XCTest
 
 /// #1315, #1392: a paired phone works with its server away. The phone pulls once, the server stops, the app is closed and opened again, and
 /// every tab reads the cache. Tasks added and finished while the server is away show at once, survive another relaunch and reach the
-/// server once as API calls when it is back, without a tap. The states of the chat are unit tests (`OneAppModeTests`, `StandaloneMacChatTests`).
+/// server once as API calls when it is back, without a tap. The states of the chat are unit tests (`OneAppModeTests`, `MacChatsTests`).
 final class OfflineUITests: XCTestCase {
     var server: MockIronPetServer!
     var app: XCUIApplication!

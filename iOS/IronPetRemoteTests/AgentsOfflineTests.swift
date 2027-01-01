@@ -41,11 +41,11 @@ final class AgentsOfflineTests: XCTestCase {
     }
 
     /// A phone that synced two sessions from its Mac and one from another Mac.
-    private func syncedPhone() throws -> StandaloneAgentModel {
+    private func syncedPhone() throws -> PhoneCache {
         let name = "agents-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let batch = changes("s-needs", status: "needs_input", label: "Needs input", workspace: "demo-app", detail: "Allow npm test?")
             + changes("s-done", status: "done", label: "Done", workspace: "docs")
             + changes("s-other", status: "running", label: "Running", workspace: "elsewhere", node: "node_00000000000000bb")
@@ -56,7 +56,7 @@ final class AgentsOfflineTests: XCTestCase {
     /// Nothing listens on port 9, so every request fails to connect, as when the Mac is off.
     private var unreachable: IronPetClient { IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x") }
 
-    private func model(_ agent: StandaloneAgentModel, node: String?, actions: IronPetClient?) -> AgentsModel {
+    private func model(_ agent: PhoneCache, node: String?, actions: IronPetClient?) -> AgentsModel {
         let model = AgentsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
         model.local = CachedCodingSessions(database: agent.database, node: { node })
         model.actions = actions

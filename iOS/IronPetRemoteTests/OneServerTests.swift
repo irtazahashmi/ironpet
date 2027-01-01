@@ -32,8 +32,8 @@ final class OneServerTests: XCTestCase {
         PairedDevice(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, deviceID: id, nodeID: server.macNodeID, name: "Mac \(id)")
     }
 
-    private func agent() -> StandaloneAgentModel {
-        StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func agent() -> PhoneCache {
+        PhoneCache(directory: directory)
     }
 
     private func waitUntil(_ timeout: Double = 20, _ condition: @MainActor () -> Bool) async throws {
@@ -50,7 +50,7 @@ final class OneServerTests: XCTestCase {
         let agent = agent()
         let store = MemoryCredentialStore(pairing("a", a))
         let model = AppModel(store: store, resumeDefaults: defaults)
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         XCTAssertEqual(model.server?.deviceID, "a")
         sync.start()
         defer { sync.stop() }
@@ -76,7 +76,7 @@ final class OneServerTests: XCTestCase {
         do {
             let agent = agent()
             let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
-            let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+            let sync = ServerSync(model: model, database: agent.database, directory: directory)
             sync.start()
             try await waitUntil { sync.lastPulled != nil }
             sync.stop()
@@ -99,7 +99,7 @@ final class OneServerTests: XCTestCase {
     func testAnUnpairedPhoneHasNoServerAndSyncsNothing() {
         let agent = agent()
         let model = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults)
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         XCTAssertNil(model.server)
         XCTAssertTrue(sync.pairings.isEmpty)
         sync.start()
@@ -112,19 +112,19 @@ final class OneServerTests: XCTestCase {
         a.stop()
         let agent = agent()
         let model = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         _ = try sync.edits.addTask(InboxForm(title: "Buy milk"))
         let items = await LocalInboxSource(database: agent.database, edits: sync.edits).items()
         XCTAssertEqual(items.map(\.title), ["Buy milk"], "the edit shows at once")
         XCTAssertEqual(sync.waiting, 1)
 
-        let again = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let again = ServerSync(model: model, database: agent.database, directory: directory)
         XCTAssertEqual(again.waiting, 1, "the queue survives a relaunch")
 
         try a.start()
         let moved = PairedDevice(endpoint: ServerEndpoint(baseURL: a.baseURL), token: a.token, deviceID: "a", nodeID: a.macNodeID, name: "Mac a")
         let live = AppModel(store: MemoryCredentialStore(moved), resumeDefaults: defaults)
-        let third = StandaloneSync(model: live, database: agent.database, directory: directory)
+        let third = ServerSync(model: live, database: agent.database, directory: directory)
         third.start()
         defer { third.stop() }
         try await waitUntil { third.waiting == 0 && third.revision > 0 }
@@ -139,13 +139,13 @@ final class OneServerTests: XCTestCase {
         try await agent.inbox.deliver(QueuedInboxItem(id: "inbox_bbbbbbbbbbbb", title: "Existing task"))
         let page = try XCTUnwrap(agent.memory.write(title: "Anna", body: "Leads the Oslo team."))
         let model = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         _ = try sync.edits.addTask(InboxForm(title: "Buy milk"))
         try sync.edits.markDone(id: "inbox_bbbbbbbbbbbb")
         try sync.edits.addNote("Likes tea.", toPage: page)
         try await waitUntil { sync.waiting == 3 }
 
-        let again = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let again = ServerSync(model: model, database: agent.database, directory: directory)
         XCTAssertEqual(again.waiting, 3, "the count survives a restart")
         let source = LocalInboxSource(database: agent.database, edits: again.edits)
         let open = await source.items()
@@ -172,7 +172,7 @@ final class OneServerTests: XCTestCase {
         let agent = agent()
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "the old database is deleted, not read")
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path + "-wal"))
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         sync.start()
         defer { sync.stop() }
         try await waitUntil { sync.lastPulled != nil }
@@ -206,7 +206,7 @@ final class OneServerTests: XCTestCase {
         let store = MemoryCredentialStore(pairing("a", a))
         let model = AppModel(store: store, resumeDefaults: defaults)
         let agent = agent()
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         _ = try sync.edits.addTask(InboxForm(title: "Waiting for A"))
         try await waitUntil { sync.waiting == 1 }
         let before = try await agent.inbox.items()
@@ -256,7 +256,7 @@ final class OneServerTests: XCTestCase {
     func testTheToolsAndTheSessionDevicesUseTheServerOnly() throws {
         let model = AppModel(store: MemoryCredentialStore(pairing("a", a)), resumeDefaults: defaults)
         let agent = agent()
-        let sync = StandaloneSync(model: model, database: agent.database, directory: directory)
+        let sync = ServerSync(model: model, database: agent.database, directory: directory)
         let devices = sync.sessionDevices(thisDevice: "iPhone")
         XCTAssertEqual(devices.devices.keys.sorted(), ["node_00000000000000aa"], "built from the server only")
 
@@ -264,7 +264,7 @@ final class OneServerTests: XCTestCase {
                                         named: [SyncedDevice(node: "node_00000000000000bb", name: "Mac b", kind: .mac)], now: Date())
         XCTAssertEqual(named.access(owner: "node_00000000000000bb"), .readOnly("Mac b is not paired with this iPhone. This chat is read-only."))
 
-        let phone = PhoneCore(model: model, agent: agent)
+        let phone = PhoneCore(model: model, cache: agent)
         phone.toolLinks.start()
         defer { phone.toolLinks.stop() }
         XCTAssertEqual(phone.toolLinks.openDeviceIDs, ["a"])

@@ -4,15 +4,15 @@ import SwiftUI
 /// The Chats list of the paired phone (mockup 01a): a new chat and the open chat of each Mac, then every session synced from the Macs,
 /// newest first. Each device's open chat carries the device's icon and name. Tapping one opens it in the chat. The device that owns a
 /// session is the only one that deletes it (decision 8 of sync step 4), so none is deleted here.
-struct StandaloneHistoryView: View {
-    let agent: StandaloneAgentModel
-    let sync: StandaloneSync
+struct ChatsListView: View {
+    let cache: PhoneCache
+    let sync: ServerSync
     var thisDevice = PhoneDeviceName().current
     @Environment(\.dismiss) private var dismiss
     @State private var sessions: [ChatSessionSummary] = []
     @State private var labels: [String: PhoneSessionDevice] = [:]
     /// Where a chat can start on a Mac.
-    @State private var macChoices: [StandaloneChatChoice] = []
+    @State private var macChoices: [MacChatChoice] = []
 
     var body: some View {
         NavigationStack {
@@ -23,7 +23,7 @@ struct StandaloneHistoryView: View {
                         ForEach(sessions) { session in
                             Button {
                                 sync.macChats.close()
-                                agent.open(sessionID: session.id)
+                                cache.open(sessionID: session.id)
                                 dismiss()
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -77,11 +77,12 @@ struct StandaloneHistoryView: View {
             macs.append(MacChats.Mac(pairing: pairing, reachable: reachable, agents: reachable ? await sync.macChats.agents(of: pairing) : []))
         }
         guard !Task.isCancelled else { return }
-        macChoices = MacChats.choices(macs: macs, macChatName: agent.pet.name)
+        macChoices = MacChats.choices(macs: macs, macChatName: cache.pet.name)
     }
 
     private func reload() {
-        sessions = agent.chats.sessions()
-        labels = sync.sessionDevices(thisDevice: thisDevice).labels(current: agent.chats.currentSessions())
+        let devices = sync.sessionDevices(thisDevice: thisDevice)
+        sessions = devices.listed(cache.chats.sessions())
+        labels = devices.labels(current: cache.chats.currentSessions())
     }
 }

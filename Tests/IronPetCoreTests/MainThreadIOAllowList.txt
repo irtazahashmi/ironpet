@@ -86,6 +86,6 @@
 8 Sources/IronPetServer/RemoteServer.swift
 4 iOS/IronPetRemote/FilePreview.swift
 1 iOS/IronPetRemote/MermaidView.swift
-1 iOS/IronPetRemote/PhoneAgent/StandaloneAgentModel.swift
-6 iOS/IronPetRemote/Standalone/SessionsPreview.swift
+1 iOS/IronPetRemote/PhoneCache/PhoneCache.swift
+6 iOS/IronPetRemote/SessionsPreview.swift
 1 iOS/IronPetRemote/VideoPreview.swift

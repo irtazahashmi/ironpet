@@ -1,7 +1,7 @@
 import Foundation
 import IronPetKit
 
-/// The chats with Mac sessions that the standalone phone has open or still sends from (sync step 4d). A message waiting for a busy or
+/// The chats with Mac sessions that the paired phone has open or still sends from (sync step 4d). A message waiting for a busy or
 /// unreachable Mac is saved in its chat's outbox file. Leaving the session does not end the chat
 /// while such a message waits: the chat keeps its event socket and its retries until every message went or failed, then stops. Opening
 /// the session again finds the same chat, with the message still waiting in it.

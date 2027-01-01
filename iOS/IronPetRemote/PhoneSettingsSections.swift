@@ -6,15 +6,15 @@ import UIKit
 /// Settings of the paired Mac (`PhoneSettingsView`) shows these sections below the Mac's own.
 struct PhoneSettingsSections: View {
     let app: AppModel
-    let agent: StandaloneAgentModel
-    let sync: StandaloneSync
+    let cache: PhoneCache
+    let sync: ServerSync
     @State private var keepRecordings: KeepRecordings
 
-    init(app: AppModel, agent: StandaloneAgentModel, sync: StandaloneSync) {
+    init(app: AppModel, cache: PhoneCache, sync: ServerSync) {
         self.app = app
-        self.agent = agent
+        self.cache = cache
         self.sync = sync
-        _keepRecordings = State(initialValue: agent.database.keepRecordings)
+        _keepRecordings = State(initialValue: cache.database.keepRecordings)
     }
 
     var body: some View {
@@ -37,8 +37,8 @@ struct PhoneSettingsSections: View {
             }
         }
         .onChange(of: keepRecordings) { _, value in
-            agent.database.keepRecordings = value
-            agent.removeExpiredAudio()
+            cache.database.keepRecordings = value
+            cache.removeExpiredAudio()
         }
     }
 }

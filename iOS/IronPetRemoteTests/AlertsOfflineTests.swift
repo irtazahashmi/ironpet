@@ -40,11 +40,11 @@ final class AlertsOfflineTests: XCTestCase {
     }
 
     /// A phone that synced two alerts from its Mac and one from another Mac.
-    private func syncedPhone() throws -> StandaloneAgentModel {
+    private func syncedPhone() throws -> PhoneCache {
         let name = "alerts-offline-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         try agent.database.apply(changes("al-ci", title: "Build 42") + changes("al-pr", title: "Review waits", mood: "needsInput", canAsk: false)
                                  + changes("al-other", title: "Elsewhere", node: "node_00000000000000bb"))
         return agent
@@ -53,7 +53,7 @@ final class AlertsOfflineTests: XCTestCase {
     /// Nothing listens on port 9, so every request fails to connect, as when the Mac is off.
     private var unreachable: IronPetClient { IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x") }
 
-    private func model(_ agent: StandaloneAgentModel, node: String?, actions: IronPetClient?) -> AlertsModel {
+    private func model(_ agent: PhoneCache, node: String?, actions: IronPetClient?) -> AlertsModel {
         let model = AlertsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
         model.local = PhoneAlerts(database: agent.database, queue: PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test"), node: { node })
         model.actions = actions
@@ -71,7 +71,7 @@ final class AlertsOfflineTests: XCTestCase {
         XCTAssertEqual(Set(model.alerts.map(\.id)), ["al-ci", "al-pr"])
         XCTAssertEqual(model.alerts.first { $0.id == "al-ci" }?.title, "Build 42")
 
-        let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "alerts-offline-\(UUID().uuidString)")!), directory: directory)
+        let relaunched = PhoneCache(directory: directory)
         let again = self.model(relaunched, node: mac, actions: unreachable)
         await again.reload()
         XCTAssertEqual(Set(again.alerts.map(\.id)), ["al-ci", "al-pr"])
