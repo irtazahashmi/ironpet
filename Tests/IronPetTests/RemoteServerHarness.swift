@@ -225,6 +225,16 @@ final class RemoteServerHarness {
         return Paired(token: poll.json["token"] as! String, deviceID: poll.json["device_id"] as! String, response: reply, code: code, poll: poll)
     }
 
+    /// A watch, which pairs through its phone: its row is written straight to the store with a token of its own. Returns that token. A watch
+    /// holds no full control, so it is the device a test uses to prove a refusal.
+    func addWatch(name: String = "Watch") throws -> String { try addWatchDevice(name: name).token }
+
+    func addWatchDevice(name: String = "Watch") throws -> (token: String, id: String) {
+        let token = "watch-token-" + UUID().uuidString, id = UUID().uuidString
+        try service.store.add(RemoteDevice(id: id, name: name, created: Date(), kind: .watch), tokenHash: RemoteHash.hex(token))
+        return (token, id)
+    }
+
     /// What a phone does to pair without a code: commits to a nonce, takes the Mac's nonce and reveals its own. The Allow bubble shows after
     /// that. Returns the pairing id and secret to poll with.
     func askToPair(name: String = "Test phone") async throws -> (id: String, secret: String) {

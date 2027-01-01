@@ -158,17 +158,21 @@ private struct RemoteSettingsBody: View {
             if remote.rows.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
             ForEach(remote.rows) { row in
                 switch row.link {
-                case .inbound(let device): inboundRow(device, state: row.state, summary: row.summary, name: row.name, control: remote.controlDeviceID(for: row),
-                                                      fullControl: remote.fullControlDeviceID(for: row))
+                case .inbound(let device): inboundRow(device, state: row.state, summary: row.summary, name: row.name, control: remote.controlDeviceID(for: row))
                 case .outbound(let peer): outboundRow(peer, state: row.state, summary: row.summary, control: remote.controlDeviceID(for: row))
                 }
             }
-            if remote.devices.contains(where: { $0.has(RemoteScope.screen) }) {
-                Text("A device with Screen text on can read what screen capture stored, with secrets redacted as pets see it, and can pause capture. It makes at most 200 requests an hour.")
+            if remote.devices.contains(where: { $0.kind == .phone || $0.kind == .windows }) {
+                Text("A paired phone or desktop app has full access to ironpet on this Mac: it can change settings, prompts and automations, approve what waits, read screen text, and run commands and change files with no approval. Each call that runs a command or changes a file is logged on this Mac. Revoke is how you take the access away, so revoke a device you lose.")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("full-access-caption")
+            }
+            if remote.devices.contains(where: { $0.kind == .watch && $0.has(RemoteScope.screen) }) {
+                Text("A watch with Screen text on can read what screen capture stored, with secrets redacted as pets see it, and can pause capture. It makes at most 200 requests an hour.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if remote.devices.contains(where: { $0.has(RemoteScope.control) }) {
-                Text("A device with Run commands and change files on can do anything your user account can on this Mac: run any command, and read, change or delete any file, with no approval. A phone is easier to lose than a Mac, so revoke one you lose. Each call is logged on this Mac.")
+            if remote.devices.contains(where: { $0.kind == .mac && $0.has(RemoteScope.control) }) {
+                Text("A Mac with Run commands and change files on can do anything your user account can on this Mac: run any command, and read, change or delete any file, with no approval. Each call is logged on this Mac.")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("control-caption")
             }
@@ -219,24 +223,23 @@ private struct RemoteSettingsBody: View {
         }
     }
 
-    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState, summary: SyncSummary?, name: String, control: String?, fullControl: String?) -> some View {
+    private func inboundRow(_ device: RemoteDevice, state: SyncPeerState, summary: SyncSummary?, name: String, control: String?) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(device.name)
                 Text(Self.detail(device)).font(.caption).foregroundStyle(.secondary)
                 statusLine(state, id: device.id)
                 summaryLines(summary, peer: name)
-                if device.kind != .windows, device.has(RemoteScope.screen) {
+                if device.kind == .watch, device.has(RemoteScope.screen) {
                     let reads = remote.screenReadsToday(device.id)
                     Text("Screen read \(reads) time\(reads == 1 ? "" : "s") today").font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("screen-reads-\(device.id)")
                 }
                 controlSwitch(control, row: device.id)
-                fullControlSwitch(fullControl)
             }
             Spacer()
-            // A desktop app's Full control includes screen text, so it has no switch of its own.
-            if device.kind != .windows {
+            // A phone and a desktop app have full access, which includes screen text, so only a watch has this switch.
+            if device.kind == .watch {
                 Toggle("Screen text", isOn: Binding(get: { device.has(RemoteScope.screen) }, set: { remote.setScreenAccess(device.id, granted: $0) }))
                     .toggleStyle(.switch).controlSize(.small)
                     .help("Lets this device read redacted screen capture text and pause capture. Off until you turn it on here.")
@@ -253,19 +256,6 @@ private struct RemoteSettingsBody: View {
                 .toggleStyle(.switch).controlSize(.small)
                 .help("Lets this device's agent run any command and read, change or delete any file your user account can, without asking. Off until you turn it on here.")
                 .accessibilityIdentifier("control-switch-\(row)")
-        }
-    }
-
-    /// "Full control" for one desktop app on another computer. `id` is the device row it writes; nil for a phone, a watch and a Mac.
-    @ViewBuilder private func fullControlSwitch(_ id: String?) -> some View {
-        if let id {
-            Toggle("Full control",
-                   isOn: Binding(get: { remote.devices.first { $0.id == id }?.has(RemoteScope.desktop) ?? false }, set: { remote.setFullControlAccess(id, granted: $0) }))
-                .toggleStyle(.switch).controlSize(.small)
-                .help("Lets this desktop app do what ironpet can do on this Mac: change settings, prompts and automations, approve what waits, and read screen text and run commands. On for a desktop app that paired with a code. Turn it off to keep it paired without access.")
-                .accessibilityIdentifier("full-control-switch-\(id)")
-            Text("Lets this desktop app do what ironpet can do on this Mac: change settings, prompts and automations, approve what waits, and read screen text and run commands. On for a desktop app that paired with a code. Turn it off to keep it paired without access.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

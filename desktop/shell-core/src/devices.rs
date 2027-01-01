@@ -28,9 +28,6 @@ pub struct Device {
     /// Whether the device may read screen text.
     #[serde(default)]
     pub screen: bool,
-    /// Whether the device holds Full control: the desktop-only routes from another computer.
-    #[serde(default)]
-    pub full_control: bool,
     /// The desktop app that asked is this device.
     #[serde(default)]
     pub this_device: bool,
@@ -90,10 +87,7 @@ pub struct DeviceRow {
     /// "iPhone, last seen 5 min. ago".
     pub detail: String,
     pub screen: bool,
-    pub full_control: bool,
-    /// The row has a Full control switch: this app may act on the server and the device is another desktop device.
-    pub full_control_switch: bool,
-    /// The row has a Screen text switch. A desktop app has none: its Full control includes screen text.
+    /// The row has a Screen text switch. Only a watch has one: a phone and a desktop app have full access, which includes screen text.
     pub screen_switch: bool,
     /// "Paired 2. Dec 2026 at 9:43, last seen 14. Dec 2026 at 9:42, from 100.101.102.103", as the Mac's rows say it.
     pub lines: Vec<String>,
@@ -144,9 +138,7 @@ impl Device {
             title: if self.this_device { "This PC".to_string() } else { self.name.clone() },
             detail,
             screen: self.screen,
-            full_control: self.full_control,
-            full_control_switch: false,
-            screen_switch: self.kind != "windows",
+            screen_switch: self.kind == "watch",
         }
     }
 }
@@ -159,8 +151,6 @@ pub struct DevicesModel {
     loaded: bool,
     /// The loopback link of the current pairing code, which the app turns into the link a phone scans.
     pub loopback: Option<String>,
-    /// This app runs on the server's own computer or holds Full control, so it may give and take back Full control. Read with the list.
-    same_machine: bool,
     pub pairing_error: Option<String>,
     /// The line under Pair with a code.
     pub pair_note: Option<(bool, String)>,
@@ -177,12 +167,6 @@ impl DevicesModel {
         model.devices = devices;
         model.sort();
         model
-    }
-
-    /// Previews: the app is on the server's own computer, so another desktop device gets a Full control switch.
-    pub fn with_same_machine(mut self, same_machine: bool) -> Self {
-        self.same_machine = same_machine;
-        self
     }
 
     pub fn loaded(&self) -> bool {
@@ -208,18 +192,13 @@ impl DevicesModel {
     pub fn rows_at(&self, now: i64, offset: i32) -> Vec<DeviceRow> {
         self.devices
             .iter()
-            .map(|d| {
-                let mut row = d.row(now, offset);
-                row.full_control_switch = self.same_machine && d.kind == "windows" && !d.this_device;
-                row
-            })
+            .map(|d| d.row(now, offset))
             .collect()
     }
 
     pub fn load(&mut self, host: &dyn PagesHost) {
         match host.devices() {
             Ok(devices) => {
-                self.same_machine = host.same_machine();
                 self.devices = devices.into_iter().filter(|d| CLIENT_KINDS.contains(&d.kind.as_str())).collect();
                 self.sort();
                 self.loaded = true;
@@ -240,36 +219,6 @@ impl DevicesModel {
         device.screen = on;
         self.message = None;
         Some(previous)
-    }
-
-    /// Shows the Full control switch in its new position. Like `begin_screen`, and `None` when the row has no such switch.
-    pub fn begin_full_control(&mut self, id: &str, on: bool) -> Option<bool> {
-        let allowed = self.same_machine;
-        let device = self.devices.iter_mut().find(|d| d.id == id)?;
-        if !allowed || device.kind != "windows" || device.this_device || device.full_control == on {
-            return None;
-        }
-        let previous = device.full_control;
-        device.full_control = on;
-        self.message = None;
-        Some(previous)
-    }
-
-    /// Takes the server's answer to `begin_full_control`. A refusal puts the switch back and keeps the server's message.
-    pub fn finish_full_control(&mut self, id: &str, previous: bool, answer: Result<bool, String>) {
-        let Some(device) = self.devices.iter_mut().find(|d| d.id == id) else {
-            return;
-        };
-        match answer {
-            Ok(granted) => {
-                device.full_control = granted;
-                self.message = None;
-            }
-            Err(e) => {
-                device.full_control = previous;
-                self.message = Some(e);
-            }
-        }
     }
 
     /// Takes the host's answer to a switch that `begin_screen` moved. The host's own state wins when it answers, and a refusal puts the
@@ -377,7 +326,6 @@ mod tests {
             name: name.into(),
             kind: kind.into(),
             screen,
-            full_control: false,
             this_device: this,
             last_seen: None,
             origin: None,
@@ -547,67 +495,21 @@ mod tests {
     }
 
     #[test]
-    fn on_the_servers_computer_another_desktop_device_has_a_full_control_switch_and_a_phone_has_none() {
+    fn only_a_watch_row_has_a_screen_text_switch() {
         let host = host_with_two_pcs();
-        host.same_machine.set(true);
-        let mut model = DevicesModel::new();
-        model.load(&host);
-        let switches: Vec<(String, bool)> = model.rows(NOW).into_iter().map(|r| (r.title, r.full_control_switch)).collect();
-        assert_eq!(
-            switches,
-            [("This PC".to_string(), false), ("Ana's iPhone".into(), false), ("LAPTOP".into(), true), ("Work iPhone".into(), false)]
-        );
-    }
-
-    #[test]
-    fn an_app_on_another_computer_sees_no_full_control_switch() {
-        let host = host_with_two_pcs();
-        host.same_machine.set(false);
-        let mut model = DevicesModel::new();
-        model.load(&host);
-        assert!(model.rows(NOW).iter().all(|r| !r.full_control_switch));
-        assert_eq!(model.begin_full_control("d4", true), None);
-    }
-
-    #[test]
-    fn the_full_control_switch_moves_at_once_and_a_refusal_puts_it_back_with_the_servers_message() {
-        let host = host_with_two_pcs();
-        host.same_machine.set(true);
-        let mut model = DevicesModel::new();
-        model.load(&host);
-        let previous = model.begin_full_control("d4", true).unwrap();
-        assert!(!previous);
-        assert!(model.rows(NOW).iter().find(|r| r.id == "d4").unwrap().full_control);
-        model.finish_full_control("d4", previous, host.set_device_full_control("d4", true));
-        assert!(host.devices.borrow().iter().find(|d| d.id == "d4").unwrap().full_control);
-        assert_eq!(host.calls.borrow().last().map(String::as_str), Some("set_device_full_control d4 true"));
-
-        let previous = model.begin_full_control("d4", false).unwrap();
-        model.finish_full_control("d4", previous, Err("This can only be done on the computer that runs ironpet.".into()));
-        assert!(model.rows(NOW).iter().find(|r| r.id == "d4").unwrap().full_control);
-        assert_eq!(model.message(), Some("This can only be done on the computer that runs ironpet."));
-    }
-
-    #[test]
-    fn a_desktop_row_has_no_screen_text_switch_and_a_phone_row_has_one() {
-        let host = host_with_two_pcs();
-        host.same_machine.set(true);
+        host.devices.borrow_mut().push(device("w1", "Watch", "watch", false, false));
         let mut model = DevicesModel::new();
         model.load(&host);
         let switches: Vec<(String, bool)> = model.rows(NOW).into_iter().map(|r| (r.title, r.screen_switch)).collect();
         assert_eq!(
             switches,
-            [("This PC".to_string(), false), ("Ana's iPhone".into(), true), ("LAPTOP".into(), false), ("Work iPhone".into(), true)]
+            [
+                ("This PC".to_string(), false),
+                ("Ana's iPhone".into(), false),
+                ("LAPTOP".into(), false),
+                ("Watch".into(), true),
+                ("Work iPhone".into(), false)
+            ]
         );
-    }
-
-    #[test]
-    fn this_device_and_phones_cannot_be_given_full_control() {
-        let host = host_with_two_pcs();
-        host.same_machine.set(true);
-        let mut model = DevicesModel::new();
-        model.load(&host);
-        assert_eq!(model.begin_full_control("d1", true), None);
-        assert_eq!(model.begin_full_control("d2", true), None);
     }
 }

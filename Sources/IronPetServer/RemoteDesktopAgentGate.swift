@@ -12,7 +12,7 @@ extension RemoteServer {
 
     /// The gate of every `/v1/desktop-agent` route (`RemoteDesktopHost.voiceAgentAccess`). The desktop app on the server's own computer
     /// passes with no remote calls, except on a server with no adapters of its own (Windows or Linux), where it passes with its tool channel as
-    /// another computer does. A desktop app on another computer passes with Full control and an open tool channel, and its calls are the
+    /// another computer does. A desktop app on another computer passes with an open tool channel, and its calls are the
     /// channel's. Everything else answers 403.
     nonisolated func voiceGate(_ context: RemoteContext) async -> VoiceGate {
         guard let device = context.device else { return VoiceGate(refusal: Self.error(401, "unauthorized", "unauthorized")) }
@@ -28,10 +28,10 @@ extension RemoteServer {
             case .remote:
                 return VoiceGate(caller: DesktopAgentCaller(deviceID: device.id, name: device.name, remote: ChannelDeviceCalls(channels: toolChannels, device: device)))
             case .refused:
-                if device.kind == .windows, device.has(RemoteScope.desktop), !open {
+                if device.kind == .windows, !open {
                     return VoiceGate(refusal: Self.error(403, "forbidden", "the desktop app has no open tool channel, so the voice agent cannot act on its computer"))
                 }
-                return VoiceGate(refusal: Self.error(403, "forbidden", "only the ironpet desktop app with Full control can use the voice agent"))
+                return VoiceGate(refusal: Self.error(403, "forbidden", "only the ironpet desktop app can use the voice agent"))
             }
         }
     }

@@ -1966,7 +1966,6 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         name: name.into(),
         kind: kind.into(),
         screen,
-        full_control: false,
         this_device,
         last_seen: Some(last_seen.into()),
         origin: Some("192.168.1.20".into()),
@@ -1977,13 +1976,12 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         device("d-pc", "OFFICE-PC", "windows", false, true, "2026-12-14T07:42:30Z"),
         device("d-ana", "Ana's iPhone", "phone", false, false, "2026-12-13T15:43:00Z"),
     ];
-    if matches!(case, PagesCase::ServerLocal | PagesCase::ServerFullControl) {
-        let mut laptop = device("d-laptop", "LAPTOP-7", "windows", false, false, "2026-12-14T07:30:00Z");
-        laptop.full_control = true;
-        device_list.push(laptop);
+    if matches!(case, PagesCase::ServerLocal | PagesCase::ServerDevices) {
+        device_list.push(device("d-laptop", "LAPTOP-7", "windows", false, false, "2026-12-14T07:30:00Z"));
         device_list.push(device("d-desk", "DESK-2", "windows", false, false, "2026-12-14T07:10:00Z"));
+        device_list.push(device("d-watch", "Ana's Watch", "watch", true, false, "2026-12-14T07:05:00Z"));
     }
-    let devices = DevicesModel::with_devices(device_list).with_same_machine(matches!(case, PagesCase::ServerLocal | PagesCase::ServerFullControl));
+    let devices = DevicesModel::with_devices(device_list);
     PagesModel { form, prompts, writing, connections, usage, data, devices, gallery: Default::default(), pets: {
         use ironpet_shell_core::pet_records::{PetRecord, PetRecordsModel};
         let pet = |id: &str, number: i64, name: &str, pet: Option<&str>, agent: &str, enabled: bool| PetRecord {
@@ -2827,13 +2825,13 @@ enum PagesCase {
     /// Settings, General, scrolled to "Open sessions in" and "Watch sessions", for a server on this computer and one on another.
     SessionsThisComputer,
     SessionsOtherComputer,
-    /// Devices, as the desktop app on another computer sees it: the server's name, address and status, and Full control off.
+    /// Devices, as the desktop app on another computer sees it: the server's name, address and status.
     ServerRemote,
-    /// Devices, as the desktop app on the server's computer sees it: other desktop devices have a Full control switch.
+    /// Devices, as the desktop app on the server's computer sees it: the paired devices, each with Revoke.
     ServerLocal,
-    /// Devices, as a desktop app on another computer sees it with Full control on: other desktop devices have a Full control switch and
-    /// no Screen text switch, and every device has Revoke.
-    ServerFullControl,
+    /// Devices, as a desktop app on another computer sees it, scrolled to the paired devices: a watch has the Screen text switch, a phone
+    /// and a desktop app have none, and every device has Revoke.
+    ServerDevices,
     /// Devices on another computer's server, with the token kept in the Secret Service, the Windows data protection, a file with no
     /// Secret Service running, or a plain token in the file that could not be moved to the secure store yet.
     ServerSecretService,
@@ -3875,7 +3873,7 @@ const SHOTS: &[Shot] = &[
         panel: PanelCase::None,
     },
     Shot {
-        name: "main-settings-server-full-control",
+        name: "main-settings-server-devices",
         item: NavItem::Chat,
         settings_open: true,
         collapsed: false,
@@ -3885,7 +3883,7 @@ const SHOTS: &[Shot] = &[
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::Devices,
-        pages: PagesCase::ServerFullControl,
+        pages: PagesCase::ServerDevices,
         panel: PanelCase::None,
     },
     Shot {
@@ -6949,7 +6947,7 @@ fn open_shot(
                         view.preview_reply_platform(ironpet_shell_core::reply_draft_settings::Platform::Linux);
                         view.preview_scroll(900.0)
                     }
-                    PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerFullControl | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
+                    PagesCase::ServerRemote | PagesCase::ServerLocal | PagesCase::ServerDevices | PagesCase::ServerSecretService | PagesCase::ServerDpapi | PagesCase::ServerNoService | PagesCase::ServerMoveFailed => {
                         use ironpet_shell_core::secret::{FileReason, TokenKeeping};
                         use ironpet_shell_core::server::{DeviceMe, ServerStatus};
                         let remote = !matches!(case_pages, PagesCase::ServerLocal);
@@ -6961,9 +6959,9 @@ fn open_shot(
                             _ => TokenKeeping::Keychain,
                         });
                         let mut status = ServerStatus::from_parts(Some("Studio Mac"), if remote { "https://192.168.1.20:47800" } else { "http://127.0.0.1:47800" });
-                        status.apply(Ok(DeviceMe { name: "OFFICE-PC".into(), full_control: matches!(case_pages, PagesCase::ServerFullControl), same_machine: !remote }));
+                        status.apply(Ok(DeviceMe { name: "OFFICE-PC".into(), full_control: remote, same_machine: !remote }));
                         view.preview_server(status);
-                        if !remote || matches!(case_pages, PagesCase::ServerFullControl) {
+                        if !remote || matches!(case_pages, PagesCase::ServerDevices) {
                             view.preview_scroll(if remote { 1000.0 } else { 520.0 });
                         }
                     }

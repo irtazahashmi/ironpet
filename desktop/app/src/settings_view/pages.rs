@@ -1380,15 +1380,6 @@ impl SettingsView {
             let switch = ui::switch(id("device-screen", &row.id), on, true)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_screen(device_id.clone(), !on, cx)));
             let mut controls = div().flex_none().flex().items_center().gap_2();
-            // The app on the server's computer and one with Full control give and take back Full control, for another desktop device.
-            if row.full_control_switch {
-                let grant_id = row.id.clone();
-                let granted = row.full_control;
-                controls = controls.child(div().text_size(crate::ui::tpx(12.0)).child("Full control")).child(
-                    ui::switch(id("device-full-control", &row.id), granted, true)
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_device_full_control(grant_id.clone(), !granted, cx))),
-                );
-            }
             if row.screen_switch {
                 controls = controls.child(div().text_size(crate::ui::tpx(12.0)).child("Screen text")).child(switch);
             }
@@ -2745,31 +2736,6 @@ impl SettingsView {
             let answer = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.pages.devices.finish_screen(&device_id, previous, answer);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Moves a desktop device's Full control switch at once and sends the change. The server's answer settles it.
-    pub(super) fn toggle_device_full_control(&mut self, device_id: String, on: bool, cx: &mut Context<Self>) {
-        let Some(previous) = self.pages.devices.begin_full_control(&device_id, on) else {
-            return;
-        };
-        cx.notify();
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            self.pages.devices.finish_full_control(&device_id, previous, Err("This app is not paired with a host.".into()));
-            cx.notify();
-            return;
-        };
-        let id = device_id.clone();
-        let task = cx.background_spawn(async move {
-            ironpet_shell_core::pages::PagesHost::set_device_full_control(&*setup.client, &id, on)
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.pages.devices.finish_full_control(&device_id, previous, answer);
                 cx.notify();
             });
         })

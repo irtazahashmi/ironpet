@@ -3,7 +3,7 @@ import IronPetCore
 
 extension RemoteServer {
     /// `GET` and `PUT /v1/settings/sessions`: where Open takes a session, and which coding agents ironpet watches. The desktop app
-    /// may call them on this computer or, with Full control, from another one. A phone gets `403 desktop_only`.
+    /// may call them on this computer or from another one. A watch or a Mac sync peer gets `403 desktop_only`.
     func addSessionSettingsRoutes(to router: Router) {
         router.get("/v1/settings/sessions") { [self] _, context in
             await self.desktopHost(context) { host in

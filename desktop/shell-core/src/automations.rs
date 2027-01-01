@@ -12,10 +12,10 @@ pub trait AutomationsApi {
     fn set_automation_enabled(&self, id: &str, enabled: bool) -> Result<(), ClientError>;
     fn run_automation_now(&self, id: &str) -> Result<(), ClientError>;
     fn automation_log(&self, id: &str) -> Result<Vec<AutomationLog>, ClientError>;
-    /// Approve and Reject answer the app on the server's own computer and one that holds Full control. A phone gets a refusal.
+    /// Approve and Reject answer the app on the server's own computer and any paired desktop app. A watch gets a refusal.
     fn approve_automation(&self, id: &str) -> Result<(), ClientError>;
     fn reject_automation(&self, id: &str) -> Result<(), ClientError>;
-    /// Whether this app runs on the server's own computer or holds Full control, so the screen may offer Approve and Reject.
+    /// Whether this app runs on the server's own computer or the server says it has full control, so the screen may offer Approve and Reject.
     fn on_server_computer(&self) -> bool;
 }
 
@@ -62,7 +62,7 @@ pub struct AutomationsOutcome {
     pub change_error: Option<String>,
     /// The log a `Logs` command read, with the automation it belongs to.
     pub log: Option<(String, Result<Vec<AutomationLog>, String>)>,
-    /// This app is on the server's own computer or holds Full control, so a waiting automation shows Approve and Reject.
+    /// This app is on the server's own computer or the server says it has full control, so a waiting automation shows Approve and Reject.
     pub on_server_computer: bool,
 }
 
@@ -388,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_row_has_approve_and_reject_on_the_server_computer_or_with_full_control() {
+    fn a_waiting_row_has_approve_and_reject_on_the_server_computer_or_when_the_server_says_full_control() {
         let mut model = AutomationsModel::new();
         model.apply(run_automation_command(&waiting_fake(true), AutomationCommand::Refresh));
         let rows = model.rows();

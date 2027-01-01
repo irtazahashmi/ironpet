@@ -4,7 +4,7 @@ import NIOHTTP1
 import IronPetCore
 
 extension RemoteServer {
-    /// The voice agent's routes for the desktop app, on the server's own computer or on another one that holds Full control and has a tool
+    /// The voice agent's routes for the desktop app, on the server's own computer or on another one that has a tool
     /// channel open (`voiceGate`). The app records the request, posts it, draws the avatar, the card and the marker from
     /// `GET /v1/desktop-agent`, and sends the answer to a question. The agent acts on the computer of the app that spoke. One device owns
     /// a run at a time: another gets 409. Any other caller gets 403. A host with no engine attached answers 503 `unavailable`.

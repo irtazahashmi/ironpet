@@ -59,9 +59,6 @@ package enum RemoteScope {
     package static let screen = "screen"
     /// Run commands and change files on the Mac the device is. Only a device of kind `.mac` can hold it. See `RemoteMacControl`.
     package static let control = "control"
-    /// Full control: the desktop-only routes, for a desktop app on another computer. Only kind `.windows`. The user sets it on the
-    /// server's own computer, and `RemoteDesktopHost.isLocalDesktop` reads it from the store on every request.
-    package static let desktop = "desktop"
 }
 
 /// One row of the access log.

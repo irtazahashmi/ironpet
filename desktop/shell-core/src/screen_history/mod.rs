@@ -61,7 +61,7 @@ pub const SAME_COMPUTER_SERVER_CAPTURES: bool = cfg!(target_os = "macos");
 
 /// The decision from what the app knows. `same_computer` is the server's `same_computer` (or `same_machine`), `switch_on` the stored
 /// switch for this pairing, `supported` whether this system can read windows, `server_allows` whether the server's own Screen capture
-/// setting is on and, for another computer, this device may send (Full control).
+/// setting is on and, for another computer, this device may send (the server allows a paired desktop app).
 pub fn decide(same_computer: bool, switch_on: bool, supported: bool, server_allows: bool) -> Decision {
     decide_on(SAME_COMPUTER_SERVER_CAPTURES, same_computer, switch_on, supported, server_allows)
 }
@@ -134,7 +134,7 @@ pub trait ScreenSource {
 pub enum SendError {
     /// The server did not answer. The batch waits.
     Unreachable(String),
-    /// The server answered no and will again (no Full control, a 4xx). The batch is dropped.
+    /// The server answered no and will again (the server refuses this device, a 4xx). The batch is dropped.
     Refused(String),
 }
 

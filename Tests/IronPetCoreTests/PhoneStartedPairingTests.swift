@@ -211,11 +211,11 @@ final class PhoneStartedPairingTests: XCTestCase {
         XCTAssertEqual(request.kind, .windows)
         let bubble = BubbleBuilders.remotePairingBubble(request, machine: "Studio", allow: {}, deny: {}).bubble
         XCTAssertEqual(bubble.title, "Allow Ana's PC to connect to Studio?")
-        XCTAssertEqual(bubble.body, "Code \(started.phoneDigits). Allow only if Ana's PC shows the same six digits and you just asked to connect it yourself. Allow gives that computer Full control of this server.")
+        XCTAssertEqual(bubble.body, "Code \(started.phoneDigits). Allow only if Ana's PC shows the same six digits and you just asked to connect it yourself. Allow gives that computer full access to ironpet on this server.")
         XCTAssertEqual(bubble.symbol, SharedSymbols.sourceComputer)
     }
 
-    func testAllowGivesADesktopAskFullControl() throws {
+    func testAllowAdmitsADesktopAskWithNoScope() throws {
         let service = try service()
         let started = try ask(service, kind: .windows)
         _ = service.revealPairing(id: started.accepted.pairingID, secret: started.accepted.secret, nonce: started.nonce)
@@ -223,7 +223,7 @@ final class PhoneStartedPairingTests: XCTestCase {
         guard case .allowed = service.poll(id: started.accepted.pairingID, secret: started.accepted.secret) else { return XCTFail("not allowed") }
         let device = try XCTUnwrap(service.devices.first)
         XCTAssertEqual(device.kind, .windows)
-        XCTAssertEqual(device.scopes, [RemoteScope.desktop])
+        XCTAssertEqual(device.scopes, [], "full access rests on the kind, not on a stored scope")
     }
 
     func testDenyAndTimeoutOfADesktopAskAddNoDevice() throws {
@@ -246,7 +246,7 @@ final class PhoneStartedPairingTests: XCTestCase {
         XCTAssertEqual(started.accepted.kind, .phone)
         _ = service.revealPairing(id: started.accepted.pairingID, secret: started.accepted.secret, nonce: started.nonce)
         let bubble = BubbleBuilders.remotePairingBubble(try XCTUnwrap(seen.value.first), machine: "Studio", allow: {}, deny: {}).bubble
-        XCTAssertEqual(bubble.body, "Code \(started.phoneDigits). Allow only if this phone shows the same six digits and you just asked to pair it yourself. Allow gives it a token that reads and changes tasks on this Mac.")
+        XCTAssertEqual(bubble.body, "Code \(started.phoneDigits). Allow only if this phone shows the same six digits and you just asked to pair it yourself. Allow gives it full access to ironpet on this server.")
         XCTAssertEqual(bubble.symbol, SharedSymbols.sourceIPhone)
         service.decide(started.accepted.pairingID, allow: true)
         let device = try XCTUnwrap(service.devices.first)

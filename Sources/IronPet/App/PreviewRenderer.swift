@@ -581,7 +581,7 @@ enum PreviewRenderer {
             ConfigStore.shared.usePreview(remoteOn)
             let service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: MemoryKeyStorage()))
             let now = Date()
-            for (index, (name, kind, ago)) in [("iPhone", SyncPeerKind.phone, 30.0), ("Mac mini", .mac, 3 * 3600.0), ("Studio PC", .windows, 90.0), ("Office laptop", .windows, 2 * 86_400.0)].enumerated() {
+            for (index, (name, kind, ago)) in [("iPhone", SyncPeerKind.phone, 30.0), ("Mac mini", .mac, 3 * 3600.0), ("Studio PC", .windows, 90.0), ("Office laptop", .windows, 2 * 86_400.0), ("Apple Watch", .watch, 600.0)].enumerated() {
                 let device = RemoteDevice(id: UUID().uuidString, name: name, created: now.addingTimeInterval(-86_400 * Double(12 - index * 4)),
                                           lastSeen: now.addingTimeInterval(-ago), origin: "100.101.102.103", publicKey: nil, nodeID: "node_preview\(index)", kind: kind)
                 try? service.store.add(device, tokenHash: RemoteHash.hex(device.id))
@@ -592,10 +592,10 @@ enum PreviewRenderer {
             try? service.store.peers.recordSuccess(SyncPeerRecord(nodeID: "node_preview_air", name: "MacBook Air", kind: .mac, direction: .outbound,
                                                                   deviceID: "preview-air", endpoint: URL(string: "https://192.168.68.60:47833")),
                                                    at: now.addingTimeInterval(-40))
-            // Run commands and change files: on for the phone, off for the Mac that paired to this Mac and for the Mac this Mac paired to (its hidden token row).
-            if let phone = service.store.devices().first(where: { $0.kind == .phone }) { service.setControlAccess(phone.id, granted: true) }
-            // Full control: on for one desktop app on another computer, off for the other. A phone and a Mac have no such switch.
-            if let studio = service.store.devices().first(where: { $0.name == "Studio PC" }) { service.setFullControlAccess(studio.id, granted: true) }
+            // Run commands and change files: on for the Mac that paired to this Mac, off for the Mac this Mac paired to (its hidden token row).
+            // A phone and a desktop app have full access with no switch. Screen text: on for the watch, the only kind that has it.
+            if let mini = service.store.devices().first(where: { $0.kind == .mac }) { service.setControlAccess(mini.id, granted: true) }
+            if let watch = service.store.devices().first(where: { $0.kind == .watch }) { service.setScreenAccess(watch.id, granted: true) }
             try? service.store.add(RemoteDevice(id: UUID().uuidString, name: "MacBook Air", created: now, nodeID: "node_preview_air", kind: .mac),
                                    tokenHash: RemoteHash.hex("preview-air-token"))
             // The summary of the first sync with the phone and with the Mac this one paired to (#796).
