@@ -411,6 +411,8 @@ mod tests {
             approval: Some("pending".into()),
             action: "shell".into(),
             created_by: "remote:phone".into(),
+            device: None,
+            device_name: None,
         }
     }
 
@@ -701,6 +703,8 @@ mod tests {
             approval: Some("pending".into()),
             action: String::new(),
             created_by: String::new(),
+            device: None,
+            device_name: None,
         }, false);
         assert_eq!(request.title, "Automation needs approval");
         assert_eq!(

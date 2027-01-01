@@ -185,4 +185,79 @@ final class AutomationScriptTests: XCTestCase {
         let out = try await run("function poll() { const r = sh('echo real'); return { state: r.stdout.trim() }; }", host: .system(spawner: POSIXProcessSpawner()))
         XCTAssertEqual(out.state, "\"real\"")
     }
+
+    // MARK: Commands on a device
+
+    final class DeviceLog {
+        var calls: [(device: String, command: String, timeout: TimeInterval)] = []
+    }
+
+    private func deviceHost(declared: String?, log: DeviceLog, answer: DeviceCommandResult? = nil) -> AutomationScript.HostIO {
+        .init(sh: { command, _ in CommandResult(code: 0, stdout: "local:\(command)") }, device: declared, runOnDevice: { id, command, timeout in
+            log.calls.append((id, command, timeout))
+            return answer ?? DeviceCommandResult(result: CommandResult(code: 3, stdout: "hi\n", stderr: "err\n"), device: "Office PC")
+        })
+    }
+
+    private func state(_ output: AutomationScript.Output) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.state.utf8)) as? [String: Any])
+    }
+
+    func testShWithDeviceTrueOrTheDeclaredIdRunsOnTheDeviceAndReturnsItsName() async throws {
+        for option in ["true", "\"dev-desk\""] {
+            let log = DeviceLog()
+            let output = try await run("function poll() { return {state: sh('echo hi; echo err >&2; exit 3', {device: \(option)})}; }",
+                                       host: deviceHost(declared: "dev-desk", log: log))
+            let result = try state(output)
+            XCTAssertEqual(result["code"] as? Int, 3)
+            XCTAssertEqual(result["stdout"] as? String, "hi\n")
+            XCTAssertEqual(result["stderr"] as? String, "err\n")
+            XCTAssertEqual(result["timedOut"] as? Bool, false)
+            XCTAssertEqual(result["truncated"] as? Bool, false)
+            XCTAssertTrue(result["error"] is NSNull)
+            XCTAssertEqual(result["device"] as? String, "Office PC")
+            XCTAssertNil(result["offline"])
+            XCTAssertEqual(log.calls.map(\.device), ["dev-desk"])
+            XCTAssertEqual(log.calls.map(\.command), ["echo hi; echo err >&2; exit 3"])
+        }
+    }
+
+    func testShWithoutTheDeviceOptionStaysLocal() async throws {
+        let log = DeviceLog()
+        let output = try await run("function poll() { return {state: sh('ls')}; }", host: deviceHost(declared: "dev-desk", log: log))
+        XCTAssertEqual(try state(output)["stdout"] as? String, "local:ls")
+        XCTAssertTrue(log.calls.isEmpty)
+    }
+
+    func testAnotherDeviceIdOrNoDeclaredDeviceSendsNothingAndSaysToSetTheDeviceField() async throws {
+        for (declared, option) in [("dev-desk", "\"dev-other\""), (nil, "true"), (nil, "\"dev-desk\"")] as [(String?, String)] {
+            let log = DeviceLog()
+            let output = try await run("function poll() { return {state: sh('ls', {device: \(option)})}; }", host: deviceHost(declared: declared, log: log))
+            let result = try state(output)
+            XCTAssertTrue(log.calls.isEmpty, "nothing is sent")
+            XCTAssertTrue(result["code"] is NSNull)
+            XCTAssertTrue((result["error"] as? String)?.contains("device field") == true, "\(result)")
+        }
+    }
+
+    func testAnOfflineDeviceResultCarriesOfflineAndTheScriptKeepsItsState() async throws {
+        let log = DeviceLog()
+        let offline = DeviceCommandResult.failure("device offline: Office PC did not answer", device: "Office PC", offline: true)
+        let output = try await run("""
+            function poll(state) {
+              const r = sh('gh pr list', {device: true});
+              return { state: { last: r.offline ? (state ? state.last : null) : r.stdout, offline: r.offline, error: r.error } };
+            }
+            """, state: #"{"last":"old data"}"#, host: deviceHost(declared: "dev-desk", log: log, answer: offline))
+        let result = try state(output)
+        XCTAssertEqual(result["last"] as? String, "old data")
+        XCTAssertEqual(result["offline"] as? Bool, true)
+        XCTAssertTrue((result["error"] as? String)?.hasPrefix("device offline:") == true)
+    }
+
+    func testADeviceCommandTimeoutStaysUnderFiftyFiveSeconds() async throws {
+        let log = DeviceLog()
+        _ = try await run("function poll() { sh('x', {device: true, timeoutSeconds: 600}); return {}; }", deadline: 100, host: deviceHost(declared: "dev-desk", log: log))
+        XCTAssertLessThanOrEqual(log.calls.first?.timeout ?? 999, 55)
+    }
 }

@@ -164,7 +164,7 @@ impl Log {
         let mut changed = false;
         for line in lines.iter_mut().rev() {
             let Ok(mut row) = serde_json::from_str::<Row>(line) else { continue };
-            if row.tool == "shell_run" && row.run_id.as_deref() == Some(run_id) {
+            if matches!(row.tool.as_str(), "shell_run" | "shell_exec") && row.run_id.as_deref() == Some(run_id) {
                 row.exit_code = exit_code;
                 row.ok = exit_code.is_some();
                 if let Ok(updated) = serde_json::to_string(&row) {

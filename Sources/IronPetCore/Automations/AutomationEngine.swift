@@ -100,8 +100,31 @@ package final class AutomationEngine {
     /// Ids whose run history and log stay when they leave the list, because the automation deleted itself.
     package var keepHistoryOnRemoval: Set<String> = []
     /// Runs a script automation. Replaced in tests to avoid shell and network.
-    package lazy var runScript: (_ script: String, _ state: String?) async throws -> AutomationScript.Output = { [weak self] script, state in
-        try await AutomationScript.run(script: script, state: state, host: .system(spawner: self?.env.spawner ?? UnsupportedProcessSpawner()))
+    package lazy var runScript: (_ script: String, _ state: String?, _ automation: Automation) async throws -> AutomationScript.Output = { [weak self] script, state, automation in
+        let device = self?.runDevice
+        let id = automation.id
+        let host = AutomationScript.HostIO.system(spawner: self?.env.spawner ?? UnsupportedProcessSpawner(), device: automation.device, runOnDevice: { deviceID, command, timeout in
+            guard let device else { return .failure("this node cannot reach a desktop app") }
+            // The script runs on its own thread, so it waits for the main-actor channel here without blocking the main actor.
+            let box = DeviceResultBox()
+            let done = DispatchSemaphore(value: 0)
+            Task {
+                box.value = await device(deviceID, command, timeout, id)
+                done.signal()
+            }
+            done.wait()
+            return box.value
+        })
+        return try await AutomationScript.run(script: script, state: state, host: host)
+    }
+    /// Runs a command on a paired desktop app for a script's `sh(cmd, {device: true})`. The service sets it.
+    package var runDevice: (_ deviceID: String, _ command: String, _ timeout: TimeInterval, _ automation: String) async -> DeviceCommandResult = { _, _, _, _ in
+        .failure("this node cannot reach a desktop app")
+    }
+
+    /// One writer, one reader: the `Task` sets `value` before it signals the semaphore, and the script thread reads it after the wait.
+    private final class DeviceResultBox: @unchecked Sendable {
+        var value = DeviceCommandResult.failure("no answer")
     }
     /// Runs a poll command. Replaced in tests.
     package lazy var runPoll: (Automation) async -> CommandResult = { [weak self] automation in
@@ -444,7 +467,7 @@ package final class AutomationEngine {
         let started = Date()
         let previous = state.scriptState(a.id)
         do {
-            let output = try await runScriptWithin(deadline: scriptHardDeadline, script: a.trigger.script ?? "", state: previous)
+            let output = try await runScriptWithin(deadline: scriptHardDeadline, script: a.trigger.script ?? "", state: previous, automation: a)
             // A run that returned nothing before there was any state keeps the next run a first run.
             if !(previous == nil && output.state == "null") { state.setScriptState(a.id, output.state) }
             onActions(a, output.actions.map { $0.mapValues(\.value) }, previous == nil)
@@ -472,13 +495,13 @@ package final class AutomationEngine {
 
     /// Runs the script and gives up on it after `deadline` seconds: the call throws, and a result the run delivers later is
     /// dropped. A run stuck in a command cannot hold the automation, so the next one can start.
-    private func runScriptWithin(deadline: TimeInterval, script: String, state: String?) async throws -> AutomationScript.Output {
+    private func runScriptWithin(deadline: TimeInterval, script: String, state: String?, automation: Automation) async throws -> AutomationScript.Output {
         let run = runScript
         let gate = OnceGate()
         return try await withCheckedThrowingContinuation { continuation in
             let work = Task {
                 do {
-                    let output = try await run(script, state)
+                    let output = try await run(script, state, automation)
                     if gate.claim() { continuation.resume(returning: output) }
                 } catch {
                     if gate.claim() { continuation.resume(throwing: error) }

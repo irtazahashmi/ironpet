@@ -901,7 +901,7 @@ final class AutomationServerTests: AutomationTestCase {
     func testCreateOverMCPAcceptsAScriptTriggerWithoutAnActionAndRunsIt() async throws {
         rig.service.autoApproveEnabled = { true }
         var calls = 0
-        rig.engine.runScript = { _, _ in calls += 1; return AutomationScript.Output(state: "null", actions: [], logs: []) }
+        rig.engine.runScript = { _, _, _ in calls += 1; return AutomationScript.Output(state: "null", actions: [], logs: []) }
         let script = "function poll(s) { return {}; }"
         let required = (AutomationMCP.tools.first { $0["name"] as? String == "automations_create" }?["inputSchema"] as? [String: Any])?["required"] as? [String]
         XCTAssertEqual(required, ["name", "trigger"])
@@ -1172,7 +1172,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
     func testFirstRunRecordsAlertsQuietlyThenNewOnesNotify() async {
         let (rig, log) = rig(scripted())
         var step = 0
-        rig.engine.runScript = { _, _ in
+        rig.engine.runScript = { _, _, _ in
             step += 1
             return self.output(step == 1 ? [self.alert("1")] : [self.alert("1"), self.alert("2")])
         }
@@ -1192,7 +1192,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
     func testAChangedAlertNotifiesAgainAndADismissedUnchangedOneStaysGone() async {
         let (rig, log) = rig(scripted())
         var title = "CI failed"
-        rig.engine.runScript = { _, state in self.output([self.alert(title: title)], state: state ?? "{}") }
+        rig.engine.runScript = { _, state, _ in self.output([self.alert(title: title)], state: state ?? "{}") }
         await rig.engine.pollNow("ci")
         await rig.engine.pollNow("ci")
         await rig.engine.pollNow("ci")
@@ -1206,7 +1206,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
     func testAnAlertFromBeforePayloadsWereStoredComesBackQuietly() async {
         let (rig, log) = rig(scripted())
         rig.engine.state.setAlertHash("ci", "7", "")
-        rig.engine.runScript = { _, state in self.output([self.alert()], state: state ?? "{}") }
+        rig.engine.runScript = { _, state, _ in self.output([self.alert()], state: state ?? "{}") }
         await rig.engine.pollNow("ci")
         await rig.engine.pollNow("ci")
         XCTAssertEqual(log.shown.map(\.1), [false])
@@ -1216,7 +1216,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
     func testAnExplicitVersionControlsWhatCountsAsChanged() async {
         let (rig, log) = rig(scripted())
         var body = "a"
-        rig.engine.runScript = { _, _ in self.output([self.alert(extra: ["subtitle": body, "version": "v1"])]) }
+        rig.engine.runScript = { _, _, _ in self.output([self.alert(extra: ["subtitle": body, "version": "v1"])]) }
         await rig.engine.pollNow("ci")
         body = "b"
         await rig.engine.pollNow("ci")
@@ -1226,7 +1226,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
     func testResolvedRemovesTheAlertAndAllowsItToReturn() async {
         let (rig, log) = rig(scripted())
         var step = 0
-        rig.engine.runScript = { _, _ in
+        rig.engine.runScript = { _, _, _ in
             step += 1
             return self.output(step == 2 ? [["type": "alert", "id": "7", "resolved": true]] : [self.alert()])
         }
@@ -1240,7 +1240,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
 
     func testBubbleActionShowsABubbleWithAnOpenButton() async {
         let (rig, _) = rig(scripted())
-        rig.engine.runScript = { _, _ in self.output([["type": "bubble", "id": "d1", "title": "Deploy finished", "body": "v1.4", "url": "https://x/d", "severity": "good"]]) }
+        rig.engine.runScript = { _, _, _ in self.output([["type": "bubble", "id": "d1", "title": "Deploy finished", "body": "v1.4", "url": "https://x/d", "severity": "good"]]) }
         await rig.engine.pollNow("ci")
         let notice = rig.notices.all.last
         XCTAssertEqual(notice?.title, "Deploy finished")
@@ -1248,7 +1248,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
         XCTAssertEqual(notice?.buttons.map(\.title), ["Open"])
         XCTAssertEqual(notice?.tint, .good)
         let again = rig.notices.all.count
-        rig.engine.runScript = { _, _ in self.output([["type": "bubble", "id": "d1", "title": "Deploy finished", "body": "v1.5"]]) }
+        rig.engine.runScript = { _, _, _ in self.output([["type": "bubble", "id": "d1", "title": "Deploy finished", "body": "v1.5"]]) }
         await rig.engine.pollNow("ci")
         XCTAssertEqual(rig.notices.all.count, again + 1)
         XCTAssertEqual(rig.notices.all[again - 1].id, rig.notices.all[again].id, "the same id replaces the bubble")
@@ -1258,7 +1258,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
         let (rig, _) = rig(scripted())
         var asked: [(String, String?)] = []
         rig.service.runPrompt = { automation, prompt in asked.append((prompt, automation.action.agent)); return .success("Because of a typo.") }
-        rig.engine.runScript = { _, _ in self.output([["type": "prompt", "prompt": "Why did CI fail?", "agent": "claude", "title": "CI help"]]) }
+        rig.engine.runScript = { _, _, _ in self.output([["type": "prompt", "prompt": "Why did CI fail?", "agent": "claude", "title": "CI help"]]) }
         await rig.engine.pollNow("ci")
         await until("the answer") { rig.notices.all.contains { $0.title == "CI help" } }
         XCTAssertEqual(asked.first?.0, "Why did CI fail?")
@@ -1268,7 +1268,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
 
     func testABadActionIsRecordedAndTheRestStillRun() async {
         let (rig, _) = rig(scripted())
-        rig.engine.runScript = { _, _ in self.output([["type": "alert", "id": "1"], ["type": "bubble", "title": "still shown"]]) }
+        rig.engine.runScript = { _, _, _ in self.output([["type": "alert", "id": "1"], ["type": "bubble", "title": "still shown"]]) }
         await rig.engine.pollNow("ci")
         XCTAssertTrue(rig.engine.state.history("ci").contains { $0.output.contains("action 1: an alert needs a title") })
         XCTAssertEqual(rig.notices.all.last?.title, "still shown")
@@ -1282,7 +1282,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
         rig.service.suggested = { bubbles.append($0) }
         func suggestion(_ id: String) -> [String: Any] { ["type": "suggest_task", "id": id, "title": "Reply to mail \(id)", "url": "https://x/\(id)"] }
         var actions: [[String: Any]] = [suggestion("1")]
-        rig.engine.runScript = { _, state in self.output(actions, state: state ?? "{}") }
+        rig.engine.runScript = { _, state, _ in self.output(actions, state: state ?? "{}") }
 
         await rig.engine.pollNow("ci")
         XCTAssertEqual(tasks.suggestions.map(\.title), ["Reply to mail 1"])
@@ -1310,7 +1310,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
         rig.service.tasks = tasks
         rig.service.suggested = { bubbles.append($0) }
         var actions: [[String: Any]] = []
-        rig.engine.runScript = { _, state in self.output(actions, state: state ?? "{}") }
+        rig.engine.runScript = { _, state, _ in self.output(actions, state: state ?? "{}") }
         func suggest(_ due: String) -> [String: Any] { ["type": "suggest_task", "id": "mail-1", "title": "Reply to Sam", "due": due] }
 
         actions = [suggest("2026-12-01")]
@@ -1344,7 +1344,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
         tasks.suggest([TaskSuggestion.Draft(key: "mail-1", title: "Reply to Sam")], automation: "other", name: "Other")
         var actions: [[String: Any]] = [["type": "resolve_task", "reason": "answered"], ["type": "resolve_task", "id": "mail-1"],
                                         ["type": "resolve_task", "id": "mail-1", "reason": "answered"]]
-        rig.engine.runScript = { _, state in self.output(actions, state: state ?? "{}") }
+        rig.engine.runScript = { _, state, _ in self.output(actions, state: state ?? "{}") }
         await rig.engine.pollNow("ci")
         let history = rig.engine.state.history("ci").map(\.output)
         XCTAssertTrue(history.contains("action 1: a resolve_task needs an id"), "\(history)")
@@ -1355,28 +1355,28 @@ final class AutomationScriptEngineTests: AutomationTestCase {
 
     func testSuggestTaskWithoutAnInboxIsRecorded() async {
         let (rig, _) = rig(scripted())
-        rig.engine.runScript = { _, _ in self.output([["type": "suggest_task", "id": "1", "title": "x"]]) }
+        rig.engine.runScript = { _, _, _ in self.output([["type": "suggest_task", "id": "1", "title": "x"]]) }
         await rig.engine.pollNow("ci")
         XCTAssertTrue(rig.engine.state.history("ci").contains { $0.output.contains("the inbox is not available") })
     }
 
     func testScriptStateSurvivesARestart() async {
         let first = makeRig([scripted()])
-        first.engine.runScript = { _, state in XCTAssertNil(state); return self.output([], state: #"{"n":1}"#) }
+        first.engine.runScript = { _, state, _ in XCTAssertNil(state); return self.output([], state: #"{"n":1}"#) }
         await first.engine.pollNow("ci")
         let second = makeRig([scripted()])
         var received: String?
-        second.engine.runScript = { _, state in received = state; return self.output([]) }
+        second.engine.runScript = { _, state, _ in received = state; return self.output([]) }
         await second.engine.pollNow("ci")
         XCTAssertEqual(received, #"{"n":1}"#, "the state was in the database")
     }
 
     func testAlertMemorySurvivesARestart() async {
         let first = rig(scripted())
-        first.0.engine.runScript = { _, _ in self.output([self.alert()]) }
+        first.0.engine.runScript = { _, _, _ in self.output([self.alert()]) }
         await first.0.engine.pollNow("ci")
         let second = rig(scripted())
-        second.0.engine.runScript = { _, _ in self.output([self.alert()]) }
+        second.0.engine.runScript = { _, _, _ in self.output([self.alert()]) }
         await second.0.engine.pollNow("ci")
         XCTAssertTrue(second.1.shown.isEmpty, "already shown before the restart")
     }
@@ -1384,7 +1384,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
     func testScriptRunsOnItsScheduleAndFailuresAreRecorded() async {
         let rig = makeRig([scripted(minutes: 2)])
         var calls = 0
-        rig.engine.runScript = { _, _ in calls += 1; throw AutomationScript.Failure(message: "boom") }
+        rig.engine.runScript = { _, _, _ in calls += 1; throw AutomationScript.Failure(message: "boom") }
         rig.engine.tick()
         await rig.engine.settle()
         XCTAssertEqual(calls, 1)
@@ -1403,7 +1403,7 @@ final class AutomationScriptEngineTests: AutomationTestCase {
     func testAnAgentsScriptWaitsForApprovalBeforeItRuns() async {
         let rig = makeRig([scripted(by: "agent:mcp")])
         var calls = 0
-        rig.engine.runScript = { _, _ in calls += 1; return self.output([]) }
+        rig.engine.runScript = { _, _, _ in calls += 1; return self.output([]) }
         XCTAssertNotNil(rig.notices.last(AutomationService.approvalID("ci")), "asked as soon as it exists")
         rig.engine.tick()
         await rig.engine.settle()
@@ -1646,13 +1646,13 @@ final class AutomationLogTests: AutomationTestCase {
 
     func testEveryScriptRunIsLoggedWithConsoleOutputAndActions() async {
         let rig = makeRig([Automation(id: "ci", name: "CI", trigger: .init(type: "script", minutes: 1, script: "function poll() {}"), action: .init(type: "none"), createdBy: "user")])
-        rig.engine.runScript = { _, _ in
+        rig.engine.runScript = { _, _, _ in
             AutomationScript.Output(state: "{}", actions: [["type": .init(value: "alert"), "id": .init(value: "7"), "title": .init(value: "CI failed")]], logs: ["checked 3 PRs"])
         }
         await rig.engine.pollNow("ci")
-        rig.engine.runScript = { _, _ in AutomationScript.Output(state: "{}", actions: [], logs: []) }
+        rig.engine.runScript = { _, _, _ in AutomationScript.Output(state: "{}", actions: [], logs: []) }
         await rig.engine.pollNow("ci")
-        rig.engine.runScript = { _, _ in throw AutomationScript.Failure(message: "the script ran too long and was stopped") }
+        rig.engine.runScript = { _, _, _ in throw AutomationScript.Failure(message: "the script ran too long and was stopped") }
         await rig.engine.pollNow("ci")
         let logs = rig.engine.state.logs(automation: "ci").reversed().map { $0 }
         XCTAssertEqual(logs.map(\.outcome), ["ok", "ok", "failed"])
@@ -1760,12 +1760,12 @@ final class AutomationAgentTests: AutomationTestCase {
     }
 
     private func fail(_ rig: Rig, _ message: String = "gh: not logged in") async {
-        rig.engine.runScript = { _, _ in throw AutomationScript.Failure(message: message) }
+        rig.engine.runScript = { _, _, _ in throw AutomationScript.Failure(message: message) }
         await rig.engine.pollNow("ci")
     }
 
     private func succeed(_ rig: Rig) async {
-        rig.engine.runScript = { _, _ in AutomationScript.Output(state: "{}", actions: [], logs: []) }
+        rig.engine.runScript = { _, _, _ in AutomationScript.Output(state: "{}", actions: [], logs: []) }
         await rig.engine.pollNow("ci")
     }
 

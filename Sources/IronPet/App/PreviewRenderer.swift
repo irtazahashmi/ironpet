@@ -831,6 +831,8 @@ enum PreviewRenderer {
             render(AutomationsSettings(model: settingsModel).frame(width: 780, height: 1100).panel(), to: dir, "automations" + suffix, scheme: scheme)
             render(AutomationsSettings(model: settingsModel, open: settingsModel.automations?.automations.first?.id).frame(width: 780, height: 640).panel(),
                    to: dir, "automation-detail" + suffix, scheme: scheme)
+            render(AutomationsSettings(model: settingsModel, open: "work-feeder").frame(width: 780, height: 640).panel(),
+                   to: dir, "automation-detail-device" + suffix, scheme: scheme)
             if let api = settingsModel.automations, let github = api.automations.first(where: { $0.id == AutomationDefaults.githubID }) {
                 render(EditSheet(api: api, automation: github, done: {}).panel(), to: dir, "automation-edit-host" + suffix, scheme: scheme)
             }
@@ -2300,7 +2302,13 @@ enum PreviewRenderer {
                                    SyncPeerRecord(nodeID: "node_0c0c0c0c0c0c0c0c", name: "iPhone", kind: .phone, direction: .inbound, lastSuccess: Date())],
                            tokens: [], now: Date())
         }
-        try? store.replace(store.automations.map { a in var a = a; a.host = a.id == AutomationDefaults.githubID ? otherMac : thisMac; return a }, agent: nil)
+        // A desktop app paired with this server, so an automation can name the computer its commands run on.
+        service.deviceCommands = DeviceCommands(channels: { nil }, devices: {
+            [IronPetCore.RemoteDevice(id: "dev-office-pc", name: "Office PC", created: Date(), kind: .windows)]
+        })
+        let feeder = Automation(id: "work-feeder", name: "Work dashboard feeder", trigger: .init(type: "interval", minutes: 5, clock: "wall"),
+                                action: .init(type: "shell", command: "gh pr list --json number,title > ~/work/prs.json"), createdBy: "user", device: "dev-office-pc")
+        try? store.replace((store.automations + [feeder]).map { a in var a = a; a.host = a.id == AutomationDefaults.githubID ? otherMac : thisMac; return a }, agent: nil)
         let api = AutomationsAPI(service: service)
         let sample = api.automations.first?.id ?? AutomationDefaults.githubID
         service.log(sample, "failed", "gh: could not reach api.github.com", detail: "gh pr list --author @me\nerror connecting to api.github.com\ncheck your internet connection", duration: 1.25)

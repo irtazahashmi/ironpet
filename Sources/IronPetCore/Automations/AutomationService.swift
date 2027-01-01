@@ -192,6 +192,13 @@ package final class AutomationService {
     package var digest: (_ kind: Brief.Kind, _ automation: Automation, _ slot: Date?) -> Brief? = { _, _, _ in nil }
     /// Shows a brief. `manual` is true for Run now, which shows an empty brief too.
     package var showDigest: (_ brief: Brief, _ automation: Automation, _ manual: Bool) -> Void = { _, _, _ in }
+    /// The paired desktop apps a command can run on. Set when this node runs a server with tool channels.
+    package var deviceCommands: DeviceCommands?
+    /// Runs a shell action's command on a paired desktop app. Replaced in tests.
+    package lazy var runDeviceShell: (_ deviceID: String, _ command: String, _ timeout: TimeInterval, _ automation: String) async -> DeviceCommandResult = { [weak self] id, command, timeout, automation in
+        guard let runner = self?.deviceCommands else { return .failure("this node has no paired desktop app to run the command on") }
+        return await runner.run(deviceID: id, command: command, timeout: timeout, automation: automation)
+    }
     package lazy var runShell: (_ command: String, _ timeout: TimeInterval) async -> CommandResult = { [weak self] command, timeout in
         await CommandRunner.run(shell: command, spawner: self?.engine.env.spawner ?? UnsupportedProcessSpawner(), timeout: timeout,
                                 environment: CommandRunner.defaultEnvironment())
@@ -225,6 +232,10 @@ package final class AutomationService {
         // Automations are in a file, not the database, so their refs are made here: old ids then resolve through `get` from the start.
         _ = engine.state.records.refs(.auto, store.automations.map(\.id))
         engine.onFire = { [weak self] fire in self?.handle(fire) }
+        engine.runDevice = { [weak self] id, command, timeout, automation in
+            guard let self else { return .failure("this node cannot reach a desktop app") }
+            return await self.runDeviceShell(id, command, timeout, automation)
+        }
         engine.onRecord = { [weak self] id, outcome, text in self?.recordHistory(id, outcome, text) }
         engine.onLog = { [weak self] id, outcome, summary, detail, duration in self?.log(id, outcome, summary, detail: detail, duration: duration) }
         engine.onOverdue = { [weak self] a, last in self?.raiseOverdue(a, lastStart: last) }
@@ -485,7 +496,12 @@ package final class AutomationService {
             let command = AutomationTemplate.render(a.action.command ?? "", values: values.shellSafe)
             let toChat = a.action.shellReportsToChat && chat(for: a)?.postNotice != nil
             return runInBackground(a, done: fire.finished) { [self] in
-                let result = await runShell(command, a.action.timeoutSeconds ?? 60)
+                let result: CommandResult
+                if let device = a.device {
+                    result = await runDeviceShell(device, command, a.action.timeoutSeconds ?? 60, a.id).result
+                } else {
+                    result = await runShell(command, a.action.timeoutSeconds ?? 60)
+                }
                 if toChat {
                     reportShell(a, command: command, result: result)
                 } else {
@@ -1031,6 +1047,7 @@ package final class AutomationService {
             case "create":
                 var args = args
                 try defaultHost(&args)
+                try checkDevice(args, existingHost: nil)
                 if let agent {
                     // The calling agent owns what it creates, unless the definition names another owner.
                     var raw = (args["automation"] as? [String: Any]) ?? args
@@ -1040,6 +1057,7 @@ package final class AutomationService {
                 return .success(withApprovalNote(try create(args, by: by, agent: agent)))
             case "update":
                 try checkHostChange(args)
+                try checkDevice(args, existingHost: try find(args).host)
                 return .success(withApprovalNote(try update(args, by: by, agent: agent)))
             case "delete":
                 let a = try find(args)
@@ -1231,6 +1249,21 @@ package final class AutomationService {
         if let host = changes["host"] as? String, let refusal = hostRefusal(host) { throw AutomationError(message: refusal) }
     }
 
+    /// An agent that sets `device` on an automation this node runs names a paired desktop app of this server. An automation hosted
+    /// on another Mac is not checked here: that Mac knows its own devices, and a wrong id fails there with a clear message.
+    private func checkDevice(_ args: [String: Any], existingHost: String?) throws {
+        let raw = (args["automation"] as? [String: Any]) ?? (args["changes"] as? [String: Any]) ?? args
+        guard let device = raw["device"] as? String, !device.isEmpty else { return }
+        let host = (raw["host"] as? String) ?? existingHost
+        guard host == nil || store.node == nil || host == store.node else { return }
+        if let problem = AutomationValidator.deviceProblem(device) { throw AutomationError(message: problem) }
+        let refusal = deviceCommands?.refusal(device) ?? "No desktop app is paired with this server, so no device can run commands."
+        if deviceCommands?.refusal(device) != nil || deviceCommands == nil { throw AutomationError(message: refusal) }
+    }
+
+    /// The name of the device `id`, as paired. The id itself when it is not paired here, which a hand edit can leave.
+    package func deviceName(_ id: String) -> String { deviceCommands?.choices().first { $0.id == id }?.name ?? id }
+
     package func lastRun(_ id: String) -> AutomationState.Run? { engine.state.lastRun(id) }
 
     // MARK: Descriptions
@@ -1246,6 +1279,10 @@ package final class AutomationService {
         if let host = a.host {
             out["host"] = host
             out["hostName"] = hostName(host)
+        }
+        if let device = a.device {
+            out["device"] = device
+            out["deviceName"] = deviceName(device)
         }
         if let owner = a.ownerAgentID { out["agentId"] = owner }
         if let ref = engine.state.records.ref(.auto, a.id) { out["ref"] = ref }

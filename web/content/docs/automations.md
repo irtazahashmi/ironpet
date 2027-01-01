@@ -71,6 +71,20 @@ An automation runs on its host and nowhere else. With two Macs paired, the host 
 
 The background jobs, the inbox scan and review, the memory digest, the journal and the writing style learning, have a host of their own. See [Job host](/docs/iphone/#job-host).
 
+## Commands on a desktop app
+
+An automation can run its shell commands on a paired desktop app, the IronPet app on a Windows or Linux computer (or a Mac running the desktop app), inside that computer's login session. Use it when the logins a command needs are on another computer. A feeder that runs on a headless server can run `gh` and `acli` on the laptop that has those logins in its keychain.
+
+Set the top-level `device` field of the automation to the id of a paired desktop app. The Edit sheet on the Mac has no picker for it. Set it in the JSON edit, or ask an agent, which gets the paired desktop apps with their ids and whether they are connected. `device` only applies to an automation with a `script` trigger or a `shell` action, and the automation's list and details show "Commands on" with the device's name.
+
+- **A script** passes `{device: true}` (or the same id as `device`) to `sh`: `sh("gh pr list --json number,title", {device: true})`. The result has the fields of a local `sh` and `device`, the device's name. Commands without the option run on the host as before, so one script can mix both. A script can only name the automation's own `device`. With another id, or with no `device` on the automation, nothing is sent and `sh` returns `code: null` and an `error` that says to set the automation's `device` field.
+- **A shell action** runs its command there whenever `device` is set.
+- **The switch.** The desktop app must have **Commands and files** on for this server (Settings, Permissions). It is off until you turn it on, and the feature never turns it on. With it off, `sh` returns the app's refusal text in `error`. An app too old to know the command returns an `error` that says to update IronPet on that device.
+- **Offline.** A device with no open connection to the server, or one that does not answer within 5 seconds, fails at once: `sh` returns `offline: true`, `code: null` and an `error` that starts "device offline:" and names the device. Nothing is sent, queued or retried. The script keeps running, so it can return its last data as its new state.
+- **Time.** A command on a device stops after at most 55 seconds, whatever `timeoutSeconds` says, and each stream of its output keeps the first 256 KiB (`truncated: true` past that).
+- **Approval.** Setting or changing `device` on an automation an agent wrote waits for **Approve** again.
+- **Not for Macs.** A paired Mac is not a command device, and neither is a phone. To run an automation on a Mac, move it there with `host`.
+
 ## Triggers
 
 - `interval`: every N minutes, on `active` keyboard time or the `wall` clock.
@@ -140,7 +154,8 @@ The return value is `{state, actions}`. `state` is any JSON, up to 256 KiB, and 
 
 #### What a script can do
 
-- `sh(command, {timeoutSeconds})` runs a command and returns `{code, stdout, stderr, timedOut}`. For the network, run `curl` through `sh`.
+- `sh(command, {timeoutSeconds})` runs a command and returns `{code, stdout, stderr, timedOut, truncated, error}`. For the network, run `curl` through `sh`.
+- `sh(command, {device: true})` runs the command on the desktop app the automation names in its `device` field, and not on this computer. See [Commands on a desktop app](#commands-on-a-desktop-app).
 - `console.log` writes to the automation's [logs](#logs-and-history).
 - Limits per run: at most 8 `sh` calls and 60 seconds in all, 32 MiB of memory and 256 KiB of state.
 - `sh` returns by its `timeoutSeconds` (default 30, never more than the time the run has left). A command that ignores SIGTERM, or leaves a child holding its output open, gets SIGTERM and then SIGKILL on its whole process group, and `sh` returns with `timedOut: true`.
@@ -206,6 +221,8 @@ The prompt can be a slash skill, for example on an hourly interval:
 ```json
 { "type": "prompt", "prompt": "...", "quiet": "ALL_CLEAR" }
 ```
+
+A `shell` action on an automation with a `device` runs its command on that desktop app instead of this computer. The run is logged with the device's exit code and output, as a local one is. See [Commands on a desktop app](#commands-on-a-desktop-app).
 
 ### Shell actions that report to the chat
 

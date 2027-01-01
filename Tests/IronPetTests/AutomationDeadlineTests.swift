@@ -19,7 +19,7 @@ final class AutomationDeadlineTests: AutomationTestCase {
     func testAStuckRunDoesNotKeepAnotherAutomationFromStarting() async {
         let rig = makeRig([script("slow"), script("fast")])
         var fast = 0
-        rig.engine.runScript = { source, _ in
+        rig.engine.runScript = { source, _, _ in
             if source.contains("slow") { return try await self.stuck() }
             fast += 1
             return self.empty()
@@ -35,7 +35,7 @@ final class AutomationDeadlineTests: AutomationTestCase {
         let rig = makeRig([script("slow")])
         rig.engine.scriptHardDeadline = 0.2
         var starts = 0
-        rig.engine.runScript = { _, _ in starts += 1; return try await self.stuck() }
+        rig.engine.runScript = { _, _, _ in starts += 1; return try await self.stuck() }
         rig.engine.tick()
         await until("run recorded as failed") { rig.engine.state.history("slow").last?.outcome == "failed" }
         let text = rig.engine.state.history("slow").last?.output ?? ""
@@ -50,7 +50,7 @@ final class AutomationDeadlineTests: AutomationTestCase {
         let rig = makeRig([script("late")])
         rig.engine.scriptHardDeadline = 0.1
         var release: CheckedContinuation<Void, Never>?
-        rig.engine.runScript = { _, _ in
+        rig.engine.runScript = { _, _, _ in
             await withCheckedContinuation { release = $0 }
             return AutomationScript.Output(state: #"{"late":true}"#, actions: [], logs: [])
         }
@@ -86,7 +86,7 @@ final class AutomationDeadlineTests: AutomationTestCase {
         let rig = makeRig([script("ci", minutes: 1)])
         let log = watch(rig)
         var release: CheckedContinuation<Void, Never>?
-        rig.engine.runScript = { _, _ in
+        rig.engine.runScript = { _, _, _ in
             await withCheckedContinuation { release = $0 }
             return self.empty()
         }
@@ -120,7 +120,7 @@ final class AutomationDeadlineTests: AutomationTestCase {
     func testAPausedOverdueAutomationResolvesItsAlert() async {
         let rig = makeRig([script("ci", minutes: 1)])
         let log = watch(rig)
-        rig.engine.runScript = { _, _ in try await self.stuck() }
+        rig.engine.runScript = { _, _, _ in try await self.stuck() }
         rig.engine.tick()
         advance(rig, seconds: 180)
         XCTAssertEqual(log.raised.count, 1)

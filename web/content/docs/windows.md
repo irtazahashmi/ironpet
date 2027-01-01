@@ -92,6 +92,8 @@ A server on another computer can use this computer through the tool channel, a c
 
 With it on, an agent on the server can run commands (`shell_run`, `shell_output`, `shell_stop`) and read, write, edit, list and search files (`files_read`, `files_write`, `files_edit`, `files_list`, `files_search`) on this computer. On Windows commands run in PowerShell. Nothing asks you for each command or file, and ironpet sets no limit on which commands or paths an agent may use. It can do what your Windows account can do. Anyone who can make the server's agents act can use it, which includes the chat on any paired device, Telegram and automations.
 
+The server's automations use the same switch. An automation with a `device` field runs its script `sh(command, {device: true})` calls and its shell action on this computer, in PowerShell on Windows, for at most 55 seconds, and each call is a row in the log with the automation's name as the agent. With the switch off, such a call is refused with the same text. See [Commands on a desktop app](/docs/automations/#commands-on-a-desktop-app).
+
 With the switch off, the server lists none of these tools, and a call by name is refused. A turn-off also stops the commands that are still running. The app does not queue calls. While the channel is down, a call fails at once and nothing runs when the channel comes back.
 
 The switch is for a server on another computer. If the server runs on this computer, the app opens no channel and the page says so.

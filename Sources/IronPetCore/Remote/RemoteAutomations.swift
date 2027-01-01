@@ -46,7 +46,7 @@ package struct RemoteAutomations {
                                     action: a.action.type, createdBy: a.createdBy, nextRun: status.nextRun,
                                     lastRun: status.lastRun.map { RemoteAutomationRun(date: $0.date, outcome: $0.outcome, output: $0.output) },
                                     approval: status.approval?.rawValue, stream: status.stream, lastEvent: status.lastEvent,
-                                    ref: automations.ref(a.id))
+                                    ref: automations.ref(a.id), device: status.device, deviceName: status.deviceName)
         if detail {
             if status.approval != nil { item.approvalDetail = try? automations.approvalDetail(a.id) }
             item.definition = try? automations.definition(a.id)

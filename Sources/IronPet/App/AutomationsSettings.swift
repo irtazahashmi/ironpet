@@ -113,6 +113,10 @@ struct AutomationList: View {
                         Divider()
                         SummaryRow(label: "Host", symbol: SharedSymbols.sourceMac) { value(name) }
                     }
+                    if let name = status?.deviceName {
+                        Divider()
+                        SummaryRow(label: "Commands on", symbol: SharedSymbols.otherDevice) { value(name) }
+                    }
                     Divider()
                     SummaryRow(label: "Runs", symbol: "play") { value(a.action.type == "prompt" ? "A prompt for the pet" : a.action.type) }
                     Divider()

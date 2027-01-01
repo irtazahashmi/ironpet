@@ -277,6 +277,8 @@ package final class HostApp {
             channels.reachable.map { DeviceToolTarget(id: $0.id, name: $0.name, remote: ChannelDeviceRemote(channels: channels, device: $0)) }
         })
         deviceTools = tools
+        ChatDevices.connectedDesktops = { Set(channels.reachable.map(\.id)) }
+        automations.deviceCommands = DeviceCommands(channels: { channels }, devices: { paired.store.devices() })
         ChatSession.deviceRanNode = { [weak tools] name in tools?.ranNode(forToolNamed: name) }
         ChatSession.deviceRanName = { [weak tools] name in tools?.ranName(forToolNamed: name) }
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.

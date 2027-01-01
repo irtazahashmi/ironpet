@@ -166,6 +166,8 @@ fn sample_automation(id: &str, name: &str, trigger: &str, enabled: bool) -> Auto
         approval: None,
         action: if id == "a4" { "none".into() } else { "bubble".into() },
         created_by: if id == "a4" { "agent:ghost".into() } else { "user".into() },
+        device: None,
+        device_name: None,
     }
 }
 

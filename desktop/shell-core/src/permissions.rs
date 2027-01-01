@@ -350,7 +350,7 @@ pub struct ToolsSection {
 
 fn summary_of(row: &crate::device_tools::log::Row) -> String {
     let what = match (row.tool.as_str(), &row.command, &row.path, &row.detail) {
-        ("shell_run", Some(command), _, _) => {
+        ("shell_run" | "shell_exec", Some(command), _, _) => {
             let folder = row.cwd.as_deref().filter(|c| !c.is_empty()).map(|c| format!(" in {c}")).unwrap_or_default();
             format!("ran {command}{folder}")
         }
@@ -364,7 +364,7 @@ fn summary_of(row: &crate::device_tools::log::Row) -> String {
     let end = match (row.ok, row.exit_code) {
         (false, _) => " (refused or failed)".to_string(),
         (true, Some(code)) => format!(" (exit {code})"),
-        (true, None) if row.tool == "shell_run" => " (running)".to_string(),
+        (true, None) if matches!(row.tool.as_str(), "shell_run" | "shell_exec") => " (running)".to_string(),
         (true, None) => String::new(),
     };
     text::clean(&format!("{what}{end}"))
