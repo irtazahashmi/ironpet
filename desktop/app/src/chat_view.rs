@@ -1778,6 +1778,33 @@ impl ChatView {
                     let detail = chosen.map(|c| c.detail.clone()).filter(|d| !d.is_empty() && !open);
                     let current = chosen.map(|c| c.label.clone()).unwrap_or_else(|| "Choose\u{2026}".into());
                     ix += 1;
+                    if let Some(text) = section.unavailable {
+                        // The row says why it cannot be used, and the tooltip says what the agent lacks.
+                        let tooltip = section.unavailable_tooltip.unwrap_or_default();
+                        panel = panel.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1p5()
+                                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(rgb(p.muted)).child(section.label))
+                                .child(
+                                    div()
+                                        .id(("section", ix))
+                                        .debug_selector(move || format!("chat-section-{label}"))
+                                        .flex()
+                                        .items_center()
+                                        .h(px(28.0))
+                                        .px_2p5()
+                                        .rounded(px(7.0))
+                                        .bg(crate::ui::popover_picker())
+                                        .text_size(crate::ui::tpx(13.0))
+                                        .text_color(rgb(p.muted))
+                                        .tooltip(ui::tooltip(tooltip))
+                                        .child(text),
+                                ),
+                        );
+                        continue;
+                    }
                     let row = div()
                                 .id(("section", ix))
                                 .debug_selector(move || format!("chat-section-{label}"))
@@ -1821,9 +1848,12 @@ impl ChatView {
                         if let Some(hint) = remote_hint {
                             choices = choices.child(div().px_2().py_1().child(ui::muted(hint).whitespace_normal()));
                         }
-                        for pick in &section.choices {
+                        for (position, pick) in section.choices.iter().enumerate() {
                             ix += 1;
                             let change = pick.change.clone();
+                            if position == 1 && section.divider_after_first {
+                                choices = choices.child(div().flex_none().h(px(1.0)).my_1().bg(ui::divider()));
+                            }
                             choices = choices.child(
                                 div()
                                     .id(("option", ix))
@@ -1881,7 +1911,8 @@ impl ChatView {
                                     .child(section.label),
                             )
                             .child(chips)
-                            .children(detail.map(ui::muted)),
+                            .children(detail.map(ui::muted))
+                            .children(section.help.map(|help| ui::muted(help).whitespace_normal())),
                     );
                 }
                 // The Mac's second card keeps this row after Mode: the switch, and what it does under it.
@@ -2541,6 +2572,7 @@ mod tests {
             folder: Some("/a/ironpet".into()),
             folder_label: "ironpet".into(),
             running: false,
+            ..Default::default()
         }
     }
 
