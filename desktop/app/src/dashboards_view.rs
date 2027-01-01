@@ -1363,7 +1363,7 @@ impl Render for DashboardsView {
         }
         let p = ui::palette();
         let notice = self.state.read(cx).connection_notice().unwrap_or_default();
-        let error = self.model.error().map(str::to_string);
+        let error = self.model.page_error().map(str::to_string);
         let body = self.open_page(window, cx);
         let overlay = self.overlay(window, cx);
         let status = error.clone().unwrap_or(notice);
@@ -1404,7 +1404,7 @@ impl Render for DashboardsView {
                             });
                         })
                         .top(px(42.0))
-                        .right(px(12.0))
+                        .right(px(ui::HEADER_PAD))
                     }),
             )
         } else {

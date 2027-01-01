@@ -3,7 +3,7 @@
 
 use gpui::{
     div, prelude::*, px, rgb, svg, Context, CursorStyle, Entity, Focusable, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Subscription, Window, WindowAppearance,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Subscription, Window,
 };
 use ironpet_shell_core::browse::Kind;
 use ironpet_shell_core::background::Chrome;
@@ -1196,11 +1196,8 @@ fn drop_line(style: gpui::StyleRefinement, from: usize, to: usize) -> gpui::Styl
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The palette is chosen before any screen below draws, so every view of this frame uses the same one.
-        let system_is_light = matches!(
-            window.appearance(),
-            WindowAppearance::Light | WindowAppearance::VibrantLight
-        );
-        ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
+        ui::set_theme_choice(self.state.read(cx).theme);
+        ui::follow_appearance(window);
         // The text size too: `tpx` reads the scale while the pages draw, and `text_sm`, `text_xs` and unsized text follow the rem.
         let scale = self.state.read(cx).text_size.scale();
         ui::set_text_scale(scale);
@@ -1938,6 +1935,25 @@ mod settings_dialog_tests {
                 assert!(lit(clicked, &mut vcx), "collapsed {collapsed}: {clicked} is highlighted");
                 assert!(!lit(other, &mut vcx), "collapsed {collapsed}: {other} is not");
             }
+        }
+    }
+
+    /// The second pet's row is picked, and the pets refresh with the same two pets several times: the pick stays.
+    #[gpui::test]
+    fn the_second_pet_stays_selected_across_pet_refreshes(cx: &mut TestAppContext) {
+        let (window, state, mut vcx) = open(cx);
+        let row = vcx.debug_bounds("pet-row-cat").expect("the second pet has a row");
+        vcx.simulate_click(row.center(), Modifiers::none());
+        vcx.run_until_parked();
+        for _ in 0..3 {
+            let pets = ironpet_shell_core::pet_chats::sidebar_pets(&[record("bunny", 1, "Bunny"), record("cat", 2, "Cat")]);
+            state.update(&mut vcx, |s, cx| s.apply(crate::backend::Update::Pets { pets, faces: Vec::new() }, cx));
+            vcx.run_until_parked();
+            let nav_pet = window.update(&mut vcx, |view, _, _| view.nav().pet().map(str::to_string)).unwrap();
+            assert_eq!(nav_pet.as_deref(), Some("cat"), "the nav keeps the second pet");
+            assert_eq!(state.read_with(&vcx, |s, _| s.pets.selected().map(str::to_string)).as_deref(), Some("cat"));
+            assert!(window.update(&mut vcx, |view, _, cx| view.pet_row_selected("cat", cx)).unwrap(), "its row stays lit");
+            assert!(vcx.debug_bounds("pet-row-bunny").is_some() && vcx.debug_bounds("pet-row-cat").is_some(), "both rows stay");
         }
     }
 

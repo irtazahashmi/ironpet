@@ -594,7 +594,7 @@ impl AutomationsView {
                     .py_1p5()
                     .rounded_md()
                     .cursor_pointer()
-                    .when(ix == picked, |r| r.bg(gpui::rgba(0xffffff26)))
+                    .when(ix == picked, |r| r.bg(crate::ui::field_hover_fill()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.log_pick = Some(id);
                         cx.notify();

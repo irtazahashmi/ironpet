@@ -4977,7 +4977,7 @@ impl SettingsView {
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .when(hovered, |c| c.bg(gpui::rgba(0xffffff14)))
+                    .when(hovered, |c| c.bg(crate::ui::hover_fill()))
                     .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                         if *over {
                             this.usage_hover = Some(index);

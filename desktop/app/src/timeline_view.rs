@@ -381,7 +381,7 @@ impl TimelineView {
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
             .cursor_pointer()
-            .hover(|s| s.bg(crate::ui::hover_fill()))
+            .hover(|s| s.bg(crate::ui::card_hover_fill()))
             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
             .child(
                 div()
