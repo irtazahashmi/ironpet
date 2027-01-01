@@ -251,6 +251,9 @@ pub struct View {
     /// not name owners.
     #[serde(default)]
     pub owner: Option<String>,
+    /// How many earlier requests the next one carries along. Absent from a server that does not count them.
+    #[serde(default, rename = "earlierRequests")]
+    pub earlier_requests: Option<i64>,
 }
 
 impl View {
@@ -266,6 +269,8 @@ impl View {
             flame_home: self.flame_home,
             wake_name: self.wake_name,
             owner: self.owner,
+            // A count of requests, not the run: the pet menu still says how many the agent remembers.
+            earlier_requests: self.earlier_requests,
             ..View::default()
         }
     }
@@ -486,6 +491,11 @@ impl AgentModel {
         self.view.mode_on
     }
 
+    /// How many earlier requests the next one carries along, when the server says.
+    pub fn earlier_requests(&self) -> Option<i64> {
+        self.view.earlier_requests
+    }
+
     /// What the desktop mode machine reads from the view.
     pub fn mode_view(&self) -> crate::desktop_mode::ModeView {
         crate::desktop_mode::ModeView {
@@ -615,6 +625,11 @@ impl Client {
             _ => json!({ "on": on }),
         };
         self.post::<serde_json::Value>("/v1/desktop-agent/mode", body).map(|_| ())
+    }
+
+    /// `POST /v1/desktop-agent/new-conversation`: the next request starts with no earlier ones, the pet menu's "New desktop conversation".
+    pub fn desktop_agent_new_conversation(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/desktop-agent/new-conversation", json!({})).map(|_| ())
     }
 
     /// `POST /v1/desktop-agent/task/stop`: the x on the task chip.
@@ -849,6 +864,22 @@ mod tests {
             ],
             "Open Settings sends nothing"
         );
+    }
+
+    #[test]
+    fn a_new_desktop_conversation_posts_to_its_route_and_the_count_of_earlier_requests_is_read_when_the_server_sends_it() {
+        let fake = serve(vec![(200, r#"{"cleared":true}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.desktop_agent_new_conversation().unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/desktop-agent/new-conversation HTTP/1.1");
+        assert_eq!(seen[0].body, "{}");
+        let mut model = AgentModel::new();
+        assert_eq!(model.earlier_requests(), None, "nothing is known before the first read");
+        model.apply(serde_json::from_str(r#"{"mode":"idle","earlierRequests":3}"#).unwrap());
+        assert_eq!(model.earlier_requests(), Some(3));
+        model.apply(serde_json::from_str(r#"{"mode":"idle"}"#).unwrap());
+        assert_eq!(model.earlier_requests(), None, "an older server sends no count");
     }
 
     #[test]

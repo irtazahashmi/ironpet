@@ -29,6 +29,8 @@ pub struct Windows {
     pub main: Option<WindowHandle<MainView>>,
     /// The menu of a right-click on the pet, while it is open.
     pub pet_menu: Option<WindowHandle<crate::pet_menu::PetMenuView>>,
+    /// The menu waits for the host's answer before it opens, so a second right-click in that time does not open another.
+    pub pet_menu_opening: bool,
 }
 
 /// Opens the main window on the item the target names, or raises it and switches it when it is open. Used by the tray, the hotkey,

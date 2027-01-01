@@ -561,6 +561,15 @@ impl MainView {
         if target == Target::DesktopAgent {
             self.screens.settings.update(cx, |v, cx| v.open_desktop_agent_tab(cx));
         }
+        if target == Target::Meetings {
+            // The pet menu asked for a start: Settings shows Meetings and presses Start, as the Start buttons do.
+            if let Some(app) = self.state.update(cx, |s, _| s.pending_meeting_start.take()) {
+                self.screens.settings.update(cx, |v, cx| v.open_meetings_and_start(app, cx));
+            }
+        }
+        if target == Target::ScreenSettings {
+            self.screens.settings.update(cx, |v, cx| v.open_screen_tab(cx));
+        }
         if target == Target::Notifications {
             if let Some(id) = self.state.update(cx, |s, _| s.pending_notification.take()) {
                 self.screens.notifications.update(cx, |v, cx| v.show(id, cx));

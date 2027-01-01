@@ -98,6 +98,11 @@ pub struct AppState {
     pub chat_requests: Vec<ChatRequest>,
     /// The notification a toast click asked to open. The Notifications screen takes it when it is shown.
     pub pending_notification: Option<String>,
+    /// The pet menu asked to start a meeting transcript (`Some(None)`) or a recording in the room (`Some(Some("room"))`). Settings takes
+    /// it when it opens on Meetings.
+    pub pending_meeting_start: Option<Option<&'static str>>,
+    /// What the pet menu last read from the host: which switches are on and whether capture is paused.
+    pub menu_host: ironpet_shell_core::pet_menu::HostFlags,
     /// What the person chose in Settings. The main window resolves it against the system appearance.
     pub theme: ThemeChoice,
     /// The Mac's Text size. The main window sets the scale of its pages from it on every frame.
@@ -157,6 +162,8 @@ impl AppState {
             voice_presses: Vec::new(),
             chat_requests: Vec::new(),
             pending_notification: None,
+            pending_meeting_start: None,
+            menu_host: Default::default(),
             theme: ThemeChoice::System,
             text_size: TextSize::Medium,
             auto_hide: false,
@@ -496,6 +503,7 @@ impl AppState {
         self.runtime_error = None;
         self.unpaired = false;
         self.chrome = Chrome::default();
+        self.menu_host = Default::default();
         self.counts = Badges::default();
         crate::phone::remember_host(&pairing.base_url);
         let _ = self.commands.send(Command::UsePairing(Box::new(pairing.clone())));

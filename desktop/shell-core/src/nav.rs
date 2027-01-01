@@ -120,7 +120,8 @@ impl NavItem {
             Target::Automations => Some(Self::Automations),
             Target::Notifications => Some(Self::Notifications),
             Target::Agents => Some(Self::Agents),
-            Target::Integrations | Target::DesktopAgent | Target::Settings => None,
+            Target::Screen => Some(Self::Screen),
+            Target::Integrations | Target::DesktopAgent | Target::Settings | Target::ScreenSettings | Target::Meetings => None,
         }
     }
 

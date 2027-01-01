@@ -240,6 +240,28 @@ pub fn press(host: &dyn RecorderHost) -> Pressed {
     }
 }
 
+/// What the pet menu's meeting row does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuPress {
+    /// No meeting records, so the app starts one through the start Settings, Meetings uses.
+    Start,
+    Stopped,
+    /// Meeting transcripts are off, so nothing happened.
+    Off,
+    Failed(String),
+}
+
+/// A pick of "Start meeting transcript\u{2026}" or "Stop meeting transcript": the recording meeting stops, and with none recording a
+/// meeting starts, which `press` alone never does.
+pub fn press_from_menu(host: &dyn RecorderHost) -> MenuPress {
+    match press(host) {
+        Pressed::NothingToStop => MenuPress::Start,
+        Pressed::Stopped => MenuPress::Stopped,
+        Pressed::Off => MenuPress::Off,
+        Pressed::Failed(e) => MenuPress::Failed(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +363,19 @@ mod tests {
             self.stops.set(self.stops.get() + 1);
             if self.refuse { Err("no meeting is being recorded".into()) } else { Ok(()) }
         }
+    }
+
+    #[test]
+    fn the_menu_row_starts_a_meeting_when_none_records_and_stops_the_one_that_does() {
+        let host = |enabled, recording, refuse| Recorder { enabled, recording, refuse, stops: Default::default() };
+        let idle = host(true, false, false);
+        assert_eq!(press_from_menu(&idle), MenuPress::Start, "nothing records, so a recording starts");
+        assert_eq!(idle.stops.get(), 0);
+        let recording = host(true, true, false);
+        assert_eq!(press_from_menu(&recording), MenuPress::Stopped);
+        assert_eq!(recording.stops.get(), 1);
+        assert_eq!(press_from_menu(&host(false, false, false)), MenuPress::Off);
+        assert_eq!(press_from_menu(&host(true, true, true)), MenuPress::Failed("no meeting is being recorded".into()));
     }
 
     #[test]
