@@ -62,16 +62,18 @@ global-hotkey = "=0.11.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The tray icon on Linux: StatusNotifierItem over D-Bus, in pure Rust. It needs no system library.
 ksni = { version = "=0.3.9", features = ["blocking"] }
+# The RemoteDesktop portal (the keyboard of the desktop tools on Wayland) needs the screencast feature to build. It opens no stream.
 # The XDG GlobalShortcuts portal, for Wayland. It talks D-Bus in pure Rust and needs no system library. GPUI already enables the
 # async-io feature of ashpd, and ashpd refuses both runtimes at once, so this uses async-io too. zbus runs its own reactor thread, and
 # the tokio runtime below only drives the portal thread's futures.
-ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts", "screenshot"] }
+ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts", "screenshot", "screencast", "remote_desktop"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "macros"] }
 futures-util = { version = "0.3", default-features = false }
 # The notification tool shows a notification over D-Bus (zbus 6, already in the lock for the portal and the tray), with no system library.
 notify-rust = { version = "=4.19.0", default-features = false, features = ["z"] }
-# The screen tool on X11 reads the root window with GetImage. Pure Rust, already in the lock through GPUI. RandR lists the monitors.
-x11rb = { version = "0.13", default-features = false, features = ["randr", "screensaver"] }
+# The screen tool on X11 reads the root window with GetImage. Pure Rust, already in the lock through GPUI. RandR lists the monitors. XTest sends
+# the keys and clicks of the desktop tools.
+x11rb = { version = "0.13", default-features = false, features = ["randr", "screensaver", "xtest"] }
 # Screen history reads windows through AT-SPI. The proxies and zbus 5 are already in the lock through GPUI's accessibility support, and
 # the app needs no system library for them. zbus 6 is the one the notification and the tray use, so this one is named apart.
 atspi-proxies = { version = "0.13", default-features = false }

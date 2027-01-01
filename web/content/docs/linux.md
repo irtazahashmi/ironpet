@@ -84,7 +84,28 @@ The switch **Screen** lets the agents of a server on another computer take a pic
 - **No portal.** On Wayland with no portal that answers, the tool is not listed, and the Screen block in Settings, Permissions says so. Install `xdg-desktop-portal` and the portal of your desktop, then restart ironpet.
 
 The switch **Connections on this computer** lets the agents of a server on another computer use the local-command MCP servers you added under Settings, Connections, On this computer. It is off until you turn it on for that server, and it is separate from the other two. With it on, the app starts each enabled server as your user in its own process group, and the agents call its tools with any arguments and no approval. Turning the switch off, unpairing and quitting stop the group with everything it started. A program that starts a new session (`setsid`) leaves the group. The program is found on the `PATH` of your login shell (`$SHELL -lc`), read once, since an app started from the desktop has a short one. The [Windows app page](/docs/windows/) has the rest.
-The switch **Desktop control**, which lets the agents of a server read and operate the apps on this computer, is not available on Linux yet. Settings, Permissions says so and shows no switch, and the server lists no desktop tool for this computer. The [Windows app page](/docs/windows/) describes it.
+
+
+### Desktop control
+
+The switch **Desktop control** lets the agents of a server on another computer read and operate the apps on this computer, with the nine `desktop_*` tools. It is off until you turn it on for that server, and it is separate from the other switches. The [Windows app page](/docs/windows/#let-the-servers-agents-read-and-operate-the-apps-on-this-computer) says what it allows, how refs work and what the log holds. What works on Linux depends on the session.
+
+| Session | Reading and pressing, typing, setting a value, focusing | `desktop_key` | `desktop_click` and `desktop_scroll` |
+|---|---|---|---|
+| X11 with a window manager that keeps the EWMH window list (GNOME on Xorg, KDE, Xfce, Cinnamon, MATE) | AT-SPI | XTest | XTest |
+| Wayland on GNOME or KDE Plasma 6 (the RemoteDesktop portal is there) | AT-SPI | The RemoteDesktop portal | Refused, with the reason below |
+| Wayland with no RemoteDesktop portal (Sway, Hyprland and others) | AT-SPI | Refused, with a text that names the missing portal | Refused, with the reason below |
+| No accessibility bus | No tool is listed | | |
+
+- **Reading and acting on elements** go through AT-SPI, the accessibility bus of the desktop, in every session. `desktop_snapshot` lists the roles AT-SPI names (`Button`, `Text`, `PasswordText`), with names and values. `desktop_press` runs the element's click, press, activate or jump action. `desktop_set_value` sets the text of an editable field or the number of a slider. `desktop_type` inserts at the caret, and sends key events when the field has no text interface. `desktop_focus` gives an element the keyboard focus. An app that does not answer within 2 seconds fails that call.
+- **X11.** A key or a click first asks the window manager to bring the window to the front and waits up to a second for it. Keys and clicks go through the XTest extension to the window in front. A click moves the pointer to the point, presses and releases the button, and puts the pointer back where it was.
+- **Wayland keys.** The first time you turn Desktop control on, or the first `desktop_key` arrives, the desktop's RemoteDesktop portal asks the person at this computer to allow the keyboard. The app keeps the portal's restore token in `remote-desktop-token` in the app's data folder, so after a restart of the app it does not ask again. If the portal does not accept the token (an older portal, or a grant you revoked), the app drops it and asks again. Where the portal is older than version 2, the grant lasts only while the app runs. A `desktop_key` call while the prompt is open waits up to 25 seconds, then fails with a text that says to allow it on this computer.
+- **Wayland pointer.** Wayland does not let a program aim the pointer, so `desktop_click` and `desktop_scroll` are refused with "Wayland does not let ironpet aim the pointer, so it cannot click or scroll there. Use desktop_press on a ref instead." Windows have no position on Wayland either, so an agent cannot aim at a point.
+- **Bringing a window to front on Wayland.** Wayland does not let ironpet raise another app's window. A call passes when the window is in front already, or after ironpet asked the app to take the focus. Otherwise it fails and asks the person to bring the window to the front on this computer.
+- **Chromium and Electron apps.** Chromium, Chrome, and apps built on Electron publish no accessibility tree until accessibility is turned on for them, for example by starting them with `--force-renderer-accessibility`. ironpet never changes an accessibility setting, so those windows show little or nothing.
+- **No accessibility bus.** The Desktop control block in Settings, Permissions says "This session has no accessibility bus, so ironpet cannot read or operate other apps." and has no switch. The server lists no desktop tool for this computer.
+- **What is never read.** Password fields (`PasswordText`) are listed with no value, and their text is never asked for. Keys and typed text are refused while the keyboard focus is in one. Password managers such as KeePassXC, ironpet's own windows, private browser windows and the pages of blocked hosts are refused before anything is read or sent. A browser's address comes from the `DocURI` of its web document.
+- **The voice agent.** The desktop app on Linux has no voice agent yet, so Settings, Desktop agent says it is not available on Linux.
 
 ### Screen history of this computer
 
