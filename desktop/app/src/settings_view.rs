@@ -1499,7 +1499,8 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .child(content)
-                    .child(ui::pinned(ui::view_header(self.tab.label()))),
+                    // The dialog's own fill sits under the bar's faint veil, so rows that scroll under the title do not show through it.
+                    .child(ui::pinned(div().bg(ui::dialog_bg()).child(ui::view_header(self.tab.label())))),
             )
             .children(sheet)
             .children(remove_sheet)
