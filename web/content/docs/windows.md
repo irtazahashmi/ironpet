@@ -249,6 +249,12 @@ The button unpacks the zip into `.update-new` inside the app's folder, stops the
 - **A folder you cannot write to.** In a folder such as `C:\Program Files`, the button says "ironpet cannot write to <folder>" and shows **Open the download page**. Nothing is stopped or moved. Unzip the new version to a folder of your own instead.
 - **SmartScreen.** The zip is signed with the update key, not with a certificate that Windows trusts, so Windows can still warn about the new `ironpet.exe` the first time it runs. Choose "More info", then "Run anyway". The app does not move itself to another folder and has no installer program.
 
+## Terminals and coding agents on a Windows server
+
+A server on Windows runs a [dashboard](/docs/dashboards/)'s terminal in a ConPTY, which needs Windows 10 version 1809 or newer. On an older Windows the card says the terminal is not available. The shell starts in your user folder, takes what you type, follows the size of the card and shows UTF-8, so umlauts and box drawing characters come out right. It is PowerShell by default. Set `terminal.windowsShell` to `"cmd"` in `config.json` to use `cmd.exe`, where `%name%` in an argument expands. Closing the card ends the shell and every program it started within about 2 seconds, and a program that keeps the output busy, such as one that prints 50 MB at once, does not drop the connection.
+
+The server also shows the coding agents you watch, as the Mac does. It installs `ironpet-hook.exe` in `%LOCALAPPDATA%\IronPet\bin` and adds it to the config of each agent you turn on in Settings, General. [Agents](/docs/agents/) lists the files and the command each agent gets. Jumping from a session to its terminal window does not work on Windows, and the server does not read a Windows terminal of another computer.
+
 ## What is not in this version
 
 Signing the Windows installer, and notifications that open the right window on a Mac, come later.

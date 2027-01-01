@@ -7,7 +7,7 @@ order: 4
 
 Your pet watches the coding agents you start yourself and shows you which ones need you. Sessions report to it through hooks, and the Agents section of the ironpet window lists every one, most urgent first.
 
-**Systems.** Hooks for the agents you choose are installed by the Mac app and by the server on macOS and Linux, so sessions show on the pet. Windows has no hooks, because the hook script is a shell script, so the pet does not show agent sessions there. Jumping to a session's terminal works on macOS only, for iTerm2 and Terminal.
+**Systems.** Hooks for the agents you choose are installed by the Mac app and by the server on macOS, Linux and Windows, so sessions show on the pet. On Windows the hook is a program, `ironpet-hook.exe`, and the server installs hooks only when that file sits next to `IronPetHost.exe`, as it does in the download. Jumping to a session's terminal works on macOS only, for iTerm2 and Terminal.
 
 ## Which agents
 
@@ -15,7 +15,7 @@ ironpet can watch Cursor (IDE and CLI), Claude Code, Codex, Gemini CLI, GitHub C
 
 ## How watching works
 
-When you turn on watching for an agent, ironpet adds a small hook to that agent's own config. The hook calls `~/.ironpet/bin/ironpet-hook`, which reports the session's status to ironpet over `127.0.0.1` with a token.
+When you turn on watching for an agent, ironpet adds a small hook to that agent's own config. The hook calls `~/.ironpet/bin/ironpet-hook`, which reports the session's status to ironpet over `127.0.0.1` with a token. On Windows the hook is `%LOCALAPPDATA%\IronPet\bin\ironpet-hook.exe`, and the server copies it there from the folder of `IronPetHost.exe` whenever the two differ. The paths in the table below are relative to your user folder (`%USERPROFILE%` on Windows).
 
 | File | Agent |
 | --- | --- |
@@ -27,6 +27,8 @@ When you turn on watching for an agent, ironpet adds a small hook to that agent'
 | `~/.pi/agent/extensions/ironpet.ts` | Pi (a file ironpet owns) |
 
 ironpet backs up each config it edits next to the original as `*.ironpet-backup`. Turning off watching for an agent removes its hook.
+
+On Windows each agent gets the command in the form it runs there. Claude Code and Cursor run `"C:/Users/you/AppData/Local/IronPet/bin/ironpet-hook.exe" claude Stop`, a quoted path with forward slashes, which Git Bash and `cmd.exe` both read. Codex gets the same command in `command` and in `commandWindows`, the field it reads on Windows. GitHub Copilot gets a `powershell` entry, `& 'C:/.../ironpet-hook.exe' copilot agentStop`, instead of `bash`. Gemini CLI gets the quoted path, and the Pi extension starts the program directly. The hook is a program and not a script, so it starts fast and needs no PowerShell, Git Bash or WSL. If an agent runs hook commands in a shell that reads the quoted form differently (Claude Code without Git Bash runs them in PowerShell), its sessions do not show, and nothing else breaks.
 
 Hooks never slow down or block an agent: they have a one-second timeout and always succeed. They only report sessions you started yourself. A chat that ironpet runs for you over ACP sets `IRONPET_ACP_RUN=1`, and the hook skips it, so it isn't listed twice.
 
