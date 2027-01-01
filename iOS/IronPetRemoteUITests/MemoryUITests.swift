@@ -45,8 +45,10 @@ final class MemoryUITests: XCTestCase {
         server.syncLog.addMemoryPage(id: "e-maya", type: "person", name: "Maya Chen", ref: "page_9594cc")
         openMemory()
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'memory-row-'"))
-        XCTAssertTrue(rows.firstMatch.appears(timeout: 20), "the synced pages are listed")
-        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.firstMatch.appears(timeout: 20), "the server's pages are listed")
+        // The server answers, so the list is the server's own pages. The cached copy shows only when it does not (`OfflineUITests`).
+        XCTAssertTrue(row("Lighthouse").appears(timeout: 10))
+        XCTAssertTrue(row("Maya Chen").appears(timeout: 10))
         XCTAssertFalse(app.staticTexts["memory-count"].exists, "the list shows no count label")
         attach("memory-list")
         app.buttons["memory-add"].tap()
@@ -55,8 +57,8 @@ final class MemoryUITests: XCTestCase {
         attach("memory-add-note")
         app.buttons["memory-note-cancel"].tap()
         XCTAssertTrue(app.buttons["memory-add"].appears(timeout: 10), "Cancel returns to the list")
-        XCTAssertTrue(row("IronPet launch").appears(timeout: 10))
-        row("IronPet launch").tap()
+        XCTAssertTrue(row("Lighthouse").appears(timeout: 10))
+        row("Lighthouse").tap()
         XCTAssertTrue(app.navigationBars["Memory"].vanishes(timeout: 10), "the page opens over the list")
         attach("memory-page")
     }

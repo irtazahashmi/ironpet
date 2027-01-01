@@ -138,6 +138,27 @@ final class OfflineUITests: XCTestCase {
         XCTAssertTrue(pollUntil(timeout: 10) { self.any("done-s-water").label == "Reopen" }, "the finished task shows ticked, with a Reopen checkbox")
         XCTAssertTrue(task("Water the plants").exists, "the finished task stays in the list, crossed out")
 
+        // A note added to a page while the server is away shows at once. Three edits wait now, and Settings says so.
+        openMore("more-memory")
+        let add = app.buttons["memory-add"]
+        XCTAssertTrue(add.becomesHittable(timeout: 10), "Memory has an Add button")
+        add.tap()
+        let noteTitle = app.textFields["memory-title-field"]
+        XCTAssertTrue(noteTitle.appears(timeout: 10))
+        noteTitle.tap()
+        noteTitle.typeText("Oslo trip")
+        let note = app.descendants(matching: .any)["memory-note-field"]
+        note.tap()
+        note.typeText("Pack the charger")
+        app.buttons["memory-note-save"].tap()
+        XCTAssertTrue(app.buttons["memory-note-save"].vanishes(timeout: 10), "the note form closes")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        openMore("more-settings")
+        let status = any("server-status")
+        var scrolls = 0
+        while !status.isHittable, scrolls < 6 { app.swipeUp(); scrolls += 1 }
+        XCTAssertTrue(pollUntil(timeout: 20) { status.label.contains("Offline, 3 changes waiting") }, "Settings says \(status.label)")
+
         relaunch()
         openTab("Inbox")
         XCTAssertTrue(task("Call the plumber").appears(timeout: 20), "the new task is still there after another relaunch")
@@ -149,17 +170,19 @@ final class OfflineUITests: XCTestCase {
         // S3: the server comes back on the same port. Each edit arrives once as an API call, within the 60 s timer, without a tap.
         XCTAssertNoThrow(try server.start(), "the server starts again on its port")
         let deadline = Date().addingTimeInterval(120)
-        while Date() < deadline, calls("POST /v1/suggestions/manual") == 0 || calls("POST /v1/suggestions/s-water/accept") == 0 {
+        while Date() < deadline, calls("POST /v1/suggestions/manual") == 0 || calls("POST /v1/suggestions/s-water/accept") == 0 || calls("POST /v1/memory/facts") == 0 {
             usleep(1_000_000)
         }
         XCTAssertEqual(calls("POST /v1/suggestions/manual"), 1, "the new task reached the server once")
         XCTAssertEqual(calls("POST /v1/suggestions/s-water/accept"), 1, "the done task reached the server once")
+        XCTAssertTrue(pollUntil(timeout: 60) { self.calls("POST /v1/memory/facts") == 1 }, "the note reached the server once")
         XCTAssertEqual(calls("POST /v1/sync/push"), 0, "the phone pushes nothing")
         XCTAssertTrue(server.requests.allSatisfy { $0.headers["x-ironpet-node"] == nil }, "the phone sends no node id")
         // A later run has nothing to send, so no call shows twice.
         sleep(65)
         XCTAssertEqual(calls("POST /v1/suggestions/manual"), 1, "the new task was not sent again")
         XCTAssertEqual(calls("POST /v1/suggestions/s-water/accept"), 1, "the done task was not sent again")
+        XCTAssertEqual(calls("POST /v1/memory/facts"), 1, "the note was not sent again")
         XCTAssertTrue(any("network-strip").vanishes(timeout: 30), "the strip hides once the server answers")
     }
 }

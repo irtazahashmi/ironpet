@@ -51,9 +51,9 @@ final class DashboardApprovalLocalOnlyTests: XCTestCase {
 
     private func pair(_ client: IronPetClient) async throws -> (DashboardsModel, DashboardViewModel) {
         let agent = try syncedPhone()
-        let list = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
+        // The list reads the phone's copy, because its own server does not answer. The host that runs the dashboard is `client`.
+        let list = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
         list.local = LocalDashboards(database: agent.database)
-        list.localOnly = true
         list.hostClient = { _ in client }
         let model = DashboardViewModel(id: "work", client: client, events: NoEvents(), onUnauthorized: {})
         model.local = LocalDashboards(database: agent.database)

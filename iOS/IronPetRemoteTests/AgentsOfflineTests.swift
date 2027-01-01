@@ -59,7 +59,6 @@ final class AgentsOfflineTests: XCTestCase {
     private func model(_ agent: StandaloneAgentModel, node: String?, actions: IronPetClient?) -> AgentsModel {
         let model = AgentsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
         model.local = LocalCodingSessions(database: agent.database, node: { node })
-        model.localOnly = true
         model.actions = actions
         return model
     }
@@ -73,7 +72,6 @@ final class AgentsOfflineTests: XCTestCase {
         XCTAssertTrue(model.loaded)
         XCTAssertEqual(model.needsInput.map(\.id), ["s-needs"])
         XCTAssertEqual(model.finished.map(\.id), ["s-done"])
-        XCTAssertNil(model.lastError, "the list never asked the Mac")
         let detail = await model.detail("s-needs")
         XCTAssertEqual(detail?.detail, "Allow npm test?")
     }

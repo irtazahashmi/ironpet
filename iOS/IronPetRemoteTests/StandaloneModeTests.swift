@@ -108,7 +108,6 @@ final class StandaloneModeTests: XCTestCase {
         let model = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
         let queue = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test")
         model.local = LocalMemorySource(memory: agent.memory, edits: PhoneEdits(database: agent.database, queue: queue))
-        model.localOnly = true
         // The page came from the server's last pull. The phone cannot create a page, only add notes to one.
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")
         await model.reload()

@@ -109,7 +109,6 @@ final class MockMacSyncTests: XCTestCase {
 
         let model = MemoryModel(client: IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x"), events: NoEvents(), onUnauthorized: {})
         model.local = source
-        model.localOnly = true
         model.query = "ferry"
         await model.reload()
         XCTAssertEqual(model.list?.pages.map(\.name), ["Oslo trip"], "the Memory screen searches the phone's copy")

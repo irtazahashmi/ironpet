@@ -21,7 +21,7 @@ struct PetView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     hero
-                    if model.pet == nil, model.localOnly, model.loaded {
+                    if model.pet == nil, model.showsLocal, model.loaded {
                         Text(PetModel.notSynced).foregroundStyle(.secondary).accessibilityIdentifier("pet-not-synced")
                     }
                     ForEach(model.bubbles) { BubbleCard(bubble: $0, model: model) }
@@ -202,7 +202,7 @@ struct TodayList: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("today-kind")
-            if model.today == nil, model.localOnly, model.loaded {
+            if model.today == nil, model.showsLocal, model.loaded {
                 Text(TodayModel.notSynced).foregroundStyle(.secondary).accessibilityIdentifier("today-not-synced")
             }
             if let today = model.today {

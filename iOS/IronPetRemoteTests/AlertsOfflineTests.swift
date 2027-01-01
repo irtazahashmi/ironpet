@@ -56,7 +56,6 @@ final class AlertsOfflineTests: XCTestCase {
     private func model(_ agent: StandaloneAgentModel, node: String?, actions: IronPetClient?) -> AlertsModel {
         let model = AlertsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
         model.local = PhoneAlerts(database: agent.database, queue: PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test"), node: { node })
-        model.localOnly = true
         model.actions = actions
         return model
     }
@@ -71,7 +70,6 @@ final class AlertsOfflineTests: XCTestCase {
         XCTAssertTrue(model.loaded)
         XCTAssertEqual(Set(model.alerts.map(\.id)), ["al-ci", "al-pr"])
         XCTAssertEqual(model.alerts.first { $0.id == "al-ci" }?.title, "Build 42")
-        XCTAssertNil(model.lastError, "the list never asked the Mac")
 
         let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "alerts-offline-\(UUID().uuidString)")!), directory: directory)
         let again = self.model(relaunched, node: mac, actions: unreachable)
@@ -117,7 +115,6 @@ final class AlertsOfflineTests: XCTestCase {
         await model.reload()
         await model.dismiss(try XCTUnwrap(model.alerts.first { $0.id == "al-ci" }))
         XCTAssertEqual(model.alerts.map(\.id), ["al-pr"])
-        XCTAssertNil(model.lastError)
         XCTAssertTrue(try agent.database.changes().filter { $0.op == .delete }.isEmpty, "the phone writes nothing into the change log")
         let queue = PhoneEditQueue(url: PhoneEditQueue.fileURL(in: directory), pairing: "test")
         XCTAssertEqual(queue.pending.map(\.kind), [.dismissAlert])

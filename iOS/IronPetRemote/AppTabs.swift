@@ -1,9 +1,9 @@
 import IronPetKit
 import SwiftUI
 
-/// The tabs of a paired phone. Inbox, Memory, Automations, Dashboards and Meetings read the phone's own database, which the sync with the
-/// server keeps current, so they open with the server away. A chat is a session of the server, or a synced one shown read-only. The
-/// server's own screens (`MacLiveScreens`: the pet, Screen text and the server's settings) are read while the server answers.
+/// The tabs of a paired phone. Pet, Inbox, Memory, Automations, Dashboards, Agents, Alerts and Today read the server through the client of
+/// `MacLiveScreens`. They read the phone's database, which the sync with the server keeps current, only when the server does not answer
+/// and while edits wait in the queue. Meetings read the database. A chat is a session of the server, or a synced one shown read-only.
 struct AppTabs: View {
     let model: AppModel
     let phone: PhoneCore
@@ -13,11 +13,11 @@ struct AppTabs: View {
     @State private var memory: MemoryModel
     @State private var automations: AutomationsModel
     @State private var dashboards: DashboardsModel
-    /// The coding sessions of the paired Mac, from the phone's database. Mark as seen and Ask Ghost still go to the Mac.
+    /// The coding sessions of the paired Mac.
     @State private var agents: AgentsModel
-    /// The alerts of the paired Mac, from the phone's database. Dismissing works offline, and Ask Ghost still goes to the Mac.
+    /// The alerts of the paired Mac. Dismissing works offline.
     @State private var alerts: AlertsModel
-    /// The brief and the recap of the paired Mac, from the phone's database.
+    /// The brief and the recap of the paired Mac.
     @State private var today: TodayModel
     /// The paired Mac's live screens.
     @State private var live: MacLiveScreens
@@ -27,51 +27,15 @@ struct AppTabs: View {
         self.model = model
         self.phone = phone
         phone.sync.queue.use(pairing: StandaloneSync.key(pairing))
-        // Nothing here talks to a computer: the models have no client of their own to use and read the phone's data.
-        let client = Self.inertClient
-        let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
-        inbox.local = LocalInboxSource(database: phone.agent.database, edits: phone.sync.edits)
-        inbox.localOnly = true
-        _inbox = State(initialValue: inbox)
-        let memory = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
-        memory.local = LocalMemorySource(memory: phone.agent.memory, edits: phone.sync.edits)
-        memory.localOnly = true
-        _memory = State(initialValue: memory)
-        let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        automations.local = LocalAutomations(database: phone.agent.database)
-        automations.localOnly = true
-        _automations = State(initialValue: automations)
-        let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        dashboards.local = LocalDashboards(database: phone.agent.database)
-        dashboards.localOnly = true
-        let pairings = { [weak sync = phone.sync] in sync?.pairings ?? [] }
-        dashboards.hostClient = { DashboardHostRoute.resolve(host: $0.host, hostName: $0.hostName, pairings: pairings()).client }
-        _dashboards = State(initialValue: dashboards)
-        let agents = AgentsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
-        // A pairing made before node ids were exchanged learns its Mac's node at the first sync, so the node is read at each load.
-        let macNode: () -> String? = { [weak sync = phone.sync] in
-            sync?.pairings.first { $0.deviceID == pairing.deviceID }?.nodeID ?? pairing.nodeID
-        }
-        agents.local = LocalCodingSessions(database: phone.agent.database, node: macNode)
-        agents.localOnly = true
-        _agents = State(initialValue: agents)
-        let alerts = AlertsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
-        alerts.local = PhoneAlerts(database: phone.agent.database, queue: phone.sync.queue, node: macNode)
-        alerts.localOnly = true
-        _alerts = State(initialValue: alerts)
-        let today = TodayModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
-        today.local = LocalToday(database: phone.agent.database, node: macNode)
-        today.localOnly = true
-        _today = State(initialValue: today)
-        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: phone.agent.database,
-                                  recordings: phone.agent.recordings, node: macNode)
-        let resolveName: () -> String = { [weak phone] in Self.petName(live: live, phone: phone) }
-        agents.petName = resolveName
-        alerts.petName = resolveName
-        automations.petName = resolveName
-        agents.actions = live.client
-        alerts.actions = live.client
-        _live = State(initialValue: live)
+        let models = PairedTabModels(model: model, phone: phone, pairing: pairing)
+        _inbox = State(initialValue: models.inbox)
+        _memory = State(initialValue: models.memory)
+        _automations = State(initialValue: models.automations)
+        _dashboards = State(initialValue: models.dashboards)
+        _agents = State(initialValue: models.agents)
+        _alerts = State(initialValue: models.alerts)
+        _today = State(initialValue: models.today)
+        _live = State(initialValue: models.live)
         // A paired phone chats with its Mac until the person picks another place in the Chats list. The Mac's own chat opens through the
         // same path as a chat started from that list, so a message waiting in its outbox goes out when the Mac answers.
         _tab = State(initialValue: AppTab.resolved(model.lastTab, tracksAgents: true))
@@ -90,7 +54,7 @@ struct AppTabs: View {
     /// The name of the pet for texts: the Mac's pet, else the synced record, else the last name the phone saw.
     private var petName: String { Self.petName(live: live, phone: phone) }
 
-    private static func petName(live: MacLiveScreens, phone: PhoneCore?) -> String {
+    fileprivate static func petName(live: MacLiveScreens, phone: PhoneCore?) -> String {
         PetDisplayName.resolve(mac: live.pet.pet?.name, synced: phone?.agent.recordedPetName, lastKnown: PetSnapshotStore.load()?.name, paired: true)
     }
 
@@ -224,6 +188,66 @@ struct AppTabs: View {
         if target.type == .session { agents.pendingDetail = target.id }
         if let destination = MoreDestination.destination(for: target), let mapped = AppMoreDestination(destination) { morePath = NavigationPath([mapped]) }
         tab = next
+    }
+}
+
+/// The models of a paired phone's tabs, all built on the one client and the one event socket of `MacLiveScreens`. `AppTabs` holds them in
+/// `State`; the tests build them the same way.
+@MainActor
+struct PairedTabModels {
+    let inbox: InboxModel
+    let memory: MemoryModel
+    let automations: AutomationsModel
+    let dashboards: DashboardsModel
+    let agents: AgentsModel
+    let alerts: AlertsModel
+    let today: TodayModel
+    let live: MacLiveScreens
+
+    init(model: AppModel, phone: PhoneCore, pairing: PairedDevice) {
+        // A pairing made before node ids were exchanged learns its Mac's node at the first sync, so the node is read at each load.
+        let macNode: () -> String? = { [weak sync = phone.sync] in
+            sync?.pairings.first { $0.deviceID == pairing.deviceID }?.nodeID ?? pairing.nodeID
+        }
+        // Every tab reads the server through the client of `live`, and they share its one event socket. The phone's database is the cache:
+        // a tab reads it when the server does not answer, and while edits wait in the queue.
+        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: phone.agent.database,
+                                  recordings: phone.agent.recordings, node: macNode)
+        let (client, events, network) = (live.client, live.events, live.network)
+        let unauthorized: () -> Void = { [weak model] in model?.handleUnauthorized() }
+        let waiting: () -> Bool = { [weak queue = phone.sync.queue] in (queue?.count ?? 0) > 0 }
+        let resolveName: () -> String = { [weak phone] in AppTabs.petName(live: live, phone: phone) }
+        let inbox = InboxModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        inbox.local = LocalInboxSource(database: phone.agent.database, edits: phone.sync.edits)
+        inbox.hasWaitingEdits = waiting
+        self.inbox = inbox
+        let memory = MemoryModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        memory.local = LocalMemorySource(memory: phone.agent.memory, edits: phone.sync.edits)
+        memory.hasWaitingEdits = waiting
+        self.memory = memory
+        let automations = AutomationsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        automations.local = LocalAutomations(database: phone.agent.database)
+        automations.petName = resolveName
+        self.automations = automations
+        let dashboards = DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        dashboards.local = LocalDashboards(database: phone.agent.database)
+        let pairings = { [weak sync = phone.sync] in sync?.pairings ?? [] }
+        dashboards.hostClient = { DashboardHostRoute.resolve(host: $0.host, hostName: $0.hostName, pairings: pairings()).client }
+        self.dashboards = dashboards
+        let agents = AgentsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        agents.local = LocalCodingSessions(database: phone.agent.database, node: macNode)
+        agents.petName = resolveName
+        self.agents = agents
+        let alerts = AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        alerts.local = PhoneAlerts(database: phone.agent.database, queue: phone.sync.queue, node: macNode)
+        alerts.hasWaitingEdits = waiting
+        alerts.petName = resolveName
+        self.alerts = alerts
+        let today = TodayModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        today.local = LocalToday(database: phone.agent.database, node: macNode)
+        today.hasWaitingEdits = waiting
+        self.today = today
+        self.live = live
     }
 }
 

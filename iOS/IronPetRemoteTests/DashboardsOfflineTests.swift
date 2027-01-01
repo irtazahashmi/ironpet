@@ -74,18 +74,14 @@ final class DashboardsOfflineTests: XCTestCase {
         let agent = try syncedPhone(view: tree("Build is green"))
         let list = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
         list.local = LocalDashboards(database: agent.database)
-        list.localOnly = true
         await list.reload()
         XCTAssertEqual(list.dashboards.map(\.title), ["Work"])
         XCTAssertTrue(list.showsLocal)
-        XCTAssertNil(list.lastError, "the list never asked a Mac")
         let one = DashboardViewModel(id: "work", client: unreachable, events: NoEvents(), onUnauthorized: {})
         one.local = LocalDashboards(database: agent.database)
-        one.localOnly = true
         await one.reload()
         XCTAssertNotNil(one.view)
         XCTAssertTrue(one.showsLocal)
-        XCTAssertNil(one.lastError)
     }
 
     func testWithoutASyncedCopyTheListStaysEmptyWhenTheMacIsOff() async throws {

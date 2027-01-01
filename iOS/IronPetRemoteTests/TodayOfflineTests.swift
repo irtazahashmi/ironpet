@@ -55,7 +55,6 @@ final class TodayOfflineTests: XCTestCase {
     private func model(_ agent: StandaloneAgentModel, node: String?, health: NetworkHealth? = nil) -> TodayModel {
         let model = TodayModel(client: unreachable, events: NoEvents(), network: health, onUnauthorized: {})
         model.local = LocalToday(database: agent.database, node: { node })
-        model.localOnly = true
         return model
     }
 
@@ -68,7 +67,6 @@ final class TodayOfflineTests: XCTestCase {
         await model.reload()
         XCTAssertTrue(model.loaded)
         XCTAssertEqual(model.today, brief())
-        XCTAssertNil(model.lastError, "the list never asked the Mac")
         model.kind = .recap
         await model.reload()
         XCTAssertEqual(model.today, recap())
@@ -141,7 +139,6 @@ final class TodayOfflineTests: XCTestCase {
         await model.reload()
         XCTAssertNil(model.today)
         XCTAssertTrue(model.loaded)
-        XCTAssertNil(model.lastError)
     }
 
     // MARK: S4

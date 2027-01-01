@@ -27,9 +27,8 @@ final class InboxModel: SocketModel {
     @ObservationIgnored var calendar: Calendar = .current
     /// Ids the person has finished or removed. A read that was already in flight when they did it must not bring them back.
     @ObservationIgnored private var hidden: Set<String> = []
-    /// The phone's own inbox, which the phone's tabs read (`localOnly`). The "Mac did not answer" fallback to it stays until the demo moves onto the local database; the demo is never offline.
+    /// The phone's cache of the inbox. It shows when the server does not answer and while edits wait in the queue, so they show at once.
     @ObservationIgnored var local: LocalInboxSource?
-    @ObservationIgnored var localOnly = false
     @ObservationIgnored private var showsLocal = false
 
     override func reload() async {
@@ -38,7 +37,8 @@ final class InboxModel: SocketModel {
     }
 
     private func readItems() async {
-        if localOnly, let local {
+        // Edits that wait in the queue are in the cache and not on the server yet, whose list would leave them out.
+        if let local, hasWaitingEdits() {
             showsLocal = true
             items = await local.items().filter { !hidden.contains($0.id) }
             loaded = true
@@ -55,9 +55,10 @@ final class InboxModel: SocketModel {
         }
         guard let list else {
             // The Mac did not answer. The screen shows what the phone has, and the Mac's items come back when it answers.
-            if let local, lastError.map(RequestRetry.isTransient) ?? false {
+            if let local, couldNotReach {
                 showsLocal = true
                 items = await local.items().filter { !hidden.contains($0.id) }
+                loaded = true
             }
             return
         }
@@ -79,7 +80,7 @@ final class InboxModel: SocketModel {
         }
     }
 
-    private var usesLocal: Bool { (localOnly || showsLocal) && local != nil }
+    private var usesLocal: Bool { showsLocal && local != nil }
 
     /// The items that show under the current label filter.
     var shownItems: [RemoteSuggestion] { RemoteSuggestion.filter(items, label: labelFilter) }
@@ -136,16 +137,31 @@ final class InboxModel: SocketModel {
         do { _ = try form.validated(keepingDue: item?.due) } catch { return error.localizedDescription }
         errorMessage = nil
         let saved = await run { () async throws -> RemoteSuggestion in
-            // Over the phone's own copy (no computer, or the Mac does not answer) the form saves to the phone, and sync sends it later.
-            let backend: any InboxEditBackend = (self.localOnly || self.showsLocal) ? (self.local?.editor ?? self.editor) : self.editor
-            if let item { return try await backend.editItem(id: item.id, form) }
-            return try await backend.addItem(form)
+            // Over the phone's cache (the server does not answer) the form saves to the phone, and the queue sends it later.
+            try await self.serverOrQueue({ try await Self.write(self.editor, form, item) }, { try await Self.write($0.editor, form, item) })
         }
         defer { errorMessage = nil }
         guard let saved else { return failureText(editing: item != nil) }
         hidden.remove(saved.id)
         if let index = items.firstIndex(where: { $0.id == saved.id }) { items[index] = saved } else { items.append(saved) }
         return nil
+    }
+
+    /// Sends a change to the server. While the cache shows, or when the server does not answer, it goes to the cache and the queue instead,
+    /// so it is not lost and sync sends it later.
+    private func serverOrQueue<T>(_ server: () async throws -> T, _ queued: (LocalInboxSource) async throws -> T) async throws -> T {
+        if usesLocal, let local { return try await queued(local) }
+        do {
+            return try await server()
+        } catch where RequestRetry.isTransient(error) && local != nil {
+            showsLocal = true
+            return try await queued(local!)
+        }
+    }
+
+    private static func write(_ backend: any InboxEditBackend, _ form: InboxForm, _ item: RemoteSuggestion?) async throws -> RemoteSuggestion {
+        if let item { return try await backend.editItem(id: item.id, form) }
+        return try await backend.addItem(form)
     }
 
     private func failureText(editing: Bool) -> String {
@@ -172,7 +188,7 @@ final class InboxModel: SocketModel {
         hidden.insert(item.id)
         visit.tick(item)
         do {
-            if usesLocal, let local { try await local.done(item.id) } else { try await client.acceptSuggestion(id: item.id) }
+            try await serverOrQueue({ try await client.acceptSuggestion(id: item.id) }, { try await $0.done(item.id) })
             network.reportAnswered()
             errorMessage = nil
         } catch ClientError.api(404, _, _) {
@@ -193,7 +209,7 @@ final class InboxModel: SocketModel {
         guard visit.isTicked(id) else { return }
         do {
             let back: RemoteSuggestion
-            if usesLocal, let local { back = try await local.reopen(id) } else { back = try await client.reopenSuggestion(id: id) }
+            back = try await serverOrQueue({ try await client.reopenSuggestion(id: id) }, { try await $0.reopen(id) })
             visit.reopened(oldID: id, newItem: back)
             hidden.remove(back.id)
             if !items.contains(where: { $0.id == back.id }) { items.append(back) }
@@ -223,7 +239,7 @@ final class InboxModel: SocketModel {
 
     /// Removes the item. It leaves the list at once.
     func remove(_ item: RemoteSuggestion) async {
-        await take(item) { if self.usesLocal, let local = self.local { try await local.remove(item.id) } else { try await self.client.rejectSuggestion(id: item.id) } }
+        await take(item) { try await self.serverOrQueue({ try await self.client.rejectSuggestion(id: item.id) }, { try await $0.remove(item.id) }) }
         await refreshResolved()
     }
 

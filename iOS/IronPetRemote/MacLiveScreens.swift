@@ -1,9 +1,8 @@
 import IronPetKit
 import SwiftUI
 
-/// The paired Mac's own screens and its client. Screen text and the Mac's settings are read live, while that Mac answers. Every other
-/// tab reads the phone's own database (`AppTabs`), and so does the Pet tab (#942): `pet` shows the state the Mac synced, and only its
-/// tricks, bubble buttons and sheet downloads go to the Mac.
+/// The paired Mac's one client and one event socket. The Pet tab, Screen text and the Mac's settings are built here, and `AppTabs` builds
+/// every other tab from the same `client` and `events`. `pet` falls back to the state the Mac synced while the Mac does not answer.
 @MainActor
 final class MacLiveScreens {
     let pairing: PairedDevice
@@ -34,10 +33,9 @@ final class MacLiveScreens {
         let events = backend.events
         self.events = events
         let unauthorized: () -> Void = { [weak model] in model?.handleUnauthorized() }
-        // The pet reads the phone's database, which the sync of this Mac fills, so it has no event socket of its own.
-        let pet = PetModel(client: client, events: NoEvents(), cache: AssetCache(directory: backend.assetsDirectory), network: network, onUnauthorized: unauthorized)
+        // The pet reads the server and follows the shared event socket. The phone's database shows while the server does not answer.
+        let pet = PetModel(client: client, events: events, cache: AssetCache(directory: backend.assetsDirectory), network: network, onUnauthorized: unauthorized)
         pet.local = LocalPet(database: database, node: node)
-        pet.localOnly = true
         // The Home Screen widget and the Live Activity show the real pet, from the synced state while the Mac is away.
         pet.publishesPresence = true
         self.pet = pet

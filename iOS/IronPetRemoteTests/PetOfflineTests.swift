@@ -63,7 +63,6 @@ final class PetOfflineTests: XCTestCase {
     private func model(_ agent: StandaloneAgentModel, node: String?, client: IronPetClient? = nil, health: NetworkHealth? = nil) -> PetModel {
         let model = PetModel(client: client ?? unreachable, events: NoEvents(), cache: AssetCache(directory: assets), network: health, onUnauthorized: {})
         model.local = LocalPet(database: agent.database, node: { node })
-        model.localOnly = true
         return model
     }
 
@@ -83,7 +82,6 @@ final class PetOfflineTests: XCTestCase {
         XCTAssertEqual(model.backgroundID, "dusk")
         XCTAssertNotNil(model.accent)
         XCTAssertNotNil(model.atlas, "the sheet comes from the cache, not from the Mac")
-        XCTAssertNil(model.lastError, "the screen never asked the Mac")
 
         let relaunched = StandaloneAgentModel(settings: StandaloneSettings(defaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!), directory: directory)
         let again = self.model(relaunched, node: mac)
@@ -188,9 +186,7 @@ final class PetOfflineTests: XCTestCase {
         let live = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let model = PetModel(client: live, events: NoEvents(), cache: AssetCache(directory: empty), onUnauthorized: {})
         model.local = LocalPet(database: try phone().database, node: { self.mac })
-        model.localOnly = true
         await model.reload()
-        XCTAssertNil(model.atlas, "nothing to draw until the download finishes")
         for _ in 0..<300 where model.atlas == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNotNil(model.atlas)
     }
@@ -227,7 +223,6 @@ final class PetOfflineTests: XCTestCase {
         await model.reload()
         XCTAssertNil(model.pet)
         XCTAssertTrue(model.loaded)
-        XCTAssertNil(model.lastError)
         XCTAssertEqual(model.mood, "idle")
         XCTAssertTrue(PetModel.notSynced.contains("syncs"))
     }
@@ -242,14 +237,14 @@ final class PetOfflineTests: XCTestCase {
 
     // MARK: Wiring
 
-    /// The Pet tab reads the phone's database: the paired Mac's screens build the pet model on it, with no event socket of its own.
+    /// The Pet tab reads the server and falls back to the phone's database, on the shared event socket.
     func testThePairedMacsPetModelReadsThePhonesDatabase() throws {
         let agent = try phone()
         let pairing = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "ipt_x", deviceID: "d1", nodeID: mac, name: "Mac")
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: UserDefaults(suiteName: "pet-offline-\(UUID().uuidString)")!)
         let phone = PhoneCore(model: model, agent: agent)
         let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, recordings: agent.recordings, node: { self.mac })
-        XCTAssertTrue(live.pet.localOnly)
+        XCTAssertTrue((live.pet.events as? SharedEventSource) === live.events, "the pet follows the shared event socket")
         XCTAssertNotNil(live.pet.local)
         XCTAssertTrue(live.pet.publishesPresence)
     }
