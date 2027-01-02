@@ -33,6 +33,7 @@ pub struct OpenSettings;
 pub struct ConnectApp(pub String);
 
 mod background;
+mod forms;
 mod markdown;
 mod tools;
 mod voice;
@@ -40,6 +41,8 @@ mod widgets;
 
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod form_tests;
 
 pub(crate) use tools::spinner;
 pub(crate) use markdown::{blocks_view, blocks_view_sized, styled, Headings, Look};
@@ -254,6 +257,8 @@ pub struct ChatView {
     copy_press: u64,
     /// The widgets of the messages on screen by message id: the tree, what the person set and the clicks on their way.
     widgets: HashMap<String, widgets::WidgetUi>,
+    /// The question cards on screen by form id: the page, the boxes and the picks.
+    forms: HashMap<String, forms::FormUi>,
 }
 
 /// A picture of the transcript, loaded once.
@@ -348,6 +353,7 @@ impl ChatView {
             copied: None,
             copy_press: 0,
             widgets: HashMap::new(),
+            forms: HashMap::new(),
         };
         view.sync_pet(cx);
         view.load_voice_settings(cx);
@@ -1996,7 +2002,7 @@ fn typing_dots() -> gpui::Div {
             },
         )
     });
-    div().flex().items_center().gap(px(6.0)).px_3().h(px(24.0)).rounded_full().bg(ui::hover_fill()).children(dots)
+    div().debug_selector(|| "typing-dots".to_string()).flex().items_center().gap(px(6.0)).px_3().h(px(24.0)).rounded_full().bg(ui::hover_fill()).children(dots)
 }
 
 impl Render for ChatView {
@@ -2005,6 +2011,7 @@ impl Render for ChatView {
         // The pieces of text register again as the frame is prepainted.
         self.select.borrow_mut().begin_frame();
         let selectable = Select { state: self.select.clone(), view: cx.entity().downgrade(), copied: self.copied.clone(), images: self.server_images.clone() };
+        self.sync_forms(cx);
         let (rows, approvals, title, status, runtime_card, typing) = {
             let state = self.state.read(cx);
             let chat = state.chat();
@@ -2023,6 +2030,7 @@ impl Render for ChatView {
                 .unwrap_or_else(|| "ironpet".into());
             let typing = chat.running()
                 && chat.approvals().is_empty()
+                && chat.forms().is_empty()
                 && !matches!(rows.last(), Some(Row::Assistant { .. } | Row::Widget { .. }));
             let status: SharedString = if self.screen_permission {
                 SCREEN_PERMISSION_NOTICE.into()
@@ -2178,6 +2186,7 @@ impl Render for ChatView {
                 }
                 Row::Tools { id, steps } => self.tool_row(ix, id, steps, window, cx).into_any_element(),
                 Row::Attachment { id, name, is_image, time } => self.attachment_row(id, name, *is_image, time.clone(), cx).into_any_element(),
+                Row::Form { id, message, skipped, lines } => self.form_record(id, message, *skipped, lines).into_any_element(),
                 Row::Error { text, .. } => div()
                     .flex_none()
                     .w_full()
@@ -2198,11 +2207,16 @@ impl Render for ChatView {
         let view = cx.entity().downgrade();
         let foot_now = self.foot;
         let side = crate::ui::gutter_for(840.0, 12.0);
+        let shown_forms = self.state.read(cx).chat().forms().to_vec();
+        let shows_agent = self.state.read(cx).pets.selected_agent().is_some();
         let foot = div()
             .flex()
             .flex_col()
             .children(approvals.iter().enumerate().map(|(ix, a)| {
                 div().px(side).pb_2().child(over_messages().child(self.approval_card(ix, a, cx)))
+            }))
+            .children(shown_forms.iter().enumerate().map(|(ix, f)| {
+                div().px(side).pb_2().child(over_messages().child(self.form_card(ix, f, shows_agent, cx)))
             }))
             .children(runtime_card.map(|(offer, error)| {
                 div().px(side).pb_2().child(over_messages().child(crate::ui::runtime_card(

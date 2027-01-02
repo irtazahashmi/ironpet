@@ -36,6 +36,7 @@ pub mod devices;
 pub mod discovery;
 pub mod events;
 pub mod first_start;
+pub mod forms;
 pub mod host_parts;
 pub mod hotkey;
 pub mod inbox;

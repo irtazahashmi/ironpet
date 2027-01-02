@@ -1176,6 +1176,24 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `POST /v1/chat/forms/:id`: sets the answers of a question that waits. A `None` value clears the answer.
+    pub fn answer_form(&self, id: &str, answers: &[(String, Option<FormAnswer>)], agent: Option<&str>) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&with_agent(format!("/v1/chat/forms/{}", path_segment(id)), agent), crate::forms::answers_body(answers))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/chat/forms/:id/submit`: sets the answers, then sends the form to the agent.
+    pub fn submit_form(&self, id: &str, answers: &[(String, Option<FormAnswer>)], agent: Option<&str>) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&with_agent(format!("/v1/chat/forms/{}/submit", path_segment(id)), agent), crate::forms::answers_body(answers))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/chat/forms/:id/skip`: dismisses a question without an answer.
+    pub fn skip_form(&self, id: &str, agent: Option<&str>) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&with_agent(format!("/v1/chat/forms/{}/skip", path_segment(id)), agent), json!({}))
+            .map(|_| ())
+    }
+
     pub fn stop_chat(&self, agent: Option<&str>) -> Result<(), ClientError> {
         let body = match agent {
             Some(agent) => json!({ "agentId": agent }),
@@ -2287,6 +2305,40 @@ mod tests {
         assert_eq!(body["agentId"], "agent-2");
         assert_eq!(seen[3].line, "POST /v1/chat/current/stop?agentId=agent-2 HTTP/1.1");
         assert_eq!(seen[4].line, "POST /v1/chat/approvals/a1?agentId=agent-2 HTTP/1.1");
+    }
+
+    #[test]
+    fn a_question_is_answered_submitted_and_skipped_with_the_pets_agent_id() {
+        let fake = serve(vec![(200, "{}"), (200, "{}"), (200, "{}"), (200, "{}"), (200, "{}"), (200, "{}")]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let pick = vec![("question_0".to_string(), Some(FormAnswer::Text("XCTest".into())))];
+        let typed = vec![
+            ("question_0_custom".to_string(), Some(FormAnswer::Text("use nextest".into()))),
+            ("question_1".to_string(), Some(FormAnswer::List(vec!["lint".into(), "test".into()]))),
+            ("flag".to_string(), Some(FormAnswer::Flag(true))),
+            ("question_2".to_string(), None),
+        ];
+        client.answer_form("f1", &pick, None).unwrap();
+        client.answer_form("f1", &pick, Some("agent-2")).unwrap();
+        client.submit_form("f1", &typed, None).unwrap();
+        client.submit_form("f1", &[], Some("agent-2")).unwrap();
+        client.skip_form("f1", None).unwrap();
+        client.skip_form("f1", Some("agent-2")).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let body = |i: usize| serde_json::from_str::<serde_json::Value>(&seen[i].body).unwrap();
+        assert_eq!(seen[0].line, "POST /v1/chat/forms/f1 HTTP/1.1");
+        assert_eq!(body(0), json!({"answers": {"question_0": "XCTest"}}));
+        assert_eq!(seen[1].line, "POST /v1/chat/forms/f1?agentId=agent-2 HTTP/1.1");
+        assert_eq!(body(1), json!({"answers": {"question_0": "XCTest"}}));
+        assert_eq!(seen[2].line, "POST /v1/chat/forms/f1/submit HTTP/1.1");
+        assert_eq!(
+            body(2),
+            json!({"answers": {"question_0_custom": "use nextest", "question_1": ["lint", "test"], "flag": true, "question_2": null}})
+        );
+        assert_eq!(seen[3].line, "POST /v1/chat/forms/f1/submit?agentId=agent-2 HTTP/1.1");
+        assert_eq!(body(3), json!({"answers": {}}));
+        assert_eq!(seen[4].line, "POST /v1/chat/forms/f1/skip HTTP/1.1");
+        assert_eq!(seen[5].line, "POST /v1/chat/forms/f1/skip?agentId=agent-2 HTTP/1.1");
     }
 
     #[test]

@@ -68,6 +68,23 @@ pub enum Command {
         id: String,
         allow: bool,
     },
+    /// The person picked, cleared or typed an answer of a question that waits. A `None` value clears the answer.
+    AnswerForm {
+        agent: ChatKey,
+        id: String,
+        answers: Vec<(String, Option<ironpet_shell_core::models::FormAnswer>)>,
+    },
+    /// The person pressed Submit on a question. `answers` holds the text typed and not sent yet.
+    SubmitForm {
+        agent: ChatKey,
+        id: String,
+        answers: Vec<(String, Option<ironpet_shell_core::models::FormAnswer>)>,
+    },
+    /// The person pressed Skip on a question.
+    SkipForm {
+        agent: ChatKey,
+        id: String,
+    },
     /// Read every pet's chat: a start, a poll or the person's refresh.
     RefreshChat,
     /// A `chat.item` or `chat.state` event arrived. It carries the `agentId` of the event, and none means the first pet's.
@@ -586,6 +603,18 @@ fn run_worker(
                 }
                 Command::Decide { agent, id, allow } => {
                     let _ = client.decide_approval(&id, allow, agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
+                Command::AnswerForm { agent, id, answers } => {
+                    let _ = client.answer_form(&id, &answers, agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
+                Command::SubmitForm { agent, id, answers } => {
+                    let _ = client.submit_form(&id, &answers, agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
+                Command::SkipForm { agent, id } => {
+                    let _ = client.skip_form(&id, agent.as_deref());
                     chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
                 }
                 Command::Stop { agent } => {

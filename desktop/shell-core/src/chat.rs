@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::background_work::BackgroundWork;
-use crate::models::{Approval, ChatItem, ChatSnapshot, RuntimeOffer, SendResult};
+use crate::models::{Approval, ChatItem, Form, ChatSnapshot, RuntimeOffer, SendResult};
 
 /// A message the person typed that the host has not yet shown back as a chat item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +99,7 @@ pub struct ChatModel {
     notice: Option<String>,
     runtime: Option<RuntimeOffer>,
     approvals: Vec<Approval>,
-    forms: usize,
+    forms: Vec<Form>,
     agent_name: Option<String>,
     thread_id: Option<String>,
     cursor: Option<(i64, String)>,
@@ -143,9 +143,14 @@ impl ChatModel {
         &self.approvals
     }
 
+    /// The questions of the agent that wait for an answer.
+    pub fn forms(&self) -> &[Form] {
+        &self.forms
+    }
+
     /// How many questions of the agent wait for an answer.
     pub fn forms_waiting(&self) -> usize {
-        self.forms
+        self.forms.len()
     }
 
     /// The agents, shells, monitors, workflows and jobs that run for this chat.
@@ -327,7 +332,7 @@ impl ChatModel {
         self.notice = snapshot.notice;
         self.runtime = snapshot.runtime;
         self.approvals = snapshot.approvals;
-        self.forms = snapshot.forms.len();
+        self.forms = snapshot.forms;
         // The host sends the whole list on a delta read too, and leaves it out when nothing runs.
         self.background.apply(snapshot.background);
         if let Some(agent) = snapshot.agent {
