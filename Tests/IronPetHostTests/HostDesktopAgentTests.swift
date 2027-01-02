@@ -8,7 +8,7 @@ import XCTest
 @testable import IronPetHostKit
 
 /// The voice agent of a host with no screen of its own (a Windows or Linux server). The host starts `HostDesktopAgent`, a made-up desktop
-/// app pairs as kind `windows` with Full control and opens its tool channel, and a scripted model stands in for the keys. Windows are
+/// app pairs as kind `windows` and opens its tool channel, and a scripted model stands in for the keys. Windows are
 /// made up: nothing here reads a real screen, microphone or recording.
 @MainActor
 final class HostDesktopAgentTests: XCTestCase {

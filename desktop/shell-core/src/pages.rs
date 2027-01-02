@@ -122,13 +122,9 @@ pub trait PagesHost {
     fn device_revoke(&self, _id: &str) -> Result<(), String> {
         Err("Devices cannot be revoked on this host.".into())
     }
-    /// Whether this app may give Full control to another device and revoke one: it is on the server's own computer or holds Full control.
+    /// Whether this app runs on the server's own computer, which the routes that stay on that computer need.
     fn same_machine(&self) -> bool {
         false
-    }
-    /// Gives or takes back Full control for a desktop device. The answer is the state the server holds.
-    fn set_device_full_control(&self, _id: &str, _granted: bool) -> Result<bool, String> {
-        Err("Full control cannot be changed on this host.".into())
     }
     fn devices_revoke_others(&self) -> Result<(), String> {
         Err("Devices cannot be revoked on this host.".into())
@@ -478,9 +474,6 @@ impl PagesHost for Client {
     }
     fn same_machine(&self) -> bool {
         Client::device_me(self).map(|me| me.may_act()).unwrap_or(false)
-    }
-    fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, String> {
-        Client::set_device_full_control(self, id, granted).map_err(|e| host_message(&e))
     }
     fn screen_status(&self) -> Result<crate::screen::Status, String> {
         Client::screen_status(self).map_err(|e| host_message(&e))
@@ -1341,13 +1334,6 @@ pub(crate) mod fake {
         }
         fn same_machine(&self) -> bool {
             self.same_machine.get()
-        }
-        fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, String> {
-            self.check(format!("set_device_full_control {id} {granted}"))?;
-            let mut devices = self.devices.borrow_mut();
-            let device = devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
-            device.full_control = granted;
-            Ok(granted)
         }
         fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
             self.fails()?;

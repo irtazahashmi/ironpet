@@ -499,7 +499,7 @@ class Signed:
         def new_code():
             return os.path.exists(host_log) and loopback_pairing_code(open(host_log).read()[old_size:])
         sc.expect(sc.wait(new_code, 120), "the server printed no pairing code")
-        self.token = self.pair_made_up_device(new_code())
+        self.token = self.pair_made_up_device()
         log = os.path.join(self.tmp, "access.log")
         self.wait_for_sparkle(log)
 
@@ -534,13 +534,21 @@ class Signed:
                 return False
         sc.expect(sc.wait(answers, 120), "the server does not answer the token from before the update")
 
-    def pair_made_up_device(self, code):
+    def pair_made_up_device(self):
+        """Pairs a made-up device with the "ask" flow. A first start runs the server with --auto-allow, so the ask is allowed at once.
+        The loopback code in host.log cannot be used: the app pairs itself with it while it starts, and a code works once."""
+        import hashlib
+        import secrets
         base = "http://127.0.0.1:47380"
-        status, ask = sc.http("POST", base, "/v1/pair", {"code": code, "device_name": "Update check device"})
+        nonce = secrets.token_hex(16)
+        status, ask = sc.http("POST", base, "/v1/pair/ask", {"device_name": "Update check device", "nonce_commit": hashlib.sha256(nonce.encode()).hexdigest()})
         sc.expect(status == 202, f"the pairing request answered {status}: {ask}")
+        headers = {"X-Pairing-Secret": ask["secret"]}
+        status, answer = sc.http("POST", base, f"/v1/pair/{ask['pairing_id']}/reveal", {"nonce": nonce}, headers=headers)
+        sc.expect(status == 200, f"the nonce reveal answered {status}: {answer}")
         poll = {}
         for _ in range(30):
-            _, poll = sc.http("GET", base, f"/v1/pair/{ask['pairing_id']}", headers={"X-Pairing-Secret": ask["secret"]})
+            _, poll = sc.http("GET", base, f"/v1/pair/{ask['pairing_id']}", headers=headers)
             if poll.get("status") != "pending":
                 break
             time.sleep(1)
@@ -679,17 +687,6 @@ class Local:
         self.sh(["open", "-n", "-a", app, "--args", self.keychain])
         sc.expect(sc.wait(lambda: os.path.exists(marker), 30), "the keychain could not be unlocked for apps that LaunchServices starts")
 
-    def grant_desktop_scope(self):
-        """The saved-keys routes answer only a desktop app (Full control). The check's device is made one in the throwaway database, the
-        way the app's own device is, because Settings, Devices needs a click and the app's token is not readable here."""
-        import sqlite3
-        db = sqlite3.connect(os.path.join(self.root, "ironpet.db"), timeout=20)
-        try:
-            db.execute("UPDATE remote_devices SET kind='windows', scopes='desktop' WHERE name='Update check device'")
-            db.commit()
-        finally:
-            db.close()
-
     def sh_quiet(self, argv):
         p = subprocess.run(argv, capture_output=True, text=True)
         return p.stdout.strip() if p.returncode == 0 else ""
@@ -819,7 +816,6 @@ class Local:
         sc.expect(sc.wait(lambda: os.path.exists(os.path.join(self.config, "desktop-pairing.json")), 150), "the old app wrote no pairing")
         sc.expect(sc.wait(lambda: os.path.exists(os.path.join(self.root, "host.log")), 60), "the server wrote no host.log")
         self.phone_token = self.pair_test_phone()
-        self.grant_desktop_scope()
         sc.expect(self.api("GET", "/v1/suggestions")[0] == 200, "the server does not answer the check's token")
         self.seed_data()
         self.before = self.snapshot()

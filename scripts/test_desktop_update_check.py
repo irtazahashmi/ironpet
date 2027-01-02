@@ -439,6 +439,27 @@ class Signed(unittest.TestCase):
         self.assertEqual(duc.loopback_pairing_code(log), "new-CODE_2")
         self.assertIsNone(duc.loopback_pairing_code("ironpet host listening port=47380\n"))
 
+    def test_the_made_up_device_pairs_with_the_ask_flow_because_the_app_uses_up_the_first_start_code(self):
+        signed = duc.Signed(self.args(), [])
+        self.addCleanup(shutil.rmtree, signed.tmp, True)
+        calls = []
+
+        def http(method, base, path, body=None, headers=None, **kw):
+            calls.append((method, path))
+            if path == "/v1/pair":
+                return 401, {"error": {"code": "unauthorized"}}  # the app paired itself with that code already
+            if path == "/v1/pair/ask":
+                return 202, {"pairing_id": "p1", "secret": "s1"}
+            if path.endswith("/reveal"):
+                return 200, {}
+            return 200, {"status": "allowed", "token": "made-up-device-token"}
+
+        with mock.patch.object(duc.sc, "http", http):
+            token = signed.pair_made_up_device()
+        self.assertEqual(token, "made-up-device-token")
+        self.assertNotIn(("POST", "/v1/pair"), calls)
+        self.assertIn(("POST", "/v1/pair/ask"), calls)
+
     def test_the_update_is_checked_with_the_token_of_the_paired_device_not_the_agent_listener_token(self):
         signed = duc.Signed(self.args(), [])
         self.addCleanup(shutil.rmtree, signed.tmp, True)

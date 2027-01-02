@@ -139,9 +139,9 @@ final class RemoteScreenClientHostTests: XCTestCase {
         XCTAssertEqual(nothing.status, 400)
     }
 
-    func testAPhoneIsStillRefusedAndTheOldBodyStillWorks() async throws {
-        let phone = try await h.pairDevice(name: "Test phone")
-        let refused = try await h.request("POST", "/v1/screen/captures", token: phone.token, body: ["spans": [span("s1")]])
+    func testAWatchIsStillRefusedAndTheOldBodyStillWorks() async throws {
+        let watch = try h.addWatchDevice(name: "Test watch")
+        let refused = try await h.request("POST", "/v1/screen/captures", token: watch.token, body: ["spans": [span("s1")]])
         XCTAssertEqual(refused.status, 403)
         XCTAssertTrue(service.ledger.spans(since: .distantPast, until: Date()).isEmpty)
         let old = try await post(captures: [capture(["Quarterly marmalade budget"])])

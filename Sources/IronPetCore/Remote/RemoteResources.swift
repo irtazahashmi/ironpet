@@ -59,9 +59,9 @@ package struct RemoteResources {
     // MARK: Bubbles
 
     /// A bubble with a Mac-only decision keeps its text but loses its buttons, and says so, so the phone shows "Answer on the Mac".
-    /// A desktop app answers every one of them (`RemoteDesktopHost.isLocalDesktop`): the one on the server's own computer and one that holds
-    /// Full control. That covers a pairing request, an automation's Approve and Reject, a chat tool or desktop control approval and Telegram.
-    /// It is where the Mac's own window would be. A phone never does.
+    /// A paired phone or desktop app answers every one of them (`RemoteDesktopHost.isLocalDesktop`). That covers a pairing request, an
+    /// automation's Approve and Reject, a chat tool or desktop control approval and Telegram. It is where the Mac's own window would be.
+    /// A watch or a Mac sync peer never does.
     private static func answerable(_ bubble: BubbleInfo, desktop: Bool) -> Bool {
         !bubble.macOnly || desktop
     }

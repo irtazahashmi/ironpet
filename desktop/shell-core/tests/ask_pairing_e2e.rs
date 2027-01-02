@@ -1,5 +1,5 @@
 //! S3: the desktop client asks a real `IronPetHost` (with `--auto-allow`) through its TLS front on this computer's LAN address and is
-//! paired with Full control. The saved pairing pins the certificate the ask saw, which is the front's. It needs the Swift host with the
+//! paired with full access. The saved pairing pins the certificate the ask saw, which is the front's. It needs the Swift host with the
 //! desktop ask (`POST /v1/pair/ask` for `device_kind: "windows"`), so it is ignored in a plain `cargo test`. Set `IRONPET_HOST_EXE`
 //! to `IronPetHost`. The pairing goes to a throwaway file and an in-memory token store: no account, Keychain or `~/.ironpet` is used.
 
@@ -45,7 +45,7 @@ fn wait_for_line(host: &Host, prefix: &str) -> String {
 
 #[test]
 #[ignore = "needs IronPetHost with the desktop ask, see the file comment"]
-fn an_allowed_ask_pairs_with_full_control_and_pins_the_front_certificate() {
+fn an_allowed_ask_pairs_with_full_access_and_pins_the_front_certificate() {
     let work = tempfile::tempdir().unwrap();
     let data = work.path().join("data");
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -89,6 +89,6 @@ fn an_allowed_ask_pairs_with_full_control_and_pins_the_front_certificate() {
     let Reconnect::Connected(saved) = reconnect(&store) else { panic!("the saved pairing does not reconnect") };
     assert_eq!(saved.fingerprint.as_deref(), Some(fingerprint.as_str()));
     let me = Client::for_pairing(&saved).device_me().expect("GET /v1/devices/me");
-    assert!(me.full_control, "a desktop app that asked and was allowed holds Full control");
+    assert!(me.full_control, "the server counts a desktop app that asked and was allowed as having full control");
     drop(front);
 }

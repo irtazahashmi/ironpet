@@ -130,13 +130,13 @@ final class RemoteSkillsTests: XCTestCase {
     }
 }
 
-/// S7: the routes are open to a desktop app with Full control on another computer and to nobody else.
+/// S7: the routes are open to every paired phone and desktop app, and to no watch or Mac peer.
 @MainActor
 final class RemoteSkillsRouteTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var home: URL!
     private var config: ConfigStore!
-    private var local = "", far = "", phone = ""
+    private var local = "", far = "", phone = "", watch = ""
     private let network = ["X-Forwarded-For": "100.64.0.9"]
     private let skillName = "ironpet-automations"
 
@@ -154,8 +154,8 @@ final class RemoteSkillsRouteTests: XCTestCase {
         local = try await h.pairDevice(name: "Local PC", extra: ["device_kind": "windows"]).token
         let remote = try await h.pairDevice(name: "Far PC", extra: ["device_kind": "windows"], headers: network)
         far = remote.token
-        XCTAssertTrue(h.service.setFullControlAccess(remote.deviceID, granted: true))
-        phone = try await h.pairDevice().token
+        watch = try h.addWatch()
+        phone = try await h.pairDevice(name: "Phone", headers: network).token
     }
 
     override func tearDown() async throws {
@@ -167,7 +167,7 @@ final class RemoteSkillsRouteTests: XCTestCase {
         try await h.request(method, path, token: token, body: body ?? (method == "GET" || method == "DELETE" ? nil : [:]), headers: remote ? network : [:])
     }
 
-    func testAFullControlDesktopOnAnotherComputerManagesTheSkills() async throws {
+    func testADesktopOnAnotherComputerManagesTheSkills() async throws {
         let list = try await call("GET", "/v1/settings/skills", far, remote: true)
         XCTAssertEqual(list.status, 200)
         let rows = try XCTUnwrap(list.json["skills"] as? [[String: Any]])
@@ -188,10 +188,15 @@ final class RemoteSkillsRouteTests: XCTestCase {
         XCTAssertEqual(bad.status, 400)
     }
 
-    func testAPhoneGetsDesktopOnly() async throws {
+    func testAPhoneOnAnotherComputerListsTheSkills() async throws {
+        let reply = try await call("GET", "/v1/settings/skills", phone, remote: true)
+        XCTAssertEqual(reply.status, 200)
+    }
+
+    func testAWatchGetsDesktopOnly() async throws {
         for (method, path) in [("GET", "/v1/settings/skills"), ("POST", "/v1/settings/skills/\(skillName)/install"),
                                ("DELETE", "/v1/settings/skills/\(skillName)"), ("PUT", "/v1/settings/skills/auto-update")] {
-            let reply = try await call(method, path, phone, method == "PUT" ? ["on": true] : nil)
+            let reply = try await call(method, path, watch, method == "PUT" ? ["on": true] : nil)
             XCTAssertEqual(reply.status, 403, path)
             XCTAssertEqual((reply.json["error"] as? [String: Any])?["code"] as? String, "desktop_only", path)
         }

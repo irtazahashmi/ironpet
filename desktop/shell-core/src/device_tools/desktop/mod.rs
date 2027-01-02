@@ -1751,8 +1751,7 @@ impl Handler for DesktopGroup {
         }
         let device = &self.context.device_name;
         let Some(source) = &self.source else {
-            let text = if self.platform == Platform::Linux { "ironpet cannot read or operate other apps on Linux yet.".to_string() } else { "This computer cannot read or operate other apps.".to_string() };
-            return self.refuse(agent, name, &target, text, "no way to operate apps");
+            return self.refuse(agent, name, &target, "This computer cannot read or operate other apps.".to_string(), "no way to operate apps");
         };
         if let DesktopSupport::Unavailable(reason) = source.support() {
             return self.refuse(agent, name, &target, reason, "not available on this computer");
@@ -2780,14 +2779,14 @@ mod tests {
     }
 
     #[test]
-    fn with_no_source_a_call_says_so_and_on_linux_says_it_is_not_there_yet() {
+    fn with_no_source_a_call_says_so_on_every_system() {
         let dir = tempfile::tempdir().unwrap();
         let switch = SwitchStore::for_group(dir.path(), Group::Desktop);
         switch.set("key-1", true).unwrap();
         let context = Context { key: "key-1".into(), server_label: "S".into(), device_name: "Office PC".into() };
         let linux = DesktopGroup::new(switch.clone(), Arc::new(Log::in_dir(dir.path())), context.clone(), Platform::Linux, None);
         assert!(linux.list().is_empty());
-        assert_eq!(call(&linux, DESKTOP_SNAPSHOT, json!({"app": "x"})).0, "ironpet cannot read or operate other apps on Linux yet.");
+        assert_eq!(call(&linux, DESKTOP_SNAPSHOT, json!({"app": "x"})).0, "This computer cannot read or operate other apps.");
         let other = DesktopGroup::new(switch, Arc::new(Log::in_dir(dir.path())), context, Platform::Mac, None);
         assert_eq!(call(&other, DESKTOP_SNAPSHOT, json!({"app": "x"})).0, "This computer cannot read or operate other apps.");
     }
@@ -3384,6 +3383,57 @@ mod tests {
             assert!(touched.is_empty(), "the source did nothing for a refused window: {touched:?}");
         }
         privacy::remember_never_capture(&[]);
+    }
+
+    // Linux: the same switch and the same privacy rules, with Linux bundle ids (the lowercase executable name).
+
+    #[test]
+    fn on_linux_with_the_switch_off_no_tool_is_listed_and_a_call_says_where_to_turn_it_on() {
+        let (_dir, source, group) = setup_on(false, Fake::new(), Platform::Linux);
+        assert!(group.list().is_empty());
+        let (text, is_error) = call(&group, DESKTOP_SNAPSHOT, json!({"app": "Notes"}));
+        assert!(is_error && text.contains("Settings, then Permissions") && text.contains("turn on \"Desktop control\""), "{text}");
+        let touched: Vec<String> = source.calls();
+        assert!(touched.is_empty(), "{touched:?}");
+        // With it on, the nine tools are listed.
+        let (_dir, _source, on) = setup_on(true, Fake::new(), Platform::Linux);
+        assert_eq!(on.list().len(), 9);
+    }
+
+    #[test]
+    fn on_linux_a_password_manager_and_ironpets_own_window_are_refused_and_nothing_is_sent() {
+        let mut fake = Fake::new();
+        fake.windows = vec![
+            listed("KeePassXC", "Database", 11, 20, "keepassxc", Rect::new(1000.0, 0.0, 300.0, 300.0)),
+            window("ironpet", "Settings", 4, OWN),
+            window("Gedit", "notes.txt", 1, 10),
+        ];
+        let (_dir, source, group) = setup_on(true, fake, Platform::Linux);
+        *source.frontmost.lock().unwrap() = Some(20);
+        for (tool, arguments) in [
+            (DESKTOP_READ, json!({"app": "KeePassXC"})),
+            (DESKTOP_SNAPSHOT, json!({"app": "KeePassXC"})),
+            (DESKTOP_KEY, json!({"app": "KeePassXC", "key": "return"})),
+            (DESKTOP_CLICK, json!({"screen_x": 1100.0, "screen_y": 100.0})),
+        ] {
+            let (text, is_error) = call(&group, tool, arguments.clone());
+            assert!(is_error && text == privacy::REFUSAL, "{tool} {arguments}: {text}");
+        }
+        let (text, is_error) = call(&group, DESKTOP_SNAPSHOT, json!({"app": "ironpet"}));
+        assert!(is_error && text.contains("ironpet's own window"), "{text}");
+        let touched: Vec<String> = source.calls().into_iter().filter(|c| !c.starts_with("front ")).collect();
+        assert!(touched.is_empty(), "the source did nothing for a refused window: {touched:?}");
+    }
+
+    #[test]
+    fn a_linux_browser_process_is_a_browser_so_its_address_is_read_before_the_window_is_allowed() {
+        for id in ["firefox", "chromium", "google-chrome", "brave-browser", "firefox-esr"] {
+            assert!(privacy::is_browser(id), "{id}");
+        }
+        assert!(!privacy::is_browser("gedit"));
+        // A browser window on a blocked host is refused, and one on an ordinary page is not.
+        assert!(privacy::refused(&[], "firefox", "Firefox", "Vault", Some("https://vault.bitwarden.com/")));
+        assert!(!privacy::refused(&[], "firefox", "Firefox", "Shop", Some("https://example.com/")));
     }
 
     #[test]

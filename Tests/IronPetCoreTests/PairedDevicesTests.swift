@@ -20,6 +20,13 @@ final class PairedDevicesTests: XCTestCase {
                        endpoint: direction == .outbound ? URL(string: "https://mac-b.local:8443") : nil, lastSuccess: synced.map { now.addingTimeInterval(-$0) })
     }
 
+    func testOnlyAnInboundMacRowHasTheCommandsSwitchAndNoRowHasAFullControlSwitch() {
+        let phone = device("phone", kind: .phone), pc = device("pc", kind: .windows), watch = device("watch", kind: .watch), mac = device("mac", kind: .mac)
+        let all = [phone, pc, watch, mac]
+        let rows = PairedDevices.rows(devices: all, peers: [], now: now)
+        XCTAssertEqual(rows.map { PairedDevices.controlDeviceID(for: $0, devices: all) }, [nil, nil, nil, "mac"])
+    }
+
     /// A phone and a Mac that paired to this Mac, then a Mac this Mac paired to, each with its status.
     func testRowsListDevicesThatPairedHereThenMacsThisMacPairedTo() {
         let rows = PairedDevices.rows(

@@ -1227,6 +1227,20 @@ impl SettingsView {
         self.pump(cx);
     }
 
+    /// The chat and the sidebar show the background and the pet's name the form now holds, without waiting for the host's event or
+    /// the next read.
+    fn sync_chrome(&mut self, cx: &mut Context<Self>) {
+        let form = &self.pages.form;
+        let now = self.state.read(cx).chrome.clone();
+        let next = now.with_form(form.text("chat.background"), form.text("pet.name"));
+        if next != now {
+            self.state.update(cx, |state, cx| {
+                state.set_chrome(next);
+                cx.notify();
+            });
+        }
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -1252,6 +1266,7 @@ impl SettingsView {
                     this.state.read(cx).refresh_pets();
                 }
                 this.pages = pages;
+                this.sync_chrome(cx);
                 this.sync_agents_item(cx);
                 this.busy = false;
                 this.sync_inputs(cx);
@@ -1357,6 +1372,7 @@ impl SettingsView {
         }
         self.state.update(cx, |state, cx| {
             state.theme = theme;
+            crate::ui::set_theme_choice(theme);
             cx.notify();
         });
     }
@@ -1555,6 +1571,8 @@ mod tests {
                 let line = line.trim_end().to_string();
                 let answer = if line.starts_with("GET /v1/chat/current") {
                     r#"{"items":[],"agent":{"id":"cursor","name":"Cursor"},"options":{"agents":[{"id":"claude","name":"Claude Code"},{"id":"cursor","name":"Cursor"}]}}"#
+                } else if line.starts_with("PATCH /v1/settings") && String::from_utf8_lossy(&body).contains("dusk") {
+                    r#"{"chat":{"background":"dusk"}}"#
                 } else if line.starts_with("GET /v1/settings/pets") {
                     r#"{"pets":[{"id":"p1","name":"Ghost","built_in":true,"selected":true},{"id":"p2","name":"Mochi","built_in":true,"selected":false}]}"#
                 } else {
@@ -1570,6 +1588,23 @@ mod tests {
             }
         });
         (url, seen)
+    }
+
+    /// A click on a background swatch reaches the chat's background at once, without waiting for the 30 s read.
+    #[gpui::test]
+    fn choosing_a_background_changes_the_chat_background_when_the_host_answers(cx: &mut TestAppContext) {
+        let (window, state, store, _dir) = shortcuts_view(cx);
+        assert_eq!(state.read_with(cx, |s, _| s.chrome.background.clone()), "paws");
+        window.update(cx, |v, _, cx| v.choose_background("dusk".into(), cx)).unwrap();
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if state.read_with(cx, |s, _| s.chrome.background.clone()) == "dusk" {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(state.read_with(cx, |s, _| s.chrome.background.clone()), "dusk");
+        assert_eq!(store.load().last_background.as_deref(), Some("dusk"), "and it is kept for the next start");
     }
 
     #[gpui::test]

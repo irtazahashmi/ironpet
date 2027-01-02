@@ -1,9 +1,9 @@
 import XCTest
 @testable import IronPetCore
 
-/// `docs/protocol.md` lists every route that reaches a desktop-only gate with its decision, and the Devices page offers the Full control
-/// switch to a desktop app only.
-final class FullControlRouteTableTests: XCTestCase {
+/// `docs/protocol.md` lists every route that reaches a desktop-only gate with its decision, and no Devices row offers a Full control
+/// switch, because every paired phone and desktop app has full access.
+final class PairedClientRouteTableTests: XCTestCase {
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// What a route handler in `RemoteServer.swift` contains when it passes through one of the desktop gates.
@@ -56,7 +56,7 @@ final class FullControlRouteTableTests: XCTestCase {
         for row in rows {
             let cells = row.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
             XCTAssertGreaterThanOrEqual(cells.count, 4, "\(row)")
-            XCTAssertTrue(["open with Full control", "open to every paired device", "server's computer only"].contains(cells[2]), "\(row)")
+            XCTAssertTrue(["open to every paired client", "open to every paired device", "server's computer only"].contains(cells[2]), "\(row)")
             XCTAssertFalse(cells[3].isEmpty, "a decision needs a reason: \(row)")
         }
     }
@@ -66,23 +66,30 @@ final class FullControlRouteTableTests: XCTestCase {
         for route in ["POST /v1/devices/pairing", "POST /v1/devices/revoke-others", "POST /v1/devices/pair-mac"] {
             XCTAssertTrue(rows.contains { $0.hasPrefix("| `\(route)` | server's computer only |") }, route)
         }
-        // These answered only the server's computer before a desktop app that pairs with a code held Full control.
+        // These answered only the server's computer before every paired phone and desktop app had full access.
         for route in ["PUT /v1/devices/:id/full-control", "POST /v1/devices/short-code", "PUT /v1/devices/:id/screen", "DELETE /v1/devices/:id",
                       "POST /v1/settings/telegram/pending/:id/allow", "POST /v1/automations/:id/approve", "POST /v1/automations/:id/reject",
                       "GET /v1/settings/permissions"] {
-            XCTAssertTrue(rows.contains { $0.hasPrefix("| `\(route)` | open with Full control |") }, route)
+            XCTAssertTrue(rows.contains { $0.hasPrefix("| `\(route)` | open to every paired client |") }, route)
         }
     }
 
-    // MARK: S16
+    // MARK: Devices rows
 
-    func testOnlyAnInboundDesktopAppRowHasTheFullControlSwitch() {
+    func testNoDevicesRowOffersAFullControlSwitchAndOnlyAMacHasTheCommandsSwitch() {
         let now = Date()
         let desktop = RemoteDevice(id: "pc", name: "Studio PC", created: now, kind: .windows)
         let phone = RemoteDevice(id: "phone", name: "Pixel", created: now, kind: .phone)
+        let watch = RemoteDevice(id: "watch", name: "Watch", created: now, kind: .watch)
         let mac = RemoteDevice(id: "mac", name: "Mac mini", created: now, nodeID: "node_m", kind: .mac)
         let outbound = SyncPeerRecord(nodeID: "node_o", name: "Mac B", kind: .mac, direction: .outbound, deviceID: "x", endpoint: URL(string: "https://b.local:1"))
-        let rows = PairedDevices.rows(devices: [desktop, phone, mac], peers: [outbound], now: now)
-        XCTAssertEqual(rows.map { PairedDevices.fullControlDeviceID(for: $0) }, ["pc", nil, nil, nil])
+        let devices = [desktop, phone, watch, mac]
+        let rows = PairedDevices.rows(devices: devices, peers: [outbound], now: now)
+        XCTAssertEqual(rows.count, 5)
+        // The Mac peer that paired to this Mac has the switch, and so does the Mac this Mac paired to when it holds a token of this Mac.
+        XCTAssertEqual(rows.map { PairedDevices.controlDeviceID(for: $0, devices: devices) }, [nil, nil, nil, "mac", nil])
+        let source = (try? String(contentsOf: Self.root.appendingPathComponent("Sources/IronPet/Remote/RemoteSettings.swift"), encoding: .utf8)) ?? ""
+        XCTAssertFalse(source.isEmpty)
+        XCTAssertFalse(source.contains("Toggle(\"Full control\""))
     }
 }

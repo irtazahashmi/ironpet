@@ -251,6 +251,11 @@ impl Client {
         Self::decode(self.finish(self.request("POST", path).send_json(body))?)
     }
 
+    /// A `POST` that may wait longer than the 30 s of the other calls, for a route that waits on the person (a macOS Keychain prompt).
+    pub(crate) fn post_waiting<T: DeserializeOwned>(&self, path: &str, body: serde_json::Value, wait: Duration) -> Result<T, ClientError> {
+        Self::decode(self.finish(self.request("POST", path).timeout(wait).send_json(body))?)
+    }
+
     /// A `POST` whose body is raw bytes, such as a recording.
     pub(crate) fn post_bytes<T: DeserializeOwned>(&self, path: &str, content_type: &str, bytes: &[u8]) -> Result<T, ClientError> {
         let request = self.request("POST", path).set("Content-Type", content_type).timeout(Duration::from_secs(60));
@@ -312,16 +317,6 @@ impl Client {
     /// `GET /v1/devices/me`: this device's own row, with what it may do on that server.
     pub fn device_me(&self) -> Result<crate::server::DeviceMe, ClientError> {
         self.get("/v1/devices/me")
-    }
-
-    /// `PUT /v1/devices/:id/full-control`: gives or takes back Full control for one desktop device. Only the desktop app on the
-    /// server's own computer may call it. The answer is the state the server now holds.
-    pub fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, ClientError> {
-        let answer: serde_json::Value = self.put(
-            &format!("/v1/devices/{}/full-control", path_segment(id)),
-            json!({ "granted": granted }),
-        )?;
-        Ok(answer.get("full_control").and_then(|v| v.as_bool()).unwrap_or(granted))
     }
 
     /// `DELETE /v1/devices/me`: the host forgets this device and its token.
@@ -2808,9 +2803,9 @@ mod tests {
             assert_eq!(model.phase, Phase::Unsupported(status));
         }
         // Any other failure keeps the host's words and is no reason to hide the groups.
-        let fake = serve(vec![(403, r#"{"error":{"code":"desktop_only","message":"Turn on Full control for PC."}}"#)]);
+        let fake = serve(vec![(403, r#"{"error":{"code":"desktop_only","message":"Only a phone or a desktop app paired with Studio can do this."}}"#)]);
         let client = Client::new(&fake.url, Some("t".into()));
-        assert_eq!(PagesHost::agent_setup(&client), Err(AgentSetupError::Failed("Turn on Full control for PC.".into())));
+        assert_eq!(PagesHost::agent_setup(&client), Err(AgentSetupError::Failed("Only a phone or a desktop app paired with Studio can do this.".into())));
     }
 
     #[test]

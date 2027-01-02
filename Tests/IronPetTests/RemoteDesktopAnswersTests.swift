@@ -3,9 +3,10 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 @testable import IronPetServer
+@testable import IronPetMacServer
 
 /// What only a Mac window could answer: a desktop app presses Mac-only bubbles, approves and rejects automations and reads the server's
-/// folder permissions. It may be the one on the server's computer or one on another computer with Full control. A phone cannot.
+/// folder permissions. It may be the one on the server's computer, or any paired phone or desktop app on another computer. A watch cannot.
 @MainActor
 final class RemoteDesktopAnswersTests: XCTestCase {
     private struct FakeProbe: ServerPermissionProbe {
@@ -15,19 +16,21 @@ final class RemoteDesktopAnswersTests: XCTestCase {
     }
 
     private var h: RemoteServerHarness!
-    private var local = "", far = "", phone = ""
+    private var local = "", far = "", phone = "", watch = ""
     private let network = ["X-Forwarded-For": "100.64.0.9"]
 
     override func setUp() async throws {
         TestMemory.isolate()
         h = RemoteServerHarness()
+        h.api.attach(capture: CaptureService(store: CaptureFixtures.store(), config: { Config().screenCapture }))
         h.controller.server!.serveFront = true
         try await h.start()
         local = try await h.pairDevice(name: "Local PC", extra: ["device_kind": "windows"]).token
         let remote = try await h.pairDevice(name: "Far PC", extra: ["device_kind": "windows"], headers: network)
         far = remote.token
-        XCTAssertTrue(try XCTUnwrap(h.service.devices.first { $0.id == remote.deviceID }).has(RemoteScope.desktop), "a code gives a desktop app Full control")
-        phone = try await h.pairDevice().token
+        XCTAssertTrue(try XCTUnwrap(h.service.devices.first { $0.id == remote.deviceID }).scopes.isEmpty, "a code gives a desktop app no scope, and it needs none")
+        phone = try await h.pairDevice(name: "Phone", headers: network).token
+        watch = try h.addWatch()
     }
 
     override func tearDown() async throws { await h.stop() }
@@ -36,8 +39,8 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         try await h.request(method, path, token: token, body: method == "GET" ? nil : [:], headers: remote ? network : [:])
     }
 
-    private func phones() -> [(String, String, Bool)] { [("phone", phone, false)] }
-    private func desktops() -> [(String, String, Bool)] { [("local desktop", local, false), ("far desktop with Full control", far, true)] }
+    private func watches() -> [(String, String, Bool)] { [("watch", watch, false)] }
+    private func desktops() -> [(String, String, Bool)] { [("local desktop", local, false), ("far desktop", far, true), ("far phone", phone, true)] }
 
     private func bubbles(_ token: String, remote: Bool = false) async throws -> [[String: Any]] {
         let reply = try await call("GET", "/v1/bubbles", token, remote: remote)
@@ -59,23 +62,28 @@ final class RemoteDesktopAnswersTests: XCTestCase {
 
     // S1
 
-    func testADesktopAppSeesAndPressesAnAskersButtonsAndAPhoneDoesNot() async throws {
+    func testAPairedPhoneOrDesktopAppSeesAndPressesAnAskersButtonsAndAWatchDoesNot() async throws {
         let ask = try await h.askToPair(name: "New phone")
         let bubbleID = Announcer.remotePairingID(ask.id)
-        for (name, token, remote) in phones() {
+        for (name, token, remote) in watches() {
             let bubble = try await bubble(bubbleID, token, remote: remote)
             XCTAssertEqual((bubble["actions"] as? [Any])?.count, 0, name)
             let press = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/allow", token, remote: remote)
             XCTAssertEqual(press.status, 404, name)
         }
-        XCTAssertEqual(h.service.devices.count, 3, "nothing paired yet")
-        // The desktop app with Full control on another computer answers it.
+        XCTAssertEqual(h.service.devices.count, 4, "nothing paired yet")
+        // A paired phone sees the same buttons as a paired desktop app, and not `mac_only`.
+        let phoneView = try await bubble(bubbleID, phone, remote: true)
+        XCTAssertNotNil(actionID(phoneView, "Allow"))
+        XCTAssertNotNil(actionID(phoneView, "Deny"))
+        XCTAssertEqual(phoneView["mac_only"] as? Bool, false)
+        // The desktop app on another computer answers it.
         let mine = try await bubble(bubbleID, far, remote: true)
         let allow = try XCTUnwrap(actionID(mine, "Allow"))
         XCTAssertNotNil(actionID(mine, "Deny"))
         let pressed = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(allow)", far, remote: true)
         XCTAssertEqual(pressed.status, 200)
-        XCTAssertEqual(h.service.devices.count, 4, "the phone paired once")
+        XCTAssertEqual(h.service.devices.count, 5, "the phone paired once")
         let again = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(allow)", local)
         XCTAssertEqual(again.status, 404, "the bubble is gone after the press")
         let poll = try await h.request("GET", "/v1/pair/\(ask.id)", headers: ["X-Pairing-Secret": ask.secret])
@@ -85,13 +93,29 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         XCTAssertTrue(device.scopes.isEmpty, "an allowed phone holds no scope")
     }
 
+    func testAPhonePressesAllowAndAdmitsTheAskerAndReachesThePrivacyCallsWithoutTheScreenScope() async throws {
+        let ask = try await h.askToPair(name: "New phone")
+        let bubbleID = Announcer.remotePairingID(ask.id)
+        let list = try await bubble(bubbleID, phone, remote: true)
+        let allow = try XCTUnwrap(actionID(list, "Allow"))
+        let pressed = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(allow)", phone, remote: true)
+        XCTAssertEqual(pressed.status, 200)
+        let poll = try await h.request("GET", "/v1/pair/\(ask.id)", headers: ["X-Pairing-Secret": ask.secret])
+        XCTAssertEqual(poll.json["status"] as? String, "allowed")
+        XCTAssertTrue(try XCTUnwrap(h.service.devices.first { $0.name == "Phone" }).scopes.isEmpty, "no screen scope")
+        let patch = try await h.request("PATCH", "/v1/settings", token: phone, body: ["screenCapture": ["enabled": false]], headers: network)
+        XCTAssertEqual(patch.status, 200, String(decoding: patch.data, as: UTF8.self))
+        let pause = try await h.request("POST", "/v1/screen/pause", token: phone, body: ["minutes": 5], headers: network)
+        XCTAssertEqual(pause.status, 200, String(decoding: pause.data, as: UTF8.self))
+    }
+
     func testDenyDeclinesThePairing() async throws {
         let ask = try await h.askToPair(name: "New phone")
         let bubbleID = Announcer.remotePairingID(ask.id)
         let mine = try await bubble(bubbleID, local)
         let reply = try await call("POST", "/v1/bubbles/\(bubbleID)/actions/\(try XCTUnwrap(actionID(mine, "Deny")))", local)
         XCTAssertEqual(reply.status, 200)
-        XCTAssertEqual(h.service.devices.count, 3)
+        XCTAssertEqual(h.service.devices.count, 4)
     }
 
     // S3
@@ -100,7 +124,7 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         var decisions: [Bool] = []
         h.bubbles.show(Announcer.approvalBubble(id: UUID(), heading: "Ghost wants to: Run npm test", detail: "npm test",
                                                 decide: { decisions.append($0) }, openChat: {}, open: nil))
-        for (name, token, remote) in phones() {
+        for (name, token, remote) in watches() {
             let list = try await bubbles(token, remote: remote)
             let bubble = try XCTUnwrap(list.first { ($0["id"] as? String)?.hasPrefix("approval:") == true }, name)
             XCTAssertEqual((bubble["actions"] as? [Any])?.count, 0, name)
@@ -151,9 +175,9 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         XCTAssertFalse(try h.api.automations.get("backup").enabled)
     }
 
-    func testAPhoneCannotApproveOrRejectAndADesktopAppWithFullControlCan() async throws {
+    func testAWatchCannotApproveOrRejectAndAPairedDesktopAppCan() async throws {
         try waitingAutomation("Disk")
-        for (name, token, remote) in phones() {
+        for (name, token, remote) in watches() {
             for verb in ["approve", "reject"] {
                 let reply = try await call("POST", "/v1/automations/disk/\(verb)", token, remote: remote)
                 XCTAssertEqual(reply.status, 403, "\(name) \(verb)")
@@ -184,14 +208,14 @@ final class RemoteDesktopAnswersTests: XCTestCase {
         XCTAssertEqual((ServerPermissions.list(probe: UnsupportedServerPermissionProbe())["permissions"] as? [Any])?.count, 0)
     }
 
-    func testADesktopAppReadsThePermissionsAndAPhoneDoesNot() async throws {
+    func testAPairedPhoneOrDesktopAppReadsThePermissionsAndAWatchDoesNot() async throws {
         h.controller.server!.permissionProbe = FakeProbe()
         for (_, token, remote) in desktops() {
             let mine = try await call("GET", "/v1/settings/permissions", token, remote: remote)
             XCTAssertEqual(mine.status, 200)
             XCTAssertEqual((mine.json["permissions"] as? [[String: Any]])?.count, 4)
         }
-        for (name, token, remote) in phones() {
+        for (name, token, remote) in watches() {
             let code = try await status("GET", "/v1/settings/permissions", token, remote: remote)
             XCTAssertEqual(code, 403, name)
         }

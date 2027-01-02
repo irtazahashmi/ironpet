@@ -3,8 +3,8 @@
 //!
 //! - macOS: Accessibility (`AXUIElement`), behind Privacy & Security, Accessibility. Keys and the pointer go through `CGEvent`.
 //! - Windows: UI Automation on one worker thread, and `SendInput` for keys and the pointer.
-//! - Linux: nothing for the desktop tools, and the Permissions page says so. Screen history has its own reader (`linux`), which reads
-//!   through AT-SPI.
+//! - Linux: AT-SPI (the accessibility bus) reads and operates elements. Keys and the pointer go through XTest on X11. On Wayland the
+//!   keyboard goes through the RemoteDesktop portal and the pointer is refused. Screen history has its own reader in `linux`.
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ pub(crate) use self::windows::displays;
 #[cfg(windows)]
 pub(crate) use self::windows::input_watch::InputWatch as UserInputWatch;
 
-/// The source for this system, or None where ironpet cannot read or operate other apps (Linux).
+/// The source for this system, or None where ironpet cannot read or operate other apps.
 pub fn system_source() -> Option<Arc<dyn DesktopSource>> {
     #[cfg(target_os = "macos")]
     {
@@ -37,7 +37,11 @@ pub fn system_source() -> Option<Arc<dyn DesktopSource>> {
     {
         Some(Arc::new(windows::WindowsDesktop::new()))
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        Some(Arc::new(linux::LinuxDesktop::new()))
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         None
     }

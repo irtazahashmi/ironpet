@@ -183,7 +183,7 @@ pub fn tray_label(count: usize) -> String {
 pub trait WaitingApi {
     fn bubbles(&self) -> Result<Vec<Bubble>, ClientError>;
     fn automations(&self) -> Result<Vec<Automation>, ClientError>;
-    /// Whether this app may answer what waits: it runs on the server's own computer or holds Full control.
+    /// Whether this app may answer what waits: it runs on the server's own computer or the server says it has full control.
     fn same_machine(&self) -> bool;
     fn press(&self, press: &Press) -> Result<(), ClientError>;
 }

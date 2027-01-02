@@ -415,10 +415,20 @@ impl AppState {
         self.trick = ironpet_shell_core::tricks::steps(name).map(|steps| PlayingTrick { steps, started: std::time::Instant::now() });
     }
 
+    /// Shows the host's background, pet name and switches, and keeps them for the next start, so the saved copy is never behind
+    /// what the window shows.
+    pub fn set_chrome(&mut self, chrome: Chrome) {
+        if let Some(setup) = &self.setup {
+            chrome.remember(&setup.settings);
+        }
+        self.chrome = chrome;
+    }
+
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Throttled { seconds } => self.throttled_for = Some(seconds),
             Update::PetTrick(name) => self.play_trick(&name),
+            Update::Chrome(chrome) => self.set_chrome(chrome),
             Update::Pet { pet, sheet } => {
                 self.throttled_for = None;
                 self.pet = Some(pet);
@@ -791,6 +801,22 @@ mod tests {
     use crate::backend::{coalesce, Command, Update};
     use gpui::AppContext as _;
     use std::sync::mpsc::channel;
+
+    /// A chrome change from Settings or a `settings.changed` read is saved at once, so the saved background is never behind the host,
+    /// and the first frame of the next start (`Chrome::from_saved`) paints it.
+    #[test]
+    fn a_chrome_change_is_remembered_at_once_and_the_next_start_paints_it() {
+        use ironpet_shell_core::desktop_settings::SettingsStore;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(dir.path().join("s.json")));
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let mut state = AppState::new(commands);
+        state.setup = Some(Setup { client: Arc::new(Client::new("http://127.0.0.1:1", None)), settings: store.clone(), host_name: "h".into() });
+        state.set_chrome(Chrome { background: "ghosts".into(), ..Chrome::default() });
+        assert_eq!(state.chrome.background, "ghosts");
+        assert_eq!(store.load().last_background.as_deref(), Some("ghosts"));
+        assert_eq!(Chrome::from_saved(&store.load()).background, "ghosts", "the first frame of a start shows it");
+    }
 
     #[test]
     fn what_waits_counts_in_the_notifications_badge() {

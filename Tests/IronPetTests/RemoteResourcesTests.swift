@@ -159,7 +159,7 @@ final class RemoteResourcesTests: XCTestCase {
         XCTAssertEqual(symbol(.mac), "laptopcomputer")
     }
 
-    func testBubblesWithMacOnlyDecisionsCarryNoButtonsAndRefusePresses() async throws {
+    func testBubblesWithMacOnlyDecisionsCarryNoButtonsForAWatchAndRefuseItsPresses() async throws {
         var allowed = 0
         let pairing = Announcer.remotePairingBubble(RemotePairingRequest(id: "p1", deviceName: "Phone", created: Date()), machine: "Mac", allow: { allowed += 1 }, deny: {})
         h.bubbles.show(pairing)
@@ -169,7 +169,8 @@ final class RemoteResourcesTests: XCTestCase {
         h.bubbles.show(Announcer.automationBubble(notice, dismiss: {}, open: nil))
         let macActions = h.api.bubbles.list().flatMap { $0.actions.map(\.id) }
         XCTAssertEqual(macActions.count, 4, "the Mac keeps every button")
-        let list = try await get("/v1/bubbles")
+        let watch = try h.addWatch(name: "Test watch")
+        let list = try await h.request("GET", "/v1/bubbles", token: watch)
         let bubbles = try XCTUnwrap(list.json["bubbles"] as? [[String: Any]])
         XCTAssertEqual(bubbles.count, 2)
         for bubble in bubbles {
@@ -178,23 +179,23 @@ final class RemoteResourcesTests: XCTestCase {
         }
         for id in macActions {
             for bubble in ["remote-pairing:p1", "automation-approval:a1"] {
-                let reply = try await post("/v1/bubbles/\(bubble)/actions/\(id)")
+                let reply = try await h.request("POST", "/v1/bubbles/\(bubble)/actions/\(id)", token: watch, body: [:])
                 XCTAssertEqual(reply.status, 404)
             }
         }
         XCTAssertEqual(allowed + approved, 0, "nothing ran")
     }
 
-    func testRemoteResourcesGiveTheButtonsOfAMacOnlyBubbleToADesktopAppAndNotToAPhone() throws {
+    func testRemoteResourcesGiveTheButtonsOfAMacOnlyBubbleToAPhoneOrDesktopAppAndNotToAWatch() throws {
         h.bubbles.show(BubbleBuilders.remotePairedBubble(RemoteDevice(id: "d1", name: "Ana's iPhone", created: Date()), machine: "Mac", remove: {}))
         let resources = RemoteResources(api: h.api, device: "dev", sender: nil)
-        let phone = try XCTUnwrap(resources.bubbleDTOs(desktop: false).first)
+        let watch = try XCTUnwrap(resources.bubbleDTOs(desktop: false).first)
         let desktop = try XCTUnwrap(resources.bubbleDTOs(desktop: true).first)
-        XCTAssertTrue(phone.actions.isEmpty)
-        XCTAssertTrue(phone.macOnly)
+        XCTAssertTrue(watch.actions.isEmpty)
+        XCTAssertTrue(watch.macOnly)
         XCTAssertEqual(desktop.actions.map(\.title), ["Remove"])
         XCTAssertThrowsError(try resources.press(bubble: "remote-paired:d1", action: "remove", desktop: false))
-        XCTAssertEqual(h.api.bubbles.list().count, 1, "a phone's press removed nothing")
+        XCTAssertEqual(h.api.bubbles.list().count, 1, "a watch's press removed nothing")
     }
 
     func testTheAnnouncersApprovalAndPairingBubblesAreMacOnly() {

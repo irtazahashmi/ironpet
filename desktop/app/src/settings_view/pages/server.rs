@@ -1,4 +1,4 @@
-//! Settings, Devices, Server: which server this app uses, whether it answers, whether this app has Full control there, and Connect to
+//! Settings, Devices, Server: which server this app uses, whether it answers, and Connect to
 //! another server. The rows and the switch logic are in `ironpet_shell_core::server`. This file draws them and wires the clicks.
 
 use gpui::{div, prelude::*, px, rgb, Context, Div, SharedString};
@@ -128,7 +128,7 @@ impl SettingsView {
         })
     }
 
-    /// The group at the top of Devices: the server's name, address, whether it answers, Full control, and Connect to another server.
+    /// The group at the top of Devices: the server's name, address, whether it answers, and Connect to another server.
     pub(in crate::settings_view) fn server_group(&self, cx: &mut Context<Self>) -> Div {
         let p = ui::palette();
         let status = self.current_status(cx);
@@ -207,7 +207,7 @@ impl SettingsView {
         if let Some((ok, text)) = self.server.note.clone() {
             rows.push(div().py_1().text_size(crate::ui::tpx(11.0)).text_color(rgb(if ok { p.good } else { p.warn })).child(SharedString::from(text)));
         }
-        group(Some("Server"), rows, status.full_control_hint())
+        group(Some("Server"), rows, None)
     }
 
     /// "Run IronPet on this computer": starts the server of this app and pairs with it. The remote pairing stays until that works.

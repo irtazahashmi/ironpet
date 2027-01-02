@@ -100,6 +100,7 @@ final class RemoteAgentSetupRouteTests: XCTestCase {
     private var desktop = ""
     private var far = ""
     private var farID = ""
+    private var watch = ""
     private var phone = ""
     private let network = ["X-Forwarded-For": "100.64.0.9"]
     private let platform = "test-platform"
@@ -126,7 +127,8 @@ final class RemoteAgentSetupRouteTests: XCTestCase {
         let pair = try await h.pairDevice(name: "Far PC", extra: ["device_kind": "windows"], headers: network)
         far = pair.token
         farID = pair.deviceID
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch()
+        phone = try await h.pairDevice(name: "Phone", headers: network).token
         // The built-in agent's state is the one of the first-run routes, so a host that has one has both.
         h.api.attach(onboardingHost: FirstRunHost(spawner: NoSpawns(), creation: PetCreation(creator: NoPets()) { _ in "x" }, config: config))
     }
@@ -471,10 +473,10 @@ final class RemoteAgentSetupRouteTests: XCTestCase {
 
     // MARK: S9, S10
 
-    func testEveryRouteRefusesAPhoneAndADesktopWithoutFullControlAndTouchesNothing() async throws {
+    func testEveryRouteRefusesAWatchAndAMacPeerAndTouchesNothing() async throws {
         let fake = FakeAgentSetup()
         h.api.attach(agentSetup: fake)
-        XCTAssertTrue(h.service.setFullControlAccess(farID, granted: false))
+        let macPeer = try await h.pairDevice(name: "Mac peer", extra: ["device_kind": "mac", "node_id": NodeIdentity.prefix + UUID().uuidString.replacingOccurrences(of: "-", with: "")]).token
         let routes: [(String, String, [String: Any]?)] = [
             ("GET", "/v1/settings/agent-setup", nil), ("POST", "/v1/settings/agent-setup/claude/download", nil),
             ("DELETE", "/v1/settings/agent-setup/claude/download", nil), ("POST", "/v1/settings/agent-setup/claude/sign-in", nil),
@@ -482,7 +484,7 @@ final class RemoteAgentSetupRouteTests: XCTestCase {
             ("POST", "/v1/settings/agent-setup/chatgpt/sign-in", nil), ("DELETE", "/v1/settings/agent-setup/chatgpt/sign-in", nil),
             ("POST", "/v1/settings/agent-setup/chatgpt/sign-out", nil), ("PUT", "/v1/settings/agent-programs", ["id": "codex", "program": "/x"]),
         ]
-        for token in [phone, far] {
+        for token in [watch, macPeer] {
             for (method, path, body) in routes {
                 let reply = try await call(method, path, as: token, body)
                 XCTAssertEqual(reply.status, 403, "\(method) \(path)")
@@ -491,10 +493,11 @@ final class RemoteAgentSetupRouteTests: XCTestCase {
         }
         XCTAssertEqual(fake.calls, [], "nothing ran")
         XCTAssertTrue(config.config.chat.agentPrograms.isEmpty)
-        // With Full control the same desktop app may.
-        XCTAssertTrue(h.service.setFullControlAccess(farID, granted: true))
-        let allowed = try await call("GET", "/v1/settings/agent-setup", as: far)
-        XCTAssertEqual(allowed.status, 200, text(allowed))
+        // A paired desktop app and a paired phone may.
+        for token in [far, phone] {
+            let allowed = try await call("GET", "/v1/settings/agent-setup", as: token)
+            XCTAssertEqual(allowed.status, 200, text(allowed))
+        }
     }
 
     func testAHostWithNoAgentSetupAnswers503() async throws {

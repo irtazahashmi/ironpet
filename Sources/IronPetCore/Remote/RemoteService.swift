@@ -320,7 +320,7 @@ package final class RemoteService: @unchecked Sendable {
         // The code is the only check for a phone or a desktop app, so a valid one admits it at once. A Mac still waits for Allow.
         if deviceKind != .mac {
             lock.lock()
-            let device = admitLocked(&request, at: at, scopes: deviceKind == .windows ? [RemoteScope.desktop] : [])
+            let device = admitLocked(&request, at: at, scopes: [])
             pending[id] = request
             lock.unlock()
             activity?(ActivityEvent(at: at, kind: ActivityEvent.Kind(device != nil ? "remote.paired" : "remote.denied"), ref: id,
@@ -521,8 +521,8 @@ package final class RemoteService: @unchecked Sendable {
         // it too would make a second connection for the pair (decision 3).
         let pairedOut = request.nodeID.map { store.peers.peer(nodeID: $0)?.direction == .outbound } ?? false
         if allow && !pairedOut {
-            // A desktop app that asked gets Full control, as one that paired with a code does. Allow on a connected device is the check.
-            admitLocked(&request, at: at, scopes: request.kind == .windows ? [RemoteScope.desktop] : [])
+            // A device that asked gets the same access as one that paired with a code. Allow on a connected device is the check.
+            admitLocked(&request, at: at, scopes: [])
         } else {
             request.state = .denied
         }
@@ -806,8 +806,8 @@ package final class RemoteService: @unchecked Sendable {
     // MARK: Screen scope
 
     /// Checks the scope first, then counts the request against the hourly limit. A refused request does not count.
-    /// `implicit` is true for the desktop app on the server's own computer and for one that holds Full control (`RemoteDesktopHost.isLocalDesktop`),
-    /// which need no grant. A phone needs the Screen text scope. The hourly limit applies to all of them.
+    /// `implicit` is true for a paired phone or desktop app (`RemoteDesktopHost.isLocalDesktop`), which need no grant. A watch needs the
+    /// Screen text scope. The hourly limit applies to all of them.
     package func authorizeScreen(_ device: RemoteDevice, implicit: Bool = false) -> RemoteScreenGate {
         guard implicit || device.has(RemoteScope.screen) else { return .forbidden }
         let at = now()
@@ -820,7 +820,7 @@ package final class RemoteService: @unchecked Sendable {
         return allowed ? .allowed : .limited(retryAfter: wait)
     }
 
-    /// Counts a batch of captures a desktop app posts against its hourly limit. The caller has already checked Full control.
+    /// Counts a batch of captures a desktop app posts against its hourly limit. The caller has already checked that the device is a paired phone or desktop app.
     package func authorizeScreenIngest(_ device: RemoteDevice) -> RemoteScreenGate {
         let at = now()
         lock.lock()
@@ -849,37 +849,15 @@ package final class RemoteService: @unchecked Sendable {
     /// Called with the device id when the control scope is taken back, so a long call that device started can stop.
     package var onControlRevoked: (@Sendable (String) -> Void)?
 
-    /// Grants or takes back "Run commands and change files on this Mac" for a device. Only a Mac or a phone can hold it: this returns
-    /// false for a watch, and for a device that is gone.
+    /// Grants or takes back "Run commands and change files on this Mac" for a Mac sync peer. Only a Mac can hold it: this returns
+    /// false for a phone, a desktop app and a watch, and for a device that is gone. A phone and a desktop app have full access already.
     @discardableResult
     package func setControlAccess(_ id: String, granted: Bool) -> Bool {
-        guard let device = store.devices().first(where: { $0.id == id }), device.kind == .mac || device.kind == .phone else { return false }
+        guard let device = store.devices().first(where: { $0.id == id }), device.kind == .mac else { return false }
         guard store.setScope(RemoteScope.control, granted: granted, device: id) else { return false }
         activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind(granted ? "remote.control_granted" : "remote.control_revoked"), ref: id,
                                 title: "\(granted ? "Allowed" : "Stopped") commands and files for \(device.name)"))
         if !granted { onControlRevoked?(id) }
-        onDevicesChanged?()
-        return true
-    }
-
-    /// Grants or takes back Full control for a device: the desktop-only routes, for a desktop app on another computer. Only a device of kind
-    /// `.windows` can hold it. This returns false for a phone, a watch or a Mac, and for a device that is gone. The caller is the Mac's
-    /// Settings → Devices, or `PUT /v1/devices/:id/full-control` from a desktop app that has Full control. Taking it back also clears the
-    /// screen and control scopes and stops what the device started, since Full control included both.
-    @discardableResult
-    package func setFullControlAccess(_ id: String, granted: Bool) -> Bool {
-        guard let device = store.devices().first(where: { $0.id == id }), device.kind == .windows else { return false }
-        guard store.setScope(RemoteScope.desktop, granted: granted, device: id) else { return false }
-        if !granted {
-            _ = store.setScope(RemoteScope.screen, granted: false, device: id)
-            _ = store.setScope(RemoteScope.control, granted: false, device: id)
-            lock.lock()
-            screenWindows[id] = nil
-            lock.unlock()
-            onControlRevoked?(id)
-        }
-        activity?(ActivityEvent(at: now(), kind: ActivityEvent.Kind(granted ? "remote.full_control_granted" : "remote.full_control_revoked"), ref: id,
-                                title: "\(granted ? "Allowed" : "Stopped") full control for \(device.name)"))
         onDevicesChanged?()
         return true
     }

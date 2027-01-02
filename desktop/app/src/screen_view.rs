@@ -168,7 +168,7 @@ impl ScreenView {
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
             .cursor_pointer()
-            .hover(|s| s.bg(crate::ui::hover_fill()))
+            .hover(|s| s.bg(crate::ui::card_hover_fill()))
             .child(gpui::svg().path("icons/window.svg").size(px(14.0)).flex_none().text_color(rgb(p.muted)))
             .child(
                 div()

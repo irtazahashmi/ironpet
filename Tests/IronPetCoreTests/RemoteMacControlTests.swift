@@ -17,25 +17,40 @@ final class RemoteMacControlTests: XCTestCase {
 
     // MARK: S6
 
-    func testOnlyAMacOrAPhoneCanHoldTheControlScope() throws {
+    func testOnlyAMacCanHoldTheControlScopeAndAPhoneAndADesktopAppNeedNone() throws {
         let service = try service()
         try add(service, "phone", kind: .phone)
         try add(service, "watch", kind: .watch)
         try add(service, "mac", kind: .mac)
-        XCTAssertFalse(service.setControlAccess("watch", granted: true))
-        XCTAssertFalse(service.setControlAccess("gone", granted: true))
+        try add(service, "pc", kind: .windows)
+        for id in ["watch", "gone", "phone", "pc"] { XCTAssertFalse(service.setControlAccess(id, granted: true), id) }
         XCTAssertTrue(service.store.devices().allSatisfy { !$0.has(RemoteScope.control) })
-        XCTAssertTrue(service.setControlAccess("mac", granted: true))
         let mac = try XCTUnwrap(service.store.devices().first { $0.id == "mac" })
-        XCTAssertTrue(RemoteMacControl.allowed(mac))
-        // Each has its own switch.
-        let phoneBefore = try XCTUnwrap(service.store.devices().first { $0.id == "phone" })
-        XCTAssertFalse(RemoteMacControl.allowed(phoneBefore))
-        XCTAssertTrue(service.setControlAccess("phone", granted: true))
-        XCTAssertTrue(RemoteMacControl.allowed(try XCTUnwrap(service.store.devices().first { $0.id == "phone" })))
+        XCTAssertFalse(RemoteMacControl.allowed(mac), "a Mac peer starts with the switch off")
+        XCTAssertTrue(service.setControlAccess("mac", granted: true))
+        XCTAssertTrue(RemoteMacControl.allowed(try XCTUnwrap(service.store.devices().first { $0.id == "mac" })))
+        // A phone and a desktop app are allowed with no scope at all.
+        for id in ["phone", "pc"] { XCTAssertTrue(RemoteMacControl.allowed(try XCTUnwrap(service.store.devices().first { $0.id == id })), id) }
         // A watch with the scope written straight to the store is still not allowed.
         let watch = RemoteDevice(id: "w", name: "w", created: now, scopes: [RemoteScope.control], kind: .watch)
         XCTAssertFalse(RemoteMacControl.allowed(watch))
+    }
+
+    @MainActor func testTheDesktopRuleHoldsForEveryKind() async {
+        func device(_ kind: SyncPeerKind, local: Bool = false) -> IronPetCore.RemoteDevice { IronPetCore.RemoteDevice(id: kind.rawValue, name: "d", created: now, kind: kind, localPairing: local) }
+        XCTAssertTrue(RemoteDesktopHost.isLocalDesktop(device(.phone), local: false))
+        XCTAssertTrue(RemoteDesktopHost.isLocalDesktop(device(.windows), local: false))
+        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(device(.watch), local: false))
+        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(device(.mac), local: false))
+        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(device(.mac, local: true), local: true), "a Mac peer never passes, even on the loopback listener")
+        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(nil, local: true))
+        // A watch or a Mac never passes, whatever scopes its record holds.
+        for kind in [SyncPeerKind.watch, .mac] {
+            let scoped = IronPetCore.RemoteDevice(id: "s", name: "s", created: now, scopes: [RemoteScope.screen, RemoteScope.control, "desktop"], kind: kind)
+            XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(scoped, local: true), kind.rawValue)
+        }
+        XCTAssertTrue(RemoteDesktopHost.desktopOnly().message.contains("Only a phone or a desktop app"))
+        XCTAssertFalse(RemoteDesktopHost.desktopOnly().message.contains("Full control"))
     }
 
     func testRevokingTheSwitchTellsTheListenerAndTheActivityFeed() throws {
@@ -77,7 +92,7 @@ final class RemoteMacControlTests: XCTestCase {
         let devices = [hidden, inbound, phone]
         let rows = PairedDevices.rows(devices: devices, peers: [outbound, lonely], now: now)
         XCTAssertEqual(rows.map(\.id), ["mac-a", "phone", "peer:node_b", "peer:node_c"])
-        XCTAssertEqual(rows.map { PairedDevices.controlDeviceID(for: $0, devices: devices) }, ["mac-a", "phone", "tok-b", nil])
+        XCTAssertEqual(rows.map { PairedDevices.controlDeviceID(for: $0, devices: devices) }, ["mac-a", nil, "tok-b", nil], "a phone has no commands switch")
     }
 
     // MARK: S8

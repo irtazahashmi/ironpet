@@ -15,7 +15,7 @@ impl ServerHost {
     }
 }
 
-/// A refusal the server will repeat (no Full control, a bad capture) drops the batch. A server that did not answer, was busy or
+/// A refusal the server will repeat (a watch or a Mac, a bad capture) drops the batch. A server that did not answer, was busy or
 /// failed keeps it.
 pub fn classify(error: &ClientError) -> SendError {
     match error {

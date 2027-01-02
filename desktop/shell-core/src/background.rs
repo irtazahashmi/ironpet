@@ -40,6 +40,13 @@ pub fn built_in(id: &str) -> Option<&'static BuiltIn> {
     BUILT_INS.iter().find(|b| b.id == id)
 }
 
+/// The desktop app draws the doodles at this share of the table's opacity, which mirrors the Mac's `ChatBackgrounds`. At the table's
+/// value the doodles showed through the translucent chat surfaces and made text hard to read.
+pub const DOODLE_FACTOR: f32 = 0.55;
+
+/// Dark mode draws the ink this much stronger than light mode.
+pub const DARK_INK_FACTOR: f32 = 1.2;
+
 impl BuiltIn {
     pub fn colors(&self, mode: Mode) -> (u32, u32) {
         match mode {
@@ -50,8 +57,8 @@ impl BuiltIn {
 
     pub fn ink(&self, mode: Mode) -> (u32, f32) {
         match mode {
-            Mode::Light => (self.light_ink, self.ink_opacity),
-            Mode::Dark => (self.dark_ink, self.ink_opacity * 1.2),
+            Mode::Light => (self.light_ink, self.ink_opacity * DOODLE_FACTOR),
+            Mode::Dark => (self.dark_ink, self.ink_opacity * DARK_INK_FACTOR * DOODLE_FACTOR),
         }
     }
 }
@@ -135,6 +142,18 @@ impl Chrome {
         chrome
     }
 
+    /// This chrome with the background and pet name a Settings form shows now. A value that is missing or blank changes nothing.
+    pub fn with_form(&self, background: Option<&str>, pet_name: Option<&str>) -> Self {
+        let mut chrome = self.clone();
+        if let Some(id) = background.filter(|b| !b.is_empty()) {
+            chrome.background = id.to_string();
+        }
+        if let Some(name) = pet_name.filter(|n| !n.trim().is_empty()) {
+            chrome.pet_name = name.to_string();
+        }
+        chrome
+    }
+
     /// Keeps the name and the background for the next start. Returns whether the file changed.
     pub fn remember(&self, store: &crate::desktop_settings::SettingsStore) -> bool {
         let saved = store.load();
@@ -191,8 +210,12 @@ mod tests {
     #[test]
     fn dark_ink_is_a_fifth_stronger() {
         let paws = built_in("paws").unwrap();
-        assert_eq!(paws.ink(Mode::Light).1, 0.08);
-        assert!((paws.ink(Mode::Dark).1 - 0.096).abs() < 1e-6);
+        assert!((paws.ink(Mode::Light).1 - 0.044).abs() < 1e-6);
+        assert!((paws.ink(Mode::Dark).1 - 0.0528).abs() < 1e-6);
+        for b in BUILT_INS {
+            assert!((b.ink(Mode::Light).1 - b.ink_opacity * DOODLE_FACTOR).abs() < 1e-6, "{} light", b.id);
+            assert!((b.ink(Mode::Dark).1 - b.ink(Mode::Light).1 * 1.2).abs() < 1e-6, "{} dark is 1.2 times light", b.id);
+        }
     }
 
     #[test]
@@ -220,6 +243,15 @@ mod tests {
         assert!(Chrome::default().agents_on, "tracking is on unless the host says it is off");
         assert!(!Chrome::from_settings(&serde_json::json!({"agents": {"trackAgents": false}})).agents_on);
         assert!(Chrome::from_settings(&serde_json::json!({"agents": {"trackAgents": true}})).agents_on);
+    }
+
+    #[test]
+    fn a_form_answer_changes_the_background_and_the_name_and_a_blank_one_changes_nothing() {
+        let chrome = Chrome { background: "paws".into(), pet_name: "Rex".into(), ..Chrome::default() };
+        let next = chrome.with_form(Some("dusk"), Some("Bo"));
+        assert_eq!((next.background.as_str(), next.pet_name.as_str()), ("dusk", "Bo"));
+        assert_eq!(chrome.with_form(None, Some("  ")), chrome);
+        assert_eq!(chrome.with_form(Some(""), None), chrome);
     }
 
     #[test]

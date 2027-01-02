@@ -42,11 +42,9 @@ final class RemoteAgentSignInRelayTests: XCTestCase {
         local = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
         far = try await h.pairDevice(name: "Far PC", extra: ["device_kind": "windows"], headers: network).token
         other = try await h.pairDevice(name: "Second PC", extra: ["device_kind": "windows"], headers: network).token
-        let notGranted = try await h.pairDevice(name: "Plain PC", extra: ["device_kind": "windows"], headers: network)
-        plain = notGranted.token
-        // A desktop app that pairs with a code holds Full control from the start, so this one has it taken away.
-        XCTAssertTrue(h.service.setFullControlAccess(notGranted.deviceID, granted: false))
-        phone = try await h.pairDevice(name: "Phone").token
+        // A watch pairs through its phone and holds no full control, so it proves the refusal.
+        plain = try h.addWatch(name: "Plain Watch")
+        phone = try await h.pairDevice(name: "Phone", headers: network).token
     }
 
     override func tearDown() async throws {
@@ -196,16 +194,17 @@ final class RemoteAgentSignInRelayTests: XCTestCase {
         _ = try await call("DELETE", "/v1/settings/agent-setup/chatgpt/sign-in", as: local, far: false)
     }
 
-    func testWithoutFullControlBothSignInsRefuseWithDesktopOnly() async throws {
+    func testAWatchCannotStartEitherSignInAndAPhoneCan() async throws {
         attachChatGPT()
-        for token in [plain, phone] {
-            for path in ["claude", "chatgpt"] {
-                let body: [String: Any] = path == "claude" ? ["relay": true] : ["redirect": chatGPTRedirect]
-                let refused = try await call("POST", "/v1/settings/agent-setup/\(path)/sign-in", as: token, body)
-                XCTAssertEqual(refused.status, 403, text(refused))
-                XCTAssertEqual(code(refused), "desktop_only", text(refused))
-            }
+        for path in ["claude", "chatgpt"] {
+            let body: [String: Any] = path == "claude" ? ["relay": true] : ["redirect": chatGPTRedirect]
+            let refused = try await call("POST", "/v1/settings/agent-setup/\(path)/sign-in", as: plain, body)
+            XCTAssertEqual(refused.status, 403, text(refused))
+            XCTAssertEqual(code(refused), "desktop_only", text(refused))
         }
+        let phoneStart = try await call("POST", "/v1/settings/agent-setup/chatgpt/sign-in", as: phone, ["redirect": chatGPTRedirect])
+        XCTAssertNotEqual(phoneStart.status, 403, text(phoneStart))
+        _ = try await call("DELETE", "/v1/settings/agent-setup/chatgpt/sign-in", as: phone)
     }
 
     // MARK: Claude

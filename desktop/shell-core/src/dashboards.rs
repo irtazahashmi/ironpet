@@ -959,6 +959,8 @@ pub fn empty_view_text(view: &DashboardView) -> &'static str {
 pub struct DashboardsModel {
     /// None until the first read ends.
     list: Option<Result<Vec<Dashboard>, String>>,
+    /// What the last failed read said. The last good list stays in `list` until a good read replaces it.
+    list_error: Option<String>,
     open: Option<Open>,
 }
 
@@ -982,18 +984,37 @@ impl DashboardsModel {
     }
 
     pub fn with_list(list: Vec<Dashboard>) -> Self {
-        Self { list: Some(Ok(list)), open: None }
+        Self { list: Some(Ok(list)), list_error: None, open: None }
     }
 
+    /// A good read replaces the list and clears the error. A failed read keeps a list that was loaded, so the sidebar rows do not
+    /// vanish for one timeout, and only records the error. With no list yet, the failure is the list's state.
     pub fn apply_list(&mut self, list: Result<Vec<Dashboard>, String>) {
-        self.list = Some(list);
+        match list {
+            Ok(list) => {
+                self.list = Some(Ok(list));
+                self.list_error = None;
+            }
+            Err(e) => {
+                if !matches!(self.list, Some(Ok(_))) {
+                    self.list = Some(Err(e.clone()));
+                }
+                self.list_error = Some(e);
+            }
+        }
     }
 
     pub fn loaded(&self) -> bool {
         self.list.is_some()
     }
 
+    /// The error of the last read, whether or not an earlier list is still shown.
     pub fn error(&self) -> Option<&str> {
+        self.list_error.as_deref()
+    }
+
+    /// The error the page shows: only while no list is loaded. A poll that fails once over a good list is not news.
+    pub fn page_error(&self) -> Option<&str> {
         match &self.list {
             Some(Err(e)) => Some(e),
             _ => None,
@@ -1849,6 +1870,26 @@ mod picker_tests {
 
     fn sample(id: &str, title: &str) -> Dashboard {
         Dashboard { id: id.into(), title: title.into(), icon: "square.grid.2x2".into(), color: "blue".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_rows_and_a_good_read_replaces_them() {
+        let nine: Vec<Dashboard> = (0..9).map(|n| sample(&format!("d{n}"), &format!("Board {n}"))).collect();
+        let mut model = DashboardsModel::new();
+        model.apply_list(Err("timeout".into()));
+        assert!(model.loaded() && model.dashboards().is_empty());
+        assert_eq!(model.error(), Some("timeout"));
+        assert_eq!(model.page_error(), Some("timeout"), "with nothing loaded the page shows the error");
+        model.apply_list(Ok(nine.clone()));
+        assert_eq!((model.dashboards().len(), model.error()), (9, None));
+        for _ in 0..3 {
+            model.apply_list(Err("429".into()));
+            assert_eq!(model.dashboards().len(), 9, "a failed read keeps the nine rows");
+            assert_eq!(model.error(), Some("429"));
+            assert_eq!(model.page_error(), None, "a poll that failed over a good list is not shown");
+        }
+        model.apply_list(Ok(nine[..8].to_vec()));
+        assert_eq!((model.dashboards().len(), model.error()), (8, None));
     }
 
     #[test]

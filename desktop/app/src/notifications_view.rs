@@ -375,7 +375,7 @@ impl NotificationsView {
                             .rounded(px(8.0))
                             .bg(ui::card_fill())
                             .cursor_pointer()
-                            .hover(|s| s.bg(crate::ui::hover_fill()))
+                            .hover(|s| s.bg(crate::ui::card_hover_fill()))
                             .child(
                                 div()
                                     .flex()
