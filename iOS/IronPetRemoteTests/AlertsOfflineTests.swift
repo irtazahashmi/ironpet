@@ -148,12 +148,12 @@ final class AlertsOfflineTests: XCTestCase {
         let model = model(try syncedPhone(), node: mac, actions: unreachable)
         await model.reload()
         await model.ask(try XCTUnwrap(model.alerts.first))
-        XCTAssertEqual(model.notice, AlertsModel.needsMac)
+        XCTAssertEqual(model.notice, NeedsMac.unreachable)
 
         let alone = self.model(try syncedPhone(), node: mac, actions: nil)
         await alone.reload()
         await alone.ask(try XCTUnwrap(alone.alerts.first))
-        XCTAssertEqual(alone.notice, AlertsModel.needsMac, "no Mac paired")
+        XCTAssertEqual(alone.notice, NeedsMac.unreachable, "no Mac paired")
     }
 
     /// S5: with the Mac reachable, Ask Ghost goes to it.

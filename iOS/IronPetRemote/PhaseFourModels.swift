@@ -49,10 +49,9 @@ final class AutomationsModel: SocketModel {
     }
 
     func setPaused(_ automation: RemoteAutomation, _ paused: Bool) async {
-        let done: Void? = await run {
+        await runReload {
             if paused { try await self.client.pauseAutomation(id: automation.id) } else { try await self.client.resumeAutomation(id: automation.id) }
         }
-        if done != nil { await reload() }
     }
 
     func runNow(_ automation: RemoteAutomation) async {
@@ -63,8 +62,7 @@ final class AutomationsModel: SocketModel {
     }
 
     func delete(_ automation: RemoteAutomation) async {
-        let done: Void? = await run { try await self.client.deleteAutomation(id: automation.id) }
-        if done != nil { await reload() }
+        await runReload { try await self.client.deleteAutomation(id: automation.id) }
     }
 
     func request(_ text: String) async -> Bool {
@@ -105,7 +103,7 @@ final class MeetingsModel: SocketModel {
     var notice: String?
 
     /// "No meetings" is true only after a load that worked and found none. A failed load shows nothing here: the strip speaks, or the full-page error when the screen never loaded.
-    var showsEmptyState: Bool { loaded && meetings.isEmpty && errorMessage == nil && !lastRefreshFailed }
+    var showsEmptyState: Bool { showsEmptyState(isEmpty: meetings.isEmpty) }
 
     override func reload() async {
         if let list = await read({ try await self.client.meetings() }) { meetings = list }
@@ -130,8 +128,7 @@ final class MeetingsModel: SocketModel {
     }
 
     func stopRecording() async {
-        let done: Void? = await run { try await self.client.stopMeeting() }
-        if done != nil { await reload() }
+        await runReload { try await self.client.stopMeeting() }
     }
 
     func regenerate(_ meeting: RemoteMeeting, summaryOnly: Bool) async {
@@ -150,8 +147,7 @@ final class MeetingsModel: SocketModel {
     }
 
     func delete(_ meeting: RemoteMeeting) async {
-        let done: Void? = await run { try await self.client.deleteMeeting(id: meeting.id) }
-        if done != nil { await reload() }
+        await runReload { try await self.client.deleteMeeting(id: meeting.id) }
     }
 }
 
@@ -185,8 +181,7 @@ final class PhoneSettingsModel: SocketModel {
     }
 
     func select(_ pet: RemotePetChoice) async {
-        let done: Void? = await run { try await self.client.selectPet(id: pet.id) }
-        if done != nil { await reload() }
+        await runReload { try await self.client.selectPet(id: pet.id) }
     }
 
     /// Sends a photo from the library as the Mac's custom chat background. The photo is made a JPEG of at most 2048 px first, so a

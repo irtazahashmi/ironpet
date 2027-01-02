@@ -145,6 +145,23 @@ class SocketModel {
     @discardableResult
     func run<T>(_ call: () async throws -> T) async -> T? { await perform(retrying: false, call) }
 
+    /// `run`, then a reload when the request worked. A failed request does not reload.
+    @discardableResult
+    func runReload<T>(_ call: () async throws -> T) async -> T? {
+        guard let value = await run(call) else { return nil }
+        await reload()
+        return value
+    }
+
+    /// What a failed change says: the Mac's own words when it refused, else that the Mac is needed.
+    func failureNotice() -> String {
+        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
+        return NeedsMac.unreachable
+    }
+
+    /// "Nothing here" is true only after a load that worked and found nothing. A failed load shows nothing, and the strip speaks.
+    func showsEmptyState(isEmpty: Bool) -> Bool { loaded && isEmpty && errorMessage == nil && !lastRefreshFailed }
+
     private func perform<T>(retrying: Bool, retriesTimeouts: Bool = true, _ call: () async throws -> T) async -> T? {
         do {
             let value = retrying
@@ -252,7 +269,6 @@ final class PetModel: SocketModel {
     /// A line for the last trick or button that needed the Mac and did not get an answer.
     var notice: String?
 
-    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
     /// What the screen says before the Mac synced its pet once.
     static let notSynced = "Your pet shows here after your Mac syncs it. Open the app while your Mac is reachable."
 
@@ -401,12 +417,6 @@ final class PetModel: SocketModel {
         // The Mac closed the bubble. The synced copy follows with the next sync, so the card goes now.
         if showsLocal { bubbles.removeAll { $0.id == bubble.id } } else { await reloadBubbles() }
     }
-
-    /// An answer of the Mac in its own words, else that the Mac is needed.
-    private func failureNotice() -> String {
-        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
-        return Self.needsMac
-    }
 }
 
 // MARK: Agents
@@ -431,8 +441,6 @@ final class AgentsModel: SocketModel {
     @ObservationIgnored var actions: IronPetClient?
     /// Sessions the person marked as seen. The copy on this phone still lists them until the next sync, so they stay hidden until then.
     @ObservationIgnored private var hidden: Set<String> = []
-
-    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
 
     override func reload() async {
         if let list = await read({ try await self.client.agents() }) {
@@ -476,12 +484,6 @@ final class AgentsModel: SocketModel {
         let remote = actions ?? client
         notice = await run({ try await remote.askAboutAgent(id: agent.id) }) != nil ? PetDisplayName.sentNotice(petName()) : failureNotice()
     }
-
-    /// An answer of the Mac in its own words, else that the Mac is needed.
-    private func failureNotice() -> String {
-        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
-        return Self.needsMac
-    }
 }
 
 // MARK: Alerts
@@ -497,8 +499,6 @@ final class AlertsModel: SocketModel {
     private(set) var showsLocal = false
     /// Where Ask Ghost goes. Nil goes to the model's own client.
     @ObservationIgnored var actions: IronPetClient?
-
-    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
 
     override func reload() async {
         // A dismissal that waits in the queue is in the phone's copy and not yet on the Mac, whose list would bring the alert back.
@@ -544,12 +544,6 @@ final class AlertsModel: SocketModel {
         notice = nil
         let remote = actions ?? client
         notice = await run({ try await remote.askAboutAlert(id: alert.id) }) != nil ? PetDisplayName.sentNotice(petName()) : failureNotice()
-    }
-
-    /// An answer of the Mac in its own words, else that the Mac is needed.
-    private func failureNotice() -> String {
-        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
-        return Self.needsMac
     }
 }
 

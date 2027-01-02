@@ -31,7 +31,7 @@ final class ScreenModel: SocketModel {
     var notice: String?
 
     /// "Nothing captured" is true only after a load that worked and found no changes. A failed load shows nothing here: the strip speaks, or the full-page error when the screen never loaded.
-    var showsEmptyState: Bool { loaded && windows.isEmpty && errorMessage == nil && !lastRefreshFailed }
+    var showsEmptyState: Bool { showsEmptyState(isEmpty: windows.isEmpty) }
 
     override func reload() async {
         if let current = await call({ try await self.client.screenStatus() }) { status = current }

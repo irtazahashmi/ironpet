@@ -102,15 +102,15 @@ final class AgentsOfflineTests: XCTestCase {
         let done = try XCTUnwrap(model.finished.first)
         let taken = await model.acknowledge(done)
         XCTAssertFalse(taken)
-        XCTAssertEqual(model.notice, AgentsModel.needsMac)
+        XCTAssertEqual(model.notice, NeedsMac.unreachable)
         XCTAssertEqual(model.finished.map(\.id), ["s-done"])
         await model.ask(try XCTUnwrap(model.needsInput.first))
-        XCTAssertEqual(model.notice, AgentsModel.needsMac)
+        XCTAssertEqual(model.notice, NeedsMac.unreachable)
 
         let alone = self.model(try syncedPhone(), node: mac, actions: nil)
         await alone.reload()
         await alone.ask(try XCTUnwrap(alone.needsInput.first))
-        XCTAssertEqual(alone.notice, AgentsModel.needsMac, "no Mac paired")
+        XCTAssertEqual(alone.notice, NeedsMac.unreachable, "no Mac paired")
     }
 
     /// S5: with the Mac reachable, Mark as seen goes to it and the session leaves the list at once, before the next sync brings the Mac's list.
