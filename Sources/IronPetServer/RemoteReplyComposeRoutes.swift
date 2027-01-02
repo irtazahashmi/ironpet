@@ -23,30 +23,33 @@ extension RemoteServer {
     func addReplyComposeRoutes(to router: Router) {
         router.post("/v1/reply-draft/compose") { [self] request, context in
             let body = try await Self.object(request, context)
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            return await self.desktopHost(context) { host in
-                try host.requireDesktop()
-                guard let engine = self.replyComposer else { throw RemoteDesktopHost.unavailable("reply drafts") }
-                return try await engine.compose(deviceID: device.id, deviceName: device.name, body: body)
+            return await Self.withDevice(context) { device in
+                return await self.desktopHost(context) { host in
+                    try host.requireDesktop()
+                    guard let engine = self.replyComposer else { throw RemoteDesktopHost.unavailable("reply drafts") }
+                    return try await engine.compose(deviceID: device.id, deviceName: device.name, body: body)
+                }
             }
         }
         router.post("/v1/reply-draft/compose/:id/cancel") { [self] _, context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            let id = Self.parameter(context, "id")
-            return await self.desktopHost(context) { host in
-                try host.requireDesktop()
-                guard let engine = self.replyComposer else { throw RemoteDesktopHost.unavailable("reply drafts") }
-                return engine.cancel(id: id, deviceID: device.id)
+            return await Self.withDevice(context) { device in
+                let id = Self.parameter(context, "id")
+                return await self.desktopHost(context) { host in
+                    try host.requireDesktop()
+                    guard let engine = self.replyComposer else { throw RemoteDesktopHost.unavailable("reply drafts") }
+                    return engine.cancel(id: id, deviceID: device.id)
+                }
             }
         }
         router.post("/v1/reply-draft/compose/:id/result") { [self] request, context in
             let body = try await Self.object(request, context)
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            let id = Self.parameter(context, "id")
-            return await self.desktopHost(context) { host in
-                try host.requireDesktop()
-                guard let engine = self.replyComposer else { throw RemoteDesktopHost.unavailable("reply drafts") }
-                return try engine.result(id: id, deviceID: device.id, body: body)
+            return await Self.withDevice(context) { device in
+                let id = Self.parameter(context, "id")
+                return await self.desktopHost(context) { host in
+                    try host.requireDesktop()
+                    guard let engine = self.replyComposer else { throw RemoteDesktopHost.unavailable("reply drafts") }
+                    return try engine.result(id: id, deviceID: device.id, body: body)
+                }
             }
         }
     }
