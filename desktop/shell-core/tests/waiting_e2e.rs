@@ -1,4 +1,4 @@
-//! Pairing against a real `IronPetHost`. A valid code pairs a second desktop client at once with Full control, and the desktop client
+//! Pairing against a real `IronPetHost`. A valid code pairs a second desktop client at once with full access, and the desktop client
 //! on the host's own computer sees the notice "<device> paired with <host>" with Remove, which signs the second client out. A pairing of
 //! kind `mac` still waits as a bubble with Allow and Deny. It needs the Swift product, so it is ignored in a plain `cargo test`. Set
 //! `IRONPET_HOST_EXE` to `IronPetHost`. The host runs on a free port with a temporary data folder.
@@ -114,7 +114,7 @@ fn a_valid_code_pairs_a_desktop_app_without_allow_and_the_paired_notice_removes_
     let far_client = Client::for_pairing(&far);
     let me_far = far_client.device_me().unwrap();
     assert!(me_far.full_control && !me_far.same_machine, "{me_far:?}");
-    far_client.save_prompt("memory-instructions", "Remember little.").expect("a desktop-only route answers 200 with Full control");
+    far_client.save_prompt("memory-instructions", "Remember little.").expect("a desktop-only route answers 200 for a paired desktop app");
     wait_for_line(&second, "paired Second PC");
 
     // S7: the paired notice is in the list with Remove, for this app and for the second one.
@@ -122,7 +122,7 @@ fn a_valid_code_pairs_a_desktop_app_without_allow_and_the_paired_notice_removes_
     assert!(banner.item.title.contains("Second PC paired with"), "{}", banner.item.title);
     let labels: Vec<_> = banner.item.buttons.iter().map(|b| b.label.as_str()).collect();
     assert_eq!(labels, ["Remove"]);
-    let seen_by_far = waiting::read(&far_client).unwrap().card(true).expect("an app with Full control sees it too");
+    let seen_by_far = waiting::read(&far_client).unwrap().card(true).expect("a paired desktop app sees it too");
     assert_eq!(seen_by_far.item.id, banner.item.id);
 
     // Remove signs the device out: its next call is 401.

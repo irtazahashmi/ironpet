@@ -11,8 +11,8 @@ final class RemoteScreenIngestTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var captures: CaptureStore!
     private var far = ""
-    private var phone = ""
-    private var phoneID = ""
+    private var watch = ""
+    private var watchID = ""
     private let network = ["X-Forwarded-For": "100.64.0.9"]
 
     override func setUp() async throws {
@@ -22,9 +22,9 @@ final class RemoteScreenIngestTests: XCTestCase {
         h.controller.server!.serveFront = true
         try await h.start()
         far = try await h.pairDevice(name: "Studio PC", extra: ["device_kind": "windows"], headers: network).token
-        let ph = try await h.pairDevice(name: "Test phone")
-        phone = ph.token
-        phoneID = ph.deviceID
+        let ph = try h.addWatchDevice(name: "Test watch")
+        watch = ph.token
+        watchID = ph.id
     }
 
     override func tearDown() async throws { await h.stop() }
@@ -89,13 +89,13 @@ final class RemoteScreenIngestTests: XCTestCase {
     }
 
     // S8
-    func testAPhoneIsRefused() async throws {
-        let reply = try await post([capture(["Quarterly marmalade budget"])], token: phone, headers: [:])
+    func testAWatchIsRefused() async throws {
+        let reply = try await post([capture(["Quarterly marmalade budget"])], token: watch, headers: [:])
         XCTAssertEqual(reply.status, 403)
         XCTAssertEqual(captures.search("marmalade").count, 0)
-        // Not even with the Screen text scope a phone may post, only read.
-        XCTAssertTrue(h.service.setScreenAccess(phoneID, granted: true))
-        let again = try await post([capture(["Quarterly marmalade budget"])], token: phone, headers: [:])
+        // Not even with the Screen text scope a watch may post, only read.
+        XCTAssertTrue(h.service.setScreenAccess(watchID, granted: true))
+        let again = try await post([capture(["Quarterly marmalade budget"])], token: watch, headers: [:])
         XCTAssertEqual(again.status, 403)
         let nobody = try await h.request("POST", "/v1/screen/captures", token: nil, body: ["captures": [capture(["x"])]])
         XCTAssertEqual(nobody.status, 401)

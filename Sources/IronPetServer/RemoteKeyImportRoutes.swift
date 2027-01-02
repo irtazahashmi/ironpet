@@ -6,14 +6,14 @@ extension RemoteServer {
     /// Keychain dialogs on this Mac and moves secrets, so no other device (and no tunnel to the loopback port) passes.
     func addKeyImportRoutes(to router: Router) {
         router.get("/v1/server/import-keys") { [self] _, context in
-            guard let refused = Self.keyImportGate(context) else { return Self.error(401, "unauthorized", "unauthorized") }
+            guard let refused = Self.keyImportGate(context) else { return Self.unauthorized() }
             if let refused { return refused }
             guard let importer = await MainActor.run(body: { self.keyImporter }) else { return Self.error(404, "not_found", "this server has no keys to take over") }
             let expected = await Self.offMain { importer.expectedPrompts() }
             return Self.json(200, ["expected_prompts": expected])
         }
         router.post("/v1/server/import-keys") { [self] _, context in
-            guard let refused = Self.keyImportGate(context) else { return Self.error(401, "unauthorized", "unauthorized") }
+            guard let refused = Self.keyImportGate(context) else { return Self.unauthorized() }
             if let refused { return refused }
             guard let importer = await MainActor.run(body: { self.keyImporter }) else { return Self.error(404, "not_found", "this server has no keys to take over") }
             let report = await Self.offMain { importer.run() }

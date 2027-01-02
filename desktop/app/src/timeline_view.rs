@@ -1,7 +1,7 @@
 //! The Timeline: one card per day from the host's journal, newest first, and an open day with its entry rendered as Markdown. The
 //! Mac's Timeline page is the reference. "Summarise" reads the entries of a range and sends them to the chat.
 
-use ironpet_shell_core::client::{host_message, Client};
+use ironpet_shell_core::client::host_message;
 use ironpet_shell_core::inbox;
 use ironpet_shell_core::timeline::{self, Card, Range, TimelineModel};
 
@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use gpui::RenderImage;
 
+use crate::host_view::HostView;
 use crate::chat_view::{blocks_view_sized, styled, Headings, Look};
 use ironpet_shell_core::transcript::{Span, Style};
 use crate::state::AppState;
@@ -37,6 +38,12 @@ pub struct TimelineView {
 }
 
 impl EventEmitter<OpenChat> for TimelineView {}
+
+impl HostView for TimelineView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
+}
 
 impl TimelineView {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
@@ -93,26 +100,6 @@ impl TimelineView {
 
     fn today(&self) -> String {
         timeline::day_key(self.now.unwrap_or_else(inbox::now), self.offset())
-    }
-
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Reads the list again, and the open day with it.
@@ -381,7 +368,7 @@ impl TimelineView {
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
             .cursor_pointer()
-            .hover(|s| s.bg(crate::ui::hover_fill()))
+            .hover(|s| s.bg(crate::ui::card_hover_fill()))
             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
             .child(
                 div()

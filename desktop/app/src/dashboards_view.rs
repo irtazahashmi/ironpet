@@ -21,6 +21,7 @@ use gpui::{
     Focusable, RenderImage, SharedString, Subscription, Window,
 };
 
+use crate::host_view::HostView;
 use crate::chat_view::MONO;
 use crate::node_view::{self, badge, card_frame, LocalState, NodeAction, NodeEnv, Sink};
 use crate::state::AppState;
@@ -154,6 +155,12 @@ pub(crate) fn decode_picture_to(bytes: &[u8], longest: Option<u32>) -> Option<Ar
 
 impl EventEmitter<OpenChat> for DashboardsView {}
 
+impl HostView for DashboardsView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
+}
+
 impl DashboardsView {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
@@ -278,26 +285,6 @@ impl DashboardsView {
             3 => self.capabilities = true,
             _ => self.open_editor(cx),
         }
-    }
-
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Reads the list again, and the open dashboard with it.
@@ -1362,7 +1349,7 @@ impl Render for DashboardsView {
         }
         let p = ui::palette();
         let notice = self.state.read(cx).connection_notice().unwrap_or_default();
-        let error = self.model.error().map(str::to_string);
+        let error = self.model.page_error().map(str::to_string);
         let body = self.open_page(window, cx);
         let overlay = self.overlay(window, cx);
         let status = error.clone().unwrap_or(notice);
@@ -1403,7 +1390,7 @@ impl Render for DashboardsView {
                             });
                         })
                         .top(px(42.0))
-                        .right(px(12.0))
+                        .right(px(ui::HEADER_PAD))
                     }),
             )
         } else {

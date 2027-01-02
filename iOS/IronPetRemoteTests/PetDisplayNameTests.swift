@@ -2,7 +2,7 @@ import IronPetKit
 import XCTest
 @testable import IronPetRemote
 
-/// #1238: the phone's texts use the pet's own name. The resolver picks it, and the standalone model reports the synced record's name.
+/// #1238: the phone's texts use the pet's own name. The resolver picks it, and the phone cache reports the synced record's name.
 @MainActor
 final class PetDisplayNameTests: XCTestCase {
     private var directory: URL!
@@ -55,7 +55,7 @@ final class PetDisplayNameTests: XCTestCase {
 
     /// S4: a rename that a sync brought from the Mac replaces the name after the merge.
     func testTheRecordedNameFollowsARenameFromTheMac() {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         agent.database.setPet(SyncedPet(id: "mochi", name: "Mochi"))
         agent.refreshPet()
         XCTAssertEqual(agent.recordedPetName, "Mochi")

@@ -285,6 +285,9 @@ pub const CONNECTIONS_TITLE: &str = "Connections on this computer";
 /// The help under the toggle of Connections on this computer.
 pub const CONNECTIONS_HELP: &str = "With this on, agents on this server can use the tools of the connections under Settings, Connections, On this computer, with any arguments and no approval. Those programs run here as you. It is off until you turn it on here.";
 pub const DESKTOP_HELP: &str = "With this on, agents on this server can read the windows of the apps on this computer and click, type and press keys in them, at any time and with no approval. They act as you in any app, including mail, messages and the browser, and can open a terminal and type commands. ironpet's own windows are left out. It is off until you turn it on here.";
+/// What works in a Linux session, shown under the Desktop control help on Linux.
+pub const DESKTOP_LINUX_X11_HELP: &str = "On this X11 session agents read and operate apps through the accessibility bus and send keys, clicks and scrolling through X11. Apps that publish no accessibility tree, such as some Chromium and Electron apps, show an empty outline.";
+pub const DESKTOP_LINUX_WAYLAND_HELP: &str = "On this Wayland session agents read and operate apps through the accessibility bus. Keys go through the desktop's Remote Desktop permission, which asks once when you turn this on, and desktops without it (Sway, Hyprland) refuse keys. Clicks and scrolling are not available.";
 pub const DESKTOP_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to control other apps yet. Turning this on asks macOS. Allow it in System Settings, Privacy & Security, Accessibility.";
 pub const CALENDAR_HELP: &str = "With this on, agents on this server can list and add events in Calendar, and list, add and mark done reminders in Reminders, on this computer, at any time and with no approval. They cannot edit or delete events or delete reminders. Event and reminder text is written by other people and reaches the agents as data. It is off until you turn it on here.";
 pub const CALENDAR_NOT_ALLOWED_HELP: &str = "macOS has not allowed ironpet to use Calendar or Reminders yet. Turning this on asks macOS. Allow each in System Settings, Privacy & Security, Calendars and Reminders. When ironpet is started from a terminal, macOS asks for that terminal app instead, and every program started from it gets the same access.";
@@ -394,7 +397,7 @@ fn help_of(group: Group) -> &'static str {
 
 /// What the tool groups on the Permissions page show. Everything from the server went through `text::clean` once when it was logged
 /// and goes through it again here.
-pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
+pub fn tools_section(snapshot: &Snapshot, kind: Kind) -> ToolsSection {
     let offered_to_server = matches!(snapshot.availability, Availability::Checking | Availability::Available);
     let same_computer = snapshot.availability == Availability::SameComputer;
     let server = text::clean(&snapshot.server_label);
@@ -415,6 +418,13 @@ pub fn tools_section(snapshot: &Snapshot) -> ToolsSection {
             let mut help = if offered { vec![help_of(group).to_string()] } else { Vec::new() };
             if offered && group == Group::Desktop && snapshot.desktop.permission == ScreenPermission::NotAllowed {
                 help.push(DESKTOP_NOT_ALLOWED_HELP.to_string());
+            }
+            if offered && group == Group::Desktop {
+                match kind {
+                    Kind::LinuxX11 => help.push(DESKTOP_LINUX_X11_HELP.to_string()),
+                    Kind::LinuxWayland => help.push(DESKTOP_LINUX_WAYLAND_HELP.to_string()),
+                    Kind::Windows | Kind::Mac => {}
+                }
             }
             if offered && group == Group::Calendar && (snapshot.calendar.calendars != Access::Allowed || snapshot.calendar.reminders != Access::Allowed) {
                 help.push(CALENDAR_NOT_ALLOWED_HELP.to_string());
@@ -938,7 +948,7 @@ mod commands_tests {
 
     #[test]
     fn a_server_on_another_computer_shows_one_block_for_each_group_with_its_toggle_and_help() {
-        let section = tools_section(&snapshot(Availability::Available));
+        let section = tools_section(&snapshot(Availability::Available), Kind::Mac);
         assert_eq!(section.groups.iter().map(|g| (g.group, g.title)).collect::<Vec<_>>(), [(Group::Commands, "Commands and files"), (Group::Notifications, "Notifications"), (Group::Screen, "Screen"), (Group::Connections, "Connections on this computer"), (Group::Desktop, "Desktop control"), (Group::Calendar, "Calendar and Reminders")]);
         let toggle = commands(&section).toggle.clone().unwrap();
         assert_eq!(toggle.label, "Let agents on Studio Mac (pin aabbccdd) run commands and change files on this computer");
@@ -968,24 +978,31 @@ mod commands_tests {
     fn the_screen_block_says_when_macos_has_not_allowed_it_and_why_a_computer_cannot_take_a_picture() {
         let mut shown = snapshot(Availability::Available);
         shown.screen.permission = ScreenPermission::NotAllowed;
-        let block = &tools_section(&shown).groups[2];
+        let block = &tools_section(&shown, Kind::Mac).groups[2];
         assert!(block.toggle.is_some());
         assert_eq!(block.help, [SCREEN_HELP, SCREEN_NOT_ALLOWED_HELP]);
         // No portal: the block shows the reason and has no toggle.
         shown.screen = ScreenState { unavailable: Some("This computer runs Wayland and no desktop portal answered.\u{202E}".into()), permission: ScreenPermission::Unknown, windows: false };
-        let block = &tools_section(&shown).groups[2];
+        let block = &tools_section(&shown, Kind::Mac).groups[2];
         assert_eq!((block.toggle.clone(), block.help.clone()), (None, vec!["This computer runs Wayland and no desktop portal answered.".to_string()]));
         // The other blocks keep their toggles.
-        assert!(tools_section(&shown).groups[0].toggle.is_some());
+        assert!(tools_section(&shown, Kind::Mac).groups[0].toggle.is_some());
+        // With the switch on offer, a Linux session adds a line about what works there. The other systems add none.
+        shown.desktop = DesktopState { unavailable: None, permission: ScreenPermission::Unknown };
+        assert_eq!(tools_section(&shown, Kind::LinuxX11).groups[4].help, [DESKTOP_HELP, DESKTOP_LINUX_X11_HELP]);
+        assert_eq!(tools_section(&shown, Kind::LinuxWayland).groups[4].help, [DESKTOP_HELP, DESKTOP_LINUX_WAYLAND_HELP]);
+        assert_eq!(tools_section(&shown, Kind::Windows).groups[4].help, [DESKTOP_HELP]);
+        assert!(DESKTOP_LINUX_WAYLAND_HELP.contains("Remote Desktop") && DESKTOP_LINUX_WAYLAND_HELP.contains("Clicks and scrolling are not available"));
+        assert!(DESKTOP_LINUX_X11_HELP.contains("X11"));
         // No server: no help at all.
         shown.availability = Availability::NoServer;
-        assert!(tools_section(&shown).groups[2].help.is_empty());
+        assert!(tools_section(&shown, Kind::Mac).groups[2].help.is_empty());
     }
 
     #[test]
     fn the_desktop_control_block_has_its_toggle_help_and_the_macos_and_linux_variants() {
         let mut shown = snapshot(Availability::Available);
-        let block = &tools_section(&shown).groups[4];
+        let block = &tools_section(&shown, Kind::Mac).groups[4];
         assert_eq!((block.group, block.title), (Group::Desktop, "Desktop control"));
         assert_eq!(block.toggle.clone().unwrap().label, "Let agents on Studio Mac (pin aabbccdd) read and operate the apps on this computer");
         assert_eq!(block.help, [DESKTOP_HELP]);
@@ -994,18 +1011,18 @@ mod commands_tests {
         }
         // macOS has not allowed it: a second help line.
         shown.desktop.permission = ScreenPermission::NotAllowed;
-        let block = &tools_section(&shown).groups[4];
+        let block = &tools_section(&shown, Kind::Mac).groups[4];
         assert!(block.toggle.is_some());
         assert_eq!(block.help, [DESKTOP_HELP, DESKTOP_NOT_ALLOWED_HELP]);
         assert!(DESKTOP_NOT_ALLOWED_HELP.contains("Turning this on asks macOS") && DESKTOP_NOT_ALLOWED_HELP.contains("Privacy & Security, Accessibility"));
         // Linux: the reason, and no toggle. The other blocks keep theirs.
-        shown.desktop = DesktopState { unavailable: Some("ironpet cannot read or operate other apps on Linux yet.\u{202E}".into()), permission: ScreenPermission::Unknown };
-        let section = tools_section(&shown);
-        assert_eq!((section.groups[4].toggle.clone(), section.groups[4].help.clone()), (None, vec!["ironpet cannot read or operate other apps on Linux yet.".to_string()]));
+        shown.desktop = DesktopState { unavailable: Some("This session has no accessibility bus, so ironpet cannot read or operate other apps.\u{202E}".into()), permission: ScreenPermission::Unknown };
+        let section = tools_section(&shown, Kind::LinuxX11);
+        assert_eq!((section.groups[4].toggle.clone(), section.groups[4].help.clone()), (None, vec!["This session has no accessibility bus, so ironpet cannot read or operate other apps.".to_string()]));
         assert!(section.groups[0].toggle.is_some());
         // No server: no help at all.
         shown.availability = Availability::NoServer;
-        assert!(tools_section(&shown).groups[4].help.is_empty());
+        assert!(tools_section(&shown, Kind::Mac).groups[4].help.is_empty());
     }
 
     #[test]
@@ -1018,23 +1035,23 @@ mod commands_tests {
     #[test]
     fn the_calendar_block_has_its_toggle_and_help_says_what_macos_has_not_allowed_and_is_left_out_where_there_is_none() {
         let mut shown = snapshot(Availability::Available);
-        let block = tools_section(&shown).groups.pop().unwrap();
+        let block = tools_section(&shown, Kind::Mac).groups.pop().unwrap();
         assert_eq!((block.group, block.title), (Group::Calendar, "Calendar and Reminders"));
         assert_eq!(block.toggle.unwrap().label, "Let agents on Studio Mac (pin aabbccdd) read and add to Calendar and Reminders on this computer");
         assert_eq!(block.help, [CALENDAR_HELP]);
         assert!(CALENDAR_HELP.contains("no approval") && CALENDAR_HELP.contains("cannot edit or delete") && CALENDAR_HELP.contains("data"));
         // One app not allowed is enough to add the steps.
         shown.calendar.reminders = Access::Denied;
-        assert_eq!(tools_section(&shown).groups.pop().unwrap().help, [CALENDAR_HELP, CALENDAR_NOT_ALLOWED_HELP]);
+        assert_eq!(tools_section(&shown, Kind::Mac).groups.pop().unwrap().help, [CALENDAR_HELP, CALENDAR_NOT_ALLOWED_HELP]);
         assert!(CALENDAR_NOT_ALLOWED_HELP.contains("terminal app") && CALENDAR_NOT_ALLOWED_HELP.contains("Calendars and Reminders"));
         // Windows and Linux have no source: no block at all.
         shown.calendar = CalendarState { unavailable: Some("This computer has no Calendar and Reminders for ironpet to use.".into()), ..CalendarState::default() };
-        let groups: Vec<Group> = tools_section(&shown).groups.iter().map(|g| g.group).collect();
+        let groups: Vec<Group> = tools_section(&shown, Kind::Mac).groups.iter().map(|g| g.group).collect();
         assert_eq!(groups, [Group::Commands, Group::Notifications, Group::Screen, Group::Connections, Group::Desktop]);
         // No server: no help.
         shown.calendar = CalendarState::default();
         shown.availability = Availability::NoServer;
-        assert!(tools_section(&shown).groups.pop().unwrap().help.is_empty());
+        assert!(tools_section(&shown, Kind::Mac).groups.pop().unwrap().help.is_empty());
     }
 
     #[test]
@@ -1042,21 +1059,21 @@ mod commands_tests {
         let mut shown = snapshot(Availability::Available);
         let ons = |s: &ToolsSection| s.groups.iter().map(|g| g.toggle.clone().unwrap().on).collect::<Vec<_>>();
         shown.switches = vec![(Group::Commands, false), (Group::Notifications, true), (Group::Screen, false), (Group::Connections, false), (Group::Desktop, true), (Group::Calendar, false)];
-        assert_eq!(ons(&tools_section(&shown)), [false, true, false, false, true, false]);
+        assert_eq!(ons(&tools_section(&shown, Kind::Mac)), [false, true, false, false, true, false]);
         shown.switches = vec![(Group::Commands, true), (Group::Notifications, false), (Group::Screen, true), (Group::Connections, false), (Group::Desktop, false), (Group::Calendar, true)];
-        assert_eq!(ons(&tools_section(&shown)), [true, false, true, false, false, true]);
+        assert_eq!(ons(&tools_section(&shown, Kind::Mac)), [true, false, true, false, false, true]);
         shown.switches = vec![(Group::Commands, false), (Group::Notifications, false), (Group::Screen, false), (Group::Connections, true), (Group::Desktop, false), (Group::Calendar, false)];
-        assert_eq!(ons(&tools_section(&shown)), [false, false, false, true, false, false]);
+        assert_eq!(ons(&tools_section(&shown, Kind::Mac)), [false, false, false, true, false, false]);
     }
 
     #[test]
     fn the_lapsed_address_sentence_shows_for_a_pairing_that_is_not_pinned_only() {
         let mut open = snapshot(Availability::Available);
         open.public_certificate = true;
-        assert_eq!(tools_section(&open).channel.public_certificate, Some(PUBLIC_CERTIFICATE_SENTENCE));
+        assert_eq!(tools_section(&open, Kind::Mac).channel.public_certificate, Some(PUBLIC_CERTIFICATE_SENTENCE));
         assert!(PUBLIC_CERTIFICATE_SENTENCE.contains("later gets a valid certificate for that address"));
         open.public_certificate = false;
-        assert_eq!(tools_section(&open).channel.public_certificate, None);
+        assert_eq!(tools_section(&open, Kind::Mac).channel.public_certificate, None);
     }
 
     #[test]
@@ -1065,19 +1082,19 @@ mod commands_tests {
             (Availability::NoServer, NO_SERVER_NOTE),
             (Availability::NotAllowed, NOT_ALLOWED_NOTE),
         ] {
-            let section = tools_section(&snapshot(availability));
+            let section = tools_section(&snapshot(availability), Kind::Mac);
             assert!(section.groups.iter().all(|g| g.toggle.is_none() && g.help.is_empty()));
             assert_eq!(section.groups.len(), Group::ALL.len(), "the blocks stay, with their titles");
             assert_eq!(section.channel.notes, [note]);
         }
-        let checking = tools_section(&snapshot(Availability::Checking));
+        let checking = tools_section(&snapshot(Availability::Checking), Kind::Mac);
         assert!(checking.groups.iter().all(|g| g.toggle.is_some()));
         assert_eq!(checking.channel.notes, [CHECKING_NOTE]);
     }
 
     #[test]
     fn a_server_on_this_computer_shows_switches_for_the_groups_the_app_runs_only() {
-        let section = tools_section(&snapshot(Availability::SameComputer));
+        let section = tools_section(&snapshot(Availability::SameComputer), Kind::Mac);
         let shown: Vec<_> = section.groups.iter().filter(|g| g.toggle.is_some()).map(|g| g.group).collect();
         assert_eq!(shown, Group::same_computer(crate::setup::Platform::current()));
         assert!(section.groups.iter().filter(|g| g.toggle.is_none()).all(|g| g.help.is_empty()));
@@ -1088,10 +1105,10 @@ mod commands_tests {
     fn a_takeover_with_4001_says_another_connection_took_the_channel() {
         let mut taken = snapshot(Availability::Available);
         taken.channel = ChannelStatus::Replaced;
-        let section = tools_section(&taken);
+        let section = tools_section(&taken, Kind::Mac);
         assert!(section.channel.notes.iter().any(|n| n.starts_with("Another connection took this computer's tool channel")), "{:?}", section.channel.notes);
         taken.channel = ChannelStatus::Down("The connection broke.".into());
-        assert!(tools_section(&taken).channel.notes.contains(&"Not connected: The connection broke.".to_string()));
+        assert!(tools_section(&taken, Kind::Mac).channel.notes.contains(&"Not connected: The connection broke.".to_string()));
     }
 
     #[test]
@@ -1105,7 +1122,7 @@ mod commands_tests {
         let mut notify = Row::new(6, "Studio Mac (pin aabbccdd)", "claude", "notify");
         notify.detail = Some(hostile);
         shown.rows = vec![notify, row];
-        let log = tools_section(&shown).channel.log;
+        let log = tools_section(&shown, Kind::Mac).channel.log;
         for line in &log {
             assert!(!line.source.contains('\n') && !line.source.contains('\u{202E}') && line.source.chars().count() <= 200, "{}", line.source);
             assert!(!line.summary.contains('\u{202E}') && !line.summary.contains('\n') && line.summary.chars().count() <= 200);
@@ -1127,7 +1144,7 @@ mod commands_tests {
         rows[2] = Row::new(22, "Studio", "claude", "notify").with_detail("Build done");
         rows[3] = Row::new(21, "Studio", "claude", "notify").with_detail("Hidden").refused("Notifications is off");
         shown.rows = rows;
-        let log = tools_section(&shown).channel.log;
+        let log = tools_section(&shown, Kind::Mac).channel.log;
         assert_eq!(log.len(), 20);
         assert_eq!(log[0].at, 24);
         assert_eq!(log[0].summary, "ran make in /work (exit 2)");

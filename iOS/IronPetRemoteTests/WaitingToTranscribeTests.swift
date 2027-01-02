@@ -43,7 +43,7 @@ final class WaitingToTranscribeTests: XCTestCase {
     // S10b
     func testAMeetingRecordedOfflineWaitsGoesOutOnceAndGivesWayToTheServersMeeting() async throws {
         let queue = MeetingRecordingQueue(folder: directory.appendingPathComponent("queue"))
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory.appendingPathComponent("db"), recordings: queue)
+        let agent = PhoneCache(directory: directory.appendingPathComponent("db"), recordings: queue)
         let model = agent.meetingsModel
         let server = Server()
 
@@ -72,7 +72,7 @@ final class WaitingToTranscribeTests: XCTestCase {
         XCTAssertEqual(model.waitingRecordings.map(\.id), [recording.id], "the row stays until the server's meeting arrives")
 
         // The server's meeting has its own id and the start of the recording. It arrives by sync into the local copy.
-        agent.meetings.save(LocalMeeting(id: "server-meeting", startedAt: recording.startedAt, duration: 60,
+        agent.meetings.save(CachedMeeting(id: "server-meeting", startedAt: recording.startedAt, duration: 60,
                                          lines: [.init(start: 0, speakerID: nil, speaker: "Room", text: "Ship on Friday.")], speakers: [], summary: "Ship Friday."))
         model.reload()
         XCTAssertTrue(model.waitingRecordings.isEmpty)
@@ -91,7 +91,7 @@ final class WaitingToTranscribeTests: XCTestCase {
         try Data([1]).write(to: directory.appendingPathComponent("standalone-voices.enc"))
         try Data([1]).write(to: directory.appendingPathComponent("standalone-database.sqlite"))
         defaults.set("small", forKey: "standalone.voice")
-        defaults.set("ghost", forKey: StandaloneSettings.petKey)
+        defaults.set("ghost", forKey: LegacyAgentCleanup.petKey)
         var removed: [String] = []
 
         LegacySpeechCleanup.run(support: directory, defaults: defaults) { removed.append($0) }
@@ -101,7 +101,7 @@ final class WaitingToTranscribeTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: directory.appendingPathComponent("standalone-voices.enc").path))
         XCTAssertTrue(files.fileExists(atPath: directory.appendingPathComponent("standalone-database.sqlite").path), "the phone's database stays")
         XCTAssertNil(defaults.object(forKey: "standalone.voice"))
-        XCTAssertEqual(defaults.string(forKey: StandaloneSettings.petKey), "ghost")
+        XCTAssertEqual(defaults.string(forKey: LegacyAgentCleanup.petKey), "ghost")
 
         let again = directory.appendingPathComponent("FluidAudio/Models", isDirectory: true)
         try files.createDirectory(at: again, withIntermediateDirectories: true)

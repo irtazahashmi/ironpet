@@ -82,9 +82,9 @@ Without a display, run `ironpet-front` instead of the app. It is the same front:
 
 A phone or a desktop app that sends a valid pairing code is let in at once. The host prints a line with its id, and you can type `remove <id>` on the host's standard input to take it out again. A Mac that pairs with a link, and a device that asks to pair without a code, still prints a request, and you type `allow <id>` or `deny <id>`. `--auto-allow` skips that question, and the host refuses to start with it when `--bind` names a network address. Use it only for a test on one machine.
 
-### Full control for a desktop app on another computer
+### A desktop app or phone on another computer
 
-The desktop app on the same computer as the host can change its settings, prompts, writing rules and automations. A desktop app on another computer has the same access, called **Full control**, from the moment it pairs with a valid code. It also reads screen text, runs commands and changes files, and approves what waits for approval. Turn it off for a device from the desktop app on the host's computer, from another desktop app that has it, or in **Settings → Devices** of the Mac app when the host is a Mac. Without it, the desktop app's call is refused with `desktop_only`, and the message names the device. The pairing link for a phone, Revoke all and rotate, and pairing the host with another Mac stay on the host's own computer.
+The desktop app on the same computer as the host can change its settings, prompts, writing rules and automations. A desktop app or a phone on another computer has the same access from the moment it pairs with a valid code. It also reads screen text, runs commands and changes files, and approves what waits for approval. There is no switch for it. To take the access away, remove the device: type `remove <id>` on the host, or press **Revoke** in **Settings → Devices** of the desktop app or the Mac app. A watch and a Mac that syncs with the host do not get this access, and a call of theirs is refused with `desktop_only`. The pairing link for a phone, Revoke all and rotate, and pairing the host with another Mac stay on the host's own computer.
 
 ## Agents
 

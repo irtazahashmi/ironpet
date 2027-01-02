@@ -110,7 +110,8 @@ package final class AgentSupervisor {
         self.init(records: { registry.list() }, launcher: launcher, backoff: backoff)
         observing = [registry.changes.observe { [weak self] in
             // The registry signals before it writes, so read it on the next turn.
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.reconcile() } }
+            // A main-actor task and not the main dispatch queue: the host has no run loop on Linux and Windows to drain that queue.
+            Task { @MainActor in self?.reconcile() }
         }]
     }
 

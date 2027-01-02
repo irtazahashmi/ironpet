@@ -19,12 +19,12 @@ final class SyncPhoneTests: XCTestCase {
 
     func testPagesAndItemsMadeOnEitherDeviceShowOnTheOtherWithoutBeingLoggedAgain() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         let phoneNode = try XCTUnwrap(phone.nodeID), macNode = try XCTUnwrap(NodeIdentity.nodeID(in: mac))
 
-        let memory = LocalMemory(database: phone)
+        let memory = CachedMemory(database: phone)
         XCTAssertEqual(memory.write(title: "Payments", body: "Moves to Stripe in March.\nOwned by Maya."), "topic:payments")
-        try await LocalInboxRemote(database: phone).deliver(QueuedInboxItem(id: "phone-1", title: "Call Maya", notes: "about Stripe"))
+        try await CachedInboxRemote(database: phone).deliver(QueuedInboxItem(id: "phone-1", title: "Call Maya", notes: "about Stripe"))
         _ = try EntityMemoryStore(database: mac).remember("Leads payments", scope: .people, person: "Maya", source: "chat:a").get()
 
         let fromPhone = try phone.changes(), fromMac = try changes(mac)
@@ -45,8 +45,8 @@ final class SyncPhoneTests: XCTestCase {
     /// date the phone cleared is cleared there.
     func testAnItemEditedOnThePhoneShowsTheEditedValuesOnTheMac() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
-        let inbox = LocalInboxRemote(database: phone)
+        let phone = PhoneCacheDatabase(directory: directory)
+        let inbox = CachedInboxRemote(database: phone)
         let added = try await inbox.addByHand(InboxForm(title: "Book the MOT", notes: "Ask about tyres", due: "2026-12-24", labels: ["car"]))
         try mac.write { try SyncLog.apply($0, try phone.changes()) }
         let first = try XCTUnwrap(TaskStore(database: mac).suggestions.first { $0.id == added.id })

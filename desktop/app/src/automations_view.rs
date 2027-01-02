@@ -7,9 +7,9 @@ use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
 use ironpet_shell_core::automations::meta_line;
-use ironpet_shell_core::client::Client;
 use ironpet_shell_core::inbox;
 
+use crate::host_view::HostView;
 use crate::state::AppState;
 use crate::text_input::TextInput;
 use crate::ui;
@@ -40,6 +40,12 @@ pub struct AutomationsView {
     notice: Option<String>,
 }
 
+impl HostView for AutomationsView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
+}
+
 impl AutomationsView {
     pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
@@ -68,27 +74,6 @@ impl AutomationsView {
             confirm_delete: None,
             notice: None,
         }
-    }
-
-    /// Runs a call against the host off the UI thread. A view without a host does nothing.
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// A view with a fixed clock and device name, with the details of some automations open, for previews.
@@ -594,7 +579,7 @@ impl AutomationsView {
                     .py_1p5()
                     .rounded_md()
                     .cursor_pointer()
-                    .when(ix == picked, |r| r.bg(gpui::rgba(0xffffff26)))
+                    .when(ix == picked, |r| r.bg(crate::ui::field_hover_fill()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.log_pick = Some(id);
                         cx.notify();

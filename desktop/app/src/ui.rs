@@ -98,6 +98,43 @@ pub fn set_mode(mode: Mode) {
     LIGHT_MODE.store(mode == Mode::Light, Ordering::Relaxed);
 }
 
+/// The Appearance setting (0 System, 1 Light, 2 Dark), as the last load or change of the settings left it. The small windows (call
+/// offer, meeting panel, speaker prompt) read it, so they follow the setting when the main window is closed.
+static THEME_CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_theme_choice(choice: ironpet_shell_core::theme::ThemeChoice) {
+    use ironpet_shell_core::theme::ThemeChoice;
+    THEME_CHOICE.store(match choice { ThemeChoice::System => 0, ThemeChoice::Light => 1, ThemeChoice::Dark => 2 }, Ordering::Relaxed);
+}
+
+pub fn theme_choice() -> ironpet_shell_core::theme::ThemeChoice {
+    use ironpet_shell_core::theme::ThemeChoice;
+    match THEME_CHOICE.load(Ordering::Relaxed) {
+        1 => ThemeChoice::Light,
+        2 => ThemeChoice::Dark,
+        _ => ThemeChoice::System,
+    }
+}
+
+/// Whether the system reports a light appearance for this window.
+pub fn system_is_light(window: &gpui::Window) -> bool {
+    matches!(window.appearance(), gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight)
+}
+
+/// The palette mode a window draws in: the Appearance setting, with "System" resolved from this window's own appearance. Sets the
+/// mode every view reads, as the main window does at the start of each frame. The small windows call it at the start of their
+/// render and redraw when the system appearance changes (`redraw_on_appearance_change`).
+pub fn follow_appearance(window: &gpui::Window) -> Mode {
+    let mode = theme_choice().resolve(system_is_light(window));
+    set_mode(mode);
+    mode
+}
+
+/// Redraws a small window when the system switches between light and dark.
+pub fn redraw_on_appearance_change<T: 'static>(window: &mut gpui::Window, cx: &mut gpui::Context<T>) {
+    cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+}
+
 thread_local! {
     /// The factor of the Text size setting. 1.0 is Medium. GPUI draws every window on the main thread, so the factor belongs to that
     /// thread. A test that draws a window at another size then does not change what the tests on other threads draw.
@@ -185,39 +222,40 @@ pub fn button_fill() -> gpui::Rgba {
     }
 }
 
-/// The fill of a text field and of a quiet control. It is translucent, so the backdrop shows through as on the Mac.
+/// The fill of a text field. It is translucent, so the backdrop shows through, but opaque enough that text on it reads over the
+/// doodles (82% in dark, 78% in light).
 pub fn field_fill() -> gpui::Rgba {
     field_fill_for(mode())
 }
 
 pub fn field_fill_for(mode: Mode) -> gpui::Rgba {
     match mode {
-        Mode::Dark => gpui::rgba(0xffffff0e),
-        Mode::Light => gpui::rgba(0xffffff8c),
+        Mode::Dark => gpui::rgba(0x2a2c31d1),
+        Mode::Light => gpui::rgba(0xffffffc7),
     }
 }
 
-/// A control with no solid fill of its own: a filter button, a toolbar button, a search field. It only tints the backdrop, as the
-/// Mac's glass controls do in its preview renders (white at 7% in dark, black at 7% in light). It is never above `field_fill()`.
+/// A quiet control: a filter button, a toolbar button, the "Ask about this" pill. GPUI cannot blur the backdrop, so the control gets
+/// enough fill for its label to read over the doodles (70% in dark, 65% white in light). It is never above `field_fill()`.
 pub fn quiet_fill() -> gpui::Rgba {
     quiet_fill_for(mode())
 }
 
 pub fn quiet_fill_for(mode: Mode) -> gpui::Rgba {
     match mode {
-        Mode::Dark => gpui::rgba(0xffffff0e),
-        Mode::Light => gpui::rgba(0x00000012),
+        Mode::Dark => gpui::rgba(0x2a2c31b3),
+        Mode::Light => gpui::rgba(0xffffffa6),
     }
 }
 
-/// The message field and the round buttons beside it. They use the sidebar's fill, `backdrop::veil`, so the chat input, the title
-/// bar and the sidebar are one step off the backdrop by the same amount. No blur, no shadow: GPUI cannot blur what is behind.
+/// The message field and the round buttons beside it. They use the text field's fill so the placeholder and typed text read over the
+/// doodles. The thin edge of `composer_edge` still draws. No blur, no shadow: GPUI cannot blur what is behind.
 pub fn composer_fill() -> gpui::Rgba {
     composer_fill_for(mode())
 }
 
 pub fn composer_fill_for(mode: Mode) -> gpui::Rgba {
-    gpui::rgba(crate::backdrop::veil(mode))
+    field_fill_for(mode)
 }
 
 /// The edge of the message field: the same 1 px edge as `divider()`.
@@ -237,11 +275,15 @@ pub fn field_edge() -> gpui::Rgba {
     }
 }
 
-/// A control under the pointer.
+/// A control under the pointer. It is never more see-through than the control at rest (`field_fill`).
 pub fn field_hover_fill() -> gpui::Rgba {
-    match mode() {
-        Mode::Dark => gpui::rgba(0xffffff2b),
-        Mode::Light => gpui::rgba(0x00000017),
+    field_hover_fill_for(mode())
+}
+
+pub fn field_hover_fill_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgba(0x3a3d43e0),
+        Mode::Light => gpui::rgba(0xe8e8ecd9),
     }
 }
 
@@ -406,12 +448,21 @@ pub fn gutter(least: f32) -> gpui::Pixels {
     gutter_for(768.0, least)
 }
 
-/// The fill of a card or row: white at low opacity over the backdrop, so the pattern shows faintly through, as on the Mac.
+/// The fill of a card or row: mostly opaque (78%), so its text reads over the pattern, which still shows faintly through.
 pub fn card_fill() -> gpui::Rgba {
-    match mode() {
-        Mode::Dark => gpui::rgba(0xffffff17),
-        Mode::Light => gpui::rgba(0xdce8e0b8),
+    card_fill_for(mode())
+}
+
+pub fn card_fill_for(mode: Mode) -> gpui::Rgba {
+    match mode {
+        Mode::Dark => gpui::rgba(0x2a2c31c7),
+        Mode::Light => gpui::rgba(0xffffffc7),
     }
+}
+
+/// A card under the pointer: the lighter step of `card_fill`, never more see-through than the card at rest.
+pub fn card_hover_fill() -> gpui::Rgba {
+    field_hover_fill()
 }
 
 /// The shadow under the card beside the pet: black at 28% (Mac `BubbleView.standard`), 3 px down, 8 px blur.
@@ -951,11 +1002,18 @@ mod tests {
     }
 
     #[test]
-    fn quiet_controls_and_the_message_field_have_no_solid_fill() {
+    fn surfaces_are_opaque_enough_to_read_and_hover_is_never_fainter_than_rest() {
+        assert!(composer_fill_for(Mode::Dark).a >= 0.6 && field_fill_for(Mode::Dark).a >= 0.6);
+        assert!(quiet_fill_for(Mode::Dark).a >= 0.5);
+        assert!(card_fill_for(Mode::Dark).a >= 0.6);
         for mode in [Mode::Dark, Mode::Light] {
+            assert!(composer_edge_for(mode).a > 0.0, "{mode:?} the edge is still drawn");
             assert!(quiet_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} quiet fill");
+            assert!(field_hover_fill_for(mode).a >= field_fill_for(mode).a, "{mode:?} field hover");
+            assert!(card_fill_for(mode).a >= 0.6, "{mode:?} card");
+            assert!(field_hover_fill_for(mode).a >= card_fill_for(mode).a, "{mode:?} card hover");
             let veil = gpui::rgba(crate::backdrop::veil(mode));
-            assert_eq!(composer_fill_for(mode), veil, "{mode:?} message field fill is the sidebar's");
+            assert_eq!(composer_fill_for(mode), field_fill_for(mode), "{mode:?} message field fill is the text field's");
             assert_eq!(bar_fill_for(mode), veil, "{mode:?} title bar fill is the sidebar's");
             assert_eq!(composer_edge_for(mode), divider_for(mode), "{mode:?} message field edge");
         }
@@ -967,6 +1025,15 @@ mod tests {
         assert_eq!(popover_bg_for(Mode::Light), gpui::rgb(0xececec));
         assert_eq!(popover_picker_for(Mode::Dark), gpui::rgb(0x3b3b3b));
         assert_eq!(popover_button_for(Mode::Light), gpui::rgb(0xffffff));
+    }
+
+    #[test]
+    fn the_appearance_setting_is_kept_for_the_small_windows() {
+        use ironpet_shell_core::theme::ThemeChoice;
+        for choice in [ThemeChoice::Light, ThemeChoice::Dark, ThemeChoice::System] {
+            set_theme_choice(choice);
+            assert_eq!(theme_choice(), choice);
+        }
     }
 
     #[test]

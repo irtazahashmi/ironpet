@@ -20,8 +20,8 @@ final class SyncMemberPagesTests: XCTestCase {
     /// S1: the phone's About-you answers and the Mac's own `me` page become one page with every fact, on both devices.
     func testTheAboutYouAnswersAndTheMacsMePageBecomeOnePageWithTheFactsOfBoth() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
-        let memory = LocalMemory(database: phone)
+        let phone = PhoneCacheDatabase(directory: directory)
+        let memory = CachedMemory(database: phone)
         XCTAssertEqual(memory.saveAboutYou([("Works in", "Works in: Meetings and email")]), 1)
         let store = EntityMemoryStore(database: mac)
         _ = try store.addClaim("Lives in Belgrade", to: "me").get()
@@ -43,8 +43,8 @@ final class SyncMemberPagesTests: XCTestCase {
     /// Facts the phone kept on "About me: <question>" pages move to `me` by changing their `entity`, so each stays valid on the Mac.
     func testOldAboutMePagesMoveIntoMeWithTheirFacts() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
-        let memory = LocalMemory(database: phone)
+        let phone = PhoneCacheDatabase(directory: directory)
+        let memory = CachedMemory(database: phone)
         XCTAssertFalse(memory.write(title: "About me: hours", body: "Works 9 to 5").isEmpty)
         XCTAssertEqual(memory.moveAboutMePages(), 1)
         XCTAssertEqual(try memory.pages().map(\.id), ["me"])
@@ -58,8 +58,8 @@ final class SyncMemberPagesTests: XCTestCase {
     /// added shows on the phone.
     func testANoteAndAnEditOnThePhoneReachTheMacOnceAndAFactOfTheMacReachesThePhone() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
-        let memory = LocalMemory(database: phone)
+        let phone = PhoneCacheDatabase(directory: directory)
+        let memory = CachedMemory(database: phone)
         let id = memory.write(title: "Payments", body: "Moves to Stripe in March.")
         try mac.write { try SyncLog.apply($0, try phone.changes()) }
         let onMac = EntityMemoryStore(database: mac)
@@ -104,7 +104,7 @@ final class SyncMemberPagesTests: XCTestCase {
         let fromA = page(nodeA, aliases: "Sammy", wall: 1_800_000_000_000)
         let fromB = page(nodeB, aliases: "Samuel", wall: 1_800_000_100_000)
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
 
         // The Mac met A's change first and B's second, and the phone the other way round: B's list wins the field on both.
         try mac.write { try SyncLog.apply($0, fromA) }
@@ -195,7 +195,7 @@ final class SyncMemberPagesTests: XCTestCase {
         let fromA = page(nodeA, aliases: "Sammy", wall: 1_800_000_000_000) + [removal, change(nodeA, "aliases", SyncLog.json(""), wall: 1_800_000_200_000)]
         let fromB = page(nodeB, aliases: "Sammy\nSamuel", wall: 1_800_000_300_000)
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         try mac.write { try SyncLog.apply($0, fromA + fromB) }
         try phone.apply(fromB + fromA)
         func aliases(_ rows: [[Database.Value]]) -> String { rows.first?.first as? String ?? "" }
@@ -219,7 +219,7 @@ final class SyncMemberPagesTests: XCTestCase {
     /// The phone merges the same removal.
     func testARemovalFromTheMacReachesThePhone() async throws {
         let mac = try Database(path: nil, migrations: AppMigrations.all)
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         let store = EntityMemoryStore(database: mac)
         try store.syncedWrite { try $0.execute("UPDATE memory_entities SET aliases = 'me\nabout me\nSammy' WHERE id = 'me'") }
         try phone.apply(try changes(mac))

@@ -215,28 +215,27 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     let (status, me) = call(front_addr, &fingerprint, "GET", "/v1/devices/me", Some(&token), &[], None);
     assert_eq!(status, 200, "devices/me answered {me}");
 
-    // A desktop app (kind windows) that pairs with a valid code holds Full control, even through the front, so a desktop-only route
+    // A desktop app (kind windows) that pairs with a valid code has full access, even through the front, so a desktop-only route
     // answers it. The prompt write is what the desktop app on the server's computer may do.
     let windows = token.clone();
     let (status, written) = call(front_addr, &fingerprint, "PUT", "/v1/prompts/memory-instructions", Some(&windows), &[], Some(json!({ "text": "x" })));
-    assert_eq!(status, 200, "a desktop app with Full control writes the prompt, it answered {written}");
+    assert_eq!(status, 200, "a paired desktop app writes the prompt, it answered {written}");
     let (status, me) = call(front_addr, &fingerprint, "GET", "/v1/devices/me", Some(&windows), &[], None);
     assert_eq!(status, 200, "devices/me answered {me}");
     assert_eq!(me["full_control"], true, "devices/me answered {me}");
 
-    // A phone that pairs with a valid code is connected at once and holds no scope, so the same route refuses it. The code works once, so
-    // the host starts again on the same data and port and prints a new one. The windows device keeps its token and its Full control.
+    // A phone that pairs with a valid code is connected at once and has full access too, so the same route answers it. The code works once,
+    // so the host starts again on the same data and port and prints a new one. The windows device keeps its token and its access.
     drop(host);
     let (host, _, _) = start_host_with_front(&data, &bin, || port);
     let second_link = phone_link(&wait_for_line(&host, "pairing loopback "), "127.0.0.1", front_addr.port(), &fingerprint).unwrap();
     let second_link = url::Url::parse(&second_link).unwrap();
     let second_code = second_link.query_pairs().find(|(k, _)| k == "c").unwrap().1.into_owned();
-    let phone = pair(front_addr, &fingerprint, &second_code, "E2E phone without scope", "phone");
-    let (status, refused) = call(front_addr, &fingerprint, "PUT", "/v1/prompts/memory-instructions", Some(&phone), &[], Some(json!({ "text": "y" })));
-    assert_eq!(status, 403, "the prompt write answered {refused}");
-    assert_eq!(refused["error"]["code"], "desktop_only", "the prompt write answered {refused}");
+    let phone = pair(front_addr, &fingerprint, &second_code, "E2E phone", "phone");
+    let (status, written) = call(front_addr, &fingerprint, "PUT", "/v1/prompts/memory-instructions", Some(&phone), &[], Some(json!({ "text": "y" })));
+    assert_eq!(status, 200, "a paired phone writes the prompt, it answered {written}");
     let (status, written) = call(front_addr, &fingerprint, "PUT", "/v1/prompts/memory-instructions", Some(&windows), &[], Some(json!({ "text": "z" })));
-    assert_eq!(status, 200, "Full control survives a restart of the host, the write answered {written}");
+    assert_eq!(status, 200, "the access survives a restart of the host, the write answered {written}");
 
     // A phone sends a photo as a stream of TLS records. On Windows the host reads it with one recv per readiness event, and this is
     // the check that 1 MiB written in 16 KiB pieces arrives whole.

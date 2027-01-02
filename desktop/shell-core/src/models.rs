@@ -137,6 +137,21 @@ pub struct ChatItem {
     /// message shows its text.
     #[serde(default, deserialize_with = "crate::chat_widget::lenient")]
     pub widget: Option<crate::chat_widget::ChatWidget>,
+    /// For a `form` row, the record of a question that was answered or skipped: what was asked and the answer to each.
+    #[serde(default)]
+    pub lines: Option<Vec<FormLine>>,
+    /// For a `form` row: whether the person skipped the question.
+    #[serde(default)]
+    pub skipped: Option<bool>,
+}
+
+/// One question of an answered form and the answer given.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct FormLine {
+    #[serde(default)]
+    pub question: String,
+    #[serde(default)]
+    pub answer: String,
 }
 
 /// The `reply` object of a message: who said the quoted text, and the text, which is the selection when `selection` is set.
@@ -177,6 +192,64 @@ pub struct Approval {
     pub detail: String,
 }
 
+/// A question of the agent that waits for an answer, with what has been answered so far.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct Form {
+    pub id: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub fields: Vec<FormField>,
+    /// The answers the host holds, by field id.
+    #[serde(default)]
+    pub answers: std::collections::BTreeMap<String, FormAnswer>,
+    /// Whether every required field has an answer.
+    #[serde(default)]
+    pub can_submit: bool,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub agent_name: Option<String>,
+}
+
+/// One field of a form.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct FormField {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub required: bool,
+    /// `single`, `multi`, `text`, `number` or `boolean`. A type this app does not know is drawn as text.
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub integer: Option<bool>,
+    #[serde(default)]
+    pub options: Option<Vec<FormOption>>,
+}
+
+/// One choice of a `single` or `multi` field.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct FormOption {
+    pub value: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// What is entered for a field: a choice, text or a number as a string, several choices as a list, a yes or no as a bool.
+#[derive(Debug, Clone, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum FormAnswer {
+    Flag(bool),
+    List(Vec<String>),
+    Text(String),
+}
+
 /// `GET /v1/chat/current`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct ChatSnapshot {
@@ -211,9 +284,9 @@ pub struct ChatSnapshot {
     /// Tool calls that wait for an answer.
     #[serde(default)]
     pub approvals: Vec<Approval>,
-    /// Questions the agent asked that wait for an answer. The shell shows no form, only that one waits.
-    #[serde(default)]
-    pub forms: Vec<serde_json::Value>,
+    /// Questions the agent asked that wait for an answer. An entry that does not decode is dropped.
+    #[serde(default, deserialize_with = "crate::forms::lossy")]
+    pub forms: Vec<Form>,
     /// The agents, shells, monitors, workflows and jobs that run for the chat. The host leaves it out when there are none. An entry
     /// that does not decode is dropped.
     #[serde(default, deserialize_with = "crate::background_work::lossy")]

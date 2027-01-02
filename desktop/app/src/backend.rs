@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use gpui::RenderImage;
 use ironpet_shell_core::atlas::{Atlas, AtlasRow, CELL_HEIGHT, CELL_WIDTH};
+use ironpet_shell_core::background::Chrome;
 use ironpet_shell_core::automations::{
     run_automation_command, AutomationCommand, AutomationsOutcome,
 };
@@ -67,6 +68,23 @@ pub enum Command {
         id: String,
         allow: bool,
     },
+    /// The person picked, cleared or typed an answer of a question that waits. A `None` value clears the answer.
+    AnswerForm {
+        agent: ChatKey,
+        id: String,
+        answers: Vec<(String, Option<ironpet_shell_core::models::FormAnswer>)>,
+    },
+    /// The person pressed Submit on a question. `answers` holds the text typed and not sent yet.
+    SubmitForm {
+        agent: ChatKey,
+        id: String,
+        answers: Vec<(String, Option<ironpet_shell_core::models::FormAnswer>)>,
+    },
+    /// The person pressed Skip on a question.
+    SkipForm {
+        agent: ChatKey,
+        id: String,
+    },
     /// Read every pet's chat: a start, a poll or the person's refresh.
     RefreshChat,
     /// A `chat.item` or `chat.state` event arrived. It carries the `agentId` of the event, and none means the first pet's.
@@ -101,6 +119,8 @@ pub enum Command {
     DesktopAgentFlameHome(Option<ironpet_shell_core::desktop_agent::FlameHome>),
     /// Read what waits for the person (`waiting::read`).
     RefreshWaiting,
+    /// A `settings.changed` event arrived: read the background, the pet's name and the switches the window dresses itself with.
+    RefreshChrome,
 }
 
 impl Command {
@@ -117,6 +137,7 @@ impl Command {
             Command::RefreshDesktopAgentPart("ink") => Some(7),
             Command::RefreshDesktopAgentPart("chip") => Some(8),
             Command::RefreshDesktopAgentPart(_) => Some(9),
+            Command::RefreshChrome => Some(10),
             _ => None,
         }
     }
@@ -130,7 +151,7 @@ impl Command {
 /// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
 /// dozens of identical requests, enough to pass the host's limit of 5 requests a second per device.
 pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
-    let mut seen = [false; 10];
+    let mut seen = [false; 11];
     // A read of every chat covers the read of one pet's.
     let all = commands.iter().any(|c| matches!(c, Command::RefreshChat));
     let mut of: Vec<Option<String>> = Vec::new();
@@ -182,6 +203,8 @@ fn gather(first: Command, commands: &Receiver<Command>, refresh_at: Instant) -> 
 // An update is sent once and read once, so the size of its largest variant costs nothing worth a Box.
 #[allow(clippy::large_enum_variant)]
 pub enum Update {
+    /// The background, the pet's name and the switches the host has now.
+    Chrome(Chrome),
     /// A `pet.trick` event for the pet this app shows: play the trick of that name.
     PetTrick(String),
     Pet {
@@ -438,6 +461,8 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Tx<Update>, 
                             } else if kind == "settings.changed" {
                                 // The flame's saved spot and the wake phrase are settings the view carries.
                                 let _ = commands.send(Command::RefreshDesktopAgentPart("state"));
+                                // The background and the pet's name show at once, whoever changed them.
+                                let _ = commands.send(Command::RefreshChrome);
                             }
                             if ironpet_shell_core::waiting::event_refreshes(&kind) {
                                 let _ = commands.send(Command::RefreshWaiting);
@@ -580,6 +605,18 @@ fn run_worker(
                     let _ = client.decide_approval(&id, allow, agent.as_deref());
                     chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
                 }
+                Command::AnswerForm { agent, id, answers } => {
+                    let _ = client.answer_form(&id, &answers, agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
+                Command::SubmitForm { agent, id, answers } => {
+                    let _ = client.submit_form(&id, &answers, agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
+                Command::SkipForm { agent, id } => {
+                    let _ = client.skip_form(&id, agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
                 Command::Stop { agent } => {
                     let _ = client.stop_chat(agent.as_deref());
                     chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
@@ -637,6 +674,11 @@ fn run_worker(
                 Command::ResyncChat => {
                     chats.cursors.clear();
                     chats.refresh_all(&client, &updates, &mut report, &mut blocked_until);
+                }
+                Command::RefreshChrome => {
+                    if let Ok(settings) = client.settings() {
+                        let _ = updates.send(Update::Chrome(Chrome::from_settings(&settings)));
+                    }
                 }
                 Command::RefreshDesktopAgent => {
                     // A server that is not a Mac, or has the agent off, answers 503 or 403. That shows nothing.
@@ -760,11 +802,12 @@ impl ChatReader {
     ) {
         match client.pet_records() {
             Ok(records) => {
-                // A pet that came back is tried again.
-                if records != self.records {
-                    self.unavailable.clear();
-                }
                 self.records = records;
+                // A pet gets one probe of its chat before it is listed, and a pet the host did not serve is probed again on every
+                // read of the pets. A pet whose chat starts late (an agent still launching) appears once and stays.
+                if !self.probe_unlisted(client, updates, blocked_until) {
+                    return;
+                }
                 // New chats to read when the pets changed.
                 if self.publish(client, updates) {
                     self.refresh_all(client, updates, report, blocked_until);
@@ -777,6 +820,40 @@ impl ChatReader {
             // A host with no pet records has the one chat, which the single Chat row shows.
             Err(_) => {}
         }
+    }
+
+    /// Asks the host for the chat of every enabled pet that is not listed yet, when there are two or more pets. A pet whose chat
+    /// answers is listed, and one that answers `unavailable` is left out until the next read. An error of any other kind does not
+    /// hide the pet. False when the host said to stop (unpaired or rate limited).
+    fn probe_unlisted(&mut self, client: &Client, updates: &Tx<Update>, blocked_until: &mut Option<Instant>) -> bool {
+        let pets = sidebar_pets(&self.records);
+        self.unavailable.retain(|id| pets.iter().any(|p| &p.id == id));
+        if pets.len() < 2 {
+            self.unavailable.clear();
+            return true;
+        }
+        for pet in pets.iter().filter(|p| !self.routing.contains(&p.id)) {
+            match client.chat(None, Some(&pet.id)) {
+                Ok(_) => {
+                    self.unavailable.remove(&pet.id);
+                }
+                Err(e) if e.is_unauthorized() => {
+                    let _ = updates.send(Update::Unpaired);
+                    return false;
+                }
+                Err(e) if e.is_rate_limited() => {
+                    limit(&e, updates, blocked_until);
+                    return false;
+                }
+                Err(e) if e.is_unavailable() => {
+                    self.unavailable.insert(pet.id.clone());
+                }
+                Err(_) => {
+                    self.unavailable.remove(&pet.id);
+                }
+            }
+        }
+        true
     }
 
     /// Sends the pets that have a chat. True when the chats to read are not the ones read before.
@@ -855,7 +932,7 @@ fn announce(
             let Ok(automation) = client.automation(id) else {
                 return;
             };
-            // Approve and Reject go on the notification for the app on the server's own computer and for one with Full control.
+            // Approve and Reject go on the notification for the app on the server's own computer and for any paired desktop app.
             let here = client.device_me().map(|me| me.may_act()).unwrap_or(false);
             announced
                 .first_time("approval", id)
@@ -898,6 +975,7 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     fn bubble_of(id: &str) -> Bubble {
@@ -934,6 +1012,11 @@ mod tests {
 
     /// A host with two pets whose chats answer, recording each request line with its body.
     fn host(records: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        host_with(records, Arc::new(AtomicBool::new(true)))
+    }
+
+    /// The same host, whose chat of `agent-2` answers `unavailable` until `second_serves` is set.
+    fn host_with(records: &'static str, second_serves: Arc<AtomicBool>) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -960,7 +1043,10 @@ mod tests {
                 let mut body = vec![0u8; length];
                 reader.read_exact(&mut body).unwrap();
                 let line = line.trim_end().to_string();
-                let answer = if line.starts_with("GET /v1/agent-records") {
+                let hidden = line.starts_with("GET /v1/chat/current") && line.contains("agentId=agent-2") && !second_serves.load(Ordering::SeqCst);
+                let answer = if hidden {
+                    r#"{"error":{"code":"unavailable","message":"not running"}}"#.to_string()
+                } else if line.starts_with("GET /v1/agent-records") {
                     records.to_string()
                 } else if line.starts_with("GET /v1/chat/current") {
                     r#"{"items":[],"running":false,"seq":1,"epoch":"e1"}"#.to_string()
@@ -971,7 +1057,8 @@ mod tests {
                 };
                 log.lock().unwrap().push(format!("{line} {}", String::from_utf8_lossy(&body)));
                 let reply = format!(
-                    "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    if hidden { 503 } else { 200 },
                     answer.len()
                 );
                 let mut out = stream;
@@ -1036,6 +1123,53 @@ mod tests {
         assert_eq!(pets, Some(vec!["Ghost".to_string(), "Bunny".to_string()]));
         assert!(agents.contains(&Some("agent-2".to_string())) && agents.contains(&Some("agent-1".to_string())), "{agents:?}");
         assert!(!agents.contains(&None) || agents.iter().filter(|a| a.is_none()).count() <= 1, "only the read before the pets were known");
+    }
+
+    /// Two enabled pets, the second one's chat not served at first (its agent is still launching): the sidebar gets one pet, then
+    /// two once the chat answers, and the second never drops out again. No update lists two pets and then one.
+    #[test]
+    fn a_pet_whose_chat_starts_late_is_listed_once_it_answers_and_stays() {
+        let serves = Arc::new(AtomicBool::new(false));
+        let (url, seen) = host_with(TWO_PETS, serves.clone());
+        let backend = start(Some(pairing(&url)), Arc::new(|_| {}));
+        assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-2"), "{:?}", seen.lock().unwrap());
+        thread::sleep(Duration::from_millis(300));
+        serves.store(true, Ordering::SeqCst);
+        backend.commands.send(Command::RefreshPets).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        for _ in 0..3 {
+            backend.commands.send(Command::RefreshPets).unwrap();
+            thread::sleep(Duration::from_millis(300));
+        }
+        let mut counts = Vec::new();
+        while let Ok(update) = backend.updates.recv_timeout(Duration::from_millis(500)) {
+            if let Update::Pets { pets, .. } = update {
+                counts.push(pets.len());
+            }
+        }
+        assert_eq!(counts.first(), Some(&1), "the late pet is not listed before its chat answers: {counts:?}");
+        assert_eq!(counts.last(), Some(&2), "and is listed after: {counts:?}");
+        let two = counts.iter().position(|&n| n == 2).expect("two pets were published");
+        assert!(counts[two..].iter().all(|&n| n == 2), "the second pet does not drop out again: {counts:?}");
+        assert!(!counts[..two].contains(&2));
+    }
+
+    /// A `settings.changed` event sends this command: the worker reads the settings and publishes the chrome at once.
+    #[test]
+    fn a_settings_read_publishes_the_chrome() {
+        let (url, seen) = host(ONE_PET);
+        let backend = start(Some(pairing(&url)), Arc::new(|_| {}));
+        backend.commands.send(Command::RefreshChrome).unwrap();
+        assert!(wait_for(&seen, "GET /v1/settings"), "{:?}", seen.lock().unwrap());
+        let mut got = false;
+        while let Ok(update) = backend.updates.recv_timeout(Duration::from_millis(800)) {
+            if matches!(update, Update::Chrome(_)) {
+                got = true;
+                break;
+            }
+        }
+        assert!(got, "the chrome was published");
+        assert!(matches!(coalesce(vec![Command::RefreshChrome, Command::RefreshChrome]).as_slice(), [Command::RefreshChrome]));
     }
 
     #[test]

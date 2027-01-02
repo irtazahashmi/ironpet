@@ -5,7 +5,7 @@ import XCTest
 /// Sync step 6f (#755): automation hosts and the job host with two Macs and a phone, one test per scenario S1 to S8 of #699.
 ///
 /// Mac A and Mac B each have their own database, change log, thread folder, automations file, automation runner and memory digest.
-/// The phone is a `StandaloneDatabase`. They exchange changes with `PeerSync` over `SyncAPI` behind a JSON round trip, as the sync
+/// The phone is a `PhoneCacheDatabase`. They exchange changes with `PeerSync` over `SyncAPI` behind a JSON round trip, as the sync
 /// loops do, and write what came in with the stores' own `applySynced`. `SyncFiles.shared` and `ThreadStore.directory` belong to
 /// one Mac in a real process, so each step switches them to the Mac it runs on. Time is a clock the test moves.
 @MainActor
@@ -44,7 +44,7 @@ final class HostMultiDeviceTests: XCTestCase {
     private var threadsBefore: URL!
     private var a: Mac!
     private var b: Mac!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     private var clock = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUp() async throws {
@@ -53,7 +53,7 @@ final class HostMultiDeviceTests: XCTestCase {
         threadsBefore = ThreadStore.directory
         a = try Mac("Mac A", root: dir)
         b = try Mac("Mac B", root: dir)
-        phone = StandaloneDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
+        phone = PhoneCacheDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
         for mac in [a!, b!] { start(mac) }
         // The two Macs paired, and each knows the other's name.
         try SyncPeerStore(database: a.database).recordSuccess(
@@ -162,7 +162,7 @@ final class HostMultiDeviceTests: XCTestCase {
         XCTAssertEqual(a.store.automations.first?.host, a.node, "a new automation is hosted on the device that made it")
 
         try await syncPhone(with: a)
-        let listed = try LocalAutomations(database: phone).list(names: [a.node: "Mac A"])
+        let listed = try CachedAutomations(database: phone).list(names: [a.node: "Mac A"])
         XCTAssertEqual(listed.map(\.id), ["stretch"])
         XCTAssertEqual(listed.first?.host, a.node)
         XCTAssertEqual(listed.first?.hostName, "Mac A")
@@ -284,7 +284,7 @@ final class HostMultiDeviceTests: XCTestCase {
         XCTAssertEqual(prompts, [:], "nothing to read yet")
 
         // The phone writes a message and syncs with Mac B only, as Mac A is off.
-        LocalChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [.init(role: .user, text: "I moved to Lisbon last week")]))
+        CachedChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [.init(role: .user, text: "I moved to Lisbon last week")]))
         try await syncPhone(with: b)
         on(b)
         XCTAssertNotNil(ThreadStore.load("phone-chat"), "Mac B holds the phone's chat")
@@ -388,7 +388,7 @@ final class HostMultiDeviceTests: XCTestCase {
         XCTAssertEqual(store.automations.map { engine.nextRun($0) }, before, "the next runs did not move")
 
         try await syncPhone(with: a)
-        let listed = try LocalAutomations(database: phone).list()
+        let listed = try CachedAutomations(database: phone).list()
         XCTAssertEqual(listed.map(\.host), [a.node, a.node])
         XCTAssertEqual(listed.map(\.runsHere), [false, false])
         a.store = store

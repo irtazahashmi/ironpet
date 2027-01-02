@@ -41,8 +41,8 @@ final class DashboardHostTests: XCTestCase {
     }
 
     /// A phone that synced one dashboard hosted on `hostNode`, with the view that Mac last logged and the name that Mac gave itself.
-    private func syncedPhone() throws -> StandaloneAgentModel {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func syncedPhone() throws -> PhoneCache {
+        let agent = PhoneCache(directory: directory)
         let view = String(data: try JSONEncoder().encode(tree("Build is green")), encoding: .utf8) ?? ""
         try agent.database.apply([
             change(hostNode, "work", "title", #""Work""#), change(hostNode, "work", "icon", #""chart.bar""#), change(hostNode, "work", "color", #""green""#),
@@ -75,7 +75,7 @@ final class DashboardHostTests: XCTestCase {
         let client = try XCTUnwrap(route.client)
         let model = DashboardViewModel(id: "work", client: client, events: NoEvents(), onUnauthorized: {})
         model.hostName = route.hostName
-        model.local = LocalDashboards(database: try syncedPhone().database)
+        model.local = CachedDashboards(database: try syncedPhone().database)
         await model.reload()
         XCTAssertEqual(model.view?.root, tree("Live from A"))
         XCTAssertFalse(model.showsLocal)
@@ -111,7 +111,7 @@ final class DashboardHostTests: XCTestCase {
 
     func testAHostThatDoesNotAnswerShowsTheSavedViewReadOnlyAndATapDoesNothing() async throws {
         let agent = try syncedPhone()
-        let local = LocalDashboards(database: agent.database)
+        let local = CachedDashboards(database: agent.database)
         let saved = try XCTUnwrap(try local.list().first)
         XCTAssertEqual(saved.host, hostNode)
 

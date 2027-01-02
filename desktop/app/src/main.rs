@@ -18,6 +18,7 @@ mod dictator;
 #[cfg(feature = "e2e-hooks")]
 mod e2e;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod host_view;
 mod hotkey;
 mod paste;
 #[cfg(any(target_os = "linux", test))]
@@ -202,6 +203,9 @@ fn main() {
                 let mut state = AppState::new(commands_for_state);
                 let saved = setup.settings.load();
                 state.theme = saved.theme;
+                // The first frame paints the background the last run kept, not the default.
+                state.chrome = ironpet_shell_core::background::Chrome::from_saved(&saved);
+                ui::set_theme_choice(saved.theme);
                 state.load_window_settings(&saved);
                 state.system_notifications_off = notifications_off;
                 state.setup = Some(setup);

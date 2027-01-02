@@ -7,14 +7,15 @@ extension RemoteServer {
     /// record are this computer's. Anyone else, a phone included, gets a plain 404, as if the route did not exist.
     func addMeetingStartRoutes(to router: Router) {
         router.post("/v1/meetings/start") { [self] request, context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
-                return Self.error(404, "not_found", "not found")
+            return await Self.withDevice(context) { device in
+                guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
+                    return Self.error(404, "not_found", "not found")
+                }
+                let body = (try? await Self.object(request, context)) ?? [:]
+                let app = body["app"] as? String
+                let api = api
+                return await Self.reply(200) { try RemoteMeetings(api: api).start(app: app) }
             }
-            let body = (try? await Self.object(request, context)) ?? [:]
-            let app = body["app"] as? String
-            let api = api
-            return await Self.reply(200) { try RemoteMeetings(api: api).start(app: app) }
         }
     }
 }

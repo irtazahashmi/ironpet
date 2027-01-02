@@ -1,9 +1,9 @@
 import Foundation
 import IronPetKit
 
-/// "Run commands and change files on this Mac": what a paired Mac's or phone's agent can do here once the user turns the switch on for that
-/// device in Settings → Devices. The switch is the `control` scope of the device row. It is off for every device, and only a device of
-/// kind `.mac` or `.phone` can hold it. A watch never can. With it on, `files_read` loses its folder and secret-file limits and the file
+/// "Run commands and change files on this Mac": what a paired Mac sync peer's agent can do here once the user turns the switch on for that
+/// peer in Settings → Devices. The switch is the `control` scope of the device row. It is off for a new peer, and only a device of
+/// kind `.mac` can hold it. A paired phone or desktop app always has these tools, because pairing gives it full access. A watch never does. With the tools on, `files_read` loses its folder and secret-file limits and the file
 /// tools are listed. There is no approval per call and no list of allowed folders. Every call is a row of `remote_tool_log`.
 package enum RemoteMacControl {
     package static let writeName = "files_write"
@@ -15,9 +15,13 @@ package enum RemoteMacControl {
 
     private final class StartedFlag: @unchecked Sendable { var value = false } // Set by the start hook on the calling task before any await, read after.
 
-    /// True for a Mac or a phone that holds the control scope, and for a desktop app that holds Full control. A watch never does, even with the scope written to the store.
+    /// True for a paired phone or desktop app, and for a Mac sync peer that holds the control scope. A watch never does, even with the scope written to the store.
     package static func allowed(_ device: RemoteDevice) -> Bool {
-        ((device.kind == .mac || device.kind == .phone) && device.has(RemoteScope.control)) || (device.kind == .windows && device.has(RemoteScope.desktop))
+        switch device.kind {
+        case .phone, .windows: return true
+        case .mac: return device.has(RemoteScope.control)
+        default: return false
+        }
     }
 
     package static let offMessage = "Run commands and change files is off for this device on this Mac. Turn on \"Run commands and change files on this Mac\" for it in Settings → Devices on this Mac."

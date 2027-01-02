@@ -2,7 +2,7 @@ import Foundation
 
 /// The device-independent half of the change log: the record types, the tables, and the writer that turns a record's fields and entries
 /// into `set`, `append` and `delete` changes with versions from this node's hybrid logical clock. The Mac (`IronPetCore`, which adds the
-/// triggers and the readers of its own tables) and the standalone iPhone (`StandaloneDatabase`) write the same rows through it, so step 2
+/// triggers and the readers of its own tables) and the iPhone cache (`PhoneCacheDatabase`) write the same rows through it, so step 2
 /// of sync can exchange either log.
 package enum SyncLog {
     // MARK: Record types
@@ -30,7 +30,7 @@ package enum SyncLog {
     package static let automation = "automation"
     /// A dashboard, by its folder name. Its manifest fields, `script` (main.js) and `storage` (storage.json) are fields.
     package static let dashboard = "dashboard"
-    /// A memory page of the standalone phone before migration 616, with `title` and `body` fields. The Mac has no such record, and the
+    /// A memory page of the phone before migration 616, with `title` and `body` fields. The Mac has no such record, and the
     /// phone now logs its memory as `memory_entity` and `memory_claim`; 616 logs a delete for each `memory_page` it moved.
     package static let memoryPage = "memory_page"
     /// A named speaker voice, by its id. Its `centroid` is a voiceprint, so the log keeps it sealed (`SyncSeal`). A delete is final.

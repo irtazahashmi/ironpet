@@ -169,7 +169,7 @@ impl Mode {
 pub enum HostError {
     /// The server has no compose route: an older ironpet.
     Old,
-    /// The server said no, and why: the Mac's line for a denied app, or the Full control hint.
+    /// The server said no, and why: the Mac's line for a denied app, or the server's refusal text.
     Refused(String),
     Failed(String),
 }
@@ -1081,7 +1081,7 @@ mod tests {
     fn a_404_is_an_old_server_and_the_servers_own_refusal_is_shown_as_it_is() {
         let api = |status: u16, message: &str| ClientError::Api { status, code: String::new(), message: message.into(), retry_after: None };
         assert_eq!(host_error(&api(404, "Not Found")), HostError::Old);
-        assert_eq!(host_error(&api(403, "Turn on Full control for Studio PC in ironpet Settings.")), HostError::Refused("Turn on Full control for Studio PC in ironpet Settings.".into()));
+        assert_eq!(host_error(&api(403, "Only a phone or a desktop app paired with Studio Mac can do this.")), HostError::Refused("Only a phone or a desktop app paired with Studio Mac can do this.".into()));
         assert_eq!(host_error(&api(403, "1Password is on the deny list, so ironpet did not read it.")), HostError::Refused("1Password is on the deny list, so ironpet did not read it.".into()));
         assert!(matches!(host_error(&api(429, "slow down")), HostError::Failed(_)));
         assert!(matches!(host_error(&ClientError::Transport("down".into())), HostError::Failed(_)));

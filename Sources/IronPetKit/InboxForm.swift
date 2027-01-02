@@ -158,7 +158,7 @@ extension IronPetClient: InboxEditBackend {
     }
 }
 
-extension LocalInboxRemote: InboxEditBackend {
+extension CachedInboxRemote: InboxEditBackend {
     public func addItem(_ form: InboxForm) async throws -> RemoteSuggestion {
         let entry = try await addByHand(form)
         return RemoteSuggestion(entry)

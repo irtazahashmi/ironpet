@@ -39,7 +39,7 @@ impl Modifiers {
                 add(self.ctrl, "ctrl");
                 add(self.shift, "shift");
                 add(self.alt, "alt");
-                add(self.win, "win");
+                add(self.win, if platform == Platform::Linux { "super" } else { "win" });
             }
         }
         out
@@ -118,7 +118,8 @@ pub fn known_names() -> String {
 fn modifier_help(platform: Platform) -> &'static str {
     match platform {
         Platform::Mac => "Use cmd, shift, opt or ctrl.",
-        _ => "Use ctrl, shift, alt or win.",
+        Platform::Linux => "Use ctrl, shift, alt or super.",
+        Platform::Windows => "Use ctrl, shift, alt or win.",
     }
 }
 
@@ -138,7 +139,10 @@ fn modifier(name: &str, platform: Platform) -> Result<&'static str, String> {
             "shift" => Some("shift"),
             "alt" | "opt" | "option" => Some("alt"),
             "win" | "windows" | "super" => Some("win"),
-            "cmd" | "command" => return Err("\"cmd\" is a Mac key. This computer runs Windows, so use ctrl.".into()),
+            "cmd" | "command" => {
+                let system = if platform == Platform::Linux { "Linux" } else { "Windows" };
+                return Err(format!("\"cmd\" is a Mac key. This computer runs {system}, so use ctrl."));
+            }
             _ => None,
         },
     };
@@ -287,6 +291,16 @@ mod tests {
         }
         assert_eq!(count, 47);
         assert_eq!(MAC_CHARACTERS.len(), 47);
+    }
+
+    #[test]
+    fn linux_names_ctrl_alt_shift_and_super_and_points_a_mac_key_to_ctrl() {
+        let stroke = parse("Ctrl+Super+l", Platform::Linux).unwrap();
+        assert_eq!((stroke.modifiers.ctrl, stroke.modifiers.win, stroke.label.as_str()), (true, true, "ctrl+super+l"));
+        assert!(parse("alt+shift+tab", Platform::Linux).unwrap().modifiers.alt);
+        assert!(parse("win+d", Platform::Linux).unwrap().modifiers.win);
+        assert_eq!(parse("cmd+l", Platform::Linux).unwrap_err(), "\"cmd\" is a Mac key. This computer runs Linux, so use ctrl.");
+        assert_eq!(parse("meta+l", Platform::Linux).unwrap_err(), "\"meta\" is not a modifier. Use ctrl, shift, alt or super.");
     }
 
     #[test]

@@ -8,14 +8,15 @@ extension RemoteServer {
     /// gate of the other desktop-agent routes: the desktop app on the server's own computer only. A host with no desktop engine answers 503.
     func addDesktopAgentLogRoutes(to router: Router) {
         router.get("/v1/desktop-agent/log") { [self] _, context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
-                return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can read the helper log")
-            }
-            let api = api
-            return await Self.reply(200) {
-                guard let desktop = api.desktop else { throw APIError.unavailable("the helper runs only on a Mac server") }
-                return ["rows": desktop.helperLog().map(Self.logRow)]
+            return await Self.withDevice(context) { device in
+                guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
+                    return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can read the helper log")
+                }
+                let api = api
+                return await Self.reply(200) {
+                    guard let desktop = api.desktop else { throw APIError.unavailable("the helper runs only on a Mac server") }
+                    return ["rows": desktop.helperLog().map(Self.logRow)]
+                }
             }
         }
     }

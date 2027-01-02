@@ -33,8 +33,8 @@ final class DashboardApprovalLocalOnlyTests: XCTestCase {
                       version: FieldVersion(wallMs: 1_800_000_000_000 + sequence, counter: 0, node: hostNode), nodeID: hostNode, agentID: "\(hostNode)/agent_default")
     }
 
-    private func syncedPhone() throws -> StandaloneAgentModel {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func syncedPhone() throws -> PhoneCache {
+        let agent = PhoneCache(directory: directory)
         try agent.database.apply([change("title", #""Work""#), change("icon", #""chart.bar""#), change("color", #""green""#),
                                   change("count", "false"), change("host", "\"\(hostNode)\"")])
         return agent
@@ -51,12 +51,12 @@ final class DashboardApprovalLocalOnlyTests: XCTestCase {
 
     private func pair(_ client: IronPetClient) async throws -> (DashboardsModel, DashboardViewModel) {
         let agent = try syncedPhone()
-        let list = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        list.local = LocalDashboards(database: agent.database)
-        list.localOnly = true
+        // The list reads the phone's copy, because its own server does not answer. The host that runs the dashboard is `client`.
+        let list = DashboardsModel(client: unreachable, events: NoEvents(), onUnauthorized: {})
+        list.local = CachedDashboards(database: agent.database)
         list.hostClient = { _ in client }
         let model = DashboardViewModel(id: "work", client: client, events: NoEvents(), onUnauthorized: {})
-        model.local = LocalDashboards(database: agent.database)
+        model.local = CachedDashboards(database: agent.database)
         await list.reload()
         await model.reload()
         return (list, model)
@@ -106,7 +106,7 @@ final class DashboardApprovalLocalOnlyTests: XCTestCase {
 
         let agent = try syncedPhone()
         let saved = DashboardViewModel(id: "work", client: host, events: NoEvents(), onUnauthorized: {})
-        saved.local = LocalDashboards(database: agent.database)
+        saved.local = CachedDashboards(database: agent.database)
         saved.localOnly = true
         await saved.reload()
         XCTAssertTrue(saved.showsLocal)

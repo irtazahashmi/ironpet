@@ -58,7 +58,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
 
     private var studio: Mac!
     private var laptop: Mac!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     private var phoneAudio: PhoneMeetingAudio!
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -69,7 +69,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
         laptop = try mac("laptop")
         let phoneDirectory = dir.appendingPathComponent("phone", isDirectory: true)
         try FileManager.default.createDirectory(at: phoneDirectory, withIntermediateDirectories: true)
-        phone = StandaloneDatabase(directory: phoneDirectory)
+        phone = PhoneCacheDatabase(directory: phoneDirectory)
         phoneAudio = PhoneMeetingAudio(directory: phoneDirectory.appendingPathComponent("audio", isDirectory: true), database: phone)
         // Studio is the job host, and both other devices know it.
         let studioNode = studio.node
@@ -103,9 +103,9 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
         SyncedMeetings.apply(root: to.root, log: to.log, discard: { try? FileManager.default.removeItem(at: $0) })
     }
 
-    private func hop(_ from: Mac, to phone: StandaloneDatabase) throws { try phone.apply(try page(from.database), now: t0) }
+    private func hop(_ from: Mac, to phone: PhoneCacheDatabase) throws { try phone.apply(try page(from.database), now: t0) }
 
-    private func hop(_ phone: StandaloneDatabase, to: Mac) throws {
+    private func hop(_ phone: PhoneCacheDatabase, to: Mac) throws {
         let batch = try phone.database.read { try SyncExchange.page($0, since: [:], limit: 5000).changes }
         try to.database.write { try SyncLog.apply($0, batch, now: t0) }
         SyncedMeetings.apply(root: to.root, log: to.log, discard: { try? FileManager.default.removeItem(at: $0) })
@@ -138,8 +138,8 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
 
     private func ref(_ folder: URL) throws -> String { try XCTUnwrap(MeetingIdentity.storedRef(folder: folder)) }
 
-    private func phoneMeeting(id: String, startedAt: Date? = nil, processed: Bool = false) -> LocalMeeting {
-        LocalMeeting(id: id, startedAt: startedAt ?? t0, duration: 125,
+    private func phoneMeeting(id: String, startedAt: Date? = nil, processed: Bool = false) -> CachedMeeting {
+        CachedMeeting(id: id, startedAt: startedAt ?? t0, duration: 125,
                      lines: processed ? [.init(start: 0, speakerID: 1, speaker: "Speaker 1", text: "Ship it.")] : [],
                      speakers: processed ? [.init(id: 1, seconds: 30, centroid: [0.5])] : [], summary: processed ? "Ship on Friday." : nil)
     }
@@ -155,7 +155,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
 
     func testMeetingsShowOnEveryDeviceWithTheDeviceThatRecordedThem() async throws {
         let macFolder = try record(on: studio, title: "Friday release")
-        let phoneStore = LocalMeetingStore(database: phone)
+        let phoneStore = CachedMeetingStore(database: phone)
         phoneStore.save(phoneMeeting(id: "rec-1", startedAt: t0.addingTimeInterval(86_400), processed: true))
         try settle()
 
@@ -182,7 +182,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
         // A Mac meeting: Laptop fetches the compressed file from Studio, then the phone does.
         let macFolder = try record(on: studio)
         let macRef = try ref(macFolder)
-        let phoneStore = LocalMeetingStore(database: phone)
+        let phoneStore = CachedMeetingStore(database: phone)
         phoneStore.save(phoneMeeting(id: "rec-1", processed: true))
         try settle()
         let phoneRef = try XCTUnwrap(phoneStore.meetings().first { $0.id == "rec-1" }?.ref)
@@ -248,7 +248,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
         let old = t0.addingTimeInterval(-40 * 86_400)
         let now = t0
         let studioFolder = try record(on: studio, started: old)
-        let phoneStore = LocalMeetingStore(database: phone)
+        let phoneStore = CachedMeetingStore(database: phone)
         phoneStore.save(phoneMeeting(id: "rec-1", startedAt: old.addingTimeInterval(3600), processed: true))
         try settle()
         let phoneRef = try XCTUnwrap(phoneStore.meetings().first { $0.id == "rec-1" }?.ref)
@@ -296,7 +296,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
 
     func testAPhoneMeetingIsProcessedOnceOnTheHostWhateverTheDevicesSync() async throws {
         // The phone does no speech, so its meeting goes to the job host.
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(phoneMeeting(id: "rec-1"))
         try settle()
         let ref = try XCTUnwrap(store.meetings().first?.ref)
@@ -320,7 +320,7 @@ final class ThreeDeviceMeetingsTests: XCTestCase {
     }
 
     func testAMeetingThePhoneProcessedItselfIsNotProcessedByAnyMac() async throws {
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(phoneMeeting(id: "rec-1", processed: true))
         try settle()
         let runs = Runs()

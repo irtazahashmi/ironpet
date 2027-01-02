@@ -94,6 +94,11 @@ impl ChatRouting {
         Self { ids: pets.iter().map(|p| p.id.clone()).collect() }
     }
 
+    /// Whether a pet's chat is one of those read.
+    pub fn contains(&self, id: &str) -> bool {
+        self.ids.iter().any(|i| i == id)
+    }
+
     pub fn multi(&self) -> bool {
         self.ids.len() >= 2
     }

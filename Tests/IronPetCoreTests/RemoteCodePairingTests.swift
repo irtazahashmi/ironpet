@@ -50,7 +50,7 @@ final class RemoteCodePairingTests: XCTestCase {
         XCTAssertEqual(found.id, deviceID)
     }
 
-    func testADesktopAppWithAValidCodeHoldsFullControlAndKeepsItsLocalPairing() throws {
+    func testADesktopAppWithAValidCodeHoldsNoScopeAndKeepsItsLocalPairing() throws {
         let service = try service()
         let paired = Box<[(IronPetCore.RemoteDevice, Bool)]>([])
         service.onDevicePaired = { paired.value.append(($0, $1)) }
@@ -60,12 +60,12 @@ final class RemoteCodePairingTests: XCTestCase {
             guard case .allowed = service.poll(id: pairing.pairingID, secret: pairing.secret) else { return XCTFail("allowed at once") }
         }
         let devices = service.devices
-        XCTAssertEqual(devices.first { $0.name == "Far PC" }?.scopes, [RemoteScope.desktop], "the scope is stored with the row")
+        XCTAssertEqual(devices.first { $0.name == "Far PC" }?.scopes, [], "full access rests on the kind, not on a stored scope")
         XCTAssertEqual(devices.first { $0.name == "Far PC" }?.localPairing, false)
         XCTAssertEqual(devices.first { $0.name == "Near PC" }?.localPairing, true, "the same-computer rule survives")
         XCTAssertEqual(paired.value.map(\.1), [false, true], "the callback says which one paired on this computer")
         let reread = RemoteStore(database: service.store.database).devices()
-        XCTAssertTrue(reread.allSatisfy { $0.has(RemoteScope.desktop) })
+        XCTAssertTrue(reread.allSatisfy { $0.scopes.isEmpty })
     }
 
     func testAMacWithAValidCodeStillWaitsForAllow() throws {
@@ -165,24 +165,6 @@ final class RemoteCodePairingTests: XCTestCase {
         XCTAssertTrue(service.devices.isEmpty)
     }
 
-    // MARK: Taking Full control back
-
-    func testTakingFullControlBackAlsoClearsScreenAndControlAndStopsWhatTheDeviceStarted() throws {
-        let service = try service()
-        let revoked = Box<[String]>([])
-        service.onControlRevoked = { revoked.value.append($0) }
-        let accepted = try accepted(pair(service, kind: "windows"))
-        guard case .allowed(_, let id, _, _) = service.poll(id: accepted.pairingID, secret: accepted.secret) else { return XCTFail("allowed") }
-        XCTAssertTrue(service.setScreenAccess(id, granted: true))
-        XCTAssertTrue(service.store.setScope(RemoteScope.control, granted: true, device: id))
-        XCTAssertTrue(service.setFullControlAccess(id, granted: false))
-        XCTAssertEqual(service.devices.first?.scopes, [])
-        XCTAssertEqual(revoked.value, [id])
-        XCTAssertTrue(service.setFullControlAccess(id, granted: true))
-        XCTAssertEqual(service.devices.first?.scopes, [RemoteScope.desktop])
-        XCTAssertEqual(revoked.value, [id], "granting stops nothing")
-    }
-
     func testRemovingADeviceMakesItsTokenFail() throws {
         let service = try service()
         let accepted = try accepted(pair(service, kind: "windows"))
@@ -209,10 +191,9 @@ final class RemoteCodePairingTests: XCTestCase {
             guard case .device(let found) = service.authenticate(authorization: "Bearer \(token)", origin: nil) else { return XCTFail("\(device.name) still has its token") }
             XCTAssertEqual(found.scopes, device.scopes, device.name)
         }
-        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Old PC" }, local: false), "a desktop app without the scope stays a stranger")
-        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Screen PC" }, local: false))
-        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Old phone" }, local: false))
+        XCTAssertTrue(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Old PC" }, local: false), "a desktop app needs no stored scope any more")
+        XCTAssertTrue(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Screen PC" }, local: false))
+        XCTAssertTrue(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Old phone" }, local: false), "a phone has full access whatever it stored")
         XCTAssertTrue(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Owner PC" }, local: true), "the owner's desktop app on this computer still counts")
-        XCTAssertFalse(RemoteDesktopHost.isLocalDesktop(service.devices.first { $0.name == "Owner PC" }, local: false))
     }
 }

@@ -19,9 +19,10 @@ final class RemoteScreenTests: XCTestCase {
         captures = CaptureFixtures.store()
         h.api.attach(capture: CaptureService(store: captures, config: { Config().screenCapture }))
         try await h.start()
-        let paired = try await h.pairDevice()
-        token = paired.token
-        deviceID = paired.deviceID
+        // A paired phone and desktop app read screen text with no scope. A watch needs the Screen text scope, so it is the device these tests use.
+        let watch = try h.addWatchDevice()
+        token = watch.token
+        deviceID = watch.id
     }
 
     override func tearDown() async throws { await h.stop() }
@@ -130,8 +131,8 @@ final class RemoteScreenTests: XCTestCase {
 
     func testAnotherDeviceDoesNotShareTheScope() async throws {
         grant()
-        let other = try await h.pairDevice(name: "Second phone")
-        let reply = try await h.request("GET", "/v1/screen/status", token: other.token)
+        let other = try h.addWatch(name: "Second watch")
+        let reply = try await h.request("GET", "/v1/screen/status", token: other)
         XCTAssertEqual(reply.status, 403)
     }
 
@@ -150,8 +151,8 @@ final class RemoteScreenTests: XCTestCase {
         XCTAssertEqual(limited.status, 429)
         XCTAssertNotNil(limited.headers["retry-after"])
         // The limit is per device and per hour.
-        let other = try await h.pairDevice(name: "Second phone")
-        h.service.setScreenAccess(other.deviceID, granted: true)
+        let other = try h.addWatchDevice(name: "Second watch")
+        h.service.setScreenAccess(other.id, granted: true)
         let second = try await h.request("GET", "/v1/screen/status", token: other.token); XCTAssertEqual(second.status, 200)
         h.clock.advance(3600)
         let again = try await code("/v1/screen/status"); XCTAssertEqual(again, 200)

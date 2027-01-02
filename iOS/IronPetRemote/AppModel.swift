@@ -41,7 +41,7 @@ final class AppModel {
         pairings = all
         let device = all.current
         // The first-launch choice between a remote and a phone that runs on its own is gone. Any pairing in the Keychain shows the
-        // Mac's tabs, and the phone's own data (the standalone database) is there whatever the old choice was.
+        // Mac's tabs, and the phone's own data (the old database) is there whatever the old choice was.
         phase = device.map(Phase.paired) ?? .unpaired
     }
 
@@ -52,7 +52,7 @@ final class AppModel {
     }
 
     /// A server paired from Settings ("Pair with another server"). It replaces the server, and the tabs switch to it. Nothing is sent
-    /// to the old one; `StandaloneSync.add` empties the cache and the queue.
+    /// to the old one; `ServerSync.add` empties the cache and the queue.
     func addPairing(_ device: PairedDevice) throws {
         let before = store.loadAll().current?.deviceID
         let devices = PairedDevices([device], currentID: device.deviceID)

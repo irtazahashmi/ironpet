@@ -12,28 +12,23 @@ final class AutomationsModel: SocketModel {
     private(set) var automations: [RemoteAutomation] = []
     /// A line of feedback for the last action, such as the answer to "New automation…".
     var notice: String?
-    /// The automations the phone synced, shown read-only when no computer is paired (`localOnly`) or the paired Mac does not answer. The
-    /// phone runs none of them, so nothing here can be changed.
-    @ObservationIgnored var local: LocalAutomations?
-    @ObservationIgnored var localOnly = false
+    /// The automations the phone synced, shown read-only when the paired Mac does not answer. The phone runs none of them, so nothing here
+    /// can be changed.
+    @ObservationIgnored var local: CachedAutomations?
     private(set) var showsLocal = false
-    private(set) var localItems: [LocalAutomation] = []
+    private(set) var localItems: [CachedAutomation] = []
 
     override func reload() async {
-        if localOnly, let local {
-            showLocal(local)
-            return
-        }
         if let list = await read({ try await self.client.automations() }) {
             showsLocal = false
             automations = list
-        } else if let local, lastError.map(RequestRetry.isTransient) ?? false {
+        } else if let local, couldNotReach {
             // The Mac did not answer. The screen shows the synced copy, read-only, until it does.
             showLocal(local)
         }
     }
 
-    private func showLocal(_ local: LocalAutomations) {
+    private func showLocal(_ local: CachedAutomations) {
         localItems = (try? local.list()) ?? []
         showsLocal = true
         loaded = true

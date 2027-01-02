@@ -96,7 +96,7 @@ public struct SyncedImage: Codable, Equatable, Hashable, Sendable {
 }
 
 /// A chat session as the change log holds it after a merge, for the device that stores another device's session: the Mac writes it
-/// into a thread file, the phone into its standalone tables. Both read it the same way, so they show the same messages.
+/// into a thread file, the phone into its cache tables. Both read it the same way, so they show the same messages.
 package struct SyncedChat {
     package var id: String
     /// Each logged field as its JSON text.

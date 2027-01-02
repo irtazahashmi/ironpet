@@ -66,21 +66,12 @@ package enum PairedDevices {
     }
 
     /// The id of the `remote_devices` row that "Run commands and change files on this Mac" writes for a row, nil when the row has no switch.
-    /// An inbound Mac or phone row is that row. For a Mac this Mac paired to, the calls come in with the token this Mac gave it, which is a
-    /// hidden row of kind `.mac` with the peer's node id. A watch and a Mac that holds no token of this Mac have no switch.
+    /// An inbound Mac row is that row. For a Mac this Mac paired to, the calls come in with the token this Mac gave it, which is a
+    /// hidden row of kind `.mac` with the peer's node id. A phone, a desktop app and a watch have no switch, and neither has a Mac that holds no token of this Mac.
     package static func controlDeviceID(for row: PairedDeviceRow, devices: [RemoteDevice]) -> String? {
         switch row.link {
-        case .inbound(let device): return device.kind == .mac || device.kind == .phone ? device.id : nil
+        case .inbound(let device): return device.kind == .mac ? device.id : nil
         case .outbound(let peer): return devices.first { $0.kind == .mac && $0.nodeID == peer.nodeID }?.id
-        }
-    }
-
-    /// The id of the `remote_devices` row that "Full control" writes for a row, nil when the row has no switch. Only an inbound desktop app
-    /// (kind `.windows`) has it. A phone, a watch and a Mac have none, and neither has a Mac this Mac paired to.
-    package static func fullControlDeviceID(for row: PairedDeviceRow) -> String? {
-        switch row.link {
-        case .inbound(let device): return device.kind == .windows ? device.id : nil
-        case .outbound: return nil
         }
     }
 

@@ -23,7 +23,7 @@ final class ReplyComposeRouteTests: XCTestCase {
     private var composer: ReplyComposer!
     private let privacy = CapturePrivacy()
     private var far = ""
-    private var phone = ""
+    private var watch = ""
     private let network = ["X-Forwarded-For": "100.64.0.9"]
 
     override func setUp() async throws {
@@ -50,7 +50,7 @@ final class ReplyComposeRouteTests: XCTestCase {
         h.controller.server!.serveFront = true
         try await h.start()
         far = try await h.pairDevice(name: "Studio PC", extra: ["device_kind": "windows"], headers: network).token
-        phone = try await h.pairDevice(name: "Test phone").token
+        watch = try h.addWatch(name: "Test watch")
     }
 
     override func tearDown() async throws { await h.stop() }
@@ -328,13 +328,13 @@ final class ReplyComposeRouteTests: XCTestCase {
 
     // MARK: The gate
 
-    func testAPhoneIsRefusedAndNoTokenIsUnauthorized() async throws {
-        let refused = try await compose(body(), token: phone, headers: [:])
+    func testAWatchIsRefusedAndNoTokenIsUnauthorized() async throws {
+        let refused = try await compose(body(), token: watch, headers: [:])
         XCTAssertEqual(refused.status, 403)
         XCTAssertEqual((refused.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
-        let cancel = try await h.request("POST", "/v1/reply-draft/compose/x/cancel", token: phone)
+        let cancel = try await h.request("POST", "/v1/reply-draft/compose/x/cancel", token: watch)
         XCTAssertEqual(cancel.status, 403)
-        let result = try await h.request("POST", "/v1/reply-draft/compose/x/result", token: phone, body: ["state": "written"])
+        let result = try await h.request("POST", "/v1/reply-draft/compose/x/result", token: watch, body: ["state": "written"])
         XCTAssertEqual(result.status, 403)
         let nobody = try await h.request("POST", "/v1/reply-draft/compose", token: nil, body: body())
         XCTAssertEqual(nobody.status, 401)

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{
     div, prelude::*, px, rgb, svg, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
-use ironpet_shell_core::tricks::{prompt, TRICKS};
+use ironpet_shell_core::tricks::{entries, prompt, NO_TRICKS};
 
 use crate::state::AppState;
 use crate::ui;
@@ -22,12 +22,12 @@ impl ActionsView {
         Self { state, focus: cx.focus_handle(), notice: None }
     }
 
-    fn perform(&mut self, name: &'static str, cx: &mut Context<Self>) {
+    fn perform(&mut self, name: String, cx: &mut Context<Self>) {
         let Some(setup) = self.state.read(cx).setup.clone() else {
             return;
         };
         let client = Arc::clone(&setup.client);
-        let task = cx.background_spawn(async move { client.perform_trick(name).map_err(|e| ironpet_shell_core::tricks::error_text(&e)) });
+        let task = cx.background_spawn(async move { client.perform_trick(&name).map_err(|e| ironpet_shell_core::tricks::error_text(&e)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -49,10 +49,14 @@ impl Render for ActionsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
         let pet = self.state.read(cx).chrome.pet_name.clone();
+        // The host's own tricks, in its order. None until the pet is read, and none on a host older than the tricks.
+        let host_tricks = self.state.read(cx).pet.as_ref().map(|p| p.tricks.clone());
+        let tricks = entries(host_tricks.as_deref().unwrap_or(&[]));
         let mut grid = div().flex().flex_col().gap_2();
         let mut row = div().flex().gap_2();
-        for (ix, (name, icon)) in TRICKS.iter().enumerate() {
-            let name: &'static str = name;
+        for (ix, (name, icon)) in tricks.iter().enumerate() {
+            let (name, icon) = (name.clone(), *icon);
+            let shown = SharedString::from(name.clone());
             if ix > 0 && ix % 4 == 0 {
                 grid = grid.child(std::mem::replace(&mut row, div().flex().gap_2()));
             }
@@ -70,18 +74,18 @@ impl Render for ActionsView {
                     .bg(gpui::rgba((p.field_bg << 8) | 0x99))
                     .cursor_pointer()
                     .hover(|s| s.bg(crate::ui::field_hover_fill()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.perform(name, cx)))
-                    .child(svg().path(*icon).size(px(24.0)).text_color(rgb(p.accent)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.perform(name.clone(), cx)))
+                    .child(svg().path(icon).size(px(24.0)).text_color(rgb(p.accent)))
                     .child(
                         div()
                             .text_size(crate::ui::tpx(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(SharedString::from(name)),
+                            .child(shown),
                     ),
             );
         }
         // The last row keeps four columns, so a short one leaves the space at its end as the Mac does.
-        let left = TRICKS.len() % 4;
+        let left = tricks.len() % 4;
         if left != 0 {
             for _ in left..4 {
                 row = row.child(div().flex_1());
@@ -107,6 +111,9 @@ impl Render for ActionsView {
                     .gap_2()
                     .child(div().text_size(crate::ui::tpx(12.0)).text_color(rgb(p.muted)).child(prompt(&pet)))
                     .child(grid)
+                    .children((host_tricks.as_ref().is_some_and(|t| t.is_empty())).then(|| {
+                        div().id("no-tricks").debug_selector(|| "no-tricks".to_string()).text_size(crate::ui::tpx(13.0)).text_color(rgb(p.muted)).child(NO_TRICKS)
+                    }))
                     .children(self.notice.clone().map(|n| div().text_sm().text_color(rgb(p.bad)).child(n))),
             )
             .child(ui::pinned(ui::view_header("Actions")))
@@ -194,7 +201,7 @@ mod tests {
         let (url, seen) = host("409 Conflict", "application/json", body);
         let dir = tempfile::tempdir().unwrap();
         let window = view(cx, &url, dir.path());
-        window.update(cx, |v, _, cx| v.perform("wave", cx)).unwrap();
+        window.update(cx, |v, _, cx| v.perform("wave".to_string(), cx)).unwrap();
         wait(cx, |cx| window.read_with(cx, |v, _| v.notice.is_some()).unwrap());
         assert_eq!(
             window.read_with(cx, |v, _| v.notice.clone()).unwrap().as_deref(),
@@ -210,8 +217,34 @@ mod tests {
         let window = view(cx, &url, dir.path());
         window.update(cx, |v, _, cx| {
             v.notice = Some("old".into());
-            v.perform("wave", cx)
+            v.perform("wave".to_string(), cx)
         }).unwrap();
         wait(cx, |cx| window.read_with(cx, |v, _| v.notice.is_none()).unwrap());
+    }
+
+    fn with_tricks(cx: &mut TestAppContext, tricks: &[&str]) -> (gpui::WindowHandle<ActionsView>, gpui::VisualTestContext) {
+        let (commands, _unused) = channel();
+        let tricks: Vec<String> = tricks.iter().map(|t| t.to_string()).collect();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.pet = Some(ironpet_shell_core::models::Pet { name: "Bunny".into(), mood: "idle".into(), badge: 0, tricks, sprite: None });
+            state
+        });
+        let window = cx.add_window(|_, cx| ActionsView::new(state.clone(), cx));
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        (window, vcx)
+    }
+
+    #[gpui::test]
+    fn a_host_that_lists_no_tricks_shows_a_line_and_no_buttons(cx: &mut TestAppContext) {
+        let (_window, mut vcx) = with_tricks(cx, &[]);
+        assert!(vcx.debug_bounds("no-tricks").is_some(), "the empty line is drawn");
+    }
+
+    #[gpui::test]
+    fn the_grid_shows_the_hosts_tricks_and_no_empty_line(cx: &mut TestAppContext) {
+        let (_window, mut vcx) = with_tricks(cx, &["Sulk", "Moonwalk"]);
+        assert!(vcx.debug_bounds("no-tricks").is_none());
     }
 }

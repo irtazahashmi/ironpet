@@ -1,0 +1,140 @@
+#if DEBUG
+import IronPetKit
+import SwiftUI
+
+/// The paired phone with sessions of two devices, for UI tests and screenshots of sync step 4d (`--preview-sessions`): Mac A's open chat
+/// and an older one, and a session of Mac B, which is not paired with the phone. Mac A answers at
+/// `--preview-mac-url` with `--preview-mac-token` (a UI test's mock Mac), and is reachable unless `--preview-mac-unreachable` is given.
+/// Everything lives in a temporary folder made fresh at each launch. No sync loop runs.
+struct SessionsPreview: View {
+    static let macA = "node_00000000000000aa"
+    static let macB = "node_00000000000000bb"
+
+    /// The seeded models, made once: SwiftUI makes this view again on every pass of the app's body, and a second seeding would delete
+    /// the folder under the open database.
+    @MainActor private static let seeded = Seeded()
+
+    @MainActor private final class Seeded {
+        let cache: PhoneCache
+        let sync: ServerSync
+        let app: AppModel
+        let mac: PairedDevice
+
+        init() {
+            let arguments = ProcessInfo.processInfo.arguments
+            func value(_ flag: String) -> String? { arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil } }
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("sessions-preview", isDirectory: true)
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let defaults = UserDefaults(suiteName: "sessions-preview") ?? .standard
+            defaults.removePersistentDomain(forName: "sessions-preview")
+            app = AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults)
+            let mac = PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: value("--preview-mac-url") ?? "https://192.168.1.20:7443")!),
+                                   token: value("--preview-mac-token") ?? "ipt_preview", deviceID: "dev-a", nodeID: SessionsPreview.macA, name: "MacBook Pro")
+            try? app.addPairing(mac)
+            self.mac = mac
+            cache = PhoneCache(directory: directory)
+            sync = ServerSync(model: app, database: cache.database, directory: directory)
+            // The computer's pet, as a sync brought it (`--preview-mac-pet bunny:Bunny`).
+            if let pet = value("--preview-mac-pet")?.split(separator: ":", maxSplits: 1).map(String.init), pet.count == 2 {
+                cache.database.setPet(SyncedPet(id: pet[0], name: pet[1]))
+                cache.refreshPet()
+            }
+            let now = Date()
+            let seen = arguments.contains("--preview-mac-unreachable") ? now.addingTimeInterval(-600) : now
+            try? cache.database.peers.recordSuccess(SyncPeerRecord(nodeID: SessionsPreview.macA, name: "MacBook Pro", kind: .mac, direction: .outbound,
+                                                                   deviceID: "dev-a"), at: seen)
+            if arguments.contains("--preview-meetings") { SessionsPreview.seedMeetings(in: cache, now: now) }
+            _ = try? cache.database.apply(SessionsPreview.changes(now: now))
+        }
+    }
+
+    var body: some View {
+        let seeded = Self.seeded
+        if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
+            // Settings of a phone paired with a computer.
+            NavigationStack { Form { PhoneSettingsSections(app: seeded.app, cache: seeded.cache, sync: seeded.sync) }.themedScreen() }
+        } else if ProcessInfo.processInfo.arguments.contains("--preview-meeting-detail") {
+            // The page of "Release planning", with its notes. Needs `--preview-meetings` for the sample meetings.
+            NavigationStack { CachedMeetingDetail(model: seeded.cache.meetingsModel, meetingID: "synced-1") }
+        } else if ProcessInfo.processInfo.arguments.contains("--preview-meetings") {
+            // The Meetings screen on its own, with the sample meetings of `seedMeetings`.
+            NavigationStack { CachedMeetingsView(cache: seeded.cache, sync: seeded.sync) }
+                .onAppear {
+                    if ProcessInfo.processInfo.arguments.contains("--preview-meeting-recording") {
+                        seeded.cache.meetingRecorder.loadPreview(notes: "- ship Friday, not Monday\n- ask Ana about pricing")
+                    }
+                }
+        } else {
+            PairedChatContent(cache: seeded.cache, sync: seeded.sync, pairing: seeded.mac)
+                .environment(\.macBackground, MacBackground(id: Self.argument("--preview-background") ?? ChatBackgrounds.defaultID))
+        }
+    }
+
+    /// The value after `name` on the command line, for a UI test that picks the chat background.
+    private static func argument(_ name: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+    }
+
+    /// A string as JSON text, as the change log holds a value.
+    private static func json(_ text: String) -> String {
+        (try? JSONEncoder().encode(text)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+    }
+
+    /// Two meetings the MacBook Pro recorded, as the records sync wrote them (sync step 7c): the audio of "Release planning" has
+    /// arrived (a made-up 95 seconds), the audio of "Design review" has not.
+    fileprivate static func seedMeetings(in cache: PhoneCache, now: Date) {
+        let arrived = "meeting_00000000a001", waiting = "meeting_00000000a002"
+        func synced(_ id: String, ref: String, title: String, summary: String, ago: TimeInterval) -> CachedMeeting {
+            CachedMeeting(id: id, startedAt: now.addingTimeInterval(-ago), duration: 95, lines: [], speakers: [], summary: summary, recorder: macA, ref: ref,
+                         title: title, syncedTranscript: "# Meeting\n[10:30:05] Me: Shall we ship on Friday?\n[10:31:40] Them: Yes.\n")
+        }
+        cache.meetings.save(synced("synced-1", ref: arrived, title: "Release planning", summary: "Ship on Friday.", ago: 3600))
+        cache.meetings.setNotes(id: "synced-1", "- ship Friday, not Monday\n- ask Ana about pricing")
+        cache.meetings.save(synced("synced-2", ref: waiting, title: "Design review", summary: "Keep Settings in its own window.", ago: 90_000))
+        let speech: [Int16] = (0..<WAV.sampleRate * 95).map { index in
+            let frequency: Double = 180 + Double(index % 16_000) / 80
+            let phase: Double = Double(index) * 2 * Double.pi * frequency / 16_000
+            return Int16(sin(phase) * 6000)
+        }
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("preview-meeting-\(UUID().uuidString).wav")
+        try? WAV.encode(speech).write(to: wav)
+        try? FileManager.default.createDirectory(at: cache.meetingAudio.url(ref: arrived).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? AACMeetingAudio().encode(groups: [[wav]], to: cache.meetingAudio.url(ref: arrived))
+        try? FileManager.default.removeItem(at: wav)
+    }
+
+    /// What Mac A and Mac B logged: their sessions, their messages and the chat each has open.
+    fileprivate static func changes(now: Date) -> [Change] {
+        var sequence: [String: Int64] = [:]
+        func change(_ node: String, _ type: String, _ record: String, _ field: String, _ op: Change.Op, entry: String? = nil, _ value: String,
+                    at date: Date) -> Change {
+            sequence[node, default: 0] += 1
+            let number = sequence[node]!
+            return Change(id: Change.id(node: node, sequence: number), recordType: type, recordID: record, field: field, op: op, entry: entry,
+                          value: value, version: FieldVersion(wallMs: Int64(date.timeIntervalSince1970 * 1000) + number, counter: 0, node: node),
+                          nodeID: node, agentID: "\(node)/agent_default")
+        }
+        func session(_ node: String, _ id: String, _ title: String, _ items: [(String, String, String)], at date: Date, current: Bool) -> [Change] {
+            var list = [change(node, "chat_thread", id, "title", .set, json(title), at: date),
+                        change(node, "chat_thread", id, "agent_id", .set, "\"agent_default\"", at: date),
+                        change(node, "chat_thread", id, "owner", .set, json(node), at: date)]
+            for (item, kind, text) in items {
+                list.append(change(node, "chat_thread", id, "items", .append, entry: item, #"{"id":"\#(item)","kind":{"\#(kind)":{"_0":\#(json(text))}}}"#, at: date))
+            }
+            if current { list.append(change(node, "chat_current", node, "agent_default", .set, json(id), at: date)) }
+            return list
+        }
+        return session(macA, "th-1", "Fix outbox delete flake", [
+            ("C0C0A000-0000-4000-8000-000000000001", "user", "Go through the review comments on PR #631 and group them"),
+            ("C0C0A000-0000-4000-8000-000000000002", "assistant", "Three groups: naming, tests and docs."),
+            ("C0C0A000-0000-4000-8000-000000000003", "screenshot", "/Users/ana/Desktop/flake.png"),
+        ], at: now.addingTimeInterval(-60), current: true)
+            + session(macB, "mac-b-1", "Triage Renovate PRs", [("C0C0B000-0000-4000-8000-000000000001", "user", "Which ones are safe?")],
+                      at: now.addingTimeInterval(-9000), current: false)
+            + session(macA, "mac-a-old", "Review PR #631 comments", [("C0C0A000-0000-4000-8000-000000000009", "user", "Summarise them")],
+                      at: now.addingTimeInterval(-90000), current: false)
+    }
+}
+#endif

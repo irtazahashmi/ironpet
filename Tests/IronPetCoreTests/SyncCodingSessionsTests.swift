@@ -44,15 +44,15 @@ final class SyncCodingSessionsTests: XCTestCase {
         return session
     }
 
-    private func phoneSessions(_ phone: StandaloneDatabase, of mac: Mac) throws -> [RemoteAgent] {
-        try LocalCodingSessions(database: phone, node: { mac.node }).list()
+    private func phoneSessions(_ phone: PhoneCacheDatabase, of mac: Mac) throws -> [RemoteAgent] {
+        try CachedCodingSessions(database: phone, node: { mac.node }).list()
     }
 
     // MARK: S1 and S2
 
     /// S2: a state change on the Mac is logged, and the phone shows it after it applies the log.
     func testASessionChangeOnTheMacShowsOnThePhoneAfterTheSync() async throws {
-        let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
+        let mac = try Mac(), phone = PhoneCacheDatabase(directory: directory)
         mac.show([session("claude:a", .running), session("claude:b", .done)])
         try phone.apply(try mac.changes())
         let first = try phoneSessions(phone, of: mac)
@@ -68,7 +68,7 @@ final class SyncCodingSessionsTests: XCTestCase {
 
     /// S2: a session the Mac marked as seen leaves the phone's list too.
     func testASessionThatLeavesTheMacsListLeavesThePhonesList() async throws {
-        let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
+        let mac = try Mac(), phone = PhoneCacheDatabase(directory: directory)
         mac.show([session("claude:a", .done), session("claude:b", .running)])
         try phone.apply(try mac.changes())
         mac.show([session("claude:b", .running)])
@@ -80,8 +80,8 @@ final class SyncCodingSessionsTests: XCTestCase {
     func testTheSyncedSessionsAreThereAfterTheDatabaseOpensAgain() async throws {
         let mac = try Mac()
         mac.show([session("claude:a", .needsInput, detail: "Allow npm test?")])
-        do { try StandaloneDatabase(directory: directory).apply(try mac.changes()) }
-        let reopened = StandaloneDatabase(directory: directory)
+        do { try PhoneCacheDatabase(directory: directory).apply(try mac.changes()) }
+        let reopened = PhoneCacheDatabase(directory: directory)
         let list = try phoneSessions(reopened, of: mac)
         XCTAssertEqual(list.map(\.id), ["claude:a"])
         XCTAssertEqual(list.first?.detail, "Allow npm test?")
@@ -89,7 +89,7 @@ final class SyncCodingSessionsTests: XCTestCase {
 
     /// A session that finished and is asked about again comes back, though its delete was logged.
     func testASessionThatComesBackAfterItsDeleteShowsAgain() async throws {
-        let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
+        let mac = try Mac(), phone = PhoneCacheDatabase(directory: directory)
         mac.show([session("claude:a", .done)])
         try phone.apply(try mac.changes())
         mac.show([])
@@ -104,7 +104,7 @@ final class SyncCodingSessionsTests: XCTestCase {
 
     /// S3: a phone that never synced sessions from this Mac shows none for it, and the sessions of another Mac never show as its.
     func testOnlyTheSessionsOfTheNamedMacShow() async throws {
-        let one = try Mac(), two = try Mac(), phone = StandaloneDatabase(directory: directory)
+        let one = try Mac(), two = try Mac(), phone = PhoneCacheDatabase(directory: directory)
         XCTAssertEqual(try phoneSessions(phone, of: one), [], "nothing synced yet")
         one.show([session("claude:a", .running)])
         two.show([session("claude:z", .needsInput)])
@@ -112,13 +112,13 @@ final class SyncCodingSessionsTests: XCTestCase {
         try phone.apply(try two.changes())
         XCTAssertEqual(try phoneSessions(phone, of: one).map(\.id), ["claude:a"])
         XCTAssertEqual(try phoneSessions(phone, of: two).map(\.id), ["claude:z"])
-        XCTAssertEqual(try LocalCodingSessions(database: phone, node: { nil }).list(), [], "a pairing without a node id has none")
-        XCTAssertEqual(try LocalCodingSessions(database: phone, node: { "node_unknown" }).list(), [])
+        XCTAssertEqual(try CachedCodingSessions(database: phone, node: { nil }).list(), [], "a pairing without a node id has none")
+        XCTAssertEqual(try CachedCodingSessions(database: phone, node: { "node_unknown" }).list(), [])
     }
 
     /// S3: a record under one Mac's id that another node logged is not that Mac's session.
     func testAnotherNodeCannotLogASessionUnderAMacsId() async throws {
-        let one = try Mac(), two = try Mac(), phone = StandaloneDatabase(directory: directory)
+        let one = try Mac(), two = try Mac(), phone = PhoneCacheDatabase(directory: directory)
         let forged = RemoteAgent(id: "claude:fake", workspace: "evil")
         try two.database.write { try SyncLog.logCodingSession($0, forged, node: one.node) }
         try phone.apply(try two.changes())
@@ -130,7 +130,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     /// S4: a phone that does not know the kind keeps working: the changes are merged into its log and nothing reads them. A Mac that
     /// does not send the kind leaves the list empty.
     func testAnUnknownKindAndAMissingKindAreBothHandled() async throws {
-        let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
+        let mac = try Mac(), phone = PhoneCacheDatabase(directory: directory)
         let version = FieldVersion(wallMs: 1_800_000_000_000, counter: 1, node: mac.node)
         let future = Change(id: Change.id(node: mac.node, sequence: 1), recordType: "future_kind", recordID: "x", field: "name", op: .set, value: "\"a\"",
                             version: version, nodeID: mac.node, agentID: nil)
@@ -168,7 +168,7 @@ final class SyncCodingSessionsTests: XCTestCase {
 
     /// Sessions that end leave only their delete, so a day of sessions does not stay in the log, on the Mac or on the phone.
     func testEndedSessionsLeaveOnlyTheirDeleteInTheLogOfTheMacAndThePhone() async throws {
-        let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
+        let mac = try Mac(), phone = PhoneCacheDatabase(directory: directory)
         for round in 0..<20 {
             let id = "claude:s\(round)"
             mac.show([session(id, .running), session("claude:long", .running)])
@@ -208,7 +208,7 @@ final class SyncCodingSessionsTests: XCTestCase {
         XCTAssertEqual(Set(changes.map(\.field)), Set(SyncLog.codingSessionFields))
         XCTAssertLessThan(changes.map(\.value.count).max() ?? 0, 600)
         XCTAssertFalse(changes.contains { $0.value.contains("hunter2") || $0.value.contains("/work/demo-app/") || $0.value.contains("a.swift") })
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         try phone.apply(try mac.changes())
         let shown = try phoneSessions(phone, of: mac)
         XCTAssertNil(shown.first { $0.id == "claude:f" }?.detail)

@@ -8,6 +8,7 @@ import IronPetKit
 final class RemotePhaseFourTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var token = ""
+    private var watchToken = ""
     private var deviceID = ""
     private var root: URL!
     private var library: MeetingLibrary!
@@ -60,6 +61,7 @@ final class RemotePhaseFourTests: XCTestCase {
         let paired = try await h.pairDevice()
         token = paired.token
         deviceID = paired.deviceID
+        watchToken = try h.addWatch(name: "Test watch")
     }
 
     override func tearDown() async throws {
@@ -106,9 +108,9 @@ final class RemotePhaseFourTests: XCTestCase {
             definition: #"{"name": "Agent job", "trigger": {"type": "interval", "minutes": 30, "clock": "wall"}, "action": {"type": "shell", "command": "ls"}}"#,
             by: "agent:ghost"))
         XCTAssertNil(try h.api.automations.status("agent-job").approval)
-        // The phone cannot approve: only the desktop app on the server's own computer may.
+        // A watch cannot approve: only a paired phone or desktop app may.
         for path in ["/v1/automations/disk-check/approve", "/v1/automations/disk-check/reject"] {
-            let reply = try await post(path)
+            let reply = try await h.request("POST", path, token: watchToken, body: [:])
             XCTAssertEqual(reply.status, 403, path)
         }
         XCTAssertEqual(try h.api.automations.status("disk-check").approval, .pending)
@@ -188,10 +190,12 @@ final class RemotePhaseFourTests: XCTestCase {
         XCTAssertEqual(none.status, 404)
         for path in ["mic-000.wav", "them-000.wav", "audio", "audio/mic-000.wav", "../2026-11-14-1400/mic-000.wav"] {
             let reply = try await get("/v1/meetings/2026-11-14-1400/\(path)")
-            // `audio` is the desktop app's route (compressed audio, this computer only), so a phone is refused there, not told it is absent.
-            XCTAssertEqual(reply.status, path == "audio" ? 403 : 404, path)
+            // `audio` is the desktop app's route. A paired phone passes its gate and this meeting has no compressed audio, so it is absent.
+            XCTAssertEqual(reply.status, 404, path)
             XCTAssertFalse(String(decoding: reply.data, as: UTF8.self).contains("RIFF"), path)
         }
+        let watchAudio = try await h.request("GET", "/v1/meetings/2026-11-14-1400/audio", token: watchToken)
+        XCTAssertEqual(watchAudio.status, 403, "a watch is refused on the desktop app's route, not told it is absent")
         let escape = try await get("/v1/meetings/..%2F..%2Fetc/transcript")
         XCTAssertEqual(escape.status, 404)
     }
@@ -372,18 +376,18 @@ final class RemotePhaseFourTests: XCTestCase {
     // MARK: Settings
 
     // S3
-    func testAPatchOfAForbiddenKeyIs403AndChangesNothing() async throws {
+    func testAWatchPatchOfAForbiddenKeyIs403AndChangesNothing() async throws {
         let before = config.config
         for patch: [String: Any] in [["voice": ["baseUrl": "https://evil.example/v1"]], ["meetings": ["enabled": true]], ["screenCapture": ["enabled": true]],
                                      ["remote": ["enabled": false]], ["telegram": ["enabled": true]], ["automations": ["autoApprove": true]],
                                      ["integrations": ["shareMCPSignIns": true]], ["hotkeys": ["chat": ""]], ["editors": []], ["skills": ["autoUpdate": false]],
                                      ["nope": 1], ["reminders": 5]] {
-            let reply = try await self.patch("/v1/settings", patch)
+            let reply = try await h.request("PATCH", "/v1/settings", token: watchToken, body: patch)
             XCTAssertEqual(reply.status, 403, "\(patch)")
             XCTAssertEqual(config.config, before, "\(patch)")
         }
         // One bad key in a patch refuses the whole patch.
-        let mixed = try await patch("/v1/settings", ["reminders": ["paused": true], "voice": ["baseUrl": "https://evil.example/v1"]])
+        let mixed = try await h.request("PATCH", "/v1/settings", token: watchToken, body: ["reminders": ["paused": true], "voice": ["baseUrl": "https://evil.example/v1"]])
         XCTAssertEqual(mixed.status, 403)
         XCTAssertEqual(config.config, before)
     }
@@ -406,9 +410,9 @@ final class RemotePhaseFourTests: XCTestCase {
         XCTAssertEqual(sprite.status, 403)
     }
 
-    func testReadingSettingsLeavesOutWhereDataGoes() async throws {
+    func testAWatchReadingSettingsLeavesOutWhereDataGoes() async throws {
         config.update { $0.voice.baseUrl = "https://voice.example/v1"; $0.telegram.enabled = true; $0.remote.machineName = "Secret Mac" }
-        let reply = try await get("/v1/settings")
+        let reply = try await h.request("GET", "/v1/settings", token: watchToken)
         XCTAssertEqual(reply.status, 200)
         let text = String(decoding: reply.data, as: UTF8.self)
         for word in ["baseUrl", "voice.example", "telegram", "remote", "Secret Mac", "autoApprove", "hotkeys", "integrations"] {

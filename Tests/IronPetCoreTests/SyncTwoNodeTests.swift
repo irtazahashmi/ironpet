@@ -3,13 +3,13 @@ import IronPetKit
 @testable import IronPetCore
 
 /// The acceptance scenarios of sync step 2 (#374, #661), end to end with two databases in one process: a standalone phone
-/// (`StandaloneDatabase`) runs `PeerSync` and `SyncLoop` against a Mac (`ironpet.db` behind `SyncAPI`, the code the remote routes call).
+/// (`PhoneCacheDatabase`) runs `PeerSync` and `SyncLoop` against a Mac (`ironpet.db` behind `SyncAPI`, the code the remote routes call).
 /// Pages and pushes cross a JSON round trip, as on the wire.
 @MainActor
 final class SyncTwoNodeTests: XCTestCase {
     private var directory: URL!
     private var mac: Database!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     private var api: SyncAPI!
     private var peer: MacPeer!
     private var tasks: TaskStore!
@@ -18,7 +18,7 @@ final class SyncTwoNodeTests: XCTestCase {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("sync-two-node-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         mac = try Database(path: nil, migrations: AppMigrations.all)
-        phone = StandaloneDatabase(directory: directory.appendingPathComponent("phone", isDirectory: true))
+        phone = PhoneCacheDatabase(directory: directory.appendingPathComponent("phone", isDirectory: true))
         SyncFiles.shared = SyncFiles(database: mac)
         tasks = TaskStore(database: mac, now: { self.t0 })
         api = SyncAPI(database: mac)
@@ -81,23 +81,20 @@ final class SyncTwoNodeTests: XCTestCase {
         try AgentRegistry(database: mac, now: { now }).update(AgentID.default.rawValue, AgentRecordPatch(name: name, pet: .some(sprite)))
     }
 
-    /// S2: the phone picked Ghost before pairing, the Mac's pet is Bunny. Both show Bunny and the phone's stored pet is spent.
-    func testTheComputersPetReplacesThePetThePhonePickedBeforePairing() async throws {
+    /// The Mac's pet is Bunny. After the first sync the phone shows Bunny too, and the Mac keeps its pet.
+    func testTheComputersPetReachesThePhone() async throws {
         try macPicks("Bunny", sprite: "/Applications/IronPet.app/Contents/Resources/pets/bunny.png", at: t0)
         XCTAssertNil(phone.pet, "no pet is logged before the first sync")
-        XCTAssertFalse(phone.mergeLegacyPet(SyncedPet(id: "ghost", name: "Ghost"), computerSynced: false), "the phone waits for the computer")
         _ = try await sync()
-        XCTAssertEqual(phone.pet, SyncedPet(id: "bunny", name: "Bunny"))
-        XCTAssertTrue(phone.mergeLegacyPet(SyncedPet(id: "ghost", name: "Ghost"), computerSynced: true), "the stored pet is spent")
         XCTAssertEqual(phone.pet, SyncedPet(id: "bunny", name: "Bunny"))
         XCTAssertEqual(try AgentRegistry(database: mac).get(AgentID.default.rawValue)?.name, "Bunny", "the Mac keeps its pet")
     }
 
-    /// A Mac whose pet was never changed logs none, so the pet the phone picked becomes the shared one and reaches the Mac.
-    func testThePhonesPetBecomesTheSharedOneWhenTheComputerHasNone() async throws {
+    /// A phone of the earlier build logged its own pet. A Mac whose pet was never changed takes it.
+    func testAnOldPhonesPetReachesTheMacWhenTheMacHasNone() async throws {
         _ = try await sync()
         XCTAssertNil(phone.pet)
-        XCTAssertTrue(phone.mergeLegacyPet(SyncedPet(id: "panda", name: "Pan"), computerSynced: true))
+        phone.setPet(SyncedPet(id: "panda", name: "Pan"))
         _ = try await sync()
         let pet = try XCTUnwrap(AgentRegistry(database: mac).get(AgentID.default.rawValue))
         XCTAssertEqual(pet.name, "Pan")
@@ -124,7 +121,7 @@ final class SyncTwoNodeTests: XCTestCase {
         loop.start()
         try await poll { loop.lastSynced != nil }
 
-        try await LocalInboxRemote(database: phone).deliver(QueuedInboxItem(id: "phone-1", title: "Call Maya", notes: "about Stripe"))
+        try await CachedInboxRemote(database: phone).deliver(QueuedInboxItem(id: "phone-1", title: "Call Maya", notes: "about Stripe"))
         try await poll { self.tasks.suggestions.contains { $0.id == "phone-1" } }
         loop.stop()
 
@@ -174,21 +171,21 @@ final class SyncTwoNodeTests: XCTestCase {
     // MARK: 4. A memory page deleted on the Mac
 
     func testAPageTheMacDeletedIsGoneOnBothAndAnEditAfterTheDeleteIsDropped() async throws {
-        let memory = LocalMemory(database: phone, now: { [t0] in t0 })
+        let memory = CachedMemory(database: phone, now: { [t0] in t0 })
         let id = memory.write(title: "Payments", body: "Moves to Stripe in March.")
         XCTAssertEqual(id, "topic:payments")
         _ = try await sync()
         XCTAssertNotNil(EntityMemoryStore(database: mac).entities().first { $0.id == id })
 
         // The phone edits the page before the Mac deletes it; the Mac has not seen the edit.
-        _ = LocalMemory(database: phone, now: { [t0] in t0 + 60 }).write(title: "Payments", body: "Moves to Stripe in April.")
+        _ = CachedMemory(database: phone, now: { [t0] in t0 + 60 }).write(title: "Payments", body: "Moves to Stripe in April.")
         try mac.write { db in
             try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE entity = ?", [(t0 + 120).timeIntervalSince1970, id])
             try db.execute("DELETE FROM memory_entities WHERE id = ?", [id])
             try SyncLog.record(db, now: t0 + 120)
         }
         // Then, still apart, the phone edits it once more, after the delete.
-        _ = LocalMemory(database: phone, now: { [t0] in t0 + 180 }).write(title: "Payments", body: "Moves to Stripe in May.")
+        _ = CachedMemory(database: phone, now: { [t0] in t0 + 180 }).write(title: "Payments", body: "Moves to Stripe in May.")
         _ = try await sync()
 
         // The Mac keeps a deleted page's row for its facts' history, as its own delete does, with no fact left valid.
@@ -224,7 +221,7 @@ final class SyncTwoNodeTests: XCTestCase {
             _ = tasks.file([TaskSuggestion.Draft(key: "mac-\(index)", title: "Mac \(index)")], automation: "gmail-watch", name: "Gmail")
         }
         for index in 0..<30 {
-            try await LocalInboxRemote(database: phone).deliver(QueuedInboxItem(id: "phone-\(index)", title: "Phone \(index)"))
+            try await CachedInboxRemote(database: phone).deliver(QueuedInboxItem(id: "phone-\(index)", title: "Phone \(index)"))
         }
         peer.failAt = 3
         do {
@@ -260,7 +257,7 @@ final class SyncTwoNodeTests: XCTestCase {
         let service = AutomationService(store: store, engine: engine, database: mac)
         _ = try await sync()
 
-        let synced = try LocalAutomations(database: phone).list()
+        let synced = try CachedAutomations(database: phone).list()
         XCTAssertEqual(synced.map(\.name), ["Stretch"], "the phone shows it")
         XCTAssertEqual(synced.first?.host, try macNode())
         XCTAssertEqual(synced.first?.runsHere, false, "and does not run it")
@@ -295,8 +292,8 @@ final class SyncTwoNodeTests: XCTestCase {
 
     func testAChangeTooLargeToPushStaysOnThePhoneAndTheRestReachesTheMac() async throws {
         let notes = String(repeating: "n", count: PeerSync.maxBodyBytes)
-        try await LocalInboxRemote(database: phone).deliver(QueuedInboxItem(id: "big", title: "Long notes", notes: notes))
-        try await LocalInboxRemote(database: phone).deliver(QueuedInboxItem(id: "small", title: "Short"))
+        try await CachedInboxRemote(database: phone).deliver(QueuedInboxItem(id: "big", title: "Long notes", notes: notes))
+        try await CachedInboxRemote(database: phone).deliver(QueuedInboxItem(id: "small", title: "Short"))
         let report = try await sync()
         XCTAssertEqual(report.skipped.count, 1)
         XCTAssertEqual(try macItem("big")?["title"], "Long notes")

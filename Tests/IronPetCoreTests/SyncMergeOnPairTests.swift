@@ -23,7 +23,7 @@ final class SyncMergeOnPairTests: XCTestCase {
 
     private enum Device {
         case mac(Database)
-        case phone(StandaloneDatabase)
+        case phone(PhoneCacheDatabase)
 
         func changes() throws -> [Change] {
             switch self {
@@ -55,7 +55,7 @@ final class SyncMergeOnPairTests: XCTestCase {
     }
 
     private func phone(_ name: String) -> Device {
-        .phone(StandaloneDatabase(directory: directory.appendingPathComponent(name, isDirectory: true)))
+        .phone(PhoneCacheDatabase(directory: directory.appendingPathComponent(name, isDirectory: true)))
     }
 
     /// One sync of a pair: each side applies what the other held before either applied anything. Two passes, as the exchange runs until
@@ -123,14 +123,14 @@ final class SyncMergeOnPairTests: XCTestCase {
     private func pagesOfMe(_ device: Device) throws -> Set<String> {
         switch device {
         case .mac(let database): return Set(EntityMemoryStore(database: database).claims(of: "me").map(\.text))
-        case .phone(let phone): return Set(try LocalMemory(database: phone).pages().first { $0.id == "me" }?.facts ?? [])
+        case .phone(let phone): return Set(try CachedMemory(database: phone).pages().first { $0.id == "me" }?.facts ?? [])
         }
     }
 
     private func pageNames(_ device: Device) throws -> [String] {
         switch device {
         case .mac(let database): return EntityMemoryStore(database: database).entities().map(\.name).sorted()
-        // Plain SQL: `LocalMemory.pages()` creates the default page, which logs a change and would move the counts under test.
+        // Plain SQL: `CachedMemory.pages()` creates the default page, which logs a change and would move the counts under test.
         case .phone(let phone):
             return try phone.database.read { try $0.rows("SELECT name FROM standalone_memory_entities") }.compactMap { $0[0] as? String }.sorted()
         }
@@ -161,7 +161,7 @@ final class SyncMergeOnPairTests: XCTestCase {
         // The phone alone: 3 sessions, 5 inbox items, an About-you answer and a pet.
         for index in 0..<3 { try session(phone, id: "phone-session-\(index)", owner: "phone") }
         for index in 0..<5 { try inbox(phone, id: "phone-item-\(index)", title: "Phone item \(index)") }
-        XCTAssertEqual(LocalMemory(database: standalone).saveAboutYou([("Works in", "Works in: Meetings and email")]), 1)
+        XCTAssertEqual(CachedMemory(database: standalone).saveAboutYou([("Works in", "Works in: Meetings and email")]), 1)
         standalone.setPet(SyncedPet(id: "bunny", name: "Bunny"), now: Date(timeIntervalSinceNow: 10))
 
         // Mac A: sessions, inbox, a `me` fact, a pet chosen earlier than the phone's.

@@ -10,7 +10,7 @@ private func waitUntil(_ timeout: Double = 15, _ condition: @escaping @MainActor
     }
 }
 
-/// Sync step 4d on the phone: sessions of every device in the standalone Chats list, a Mac session as a chat with that Mac while it is
+/// Sync step 4d on the phone: sessions of every device in the Chats list, a Mac session as a chat with that Mac while it is
 /// reachable, and read-only otherwise.
 @MainActor
 final class DeviceSessionsTests: XCTestCase {
@@ -38,7 +38,7 @@ final class DeviceSessionsTests: XCTestCase {
 
     /// The changes Mac A logs for one of its sessions: title, agent, owner and one append per line, and its open chat when `current`.
     private func macSession(_ id: String, title: String, items: [(id: String, kind: String, text: String)], current: Bool = false,
-                            wall: Int64 = 1_800_000_000_000) -> [Change] {
+                            wall: Int64 = 1_800_000_000_000, owner: String? = nil) -> [Change] {
         func change(_ type: String, _ record: String, _ field: String, _ op: Change.Op, entry: String? = nil, _ value: String) -> Change {
             sequence += 1
             return Change(id: Change.id(node: mac, sequence: sequence), recordType: type, recordID: record, field: field, op: op, entry: entry,
@@ -46,7 +46,7 @@ final class DeviceSessionsTests: XCTestCase {
                           agentID: "\(mac)/agent_default")
         }
         var changes = [change("chat_thread", id, "title", .set, "\"\(title)\""), change("chat_thread", id, "agent_id", .set, "\"agent_default\""),
-                       change("chat_thread", id, "owner", .set, "\"\(mac)\"")]
+                       change("chat_thread", id, "owner", .set, "\"\(owner ?? mac)\"")]
         for item in items {
             let value = #"{"id":"\#(item.id)","kind":{"\#(item.kind)":{"_0":"\#(item.text)"}}}"#
             changes.append(change("chat_thread", id, "items", .append, entry: item.id, value))
@@ -73,7 +73,7 @@ final class DeviceSessionsTests: XCTestCase {
     }
 
     /// Decision 3: a paired Mac is online while it synced within two minutes; then the notice says since when it is unreachable. A
-    /// device that is not paired with the phone is read-only and says so; the phone's own sessions are its own.
+    /// device that is not paired with the phone is read-only and says so.
     func testEachSessionsDeviceDecidesWhatThePhoneCanDo() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let pairings = PairedDevices([pairing()])
@@ -82,8 +82,6 @@ final class DeviceSessionsTests: XCTestCase {
         XCTAssertEqual(reachable.access(owner: mac), .online(pairing()))
         XCTAssertEqual(reachable.device(mac).name, "MacBook Pro")
         XCTAssertEqual(reachable.device(mac).symbol, SharedSymbols.sourceMac)
-        XCTAssertEqual(reachable.access(owner: "node_phone"), .local)
-        XCTAssertEqual(reachable.access(owner: nil), .local)
         XCTAssertEqual(reachable.device("node_phone").symbol, SharedSymbols.sourceIPhone)
 
         let lastSeen = now.addingTimeInterval(-300)
@@ -122,28 +120,40 @@ final class DeviceSessionsTests: XCTestCase {
 
     // MARK: Chats list
 
-    /// Mockup 01a: the list holds the phone's sessions and Mac A's, newest first, and each device's open chat names its device.
-    func testTheChatsListHoldsEveryDevicesSessionsWithTheirLabels() throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
-        agent.chats.save(StoredConversation(id: "mine", updated: Date(timeIntervalSince1970: 1_700_000_000), messages: [.init(role: .user, text: "Plan coupons")]))
-        _ = try agent.database.apply(macSession("mac-open", title: "Fix outbox delete flake", items: [("u1", "user", "Why does it flake?")], current: true)
+    /// Mockup 01a: the list holds the sessions of Mac A, newest first, and each device's open chat names its device.
+    func testTheChatsListHoldsTheMacsSessionsWithTheirLabels() throws {
+        let cache = PhoneCache(directory: directory)
+        _ = try cache.database.apply(macSession("mac-open", title: "Fix outbox delete flake", items: [("u1", "user", "Why does it flake?")], current: true)
                                      + macSession("mac-old", title: "Review PR comments", items: [("u2", "user", "Group them")], wall: 1_600_000_000_000))
-        let sessions = agent.chats.sessions()
-        XCTAssertEqual(sessions.map(\.id), ["mac-open", "mine", "mac-old"])
-        XCTAssertEqual(sessions.map(\.isLocal), [false, true, false])
-
         let now = Date()
-        let devices = PhoneSessionDevices(thisNode: agent.database.nodeID, thisName: "iPhone", pairings: PairedDevices([pairing()]),
+        let devices = PhoneSessionDevices(thisNode: cache.database.nodeID, thisName: "iPhone", pairings: PairedDevices([pairing()]),
                                           records: [record(lastSuccess: now)], now: now)
-        let labels = devices.labels(current: agent.chats.currentSessions())
+        let sessions = devices.listed(cache.chats.sessions())
+        XCTAssertEqual(sessions.map(\.id), ["mac-open", "mac-old"])
+        XCTAssertEqual(sessions.map(\.isLocal), [false, false], "the server runs every session in the cache")
+        let labels = devices.labels(current: cache.chats.currentSessions())
         XCTAssertEqual(labels["mac-open"]?.label, RemoteDeviceLabel(name: "MacBook Pro", symbol: SharedSymbols.sourceMac))
-        XCTAssertEqual(labels["mine"]?.label, RemoteDeviceLabel(name: "iPhone", symbol: SharedSymbols.sourceIPhone))
         XCTAssertNil(labels["mac-old"], "only a device's open chat carries its label")
+    }
+
+    /// #1401 S2: a chat that ran on a phone, on the phone's node before the update or on another phone, is not in the Chats list.
+    func testAChatThatRanOnAPhoneIsNotInTheChatsList() throws {
+        let cache = PhoneCache(directory: directory)
+        cache.chats.save(StoredConversation(id: "unowned", messages: [.init(role: .user, text: "Plan coupons")]))
+        _ = try cache.database.apply(macSession("mac-1", title: "From the Mac", items: [("u1", "user", "Hello")])
+                                     + macSession("old-phone", title: "From the old phone node", items: [("u2", "user", "Hi")], owner: "node_old_phone")
+                                     + macSession("other-phone", title: "From an iPad", items: [("u3", "user", "Hi")], owner: "node_ipad"))
+        let now = Date()
+        let named = [SyncedDevice(node: "node_old_phone", name: "iPhone", kind: .phone), SyncedDevice(node: "node_ipad", name: "Ana's iPad", kind: .phone)]
+        let devices = PhoneSessionDevices(thisNode: cache.database.nodeID, thisName: "iPhone", pairings: PairedDevices([pairing()]),
+                                          records: [record(lastSuccess: now)], named: named, now: now)
+        XCTAssertEqual(cache.chats.sessions().count, 4, "the cache holds all of them")
+        XCTAssertEqual(devices.listed(cache.chats.sessions()).map(\.id), ["mac-1"])
     }
 
     /// Decision 8: the phone deletes only its own sessions. A Mac session stays, and nothing of it is logged.
     func testOnlyThePhonesOwnSessionsCanBeDeleted() throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         agent.chats.save(StoredConversation(id: "mine", messages: [.init(role: .user, text: "Hi")]))
         _ = try agent.database.apply(macSession("mac-1", title: "From the Mac", items: [("u1", "user", "Hello")]))
         let logged = try agent.database.changes().count
@@ -157,7 +167,7 @@ final class DeviceSessionsTests: XCTestCase {
 
     /// Opening a Mac session shows it read-only, and closing it leaves the session screen.
     func testOpeningAMacSessionShowsItAndClosingLeavesIt() throws {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         _ = try agent.database.apply(macSession("mac-1", title: "From the Mac", items: [("u1", "user", "Hello"), ("s1", "screenshot", "/tmp/shot.png")]))
         agent.open(sessionID: "mac-1")
         XCTAssertEqual(agent.syncedSession?.id, "mac-1")

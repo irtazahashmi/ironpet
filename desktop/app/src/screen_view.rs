@@ -3,12 +3,12 @@
 //! (the Windows and Linux host) or a device that may not read it answers with its own words, and the page shows them in place of the
 //! list. Nothing is polled: the host counts screen reads against an hourly limit.
 
-use ironpet_shell_core::client::Client;
 use ironpet_shell_core::inbox;
 use ironpet_shell_core::screen::{self, Loaded, ScreenModel};
 
 use gpui::{div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Window};
 
+use crate::host_view::HostView;
 use crate::chat_view::MONO;
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
@@ -27,6 +27,12 @@ pub struct ScreenView {
     /// Seconds since 1970 and the zone, so the previews are the same on every run.
     now: Option<i64>,
     offset_secs: Option<i32>,
+}
+
+impl HostView for ScreenView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
 }
 
 impl ScreenView {
@@ -91,26 +97,6 @@ impl ScreenView {
         })
     }
 
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// Reads the status and the change list again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.on_host(cx, screen::load, |this, loaded: Loaded, _| this.model.apply_load(loaded));
@@ -168,7 +154,7 @@ impl ScreenView {
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
             .cursor_pointer()
-            .hover(|s| s.bg(crate::ui::hover_fill()))
+            .hover(|s| s.bg(crate::ui::card_hover_fill()))
             .child(gpui::svg().path("icons/window.svg").size(px(14.0)).flex_none().text_color(rgb(p.muted)))
             .child(
                 div()

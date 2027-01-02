@@ -2,7 +2,7 @@ import IronPetKit
 import XCTest
 @testable import IronPetRemote
 
-/// The phone's Inbox form, over a Mac (remote) and over the phone's own database (standalone) (#701).
+/// The phone's Inbox form, over a Mac (remote) and over the phone's cache (#701).
 @MainActor
 final class RemoteInboxEditTests: XCTestCase {
     var server: MockIronPetServer!

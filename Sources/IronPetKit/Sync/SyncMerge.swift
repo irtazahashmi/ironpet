@@ -1,7 +1,7 @@
 import Foundation
 
 /// The merge engine of peer sync: decides which changes of a batch from another node win against what this node's log holds. It is pure:
-/// `merge` takes the log's state as values and returns what to write, so the Mac (`IronPetCore`) and the standalone iPhone run the same
+/// `merge` takes the log's state as values and returns what to write, so the Mac (`IronPetCore`) and the iPhone cache run the same
 /// rules on their own tables. `SyncLog.merge(_:_:now:)` reads that state from `sync_changes` and `sync_versions` and writes the result.
 ///
 /// The rules, per row of `sync_versions`:

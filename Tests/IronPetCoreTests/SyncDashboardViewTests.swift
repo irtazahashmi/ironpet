@@ -28,7 +28,7 @@ final class SyncDashboardViewTests: XCTestCase {
         return try database.read { try SyncLog.changes($0) }
     }
 
-    private func phone() -> StandaloneDatabase { StandaloneDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true)) }
+    private func phone() -> PhoneCacheDatabase { PhoneCacheDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true)) }
 
     /// A Mac with one dashboard logged, as the dashboard store logs it.
     private func macWithDashboard() throws -> (database: Database, log: SyncFiles) {
@@ -61,7 +61,7 @@ final class SyncDashboardViewTests: XCTestCase {
 
         let phone = phone()
         try phone.apply(try changes(mac))
-        let local = LocalDashboards(database: phone)
+        let local = CachedDashboards(database: phone)
         XCTAssertEqual(try local.list().map(\.title), ["Work"])
         XCTAssertEqual(try local.list().first?.icon, "chart.bar")
         let shown = try XCTUnwrap(try local.view("work"))
@@ -80,7 +80,7 @@ final class SyncDashboardViewTests: XCTestCase {
         log.dashboardView("work", root: tree("two"))
         let phone = phone()
         try phone.apply(try changes(mac))
-        XCTAssertEqual(try LocalDashboards(database: phone).view("work")?.root, tree("two"))
+        XCTAssertEqual(try CachedDashboards(database: phone).view("work")?.root, tree("two"))
     }
 
     /// #1156: the main actor only enqueues. The writes run on one background queue, in the order they were enqueued.
@@ -97,7 +97,7 @@ final class SyncDashboardViewTests: XCTestCase {
         XCTAssertEqual(seen.onMain, [false, false, false])
         let phone = phone()
         try phone.apply(try changes(mac))
-        XCTAssertEqual(try LocalDashboards(database: phone).view("work")?.root, tree("three"), "the log ends with the last view enqueued")
+        XCTAssertEqual(try CachedDashboards(database: phone).view("work")?.root, tree("three"), "the log ends with the last view enqueued")
     }
 
     func testADashboardTheLogDoesNotHoldGetsNoView() async throws {
@@ -112,11 +112,11 @@ final class SyncDashboardViewTests: XCTestCase {
         log.dashboardView("work", root: tree("one"))
         let phone = phone()
         try phone.apply(try changes(mac))
-        XCTAssertEqual(try LocalDashboards(database: phone).list().count, 1)
+        XCTAssertEqual(try CachedDashboards(database: phone).list().count, 1)
         try mac.write { try SyncLog.logDelete($0, SyncLog.dashboard, "work", agent: nil) }
         try phone.apply(try changes(mac))
-        XCTAssertTrue(try LocalDashboards(database: phone).list().isEmpty)
-        XCTAssertNil(try LocalDashboards(database: phone).view("work"))
+        XCTAssertTrue(try CachedDashboards(database: phone).list().isEmpty)
+        XCTAssertNil(try CachedDashboards(database: phone).view("work"))
     }
 
     // MARK: S4, the size limit
@@ -130,11 +130,11 @@ final class SyncDashboardViewTests: XCTestCase {
 
         let phone = phone()
         try phone.apply(try changes(mac))
-        let local = LocalDashboards(database: phone)
+        let local = CachedDashboards(database: phone)
         XCTAssertEqual(try local.list().map(\.id), ["work"], "the dashboard still lists")
         let shown = try XCTUnwrap(try local.view("work"))
         XCTAssertNil(shown.root)
-        XCTAssertEqual(shown.error, LocalDashboards.noView)
+        XCTAssertEqual(shown.error, CachedDashboards.noView)
     }
 
     func testAViewThatGrowsOverTheLimitClearsTheOneLoggedBefore() async throws {
@@ -143,6 +143,6 @@ final class SyncDashboardViewTests: XCTestCase {
         log.dashboardView("work", root: DashboardNode(type: "text", text: String(repeating: "x", count: DashboardRuntime.maxTreeBytes + 1)))
         let phone = phone()
         try phone.apply(try changes(mac))
-        XCTAssertEqual(try LocalDashboards(database: phone).view("work")?.error, LocalDashboards.noView, "an older view is not shown as the current one")
+        XCTAssertEqual(try CachedDashboards(database: phone).view("work")?.error, CachedDashboards.noView, "an older view is not shown as the current one")
     }
 }
