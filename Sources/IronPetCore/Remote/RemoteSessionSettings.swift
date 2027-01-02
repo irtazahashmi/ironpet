@@ -10,7 +10,7 @@ package struct RemoteSessionSettings {
         self.api = api
         self.found = found
         #if os(Windows)
-        self.canWatch = canWatch ?? false
+        self.canWatch = canWatch ?? (HookInstaller.bundledProgram() != nil)
         #else
         self.canWatch = canWatch ?? true
         #endif
@@ -19,7 +19,7 @@ package struct RemoteSessionSettings {
     package let api: IronPetAPI
     /// The agents found on this computer. Tests inject it, so they do not depend on the machine's agents.
     package let found: () -> [HookInstaller.Agent]
-    /// Whether this server installs agent hooks. Windows does not.
+    /// Whether this server installs agent hooks. A Windows server does when `ironpet-hook.exe` is beside it.
     package let canWatch: Bool
 
     package func get() -> [String: Any] {
@@ -43,7 +43,7 @@ package struct RemoteSessionSettings {
                     "id": agent.rawValue, "name": agent.displayName, "present": present.contains(agent),
                     "watched": config.integrations.watches(agent),
                     "note": agent.watchNote.map { $0 as Any } ?? NSNull(),
-                    "config_file": agent.configFile.path.replacingOccurrences(of: home, with: "~"),
+                    "config_file": HookInstaller.displayPath(agent.configFile.path, home: home, windows: HookInstaller.Locations.onWindows),
                 ])
             }
         }

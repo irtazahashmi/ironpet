@@ -205,6 +205,8 @@ cd \"\$d/src\"
 export CI=true GITHUB_ACTIONS=true GITHUB_PATH=/dev/null
 export VCPKG_SQLITE=\"\${VCPKG_SQLITE:-\$(cygpath -w \"\$d/vcpkg/installed/x64-windows\")}\"
 export CARGO_TERM_COLOR=never
+# The hook that the host tests run (windows.yml sets it on the Core tests step). The Build the hook step builds it.
+export IRONPET_HOOK_EXE=\"\$(cygpath -w \"\$d/src/desktop/target/debug/ironpet-hook.exe\")\"
 # windows-2022 starts every job with an empty %LOCALAPPDATA%, so the host tests find no earlier data folder. This machine keeps its
 # own, so each test run gets an empty one.
 fresh_data() { rm -rf \"\$d/appdata\"; mkdir -p \"\$d/appdata\"; export LOCALAPPDATA=\$(cygpath -w \"\$d/appdata\"); }"
@@ -341,6 +343,8 @@ swift build $SWIFT_J --target IronPetCore -Xcc "-I$VCPKG_SQLITE\\include" -Xswif
 if [ "$core_ok" = true ]; then
   win_step "Build the host" $L 'export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
 swift build $SWIFT_J --product IronPetHost --product IronPetStubAgent -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"' || host_ok=false
+  win_step "Build the hook" $L 'cd desktop
+cargo build -p ironpet-hook --locked' || true
   win_step "Core tests" $L 'export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
 fresh_data
 swift test $SWIFT_J -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"' || [ "$?" -ne 124 ] || { name_hung_tests; rerun_without_hung; }
@@ -348,6 +352,7 @@ swift test $SWIFT_J -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\l
 else
   host_ok=false
   lc_skip_step "Build the host" "the core build failed"
+  lc_skip_step "Build the hook" "the core build failed"
   lc_skip_step "Core tests" "the core build failed"
 fi
 

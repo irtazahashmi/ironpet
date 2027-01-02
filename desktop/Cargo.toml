@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["shell-core", "front", "app", "speech"]
+members = ["shell-core", "front", "app", "speech", "hook"]
 
 [workspace.package]
 version = "0.1.0"

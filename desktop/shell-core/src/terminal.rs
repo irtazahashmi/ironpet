@@ -22,15 +22,6 @@ pub const MAX_FRAME: usize = 16 << 10;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(30);
 
-/// Why the terminal cannot start on this computer, or None. The host has no pseudo-terminal spawner on Windows yet.
-pub fn unavailable_here() -> Option<&'static str> {
-    unavailable_on(cfg!(windows))
-}
-
-pub fn unavailable_on(windows: bool) -> Option<&'static str> {
-    windows.then_some("Not available on Windows")
-}
-
 pub fn clamp(value: usize) -> usize {
     value.clamp(*SIZE_RANGE.start(), *SIZE_RANGE.end())
 }
@@ -105,7 +96,7 @@ pub enum Step {
 
 impl Session {
     pub fn new() -> Self {
-        Self { phase: if let Some(why) = unavailable_here() { Phase::Stopped(why.into()) } else { Phase::Connecting } }
+        Self { phase: Phase::Connecting }
     }
 
     pub fn on(&mut self, incoming: Incoming) -> Step {
@@ -407,12 +398,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_says_it_is_not_available_and_others_start() {
-        assert_eq!(unavailable_on(true), Some("Not available on Windows"));
-        assert_eq!(unavailable_on(false), None);
-    }
-
-    #[test]
     fn the_messages_match_the_hosts_wire() {
         let open: Value = serde_json::from_str(&open_message("work", &["sh".into(), "-c".into(), "ls".into()], 900, 0)).unwrap();
         assert_eq!(open, json!({"type": "terminal.open", "dashboard": "work", "command": ["sh", "-c", "ls"], "cols": 500, "rows": 1}));
@@ -431,9 +416,6 @@ mod tests {
 
     #[test]
     fn output_counts_only_after_the_host_opened_the_terminal() {
-        if cfg!(windows) {
-            return;
-        }
         let mut session = Session::new();
         assert_eq!(session.on(Incoming::Connected), Step::None);
         assert_eq!(session.on(Incoming::Binary(b"early".to_vec())), Step::None);
@@ -448,9 +430,6 @@ mod tests {
 
     #[test]
     fn a_refusal_and_a_dropped_socket_stop_the_terminal_with_a_reason() {
-        if cfg!(windows) {
-            return;
-        }
         let mut session = Session::new();
         session.on(Incoming::Message(ServerMessage::Refused("needs_approval".into())));
         assert_eq!(session.phase, Phase::Stopped("This dashboard needs approval to open this terminal.".into()));

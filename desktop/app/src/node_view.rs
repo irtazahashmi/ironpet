@@ -555,8 +555,6 @@ pub fn draw(env: &NodeEnv, node: &Node, path: &str, window: &Window) -> AnyEleme
             "terminal" => {
                 if node.approved != Some(true) {
                     note_card("This dashboard needs approval to open a terminal", Some(node.command.join(" ")))
-                } else if let Some(why) = ironpet_shell_core::terminal::unavailable_here() {
-                    note_card(why, Some(node.command.join(" ")))
                 } else if let Some(terminal) = (env.terminal)(path) {
                     terminal
                 } else {

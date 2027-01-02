@@ -160,6 +160,8 @@ jobs:
           cargo build --release -p ironpet-desktop -p ironpet-front --locked
           # A separate call: with the app in the same call, cargo turns the helper's ONNX Runtime on inside ironpet.exe too.
           cargo build --release -p ironpet-speech --locked
+          # The status hook of the coding agents. It has no dependencies beyond windows-sys, so it builds in seconds.
+          cargo build --release -p ironpet-hook --locked
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -188,7 +190,7 @@ jobs:
           dirs="$dirs:$(cygpath -u "$VCPKG_SQLITE")/bin"
           export DLL_DIRS="${dirs#:}"
           export SYSTEM_DIR="$(cygpath -u "$SYSTEMROOT")/System32"
-          export DESKTOP_EXE=desktop/target/release/ironpet.exe FRONT_EXE=desktop/target/release/ironpet-front.exe SPEECH_EXE=desktop/target/release/ironpet-speech.exe PETS_DIR=assets/pets ACP_DIR=assets/sidecar/out
+          export DESKTOP_EXE=desktop/target/release/ironpet.exe FRONT_EXE=desktop/target/release/ironpet-front.exe SPEECH_EXE=desktop/target/release/ironpet-speech.exe HOOK_EXE=desktop/target/release/ironpet-hook.exe PETS_DIR=assets/pets ACP_DIR=assets/sidecar/out
           export OBJDUMP=llvm-objdump
           echo "searching: $DLL_DIRS" | tr ':' '\n'
           ./desktop/release/package.sh stage/IronPet
@@ -217,7 +219,7 @@ jobs:
           $folder = Join-Path $fresh 'IronPet'
           Get-ChildItem $folder | Format-Table Name, Length
 
-          foreach ($file in 'IronPetHost.exe', 'ironpet.exe', 'ironpet-front.exe', 'ironpet-speech.exe', 'IronPet.cmd', 'IronPet.ps1', 'pets/ghost.png', 'acp/claude.mjs', 'acp/codex.mjs', 'acp/pi.mjs') {
+          foreach ($file in 'IronPetHost.exe', 'ironpet.exe', 'ironpet-front.exe', 'ironpet-speech.exe', 'ironpet-hook.exe', 'IronPet.cmd', 'IronPet.ps1', 'pets/ghost.png', 'acp/claude.mjs', 'acp/codex.mjs', 'acp/pi.mjs') {
             if (-not (Test-Path (Join-Path $folder $file))) { throw "the zip has no $file" }
           }
           # The adapters are ES modules that Node runs. Node can check that each one parses, without starting an agent.

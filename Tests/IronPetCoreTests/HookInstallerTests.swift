@@ -17,7 +17,8 @@ final class HookInstallerTests: XCTestCase {
             codexHooks: home.appendingPathComponent(".codex/hooks.json"),
             geminiSettings: home.appendingPathComponent(".gemini/settings.json"),
             copilotHooks: home.appendingPathComponent(".copilot/hooks/ironpet.json"),
-            piExtension: home.appendingPathComponent(".pi/agent/extensions/ironpet.ts")))
+            piExtension: home.appendingPathComponent(".pi/agent/extensions/ironpet.ts"),
+            windows: false))
         try FileManager.default.createDirectory(at: claude.deletingLastPathComponent(), withIntermediateDirectories: true)
     }
 

@@ -104,9 +104,16 @@ jobs:
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
           swift build --product IronPetHost --product IronPetStubAgent -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"
 
+      # The status hook of the coding agents. HostHooksTests runs the built program against the host's listener.
+      - name: Build the hook
+        working-directory: desktop
+        run: cargo build -p ironpet-hook --locked
+
       # Windows limits a command line to 32,000 characters, so there is no --filter list as on Linux. The whole suite runs.
       - name: Core tests
         shell: bash
+        env:
+          IRONPET_HOOK_EXE: ${{ github.workspace }}\desktop\target\debug\ironpet-hook.exe
         run: |
           export PATH="$PATH:$(cygpath -u "$VCPKG_SQLITE\\bin")"
           swift test -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib"

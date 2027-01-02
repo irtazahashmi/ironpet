@@ -10,8 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ironpet_shell_core::client::host_message;
-use ironpet_shell_core::terminal;
+use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::dashboards::{
     self, approval_card, child_path, color_rgb, fields, first_sheet, terminals, DashboardView, DashboardsModel, Effect, InputEcho, Node, Outgoing,
     Tone,
@@ -634,7 +633,7 @@ impl DashboardsView {
         };
         let dashboard = self.model.open_id().map(str::to_string).unwrap_or_default();
         let setup = self.state.read(cx).setup.clone();
-        let host = setup.filter(|_| terminal::unavailable_here().is_none() && !dashboard.is_empty());
+        let host = setup.filter(|_| !dashboard.is_empty());
         self.terminals.retain(|path, running| {
             running.dashboard == dashboard && wanted.iter().any(|(p, n)| p == path && n.command == running.command)
         });

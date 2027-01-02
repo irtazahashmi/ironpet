@@ -32,6 +32,7 @@ List only the keys you want to change. Anything missing uses the default.
   "nudges": { "mode": "proactive", "workHours": { "enabled": false, "start": "09:00", "end": "18:00", "weekdays": ["mon", "tue", "wed", "thu", "fri"] } },
   "automations": { "logRetentionDays": 14, "autoFix": true, "autoApprove": false, "autoApproveBubbles": true, "ownRunLimit": 50, "keptThreads": 50, "runTimeoutSeconds": 900 },
   "skills": { "autoUpdate": true },
+  "terminal": { "windowsShell": "powershell" },
   "tasks": { "meetingSuggestions": true, "meetingSuggestionBubbles": true, "inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true, "inboxReview": false, "inboxReviewMinutes": 60 },
   "jobs": { "maxRunning": 3, "permissionTimeoutMinutes": 10, "turnTimeoutMinutes": 60, "retentionDays": 30 },
   "welcomeBack": { "enabled": true },
@@ -136,6 +137,7 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
   - `ownRunLimit` (1 to 500, default 50) is how many runs one automation's own thread takes before it starts fresh, for agents without a readable transcript.
   - `keptThreads` (1 to 500, default 50) is how many threads each automation keeps.
   - `runTimeoutSeconds` (60 to 7,200, default 900) is how long an automation's agent run may take.
+- **Terminal** (`terminal.windowsShell`, `"powershell"` by default): the shell that a dashboard's terminal uses on a Windows server. `"powershell"` is `pwsh.exe` when it is on the PATH and Windows PowerShell otherwise. `"cmd"` is `cmd.exe`. Any other value counts as `"powershell"`. It has no setting in the apps, and other systems ignore it. See [Dashboards](/docs/dashboards/).
 - **Skills** (`skills.autoUpdate`, on by default): install missing skills and update installed ones at launch for the agents found on your Mac. Settings → General → Skills.
 
 ## Inbox and background jobs
