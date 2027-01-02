@@ -7,15 +7,16 @@ extension RemoteServer {
     /// would only move a window nobody there asked for. A server that cannot open windows (Linux) answers 503 `unavailable`.
     func addAgentFocusRoutes(to router: Router) {
         router.post("/v1/agents/:id/focus") { [self] _, context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
-                return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can focus an agent's terminal")
-            }
-            let id = Self.parameter(context, "id")
-            let api = api
-            return await Self.reply(200) {
-                try api.agents.focus(id)
-                return ["focused": id]
+            return await Self.withDevice(context) { device in
+                guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
+                    return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can focus an agent's terminal")
+                }
+                let id = Self.parameter(context, "id")
+                let api = api
+                return await Self.reply(200) {
+                    try api.agents.focus(id)
+                    return ["focused": id]
+                }
             }
         }
     }

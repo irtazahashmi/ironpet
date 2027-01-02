@@ -9,7 +9,7 @@ extension RemoteServer {
     /// A host with no desktop engine answers 503, and a server from before these routes answers 404, which the page reads as "too old".
     func addDesktopAgentTriggerRoutes(to router: Router) {
         let gate: @Sendable (RemoteContext) -> Response? = { context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+            guard let device = context.device else { return Self.unauthorized() }
             guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
                 return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can change the triggers")
             }

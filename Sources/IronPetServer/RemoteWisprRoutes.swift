@@ -23,22 +23,23 @@ extension RemoteServer {
     /// the dictations since then, each once for a client that passes back the `cursor` it got.
     func addWisprRoutes(to router: Router) {
         router.get("/v1/wispr") { [self] request, context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
-                return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can read Wispr Flow dictations")
+            return await Self.withDevice(context) { device in
+                guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
+                    return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can read Wispr Flow dictations")
+                }
+                let query = Self.query(request)
+                guard let app = query["app"]?.first, Self.isIronPetBundleID(app) else {
+                    return Self.error(400, "invalid", "app must be an ironpet bundle id")
+                }
+                let feed = await MainActor.run { self.wisprFeed }
+                guard let feed, feed.isAvailable else { return Self.json(200, ["available": false, "cursor": 0, "items": [Any]()] as [String: Any]) }
+                guard let rawAfter = query["after"]?.first else {
+                    return Self.json(200, ["available": true, "cursor": feed.newestRow(), "items": [Any]()] as [String: Any])
+                }
+                guard let after = Int64(rawAfter), after >= 0 else { return Self.error(400, "invalid", "after must be a row number") }
+                let found = feed.dictations(after: after, app: app)
+                return Self.json(200, ["available": true, "cursor": found.cursor, "items": found.texts.map { ["text": $0] }] as [String: Any])
             }
-            let query = Self.query(request)
-            guard let app = query["app"]?.first, Self.isIronPetBundleID(app) else {
-                return Self.error(400, "invalid", "app must be an ironpet bundle id")
-            }
-            let feed = await MainActor.run { self.wisprFeed }
-            guard let feed, feed.isAvailable else { return Self.json(200, ["available": false, "cursor": 0, "items": [Any]()] as [String: Any]) }
-            guard let rawAfter = query["after"]?.first else {
-                return Self.json(200, ["available": true, "cursor": feed.newestRow(), "items": [Any]()] as [String: Any])
-            }
-            guard let after = Int64(rawAfter), after >= 0 else { return Self.error(400, "invalid", "after must be a row number") }
-            let found = feed.dictations(after: after, app: app)
-            return Self.json(200, ["available": true, "cursor": found.cursor, "items": found.texts.map { ["text": $0] }] as [String: Any])
         }
     }
 }

@@ -355,7 +355,7 @@ package final class RemoteServer {
             case .accepted(let accepted):
                 return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn])
             case .invalid(let message): return Self.error(400, "invalid", message)
-            case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
+            case .unauthorized: return Self.unauthorized()
             case .limited(let seconds): return Self.limited(seconds)
             }
         }
@@ -384,7 +384,7 @@ package final class RemoteServer {
             switch service.revealPairing(id: id, secret: request.headers[.pairingSecret] ?? "", nonce: body["nonce"] as? String ?? "") {
             case .revealed: return Self.json(200, ["status": "revealed"])
             case .invalid(let message): return Self.error(400, "invalid", message)
-            case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
+            case .unauthorized: return Self.unauthorized()
             case .limited(let seconds): return Self.limited(seconds)
             }
         }
@@ -399,7 +399,7 @@ package final class RemoteServer {
                 if let nodeID { reply["node_id"] = nodeID }
                 return Self.json(200, reply)
             case .gone: return Self.error(410, "gone", "the token was already handed out")
-            case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
+            case .unauthorized: return Self.unauthorized()
             case .limited(let seconds): return Self.limited(seconds)
             }
         }
@@ -552,52 +552,59 @@ package final class RemoteServer {
             }
         }
         router.get("/v1/devices/me") { _, context -> Response in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            var object = Self.describe(device)
-            // What the caller may do here, so a desktop app can explain a refusal. Both are read from the store for this request.
-            object["full_control"] = Self.fullControl(device)
-            object["same_machine"] = RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)
-            return Self.json(200, object)
+            return await Self.withDevice(context) { device in
+                var object = Self.describe(device)
+                // What the caller may do here, so a desktop app can explain a refusal. Both are read from the store for this request.
+                object["full_control"] = Self.fullControl(device)
+                object["same_machine"] = RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)
+                return Self.json(200, object)
+            }
         }
         router.delete("/v1/devices/me") { _, context -> Response in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            service.revoke(device.id)
-            return Self.json(200, ["revoked": true])
+            return await Self.withDevice(context) { device in
+                service.revoke(device.id)
+                return Self.json(200, ["revoked": true])
+            }
         }
         router.post("/v1/devices/watch") { request, context -> Response in
-            guard let caller = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            let body = try await Self.object(request, context)
-            let name = body["device_name"] as? String ?? ""
-            switch service.issueWatchDevice(deviceName: name, requestedBy: caller) {
-            case .issued(let issued):
-                return Self.json(201, ["device_id": issued.deviceID, "token": issued.token, "name": issued.name])
-            case .invalid(let message): return Self.error(400, "invalid", message)
-            case .forbidden(let message): return Self.error(403, "forbidden", message)
-            case .failed(let message): return Self.error(500, "failed", message)
+            return try await Self.withDevice(context) { caller in
+                let body = try await Self.object(request, context)
+                let name = body["device_name"] as? String ?? ""
+                switch service.issueWatchDevice(deviceName: name, requestedBy: caller) {
+                case .issued(let issued):
+                    return Self.json(201, ["device_id": issued.deviceID, "token": issued.token, "name": issued.name])
+                case .invalid(let message): return Self.error(400, "invalid", message)
+                case .forbidden(let message): return Self.error(403, "forbidden", message)
+                case .failed(let message): return Self.error(500, "failed", message)
+                }
             }
         }
         // A request that reaches here without an upgrade, or whose upgrade the socket router refused.
         router.get("/v1/events") { _, context -> Response in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            if service.socketCount(device: device.id) >= RemoteService.socketsPerDevice { return Self.limited(5) }
-            return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            return await Self.withDevice(context) { device in
+                if service.socketCount(device: device.id) >= RemoteService.socketsPerDevice { return Self.limited(5) }
+                return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            }
         }
         router.get("/v1/voice") { _, context -> Response in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            if service.socketCount(device: device.id, kind: RemoteService.voiceSocket) >= RemoteService.socketsPerDevice { return Self.limited(5) }
-            return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            return await Self.withDevice(context) { device in
+                if service.socketCount(device: device.id, kind: RemoteService.voiceSocket) >= RemoteService.socketsPerDevice { return Self.limited(5) }
+                return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            }
         }
 
         router.get("/v1/terminal") { _, context -> Response in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            if service.socketCount(device: device.id, kind: RemoteService.terminalSocket) >= RemoteService.socketsPerDevice { return Self.limited(5) }
-            return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            return await Self.withDevice(context) { device in
+                if service.socketCount(device: device.id, kind: RemoteService.terminalSocket) >= RemoteService.socketsPerDevice { return Self.limited(5) }
+                return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            }
         }
 
         router.get("/v1/phone-tools") { _, context -> Response in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            if service.socketCount(device: device.id, kind: RemoteService.toolSocket) >= RemoteService.socketsPerDevice { return Self.limited(5) }
-            return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            return await Self.withDevice(context) { device in
+                if service.socketCount(device: device.id, kind: RemoteService.toolSocket) >= RemoteService.socketsPerDevice { return Self.limited(5) }
+                return Self.error(426, "upgrade_required", "this route is a WebSocket")
+            }
         }
 
         router.get("/v1/suggestions") { [self] _, context in
@@ -605,8 +612,9 @@ package final class RemoteServer {
         }
         router.post("/v1/suggestions") { [self] request, context in
             let body = try await Self.object(request, context)
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            return try await self.call(context) { try $0.add(body, device: device.id) }
+            return try await Self.withDevice(context) { device in
+                return try await self.call(context) { try $0.add(body, device: device.id) }
+            }
         }
         router.put("/v1/devices/me/agent") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -706,35 +714,38 @@ package final class RemoteServer {
         // A Mac that paired to this one gives it a token for itself (sync step 4, decision 4).
         router.put("/v1/sync/peer-token") { [self] request, context in
             let body = try await Self.object(request, context)
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            do {
-                let data = try JSONSerialization.data(withJSONObject: body)
-                guard let offer = try? JSONDecoder().decode(PeerTokenOffer.self, from: data) else { throw RemoteFailure.invalid("the body must be {token, device_id, endpoint, pin}") }
-                try self.service.acceptPeerToken(offer, from: device)
-                return Self.json(200, ["saved": true])
-            } catch {
-                return Self.errorResponse(RemoteFailure(error))
+            return await Self.withDevice(context) { device in
+                do {
+                    let data = try JSONSerialization.data(withJSONObject: body)
+                    guard let offer = try? JSONDecoder().decode(PeerTokenOffer.self, from: data) else { throw RemoteFailure.invalid("the body must be {token, device_id, endpoint, pin}") }
+                    try self.service.acceptPeerToken(offer, from: device)
+                    return Self.json(200, ["saved": true])
+                } catch {
+                    return Self.errorResponse(RemoteFailure(error))
+                }
             }
         }
     }
 
     /// The checks of `syncCall` for a meeting audio route, which answers bytes or JSON, and records no sync of its own.
     private func audioCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) async throws -> Response) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
-        do { return try await body(api) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        await Self.withDevice(context) { device in
+            if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
+            do { return try await body(api) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        }
     }
 
     private func syncCall(_ request: Request, _ context: RemoteContext, _ body: @MainActor (IronPetAPI) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        // One connection per pair: the token this Mac gave a Mac it paired to is for the chat, and the sync runs from this Mac.
-        if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
-        let node = request.headers[.ironpetNode]
-        if let node, !SyncPeerStore.isValidNodeID(node) { return Self.error(400, "invalid", "\(IronPetClient.nodeHeader) must be a node id") }
-        service.syncStarting(device: device, reportedNode: node)
-        let response = await phoneFour(context) { api, _ in try await body(api) }
-        if response.status == .ok { service.syncSucceeded(device: device, reportedNode: node) }
-        return response
+        await Self.withDevice(context) { device in
+            // One connection per pair: the token this Mac gave a Mac it paired to is for the chat, and the sync runs from this Mac.
+            if service.isPeerDevice(device) { return Self.error(403, "forbidden", "this Mac syncs with yours from its side") }
+            let node = request.headers[.ironpetNode]
+            if let node, !SyncPeerStore.isValidNodeID(node) { return Self.error(400, "invalid", "\(IronPetClient.nodeHeader) must be a node id") }
+            service.syncStarting(device: device, reportedNode: node)
+            let response = await phoneFour(context) { api, _ in try await body(api) }
+            if response.status == .ok { service.syncSucceeded(device: device, reportedNode: node) }
+            return response
+        }
     }
 
     /// Screen captures (phase 5). Every route needs the `screen` scope, which only the Mac grants, and counts against 200 requests an hour.
@@ -776,41 +787,45 @@ package final class RemoteServer {
 
     /// A journal read: the same scope and limit as the screen routes, then the call.
     private func journalCall(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if let refused = screenGate(device, context) { return refused }
-        return await desktopHost(context, body)
+        await Self.withDevice(context) { device in
+            if let refused = screenGate(device, context) { return refused }
+            return await desktopHost(context, body)
+        }
     }
 
     /// The audio of one meeting for the desktop app, as `audio/mp4`.
     @MainActor private func meetingAudio(_ id: String, _ context: RemoteContext) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let data = try await host(for: device, context).meetingAudio(id)
-            return Response(status: .ok, headers: [.contentType: "audio/mp4"], body: .init(byteBuffer: ByteBuffer(bytes: data)))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        await Self.withDevice(context) { device in
+            do {
+                let data = try await host(for: device, context).meetingAudio(id)
+                return Response(status: .ok, headers: [.contentType: "audio/mp4"], body: .init(byteBuffer: ByteBuffer(bytes: data)))
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
         }
     }
 
     /// The PNG of an app the journal names, behind the same scope as the journal's reads. The local desktop's icon reads are not
     /// counted against the hourly limit, because one Timeline page asks for an icon for every app on it.
-    @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if !RemoteDesktopHost.isLocalDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
-        do {
-            let png = try host(for: device, context).journalAppIcon(id)
-            return Response(status: .ok, headers: [.cacheControl: "private, max-age=3600", .contentType: "image/png"], body: .init(byteBuffer: ByteBuffer(bytes: png)))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
+    @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) async -> Response {
+        await Self.withDevice(context) { device in
+            if !RemoteDesktopHost.isLocalDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
+            do {
+                let png = try host(for: device, context).journalAppIcon(id)
+                return Response(status: .ok, headers: [.cacheControl: "private, max-age=3600", .contentType: "image/png"], body: .init(byteBuffer: ByteBuffer(bytes: png)))
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
         }
     }
 
     /// Checks the device's `screen` scope (403) and its hourly limit (429), then runs the call on the main actor.
     private func screenCall(_ context: RemoteContext, _ body: @MainActor (ScreenAPI) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        if let refused = screenGate(device, context) { return refused }
-        guard let screen = api.screen else { return Self.error(503, "unavailable", "screen capture is not available") }
-        do { return Self.json(200, try await body(screen)) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        await Self.withDevice(context) { device in
+            if let refused = screenGate(device, context) { return refused }
+            guard let screen = api.screen else { return Self.error(503, "unavailable", "screen capture is not available") }
+            do { return Self.json(200, try await body(screen)) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        }
     }
 
     /// Automations (phase 4). The device is the author of what it creates or changes, so risky automations wait for Approve on the Mac.
@@ -1040,14 +1055,15 @@ package final class RemoteServer {
             return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).uploadStatus(id) }
         }
         router.put("/v1/meeting-uploads/:id") { [self] request, context in
-            guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-            let id = Self.parameter(context, "id")
-            guard let offset = Self.query(request)["offset"]?.first.flatMap({ Int64($0) }), offset >= 0 else {
-                return Self.errorResponse(RemoteFailure.invalid("offset is needed"))
+            return try await Self.withDevice(context) { _ in
+                let id = Self.parameter(context, "id")
+                guard let offset = Self.query(request)["offset"]?.first.flatMap({ Int64($0) }), offset >= 0 else {
+                    return Self.errorResponse(RemoteFailure.invalid("offset is needed"))
+                }
+                let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
+                let data = Data(buffer.readableBytesView)
+                return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).uploadPart(id, offset: offset, data: data) }
             }
-            let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
-            let data = Data(buffer.readableBytesView)
-            return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).uploadPart(id, offset: offset, data: data) }
         }
         router.post("/v1/meeting-uploads/:id/complete") { [self] _, context in
             let id = Self.parameter(context, "id")
@@ -1055,18 +1071,19 @@ package final class RemoteServer {
         }
         // A recording made on the phone: 30 second WAV chunks, each sent with its index, then `complete` with the chunk count.
         router.put("/v1/meeting-recordings/:id/chunks/:index") { [self] request, context in
-            guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-            let id = Self.parameter(context, "id")
-            guard let index = Int(Self.parameter(context, "index")), index >= 0 else { return Self.errorResponse(RemoteFailure.invalid("the chunk index is needed")) }
-            // `track` is `me`, `them` or `room`, and `room` without it, as the phone sends.
-            let track: MeetingTrack?
-            if let name = Self.query(request)["track"]?.first { track = Self.recordingTrack(name) } else { track = .room }
-            guard let track else {
-                return Self.errorResponse(RemoteFailure.invalid("track must be me, them or room"))
+            return try await Self.withDevice(context) { _ in
+                let id = Self.parameter(context, "id")
+                guard let index = Int(Self.parameter(context, "index")), index >= 0 else { return Self.errorResponse(RemoteFailure.invalid("the chunk index is needed")) }
+                // `track` is `me`, `them` or `room`, and `room` without it, as the phone sends.
+                let track: MeetingTrack?
+                if let name = Self.query(request)["track"]?.first { track = Self.recordingTrack(name) } else { track = .room }
+                guard let track else {
+                    return Self.errorResponse(RemoteFailure.invalid("track must be me, them or room"))
+                }
+                let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
+                let data = Data(buffer.readableBytesView)
+                return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).storeChunk(id: id, index: index, data: data, track: track) }
             }
-            let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
-            let data = Data(buffer.readableBytesView)
-            return await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).storeChunk(id: id, index: index, data: data, track: track) }
         }
         router.post("/v1/meeting-recordings/:id/complete") { [self] request, context in
             let id = Self.parameter(context, "id")
@@ -1176,13 +1193,14 @@ package final class RemoteServer {
         }
         // A sheet as the raw body (`X-File-Name` is its name, percent encoded). It joins the pets folder and becomes the pet's image.
         router.post("/v1/settings/pets") { [self] request, context in
-            guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-            let agent = Self.query(request)["agent"]?.first
-            let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
-            let data = Data(buffer.readableBytesView)
-            let raw = request.headers[.init("X-File-Name")!] ?? ""
-            let name = raw.removingPercentEncoding ?? raw
-            return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).uploadPet(data, fileName: name, agent: agent) }
+            return try await Self.withDevice(context) { _ in
+                let agent = Self.query(request)["agent"]?.first
+                let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
+                let data = Data(buffer.readableBytesView)
+                let raw = request.headers[.init("X-File-Name")!] ?? ""
+                let name = raw.removingPercentEncoding ?? raw
+                return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).uploadPet(data, fileName: name, agent: agent) }
+            }
         }
         router.post("/v1/settings/pets/build") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -1194,10 +1212,11 @@ package final class RemoteServer {
         }
         // One image as the raw body, up to 20 MiB: JPEG, PNG or HEIC. It becomes the custom chat background of the Mac and every phone.
         router.post("/v1/settings/background") { [self] request, context in
-            guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-            let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
-            let data = Data(buffer.readableBytesView)
-            return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).uploadBackground(data) }
+            return try await Self.withDevice(context) { _ in
+                let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
+                let data = Data(buffer.readableBytesView)
+                return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).uploadBackground(data) }
+            }
         }
         router.get("/v1/usage") { [self] request, context in
             let range = Self.query(request)["range"]?.first
@@ -1336,14 +1355,15 @@ package final class RemoteServer {
         // Text a desktop app on another computer read on its own screen. The label is this server's record of the paired device.
         router.post("/v1/screen/captures") { [self] request, context in
             let body = try await Self.object(request, context)
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            guard RemoteDesktopHost.isLocalDesktop(device, local: context.local) else { return await self.desktopHost(context) { try $0.requireDesktop(); return [:] } }
-            switch self.service.authorizeScreenIngest(device) {
-            case .limited(let seconds): return Self.limited(seconds)
-            case .forbidden: return Self.error(403, "forbidden", "forbidden")
-            case .allowed: break
+            return await Self.withDevice(context) { device in
+                guard RemoteDesktopHost.isLocalDesktop(device, local: context.local) else { return await self.desktopHost(context) { try $0.requireDesktop(); return [:] } }
+                switch self.service.authorizeScreenIngest(device) {
+                case .limited(let seconds): return Self.limited(seconds)
+                case .forbidden: return Self.error(403, "forbidden", "forbidden")
+                case .allowed: break
+                }
+                return await self.desktopHost(context) { try await $0.ingestScreenCaptures(body, device: device.name, deviceID: device.id) }
             }
-            return await self.desktopHost(context) { try await $0.ingestScreenCaptures(body, device: device.name, deviceID: device.id) }
         }
         router.post("/v1/inbox/review") { [self] _, context in
             await self.desktopHost(context) { host in
@@ -1530,26 +1550,29 @@ package final class RemoteServer {
     }
 
     private nonisolated func serverControlCall(_ context: RemoteContext, status: Int, _ body: @MainActor (RemoteServerControl) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(status) {
-            try await body(RemoteServerControl(hooks: self.serverControl, sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)))
+        await Self.withDevice(context) { device in
+            await Self.reply(status) {
+                try await body(RemoteServerControl(hooks: self.serverControl, sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)))
+            }
         }
     }
 
     private func connectionsCall(_ context: RemoteContext, _ body: @MainActor (RemoteConnections) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        let remote = RemoteConnections(connections: connections, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
-                                       sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), signIns: signIns,
-                                       redirect: composioRedirect, redirects: redirects, device: device.id)
-        do { return Self.json(200, try await body(remote)) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        await Self.withDevice(context) { device in
+            let remote = RemoteConnections(connections: connections, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
+                                           sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), signIns: signIns,
+                                           redirect: composioRedirect, redirects: redirects, device: device.id)
+            do { return Self.json(200, try await body(remote)) } catch { return Self.errorResponse(RemoteFailure(error)) }
+        }
     }
 
     private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
-                                                                sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), redirect: composioRedirect,
-                                                                redirects: redirects, device: device.id))) } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        await Self.withDevice(context) { device in
+            do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local),
+                                                                    sameMachine: RemoteDesktopHost.isSameMachineDesktop(device, local: context.local), redirect: composioRedirect,
+                                                                    redirects: redirects, device: device.id))) } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
         }
     }
 
@@ -1564,8 +1587,20 @@ package final class RemoteServer {
     @MainActor func voiceKey(in store: any SecretStore) -> VoiceKey { VoiceKey(store: store, keys: api.apiKeys) }
 
     nonisolated func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(200) { try await body(self.host(for: device, context)) }
+        await Self.withDevice(context) { device in
+            await Self.reply(200) { try await body(self.host(for: device, context)) }
+        }
+    }
+
+    /// The reply of every route that needs a paired device and got none. The middleware answers a bad token itself.
+    nonisolated static func unauthorized() -> Response { Self.error(401, "unauthorized", "unauthorized") }
+
+    /// Runs `body` with the device that made the request, or answers 401. The body runs on the caller's actor, so a main-actor
+    /// wrapper stays on the main actor. Errors the body throws reach the caller unchanged.
+    static func withDevice(_ context: RemoteContext, isolation: isolated (any Actor)? = #isolation,
+                                       _ body: (RemoteDevice) async throws -> Response) async rethrows -> Response {
+        guard let device = context.device else { return unauthorized() }
+        return try await body(device)
     }
 
     /// The tools this Mac serves to a paired device. They run under the Mac's own rules, and an approval goes back to the asking device.
@@ -1594,28 +1629,31 @@ package final class RemoteServer {
         toolLogExit: { [service] device, run, code in service.store.logToolExit(deviceID: device, runID: run, exitCode: code) }, shell: shell)
 
     private func tools(_ context: RemoteContext, _ body: @MainActor (RemoteTools, RemoteDevice) async throws -> RemoteTools.Reply) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let reply = try await MainActor.run { remoteTools }
-            let answer = try await body(reply, device)
-            return Self.json(answer.status, answer.body)
-        } catch { return Self.errorResponse(RemoteFailure(error)) }
+        await Self.withDevice(context) { device in
+            do {
+                let reply = try await MainActor.run { remoteTools }
+                let answer = try await body(reply, device)
+                return Self.json(answer.status, answer.body)
+            } catch { return Self.errorResponse(RemoteFailure(error)) }
+        }
     }
 
     /// Runs a phase 4 call on the main actor with the API and the calling device's id.
     private nonisolated func phoneFour(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (IronPetAPI, RemoteDevice) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(status) { try await body(self.api, device) }
+        await Self.withDevice(context) { device in
+            await Self.reply(status) { try await body(self.api, device) }
+        }
     }
 
     /// `phoneFour` for a reply that is a value: the main actor builds it and the encoder runs after the hop, once, off the main thread.
     private nonisolated func phoneFourEncoded<T: Encodable & Sendable>(_ context: RemoteContext, status: Int = 200,
                                                                        _ body: @MainActor (IronPetAPI, RemoteDevice) async throws -> T) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let value = try await Self.onMain { try await body(self.api, device) }
-            return Self.json(status, try Self.encode(value))
-        } catch { return Self.errorResponse(RemoteFailure(error)) }
+        await Self.withDevice(context) { device in
+            do {
+                let value = try await Self.onMain { try await body(self.api, device) }
+                return Self.json(status, try Self.encode(value))
+            } catch { return Self.errorResponse(RemoteFailure(error)) }
+        }
     }
 
     /// A reply `[String: Any]` the main actor built. It is not `Sendable`, but the main actor does not touch it again once it is returned.
@@ -1774,17 +1812,18 @@ package final class RemoteServer {
         }
         // One photo or file as the raw body. `X-File-Name` is its name, percent encoded. Only this route may carry 20 MiB.
         router.post("/v1/uploads") { [self] request, context in
-            guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-            let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
-            guard buffer.readableBytes > 0 else { return Self.error(400, "invalid", "the upload is empty") }
-            let data = Data(buffer.readableBytesView)
-            let raw = request.headers[.init("X-File-Name")!] ?? ""
-            let name = raw.removingPercentEncoding ?? raw
-            do {
-                let saved = try await self.uploads.save(data, fileName: name, device: device.id)
-                return Self.json(201, ["id": saved.id, "file_name": saved.name, "stored_name": saved.stored, "bytes": data.count])
-            } catch {
-                return Self.errorResponse(RemoteFailure(error))
+            return try await Self.withDevice(context) { device in
+                let buffer = try await request.body.collect(upTo: RemoteUploads.maxBytes)
+                guard buffer.readableBytes > 0 else { return Self.error(400, "invalid", "the upload is empty") }
+                let data = Data(buffer.readableBytesView)
+                let raw = request.headers[.init("X-File-Name")!] ?? ""
+                let name = raw.removingPercentEncoding ?? raw
+                do {
+                    let saved = try await self.uploads.save(data, fileName: name, device: device.id)
+                    return Self.json(201, ["id": saved.id, "file_name": saved.name, "stored_name": saved.stored, "bytes": data.count])
+                } catch {
+                    return Self.errorResponse(RemoteFailure(error))
+                }
             }
         }
     }
@@ -1794,35 +1833,38 @@ package final class RemoteServer {
     /// then paged, serialised and sent from a background task, so a long chat does not hold up the other routes. `no-cache` makes every
     /// client check again.
     private func chatCurrent(_ request: Request, _ context: RemoteContext, limit: Int?, before: String?, after: Int?, epoch: String?) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        let chat: RemoteChat
-        do { chat = try RemoteChat(api: api, device: device.id, uploads: uploads, agentId: Self.query(request)["agentId"]?.first) } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        await Self.withDevice(context) { device in
+            let chat: RemoteChat
+            do { chat = try RemoteChat(api: api, device: device.id, uploads: uploads, agentId: Self.query(request)["agentId"]?.first) } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
+            let etag = "\"\(chat.version(limit: limit, before: before))\""
+            var headers: HTTPFields = [.cacheControl: "no-cache", .eTag: etag]
+            if request.headers[.ifNoneMatch] == etag { return Response(status: .notModified, headers: headers) }
+            let snapshot = chat.snapshot()
+            let sync = chat.sync(after: after, epoch: epoch)
+            let bytes = await Task.detached(priority: .userInitiated) { RemoteChat.body(snapshot, limit: limit, before: before, sync: sync) }.value
+            headers[.contentType] = "application/json; charset=utf-8"
+            return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: bytes)))
         }
-        let etag = "\"\(chat.version(limit: limit, before: before))\""
-        var headers: HTTPFields = [.cacheControl: "no-cache", .eTag: etag]
-        if request.headers[.ifNoneMatch] == etag { return Response(status: .notModified, headers: headers) }
-        let snapshot = chat.snapshot()
-        let sync = chat.sync(after: after, epoch: epoch)
-        let bytes = await Task.detached(priority: .userInitiated) { RemoteChat.body(snapshot, limit: limit, before: before, sync: sync) }.value
-        headers[.contentType] = "application/json; charset=utf-8"
-        return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: bytes)))
     }
 
     /// A chat call. The query parameter `agentId` names the agent whose chat it is about, and agent 1 when it is left out.
     private nonisolated func chat(_ context: RemoteContext, _ request: Request, status: Int = 200, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        let agent = Self.query(request)["agentId"]?.first
-        return await Self.reply(status) {
-            try await body(try RemoteChat(api: self.api, device: device.id, uploads: self.uploads, agentId: agent, sender: Self.sender(device)))
+        await Self.withDevice(context) { device in
+            let agent = Self.query(request)["agentId"]?.first
+            return await Self.reply(status) {
+                try await body(try RemoteChat(api: self.api, device: device.id, uploads: self.uploads, agentId: agent, sender: Self.sender(device)))
+            }
         }
     }
 
     /// A chat call about the session `id`, on the chat of the agent that owns it. A session this Mac does not run is 403 `read_only`.
     private nonisolated func session(_ id: String, _ context: RemoteContext, _ body: @MainActor (RemoteChat) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(200) {
-            try await body(try RemoteChat(api: self.api, device: device.id, uploads: self.uploads, thread: id, sender: Self.sender(device)))
+        await Self.withDevice(context) { device in
+            return await Self.reply(200) {
+                try await body(try RemoteChat(api: self.api, device: device.id, uploads: self.uploads, thread: id, sender: Self.sender(device)))
+            }
         }
     }
 
@@ -1913,91 +1955,99 @@ package final class RemoteServer {
     /// A file by content hash. The hash is its name for good, so the answer is cacheable for a year and a repeat request with the same
     /// `If-None-Match` gets 304.
     private func asset(_ hash: String, request: Request, _ context: RemoteContext) async -> Response {
-        guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-        let etag = "\"\(hash)\""
-        do {
-            let found = try await RemoteResources(api: api, device: context.device?.id ?? "").asset(sha256: hash)
-            var headers: HTTPFields = [.cacheControl: "private, max-age=31536000, immutable", .eTag: etag]
-            if request.headers[.ifNoneMatch] == etag { return Response(status: .notModified, headers: headers) }
-            headers[.contentType] = found.contentType
-            return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        await Self.withDevice(context) { _ in
+            let etag = "\"\(hash)\""
+            do {
+                let found = try await RemoteResources(api: api, device: context.device?.id ?? "").asset(sha256: hash)
+                var headers: HTTPFields = [.cacheControl: "private, max-age=31536000, immutable", .eTag: etag]
+                if request.headers[.ifNoneMatch] == etag { return Response(status: .notModified, headers: headers) }
+                headers[.contentType] = found.contentType
+                return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
         }
     }
 
     /// An attachment image of the open chat. `no-store`, because the chat can be cleared and the file can be deleted on the Mac.
     private func chatFile(_ id: String, _ context: RemoteContext) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads).file(id)
-            let headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
-            return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        await Self.withDevice(context) { device in
+            do {
+                let found = try await RemoteChat(api: api, device: device.id, uploads: uploads).file(id)
+                let headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
+                return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
         }
     }
 
     /// The image of a message in a session this Mac runs. `no-store`, as for the open chat.
     private func sessionFile(_ id: String, item: String, _ context: RemoteContext) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, thread: id).file(thread: id, item: item)
-            let headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
-            return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
+        await Self.withDevice(context) { device in
+            do {
+                let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, thread: id).file(thread: id, item: item)
+                let headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
+                return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
+            }
         }
     }
 
     private func filePreview(_ path: String, agentId: String?, range: String?, _ context: RemoteContext) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).filePreview(path: path, rangeHeader: range)
-            var headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
-            if found.truncated, let name = HTTPField.Name("X-Ironpet-Truncated") { headers[name] = "1" }
-            if let part = found.byteRange {
-                headers[.acceptRanges] = "bytes"
-                headers[.contentRange] = part.header
-                return Response(status: .partialContent, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+        await Self.withDevice(context) { device in
+            do {
+                let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).filePreview(path: path, rangeHeader: range)
+                var headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
+                if found.truncated, let name = HTTPField.Name("X-Ironpet-Truncated") { headers[name] = "1" }
+                if let part = found.byteRange {
+                    headers[.acceptRanges] = "bytes"
+                    headers[.contentRange] = part.header
+                    return Response(status: .partialContent, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+                }
+                return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
             }
-            return Response(status: .ok, headers: headers, body: .init(byteBuffer: ByteBuffer(bytes: found.data)))
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
         }
     }
 
     private func folderListing(_ path: String, agentId: String?, _ context: RemoteContext) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        do {
-            let listing = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).folderListing(path: path)
-            let entries: [[String: Any]] = listing.entries.map { entry in
-                var item: [String: Any] = ["name": entry.name, "kind": entry.isFolder ? "folder" : "file"]
-                if let size = entry.size { item["size"] = size }
-                if let modified = entry.modified { item["modified"] = modified.timeIntervalSince1970 }
-                return item
+        await Self.withDevice(context) { device in
+            do {
+                let listing = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).folderListing(path: path)
+                let entries: [[String: Any]] = listing.entries.map { entry in
+                    var item: [String: Any] = ["name": entry.name, "kind": entry.isFolder ? "folder" : "file"]
+                    if let size = entry.size { item["size"] = size }
+                    if let modified = entry.modified { item["modified"] = modified.timeIntervalSince1970 }
+                    return item
+                }
+                return Self.json(200, ["path": listing.path, "entries": entries])
+            } catch {
+                return Self.errorResponse(RemoteFailure(error))
             }
-            return Self.json(200, ["path": listing.path, "entries": entries])
-        } catch {
-            return Self.errorResponse(RemoteFailure(error))
         }
     }
 
     /// Runs a call on `IronPetAPI` on the main actor and turns its result or error into a response.
     private nonisolated func resources(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteResources) async throws -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(status) { try await body(RemoteResources(api: self.api, device: device.id, sender: Self.sender(device))) }
+        await Self.withDevice(context) { device in
+            return await Self.reply(status) { try await body(RemoteResources(api: self.api, device: device.id, sender: Self.sender(device))) }
+        }
     }
 
     /// Runs an inbox call on the main actor, as every other client of `IronPetAPI` does, and turns its result or error into a response.
     private nonisolated func call(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteTasks) throws -> [String: Any]) async throws -> Response {
-        guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(status) { try body(RemoteTasks(api: self.api)) }
+        await Self.withDevice(context) { _ in
+            return await Self.reply(status) { try body(RemoteTasks(api: self.api)) }
+        }
     }
 
     private nonisolated func callAsync(_ context: RemoteContext, status: Int = 200, _ body: @MainActor (RemoteTasks) async throws -> [String: Any]) async throws -> Response {
-        guard context.device != nil else { return Self.error(401, "unauthorized", "unauthorized") }
-        return await Self.reply(status) { try await body(RemoteTasks(api: self.api)) }
+        await Self.withDevice(context) { _ in
+            return await Self.reply(status) { try await body(RemoteTasks(api: self.api)) }
+        }
     }
 
     // MARK: Event socket
@@ -2062,30 +2112,16 @@ package final class RemoteServer {
             defer { Task { @MainActor in subscription.cancel(); throttle.cancel() } }
             // Reading keeps the library answering pings. A close from the device or a revoke ends the stream and with it the socket.
             // The one request a socket takes is `session.hello`. Anything else gets "method not found" from the dispatcher.
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    do {
-                        for try await message in inbound.messages(maxSize: Self.maxSocketMessage) {
-                            guard case .text(let text) = message else { continue }
-                            if let frame = Self.chatSendFrame(text) {
-                                // The send runs on its own task, so one slow message does not hold up the next frame or a ping.
-                                Task { send.yield(await Self.answer(frame, api: api, device: device, uploads: uploads, sends: sends)) }
-                                continue
-                            }
-                            let reply = await rpc.handle(line: Data(text.utf8), connection: connection, allowed: ["session.hello"])
-                            send.yield(String(decoding: reply, as: UTF8.self))
-                        }
-                    } catch {}
-                    send.finish()
+            await Self.pump(inbound: inbound, maxSize: Self.maxSocketMessage, frames: frames, finish: { send.finish() }, receive: { message in
+                guard case .text(let text) = message else { return }
+                if let frame = Self.chatSendFrame(text) {
+                    // The send runs on its own task, so one slow message does not hold up the next frame or a ping.
+                    Task { send.yield(await Self.answer(frame, api: api, device: device, uploads: uploads, sends: sends)) }
+                    return
                 }
-                group.addTask {
-                    for await frame in frames {
-                        do { try await outbound.write(.text(frame)) } catch { break }
-                    }
-                }
-                await group.next()
-                group.cancelAll()
-            }
+                let reply = await rpc.handle(line: Data(text.utf8), connection: connection, allowed: ["session.hello"])
+                send.yield(String(decoding: reply, as: UTF8.self))
+            }, write: { frame in try await outbound.write(.text(frame)) })
         }
     }
 
@@ -2166,31 +2202,17 @@ package final class RemoteServer {
                 return voice
             }
             defer { Task { @MainActor in voice.close() } }
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    do {
-                        for try await message in inbound.messages(maxSize: VoiceWire.frameBytes + 64) {
-                            switch message {
-                            case .text(let text): await MainActor.run { voice.receive(text: text) }
-                            case .binary(let buffer): let data = Data(buffer.readableBytesView); await MainActor.run { voice.receive(binary: data) }
-                            }
-                        }
-                    } catch {}
-                    send.finish()
+            await Self.pump(inbound: inbound, maxSize: VoiceWire.frameBytes + 64, frames: frames, finish: { send.finish() }, receive: { message in
+                switch message {
+                case .text(let text): await MainActor.run { voice.receive(text: text) }
+                case .binary(let buffer): let data = Data(buffer.readableBytesView); await MainActor.run { voice.receive(binary: data) }
                 }
-                group.addTask {
-                    for await frame in frames {
-                        do {
-                            switch frame {
-                            case .text(let text): try await outbound.write(.text(text))
-                            case .binary(let data): try await outbound.write(.binary(ByteBuffer(data: data)))
-                            }
-                        } catch { break }
-                    }
+            }, write: { frame in
+                switch frame {
+                case .text(let text): try await outbound.write(.text(text))
+                case .binary(let data): try await outbound.write(.binary(ByteBuffer(data: data)))
                 }
-                await group.next()
-                group.cancelAll()
-            }
+            })
         }
     }
 
@@ -2212,33 +2234,19 @@ package final class RemoteServer {
                 RemoteTerminal(approved: { id, command in api.dashboards.terminalAllowed(id, command: command) },
                                spawn: terminalSpawner, send: { send.yield($0) })
             }
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    do {
-                        for try await message in inbound.messages(maxSize: TerminalWire.maxFrame + 64) {
-                            switch message {
-                            case .text(let text): await MainActor.run { terminal.receive(text: text) }
-                            case .binary(let buffer): let data = Data(buffer.readableBytesView); await MainActor.run { terminal.receive(binary: data) }
-                            }
-                        }
-                    } catch {}
-                    send.finish()
+            await Self.pump(inbound: inbound, maxSize: TerminalWire.maxFrame + 64, frames: frames, finish: { send.finish() }, receive: { message in
+                switch message {
+                case .text(let text): await MainActor.run { terminal.receive(text: text) }
+                case .binary(let buffer): let data = Data(buffer.readableBytesView); await MainActor.run { terminal.receive(binary: data) }
                 }
-                group.addTask {
-                    for await frame in frames {
-                        do {
-                            switch frame {
-                            case .text(let text): try await outbound.write(.text(text))
-                            case .binary(let data):
-                                try await outbound.write(.binary(ByteBuffer(data: data)))
-                                await MainActor.run { terminal.wrote(data.count) }
-                            }
-                        } catch { break }
-                    }
+            }, write: { frame in
+                switch frame {
+                case .text(let text): try await outbound.write(.text(text))
+                case .binary(let data):
+                    try await outbound.write(.binary(ByteBuffer(data: data)))
+                    await MainActor.run { terminal.wrote(data.count) }
                 }
-                await group.next()
-                group.cancelAll()
-            }
+            })
             // A closed socket, a revoked device and a stopped server all end here. The process is hung up before the socket leaves the count.
             await MainActor.run { terminal.close() }
             service.socketClosed(socket)
@@ -2291,27 +2299,13 @@ package final class RemoteServer {
                     send.finish()
                 })
             }
-            await withTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    do {
-                        for try await message in inbound.messages(maxSize: Self.maxToolFrame) {
-                            guard case .text(let text) = message else { continue }
-                            // Decoding the JSON happens here. The main actor only looks the `id` up.
-                            let frame = DeviceToolFrame(text)
-                            await MainActor.run { channels.receive(frame, link: link) }
-                        }
-                    } catch {}
-                    send.finish()
-                }
-                group.addTask {
-                    for await frame in frames {
-                        do { try await outbound.write(.text(frame)) } catch { break }
-                    }
-                    if let code = closing.code { outbound.close(code: .unknown(code)) }
-                }
-                await group.next()
-                group.cancelAll()
-            }
+            await Self.pump(inbound: inbound, maxSize: Self.maxToolFrame, frames: frames, finish: { send.finish() }, receive: { message in
+                guard case .text(let text) = message else { return }
+                // Decoding the JSON happens here. The main actor only looks the `id` up.
+                let frame = DeviceToolFrame(text)
+                await MainActor.run { channels.receive(frame, link: link) }
+            }, write: { frame in try await outbound.write(.text(frame)) },
+            afterWrites: { if let code = closing.code { outbound.close(code: .unknown(code)) } })
             // Detach before the socket leaves the count, so a call made after the close is refused, not written to a dead socket.
             await MainActor.run { channels.detach(link) }
             service.socketClosed(socket)

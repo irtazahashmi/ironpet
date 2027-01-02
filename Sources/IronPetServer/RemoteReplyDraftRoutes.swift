@@ -34,15 +34,16 @@ extension RemoteServer {
     }
 
     private func replyDraftCall(_ context: RemoteContext, status: Int, _ body: @MainActor (ReplyDraftRemote) -> [String: Any]) async -> Response {
-        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
-            return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can draw a reply")
+        return await Self.withDevice(context) { device in
+            guard RemoteDesktopHost.isSameMachineDesktop(device, local: context.local) else {
+                return Self.error(403, "forbidden", "only the ironpet desktop app on this computer can draw a reply")
+            }
+            let result: [String: Any]? = await MainActor.run {
+                guard let engine = self.replyDraft else { return nil }
+                return body(engine)
+            }
+            guard let result else { return Self.error(503, "unavailable", "this server cannot fill another app's field") }
+            return Self.json(status, result)
         }
-        let result: [String: Any]? = await MainActor.run {
-            guard let engine = self.replyDraft else { return nil }
-            return body(engine)
-        }
-        guard let result else { return Self.error(503, "unavailable", "this server cannot fill another app's field") }
-        return Self.json(status, result)
     }
 }
