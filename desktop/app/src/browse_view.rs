@@ -2,7 +2,6 @@
 //! alert can be dismissed and a meeting opens its transcript. The Mac views are the reference.
 
 use ironpet_shell_core::browse::{self, Kind, Row, RowAction, Tone};
-use ironpet_shell_core::client::Client;
 use ironpet_shell_core::inbox;
 use ironpet_shell_core::watch_sessions::{self, FocusOutcome};
 
@@ -12,6 +11,7 @@ use gpui::{
 
 mod memory;
 
+use crate::host_view::HostView;
 use crate::state::AppState;
 use crate::text_input::TextInput;
 use crate::ui;
@@ -49,6 +49,12 @@ pub struct BrowseView {
     now: Option<i64>,
     /// Why the server did not open a session's window, shown above the Agents list.
     open_notice: Option<String>,
+}
+
+impl HostView for BrowseView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
 }
 
 impl BrowseView {
@@ -135,27 +141,6 @@ impl BrowseView {
 
     fn now(&self) -> i64 {
         self.now.unwrap_or_else(inbox::now)
-    }
-
-    /// Runs a call against the host off the UI thread. A view without a host does nothing.
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Reads the list again.

@@ -5,6 +5,7 @@ use gpui::{div, prelude::*, px, rgb, ClipboardItem, Context, Div, Entity, Shared
 use ironpet_shell_core::automation_editor::{self as editor, AutomationFile, EditorHost, FileAction, OpenCommand};
 
 use super::AutomationsView;
+use crate::host_view::HostView;
 use crate::text_input::TextInput;
 use crate::ui;
 
