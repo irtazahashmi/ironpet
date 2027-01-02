@@ -9,6 +9,8 @@ struct NoEvents: EventSignalSource {
 /// What the phone says when a tap needs a Mac that does not answer. Inbox, memory and alert edits wait in the queue; automation actions and dashboard taps cannot.
 enum NeedsMac {
     static let message = "This needs the Mac and cannot wait for a sync. Nothing changed."
+    /// The notice for a change that failed because the Mac did not answer.
+    static let unreachable = "This needs your Mac, and it can't be reached now. Try again when it is back."
 }
 
 /// The cached inbox of the server, shaped as the server's items so the Inbox screen shows it unchanged. Reads come from the cache, and

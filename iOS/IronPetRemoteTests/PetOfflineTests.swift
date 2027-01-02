@@ -145,7 +145,7 @@ final class PetOfflineTests: XCTestCase {
         let model = model(try phone(), node: mac)
         await model.reload()
         await model.perform(trick: "Wave")
-        XCTAssertEqual(model.notice, PetModel.needsMac)
+        XCTAssertEqual(model.notice, NeedsMac.unreachable)
         XCTAssertNil(model.lastTrick)
     }
 
@@ -154,7 +154,7 @@ final class PetOfflineTests: XCTestCase {
         let model = model(try phone(), node: mac)
         await model.reload()
         await model.press(bubble, bubble.actions[0])
-        XCTAssertEqual(model.notice, PetModel.needsMac)
+        XCTAssertEqual(model.notice, NeedsMac.unreachable)
         XCTAssertEqual(model.bubbles, [bubble])
     }
 
@@ -167,7 +167,7 @@ final class PetOfflineTests: XCTestCase {
         let live = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let model = model(try phone(), node: mac, client: live)
         await model.reload()
-        model.notice = PetModel.needsMac
+        model.notice = NeedsMac.unreachable
         await model.perform(trick: "Wave")
         XCTAssertEqual(model.lastTrick, "Wave")
         XCTAssertNil(model.notice)

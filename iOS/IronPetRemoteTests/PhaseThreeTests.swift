@@ -140,8 +140,10 @@ final class ChatModelTests: XCTestCase {
         let opened = await model.open(thread!)
         XCTAssertFalse(opened)
         XCTAssertEqual(model.conflictMessage, "The agent is working. Stop it first, or wait for it to finish.")
+        XCTAssertNil(model.errorMessage, "a conflict is not a banner")
         let fresh = await model.newChat()
         XCTAssertFalse(fresh)
+        XCTAssertNil(model.errorMessage, "a conflict on a new chat is not a banner")
         model.conflictMessage = nil
         server.openConflict = nil
         let ok = await model.open(thread!)

@@ -1367,21 +1367,21 @@ final class ChatModel: SocketModel {
     func openBackground() { seenFailures.formUnion(background.filter { $0.state == "failed" }.map(\.id)) }
 
     func stopBackground(_ id: String) async {
-        if await run({ try await self.client.stopBackground(id: id, agentId: self.agentId) }) != nil { await reload() }
+        await runReload({ try await self.client.stopBackground(id: id, agentId: self.agentId) })
     }
 
     func clearFinishedBackground() async {
-        if await run({ try await self.client.clearFinishedBackground(agentId: self.agentId) }) != nil { await reload() }
+        await runReload({ try await self.client.clearFinishedBackground(agentId: self.agentId) })
     }
 
     func stopTurn() async {
-        if await run({ try await self.client.stopChat(agentId: self.agentId) }) != nil { await reload() }
+        await runReload({ try await self.client.stopChat(agentId: self.agentId) })
     }
 
     // MARK: Approvals and forms
 
     func decide(_ approval: RemoteApproval, allow: Bool, always: Bool = false) async {
-        if await run({ try await self.client.decide(approval: approval.id, allow: allow, always: always, agentId: self.agentId) }) != nil { await reload() }
+        await runReload({ try await self.client.decide(approval: approval.id, allow: allow, always: always, agentId: self.agentId) })
     }
 
     /// The choice shows on the next frame. The Mac's answer settles it, and a refusal puts the old choice back with the Mac's reason.
@@ -1445,21 +1445,23 @@ final class ChatModel: SocketModel {
         return done
     }
 
+    /// The error of the request `change` sent last, so a 409 from an earlier request cannot read as this one's.
+    @ObservationIgnored private var lastChangeFailure: Error?
+
+    override func didFail(_ error: Error) { lastChangeFailure = error }
+
     private func change(_ call: () async throws -> Void) async -> Bool {
-        do {
-            try await call()
-            errorMessage = nil
-            await reload()
-            return true
-        } catch ClientError.api(409, _, let message) {
-            conflictMessage = message
-        } catch ClientError.unauthorized {
-            onUnauthorized()
-        } catch {
-            network.report(error)
-            // A refusal from the Mac is an answer to what the person asked for. A network failure is the strip's to show.
-            if case ClientError.api(_, _, let message) = error { errorMessage = message }
+        let shown = errorMessage
+        lastChangeFailure = nil
+        guard await run(call) != nil else {
+            // A 409 is a conflict the sheet presents, not a banner: `run` put the Mac's words in `errorMessage`, so the old value returns.
+            if case ClientError.api(409, _, let message)? = lastChangeFailure {
+                conflictMessage = message
+                errorMessage = shown
+            }
+            return false
         }
-        return false
+        await reload()
+        return true
     }
 }
