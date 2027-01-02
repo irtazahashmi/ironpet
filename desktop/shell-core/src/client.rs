@@ -251,6 +251,16 @@ impl Client {
         Self::decode(self.finish(self.request("POST", path).send_json(body))?)
     }
 
+    /// A `POST` with an empty body whose answer is thrown away. A non-2xx answer comes back as the error `post` returns.
+    pub(crate) fn action(&self, path: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(path, json!({})).map(|_| ())
+    }
+
+    /// `action` on `<prefix>/<id>/<suffix>`, with the id escaped as one path segment.
+    pub(crate) fn action_id(&self, prefix: &str, id: &str, suffix: &str) -> Result<(), ClientError> {
+        self.action(&format!("{prefix}/{}/{suffix}", path_segment(id)))
+    }
+
     /// A `POST` that may wait longer than the 30 s of the other calls, for a route that waits on the person (a macOS Keychain prompt).
     pub(crate) fn post_waiting<T: DeserializeOwned>(&self, path: &str, body: serde_json::Value, wait: Duration) -> Result<T, ClientError> {
         Self::decode(self.finish(self.request("POST", path).timeout(wait).send_json(body))?)
@@ -389,8 +399,7 @@ impl Client {
     }
 
     pub fn perform_trick(&self, name: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/pet/tricks/{}", path_segment(name)), json!({}))
-            .map(|_| ())
+        self.action(&format!("/v1/pet/tricks/{}", path_segment(name)))
     }
 
     /// `POST /v1/pet/shown`: tells the host whether this app shows the pet. A host with no pet window plays a trick only on an app that
@@ -434,25 +443,17 @@ impl Client {
 
     /// `POST /v1/needs-you/:id/focus`: brings the terminal forward on the host's computer.
     pub fn focus_needs_you(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/needs-you/{}/focus", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/needs-you", id, "focus")
     }
 
     /// Marks the item done. The host calls the route `accept`.
     pub fn complete_task(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(
-            &format!("/v1/suggestions/{}/accept", path_segment(id)),
-            json!({}),
-        )
-        .map(|_| ())
+        self.action_id("/v1/suggestions", id, "accept")
     }
 
     /// Removes the item. The host calls the route `reject`.
     pub fn delete_task(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(
-            &format!("/v1/suggestions/{}/reject", path_segment(id)),
-            json!({}),
-        )
-        .map(|_| ())
+        self.action_id("/v1/suggestions", id, "reject")
     }
 
     /// `POST /v1/suggestions/:id/edit`: replaces the title, notes, due date and labels. A blank due date clears the date.
@@ -472,23 +473,22 @@ impl Client {
 
     /// `POST /v1/alerts/:id/dismiss`.
     pub fn dismiss_alert(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/alerts/{}/dismiss", path_segment(id)), json!({}))
-            .map(|_| ())
+        self.action_id("/v1/alerts", id, "dismiss")
     }
 
     /// `POST /v1/alerts/dismiss-all`.
     pub fn dismiss_all_alerts(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/alerts/dismiss-all", json!({})).map(|_| ())
+        self.action("/v1/alerts/dismiss-all")
     }
 
     /// `POST /v1/alerts/:id/ask`: the pet takes the question the alert carries.
     pub fn ask_about_alert(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/alerts/{}/ask", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/alerts", id, "ask")
     }
 
     /// `POST /v1/agents/:id/acknowledge`: takes a finished session off the list.
     pub fn acknowledge_agent(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/agents", id, "acknowledge")
     }
 
     /// `GET /v1/reply-draft`: what the overlay of a reply draft shows.
@@ -540,7 +540,7 @@ impl Client {
     /// `POST /v1/agents/:id/focus`: the server brings the session's terminal or editor to the front. Only the app on the server's own
     /// computer may ask, and a server that cannot open windows (Linux) answers 503.
     pub fn focus_agent(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/agents/{}/focus", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/agents", id, "focus")
     }
 
     pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
@@ -582,7 +582,7 @@ impl Client {
     /// `POST /v1/meetings/:id/regenerate?mode=`: starts a new transcript and summary (`full`) or only a new summary.
     pub fn regenerate_meeting(&self, id: &str, full: bool) -> Result<(), ClientError> {
         let mode = if full { "full" } else { "summary" };
-        self.post::<serde_json::Value>(&format!("/v1/meetings/{}/regenerate?mode={mode}", path_segment(id)), json!({})).map(|_| ())
+        self.action(&format!("/v1/meetings/{}/regenerate?mode={mode}", path_segment(id)))
     }
 
     /// `DELETE /v1/meetings/:id`: the host moves the meeting's folder to the Trash.
@@ -620,7 +620,7 @@ impl Client {
             offset = end;
             progress(offset as f64 / bytes.len().max(1) as f64);
         }
-        self.post::<serde_json::Value>(&format!("/v1/meeting-uploads/{}/complete", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/meeting-uploads", id, "complete")
     }
 
     // Automations
@@ -642,18 +642,13 @@ impl Client {
 
     /// `POST /v1/automations/:id/run-now`.
     pub fn run_automation_now(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/automations/{}/run-now", path_segment(id)), json!({}))
-            .map(|_| ())
+        self.action_id("/v1/automations", id, "run-now")
     }
 
     /// `POST /v1/automations/:id/pause` or `/resume`. An automation that waits for approval answers 409.
     pub fn set_automation_enabled(&self, id: &str, enabled: bool) -> Result<(), ClientError> {
         let action = if enabled { "resume" } else { "pause" };
-        self.post::<serde_json::Value>(
-            &format!("/v1/automations/{}/{action}", path_segment(id)),
-            json!({}),
-        )
-        .map(|_| ())
+        self.action(&format!("/v1/automations/{}/{action}", path_segment(id)))
     }
 
     /// `POST /v1/automations`: the host validates the definition and answers 400 with every problem, one per line.
@@ -899,7 +894,7 @@ impl Client {
 
     /// `POST /v1/meetings/stop`.
     pub fn stop_meeting(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/meetings/stop", json!({})).map(|_| ())
+        self.action("/v1/meetings/stop")
     }
 
     /// `GET /v1/settings/speech-models`.
@@ -1043,12 +1038,12 @@ impl Client {
 
     /// `POST /v1/automations/:id/approve`. Only the app on the server's own computer may call it.
     pub fn approve_automation(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/automations/{}/approve", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/automations", id, "approve")
     }
 
     /// `POST /v1/automations/:id/reject`. Only the app on the server's own computer may call it.
     pub fn reject_automation(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/automations/{}/reject", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/automations", id, "reject")
     }
 
     /// `GET /v1/settings/permissions`: the server process's own folder permissions. Only the app on the server's own computer may call it.
@@ -1061,11 +1056,7 @@ impl Client {
 
     /// `POST /v1/bubbles/:id/actions/:action`: presses one button of a bubble. The host runs it once.
     pub fn press_bubble(&self, bubble: &str, action: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(
-            &format!("/v1/bubbles/{}/actions/{}", path_segment(bubble), path_segment(action)),
-            json!({}),
-        )
-        .map(|_| ())
+        self.action(&format!("/v1/bubbles/{}/actions/{}", path_segment(bubble), path_segment(action)))
     }
 
     pub fn bubbles(&self) -> Result<Vec<Bubble>, ClientError> {
@@ -1867,8 +1858,7 @@ impl Client {
 
     /// `POST /v1/inbox/review`: "Review all now".
     pub fn review_inbox(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/inbox/review", json!({}))
-            .map(|_| ())
+        self.action("/v1/inbox/review")
     }
 
     /// `POST /v1/settings/voice-test`: the host sends a quiet clip to the saved voice server.
@@ -2026,6 +2016,28 @@ pub(crate) mod fake {
 #[cfg(test)]
 mod tests {
     use super::fake::serve;
+
+    #[test]
+    fn an_action_posts_an_empty_body_and_a_failure_is_the_error_post_returns() {
+        let fake = serve(vec![
+            (200, r#"{"ok":true}"#),
+            (200, "{}"),
+            (500, r#"{"error":{"code":"boom","message":"no"}}"#),
+            (500, r#"{"error":{"code":"boom","message":"no"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.action("/v1/alerts/dismiss-all").unwrap();
+        client.action_id("/v1/alerts", "a/b c", "dismiss").unwrap();
+        let by_action = client.action("/v1/alerts/dismiss-all").unwrap_err();
+        let by_post = client.post::<serde_json::Value>("/v1/alerts/dismiss-all", serde_json::json!({})).unwrap_err();
+        assert_eq!(format!("{by_action:?}"), format!("{by_post:?}"));
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/alerts/dismiss-all HTTP/1.1");
+        assert_eq!(seen[1].line, "POST /v1/alerts/a%2Fb%20c/dismiss HTTP/1.1");
+        for s in seen.iter() {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&s.body).unwrap(), serde_json::json!({}));
+        }
+    }
 
     #[test]
     fn the_server_computer_calls_go_to_their_routes() {

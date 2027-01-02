@@ -568,7 +568,7 @@ impl Client {
 
     /// `POST /v1/desktop-agent/listening`: the recording started.
     pub fn desktop_agent_listening(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/desktop-agent/listening", json!({})).map(|_| ())
+        self.action("/v1/desktop-agent/listening")
     }
 
     /// `POST /v1/desktop-agent/start` with the recording as a WAV. The answer comes at once, and the states follow as events.
@@ -599,7 +599,7 @@ impl Client {
 
     /// `POST /v1/desktop-agent/speech/:id/ended`: the line finished playing, so the server counts the echo's tail from now.
     pub fn desktop_agent_speech_ended(&self, id: i64) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/desktop-agent/speech/{id}/ended"), json!({})).map(|_| ())
+        self.action(&format!("/v1/desktop-agent/speech/{id}/ended"))
     }
 
     /// `GET /v1/desktop-agent?part=`: `ink`, `chip` or `state`, so a stroke of ink does not re-read the card and the avatar.
@@ -629,12 +629,12 @@ impl Client {
 
     /// `POST /v1/desktop-agent/new-conversation`: the next request starts with no earlier ones, the pet menu's "New desktop conversation".
     pub fn desktop_agent_new_conversation(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/desktop-agent/new-conversation", json!({})).map(|_| ())
+        self.action("/v1/desktop-agent/new-conversation")
     }
 
     /// `POST /v1/desktop-agent/task/stop`: the x on the task chip.
     pub fn desktop_agent_stop_task(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/desktop-agent/task/stop", json!({})).map(|_| ())
+        self.action("/v1/desktop-agent/task/stop")
     }
 
     /// `POST /v1/desktop-agent/flame-home`: where the flame was dropped, or `None` for beside the pet.
@@ -654,7 +654,7 @@ impl Client {
     /// Sends a card button, the x or the shortcut. `OpenSettings` has no route and does nothing here.
     pub fn desktop_agent_act(&self, action: Action) -> Result<(), ClientError> {
         match action.path() {
-            Some(path) => self.post::<serde_json::Value>(path, json!({})).map(|_| ()),
+            Some(path) => self.action(path),
             None => Ok(()),
         }
     }
