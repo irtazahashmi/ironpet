@@ -31,7 +31,7 @@ final class LegacyAgentCleanupTests: XCTestCase {
         for key in ["phoneAgent.enabled", "phoneAgent.provider", "standalone.routing", "standalone.onboarding", "standalone.aboutYou"] {
             defaults.set("old", forKey: key)
         }
-        defaults.set("ghost", forKey: StandaloneSettings.petKey)
+        defaults.set("ghost", forKey: LegacyAgentCleanup.petKey)
         var removed: [String] = []
 
         LegacyAgentCleanup.run(defaults: defaults) { removed.append($0) }
@@ -39,7 +39,7 @@ final class LegacyAgentCleanupTests: XCTestCase {
         for key in ["phoneAgent.enabled", "phoneAgent.provider", "standalone.routing", "standalone.onboarding", "standalone.aboutYou"] {
             XCTAssertNil(defaults.object(forKey: key), key)
         }
-        XCTAssertEqual(defaults.string(forKey: StandaloneSettings.petKey), "ghost", "a key the agent did not own stays")
+        XCTAssertNil(defaults.object(forKey: LegacyAgentCleanup.petKey), "the pet the phone kept is removed")
         XCTAssertEqual(AppModel(store: store, resumeDefaults: defaults).phase, .paired(device), "the pairing is untouched")
 
         defaults.set("again", forKey: "phoneAgent.enabled")

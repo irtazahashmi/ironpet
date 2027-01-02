@@ -92,16 +92,16 @@ final class RemoteMeetingAudioTests: XCTestCase {
         }
     }
 
-    private func phone() -> (StandaloneDatabase, LocalMeetingStore, PhoneMeetingAudio) {
+    private func phone() -> (PhoneCacheDatabase, CachedMeetingStore, PhoneMeetingAudio) {
         let directory = dir.appendingPathComponent("phone", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let database = StandaloneDatabase(directory: directory)
-        return (database, LocalMeetingStore(database: database), PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: database))
+        let database = PhoneCacheDatabase(directory: directory)
+        return (database, CachedMeetingStore(database: database), PhoneMeetingAudio(directory: directory.appendingPathComponent("audio"), database: database))
     }
 
     /// A meeting the phone knows from the records, recorded on `recorder`.
-    private func syncedMeeting(_ store: LocalMeetingStore, recorder: String) {
-        store.save(LocalMeeting(id: "synced-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: seconds, lines: [], speakers: [],
+    private func syncedMeeting(_ store: CachedMeetingStore, recorder: String) {
+        store.save(CachedMeeting(id: "synced-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: seconds, lines: [], speakers: [],
                                 recorder: recorder, ref: ref, syncedTranscript: "# Meeting"))
     }
 
@@ -172,7 +172,7 @@ final class RemoteMeetingAudioTests: XCTestCase {
             try AudioFixture.chunk.write(to: url)
             chunkFiles.append(url)
         }
-        store.save(LocalMeeting(id: "phone-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: seconds, lines: [], speakers: [], ref: ref))
+        store.save(CachedMeeting(id: "phone-1", startedAt: Date(timeIntervalSince1970: 1_780_000_000), duration: seconds, lines: [], speakers: [], ref: ref))
         let phoneNode = try XCTUnwrap(database.nodeID)
         XCTAssertEqual(store.meetings().first?.recorder, phoneNode)
         try audio.keep(ref: ref, chunks: chunkFiles, using: AACMeetingAudio())

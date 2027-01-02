@@ -80,56 +80,48 @@ final class OneAppModeTests: XCTestCase {
     /// phone's copy and never ask a Mac, so no read fails and the tabs show no full-page error. The strip is the sync's.
     func testThePairedPhoneReadsItsCopyWithTheMacAway() async throws {
         server.stop()
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         _ = agent.memory.write(title: "Anna", body: "Leads the Oslo team.")
         try await agent.inbox.deliver(QueuedInboxItem(id: "i1", title: "Call Anna"))
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
 
         let inbox = InboxModel(client: client, events: NoEvents(), onUnauthorized: {})
         inbox.local = LocalInboxSource(database: agent.database, edits: .test(agent.database, in: directory))
-        inbox.localOnly = true
         await inbox.reload()
         XCTAssertEqual(inbox.items.map(\.title), ["Call Anna"])
-        XCTAssertNil(inbox.lastError, "the read did not ask the Mac")
 
         let memory = MemoryModel(client: client, events: NoEvents(), onUnauthorized: {})
         memory.local = LocalMemorySource(memory: agent.memory, edits: .test(agent.database, in: directory))
-        memory.localOnly = true
         await memory.reload()
         XCTAssertEqual(memory.list?.pages.map(\.name), ["Anna"])
-        XCTAssertNil(memory.lastError)
 
         let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        automations.local = LocalAutomations(database: agent.database)
-        automations.localOnly = true
+        automations.local = CachedAutomations(database: agent.database)
         await automations.reload()
         XCTAssertTrue(automations.showsLocal)
-        XCTAssertNil(automations.lastError)
 
         let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        dashboards.local = LocalDashboards(database: agent.database)
-        dashboards.localOnly = true
+        dashboards.local = CachedDashboards(database: agent.database)
         await dashboards.reload()
         XCTAssertTrue(dashboards.showsLocal)
         XCTAssertTrue(dashboards.loaded)
-        XCTAssertNil(dashboards.lastError)
         XCTAssertTrue(server.requests.isEmpty, "nothing reached the Mac")
     }
 
     /// A phone paired with a Mac has the Mac's own chat open when it launches.
     func testTheMacsOwnChatIsTheDefaultChatOfAPairedPhone() {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
-        let phone = PhoneCore(model: model, agent: agent)
+        let phone = PhoneCore(model: model, cache: agent)
         AppTabs.openDefaultMacChat(phone: phone, pairing: pairing)
         XCTAssertEqual(phone.sync.macChats.open, MacChatTarget(pairing: pairing, agentID: nil))
     }
 
     /// Voice from the Pet tab or the Action button before the Chat tab has appeared lands in the Mac's chat: `prepareMacChat` wires it at launch.
     func testTheVoiceModelIsWiredToTheMacChatBeforeTheChatTabAppears() {
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+        let agent = PhoneCache(directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
-        let phone = PhoneCore(model: model, agent: agent)
+        let phone = PhoneCore(model: model, cache: agent)
         let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, recordings: agent.recordings, node: { nil })
         // The voice model is shared with the Action button, so an earlier test may have wired it.
         var sent = 0
@@ -142,7 +134,7 @@ final class OneAppModeTests: XCTestCase {
         XCTAssertEqual(sent, 0, "a spoken message goes to the chat, not to the earlier handler")
         XCTAssertEqual(transcribed, 0)
         let key = MacChatTarget(pairing: pairing, agentID: nil).key
-        XCTAssertTrue(phone.agent.sessionChats.isKept(key), "the chat is the one the Chat tab shows later")
+        XCTAssertTrue(phone.cache.sessionChats.isKept(key), "the chat is the one the Chat tab shows later")
         _ = chat
     }
 
@@ -170,8 +162,8 @@ final class OneAppModeTests: XCTestCase {
 // MARK: Actions with the Mac away (#938)
 
 extension OneAppModeTests {
-    private func agentModel() -> StandaloneAgentModel {
-        StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
+    private func agentModel() -> PhoneCache {
+        PhoneCache(directory: directory)
     }
 
     /// S1 and S2: forgetting and pinning a fact on a phone that shows its own copy writes to the phone's database and sends nothing.
@@ -181,7 +173,6 @@ extension OneAppModeTests {
         let id = agent.memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
         let memory = MemoryModel(client: IronPetClient(endpoint: pairing.endpoint, token: pairing.token), events: NoEvents(), onUnauthorized: {})
         memory.local = LocalMemorySource(memory: agent.memory, edits: .test(agent.database, in: directory))
-        memory.localOnly = true
         await memory.reload()
         await memory.loadPage(id)
         let facts = try XCTUnwrap(memory.pages[id]?.facts)
@@ -191,7 +182,6 @@ extension OneAppModeTests {
         XCTAssertEqual(memory.pages[id]?.facts.map(\.pinned), [true, false])
         await memory.forget(facts[1], on: id)
         XCTAssertEqual(memory.pages[id]?.facts.map(\.text), ["Leads the Oslo team."], "the fact is gone at once")
-        XCTAssertNil(memory.lastError)
         XCTAssertEqual(try agent.memory.pages().first?.facts, ["Leads the Oslo team."])
         XCTAssertTrue(server.requests.isEmpty, "nothing reached the Mac")
     }
@@ -203,15 +193,13 @@ extension OneAppModeTests {
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
 
         let automations = AutomationsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        automations.local = LocalAutomations(database: agent.database)
-        automations.localOnly = true
+        automations.local = CachedAutomations(database: agent.database)
         await automations.reload()
         automations.needsMac()
         XCTAssertEqual(automations.notice, NeedsMac.message)
 
         let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
-        dashboards.local = LocalDashboards(database: agent.database)
-        dashboards.localOnly = true
+        dashboards.local = CachedDashboards(database: agent.database)
         await dashboards.reload()
         let dashboard = RemoteDashboard(id: "d", title: "T", icon: "star", color: "blue")
         await dashboards.approve(dashboard)
@@ -223,7 +211,7 @@ extension OneAppModeTests {
         XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
 
         let view = DashboardViewModel(id: "d", client: client, events: NoEvents(), onUnauthorized: {})
-        view.local = LocalDashboards(database: agent.database)
+        view.local = CachedDashboards(database: agent.database)
         view.localOnly = true
         await view.reload()
         await view.tap("handler")

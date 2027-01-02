@@ -69,8 +69,8 @@ final class SyncPetStateTests: XCTestCase {
         mac.bubbles.show(bubble, handlers: BubbleActionTable.Handlers(actions: bubble.actions.reduce(into: [:]) { $0[$1.id] = {} }, lines: bubble.lines.reduce(into: [:]) { $0[$1.id] = {} }))
     }
 
-    private func phoneState(_ phone: StandaloneDatabase, of mac: Mac) throws -> SyncedPetState? {
-        try LocalPet(database: phone, node: { mac.node }).state()
+    private func phoneState(_ phone: PhoneCacheDatabase, of mac: Mac) throws -> SyncedPetState? {
+        try CachedPet(database: phone, node: { mac.node }).state()
     }
 
     // MARK: S1
@@ -81,8 +81,8 @@ final class SyncPetStateTests: XCTestCase {
         mac.mood.state = PetState(mood: "needsInput", badge: 2)
         show(bubble("b1"), on: mac)
         await mac.log.flush()
-        do { try StandaloneDatabase(directory: directory).apply(try mac.changes()) }
-        let phone = StandaloneDatabase(directory: directory)
+        do { try PhoneCacheDatabase(directory: directory).apply(try mac.changes()) }
+        let phone = PhoneCacheDatabase(directory: directory)
         let state = try XCTUnwrap(phoneState(phone, of: mac))
         XCTAssertEqual(state.pet.mood, "needsInput")
         XCTAssertEqual(state.pet.badge, 2)
@@ -101,7 +101,7 @@ final class SyncPetStateTests: XCTestCase {
         let mac = try Mac(root: directory)
         show(bubble("m1", macOnly: true), on: mac)
         await mac.log.flush()
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         try phone.apply(try mac.changes())
         let state = try XCTUnwrap(phoneState(phone, of: mac))
         XCTAssertEqual(state.bubbles.first?.macOnly, true)
@@ -113,12 +113,12 @@ final class SyncPetStateTests: XCTestCase {
     func testAPhoneThatNeverSyncedHasNoStateAndNeverShowsAnotherMacs() async throws {
         let mac = try Mac(root: directory)
         await mac.log.flush()
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         XCTAssertNil(try phoneState(phone, of: mac), "nothing synced yet")
         try phone.apply(try mac.changes())
         XCTAssertNotNil(try phoneState(phone, of: mac))
-        XCTAssertNil(try LocalPet(database: phone, node: { "node_00000000000000cc" }).state())
-        XCTAssertNil(try LocalPet(database: phone, node: { nil }).state())
+        XCTAssertNil(try CachedPet(database: phone, node: { "node_00000000000000cc" }).state())
+        XCTAssertNil(try CachedPet(database: phone, node: { nil }).state())
     }
 
     // MARK: Growth
@@ -159,7 +159,7 @@ final class SyncPetStateTests: XCTestCase {
     }
 
     private func phoneMood(_ mac: Mac) throws -> String? {
-        let phone = StandaloneDatabase(directory: directory.appendingPathComponent("burst"))
+        let phone = PhoneCacheDatabase(directory: directory.appendingPathComponent("burst"))
         try phone.apply(try mac.changes())
         return try phoneState(phone, of: mac)?.pet.mood
     }
@@ -167,7 +167,7 @@ final class SyncPetStateTests: XCTestCase {
     /// The phone keeps only the latest change of each field too, however many moods the Mac sent it.
     func testThePhoneKeepsOnlyTheLatestChangeOfEachField() async throws {
         let mac = try Mac(root: directory)
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         for index in 0..<10 {
             mac.mood.state = PetState(mood: "mood\(index)", badge: index)
             await mac.log.flush()
@@ -209,11 +209,11 @@ final class SyncPetStateTests: XCTestCase {
         let all = try mac.changes()
         XCTAssertFalse(all.filter { $0.recordType == SyncLog.petState }.isEmpty)
 
-        let older = StandaloneDatabase(directory: directory.appendingPathComponent("older"))
+        let older = PhoneCacheDatabase(directory: directory.appendingPathComponent("older"))
         try older.apply(all.filter { $0.recordType != SyncLog.petState })
         XCTAssertNil(try phoneState(older, of: mac))
 
-        let broken = StandaloneDatabase(directory: directory.appendingPathComponent("broken"))
+        let broken = PhoneCacheDatabase(directory: directory.appendingPathComponent("broken"))
         try broken.apply(all.map { change in
             guard change.field == "bubbles" else { return change }
             return Change(id: change.id, recordType: change.recordType, recordID: change.recordID, field: change.field, op: change.op,
@@ -226,7 +226,7 @@ final class SyncPetStateTests: XCTestCase {
     func testTheKindDoesNotChangeWhatTheOtherRecordsDo() async throws {
         let mac = try Mac(root: directory)
         await mac.setMood("working")
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         let applied = try phone.apply(try mac.changes())
         XCTAssertGreaterThan(applied, 0)
         XCTAssertNoThrow(try phone.apply(try mac.changes()), "the same changes again are known and change nothing")

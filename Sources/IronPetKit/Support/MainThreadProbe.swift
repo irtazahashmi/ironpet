@@ -6,7 +6,7 @@ import CoreFoundation
 /// Measures how long each pass of the main run loop takes, to find work that blocks the main thread. A pass runs from the loop waking
 /// (or entering) to its going back to sleep. A pass of 16 ms or more is one JSON line in the output file:
 ///
-///     {"start":1766800000.123,"milliseconds":20.4,"database":[{"kind":"read","milliseconds":20.1,"function":"IronPetKit.LocalChatStore.messages"}]}
+///     {"start":1766800000.123,"milliseconds":20.4,"database":[{"kind":"read","milliseconds":20.1,"function":"IronPetKit.CachedChatStore.messages"}]}
 ///
 /// `start` is seconds since 1970. `database` lists the `Database` calls that ran on the main thread during the pass, one entry for each
 /// kind and calling function with its summed time and `count`, so a pass the database explains needs no profiler. Off by default: nothing is installed until `start` or `startIfRequested` finds a file path.

@@ -140,9 +140,9 @@ final class RemoteSyncTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("remote-sync-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let standalone = StandaloneDatabase(directory: directory)
+        let standalone = PhoneCacheDatabase(directory: directory)
         try log(h.database, 3, type: SyncLog.dashboard)
-        let inbox = LocalInboxRemote(database: standalone)
+        let inbox = CachedInboxRemote(database: standalone)
         // The notes change's JSON is the notes plus its id, names and version, so these notes put it just under the limit.
         try await inbox.deliver(QueuedInboxItem(id: "near", title: "Near", notes: String(repeating: "n", count: PeerSync.maxChangeBytes - 400)))
         try await inbox.deliver(QueuedInboxItem(id: "over", title: "Over", notes: String(repeating: "o", count: PeerSync.maxBodyBytes)))

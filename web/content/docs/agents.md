@@ -34,7 +34,7 @@ Hooks never slow down or block an agent: they have a one-second timeout and alwa
 
 ## On your iPhone
 
-The iPhone's Agents tab lists the sessions of the Mac it is paired with. They sync to the phone like the Inbox does, so the tab shows them when the Mac is off or out of reach, with the "Can't reach your Mac" bar and the time of the last sync. The phone gets each session's agent, project folder, status, prompt, the question it waits on, and a one-line summary, and no terminal output, last reply or file names. The time shown for a session can lag until its state changes. Mark as seen and Ask Ghost need the Mac. Without it the screen says so and the session stays.
+The iPhone's Agents tab lists the sessions of the Mac it is paired with. The tab reads them from the Mac while it answers. When the Mac is off or out of reach, it shows the copy the phone pulled, as the Inbox does, with the "Can't reach your Mac" bar and the time of the last sync. The phone gets each session's agent, project folder, status, prompt, the question it waits on, and a one-line summary, and no terminal output, last reply or file names. The time shown for a session can lag until its state changes. Mark as seen and Ask Ghost need the Mac. Without it the screen says so and the session stays.
 
 ## States and the badge
 

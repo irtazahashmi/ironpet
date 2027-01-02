@@ -17,7 +17,7 @@ final class ToolRunSyncTests: XCTestCase {
     private var threadsBefore: URL!
     private var a: Mac!
     private var b: Mac!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     private var peerA: Serving!
 
     override func setUp() async throws {
@@ -26,7 +26,7 @@ final class ToolRunSyncTests: XCTestCase {
         threadsBefore = ThreadStore.directory
         a = try mac("a")
         b = try mac("b")
-        phone = StandaloneDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
+        phone = PhoneCacheDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
         peerA = Serving(SyncAPI(database: a.database))
         on(a)
     }
@@ -68,7 +68,7 @@ final class ToolRunSyncTests: XCTestCase {
         XCTAssertEqual(onB.items[1].kind, .tool("Ran `ls`", ok: true))
 
         _ = try await PeerSync.run(local: phone, peer: peerA)
-        let message = try XCTUnwrap(LocalChatStore(database: phone).conversation(id: "chat")?.messages.last)
+        let message = try XCTUnwrap(CachedChatStore(database: phone).conversation(id: "chat")?.messages.last)
         XCTAssertEqual(message.role, .tool)
         XCTAssertEqual(message.run, run)
     }
@@ -106,7 +106,7 @@ final class ToolRunSyncTests: XCTestCase {
         ThreadStore.save(loaded)
         a.files.wait()
         _ = try await PeerSync.run(local: phone, peer: peerA)
-        let message = try XCTUnwrap(LocalChatStore(database: phone).conversation(id: "old")?.messages.first)
+        let message = try XCTUnwrap(CachedChatStore(database: phone).conversation(id: "old")?.messages.first)
         XCTAssertEqual(message.text, "Read main.swift")
         XCTAssertNil(message.run)
     }
@@ -116,7 +116,7 @@ final class ToolRunSyncTests: XCTestCase {
     func testAPhoneToolRowKeepsItsFieldsOnTheMac() async throws {
         let node = try XCTUnwrap(phone.nodeID)
         let run = ToolRun(name: "web_fetch", askedNode: node, askedAgent: "agent_default", ranNode: node)
-        LocalChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [
+        CachedChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [
             .init(role: .user, text: "Open the page"), .init(role: .tool, text: "Reading a web page", run: run), .init(role: .assistant, text: "Done."),
         ]))
         _ = try await PeerSync.run(local: phone, peer: peerA)

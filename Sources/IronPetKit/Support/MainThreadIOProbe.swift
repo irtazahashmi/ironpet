@@ -174,7 +174,7 @@ enum StackNames {
         return String(cString: raw)
     }
 
-    /// Names that belong to the call itself: the probe, `Database` and `SyncLog`. `StandaloneDatabase` and other types that contain the
+    /// Names that belong to the call itself: the probe, `Database` and `SyncLog`. `PhoneCacheDatabase` and other types that contain the
     /// word are callers, so the match is on the module-qualified type.
     private static func isInternal(_ name: String) -> Bool {
         name.contains("MainThreadIOProbe") || name.contains("IronPetKit.Database.") || name.contains("IronPetKit.SyncLog")

@@ -52,7 +52,7 @@ public enum KeepRecordings: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-extension StandaloneDatabase {
+extension PhoneCacheDatabase {
     /// The Keep recordings setting, as this phone and the devices it synced with last chose it.
     public var keepRecordings: KeepRecordings {
         get { KeepRecordings.current(in: database) }

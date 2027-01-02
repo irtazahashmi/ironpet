@@ -81,7 +81,7 @@ struct PhoneSettingsView: View {
                 }
 
             }.listRowBackground(SharedTheme.card)
-            if let phone { PhoneSettingsSections(app: phone.app, agent: phone.core.agent, sync: phone.core.sync).listRowBackground(SharedTheme.card) }
+            if let phone { PhoneSettingsSections(app: phone.app, cache: phone.core.cache, sync: phone.core.sync).listRowBackground(SharedTheme.card) }
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)

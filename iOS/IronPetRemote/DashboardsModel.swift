@@ -8,12 +8,10 @@ import Observation
 final class DashboardsModel: SocketModel {
     private(set) var dashboards: [RemoteDashboard] = []
 
-    /// The dashboards the phone synced. `localOnly` reads them for the phone's tabs. The "Mac did not answer" fallback to them stays until the demo moves onto the local database; the demo is never offline.
-    @ObservationIgnored var local: LocalDashboards?
+    /// The dashboards the phone synced. They show when the Mac does not answer.
+    @ObservationIgnored var local: CachedDashboards?
     /// True while the list comes from the phone's copy. A Mac that answers again turns it off.
     private(set) var showsLocal = false
-    /// The phone's tabs read only the synced copy: the list never asks a Mac.
-    @ObservationIgnored var localOnly = false
 
     /// What the dashboards add to the More tab's badge: the counts they show.
     var badge: Int { dashboards.compactMap(\.count).reduce(0, +) }
@@ -29,12 +27,6 @@ final class DashboardsModel: SocketModel {
     @ObservationIgnored var hostClient: (RemoteDashboard) -> IronPetClient? = { _ in nil }
 
     override func reload() async {
-        if localOnly, let local {
-            dashboards = (try? local.list()) ?? []
-            showsLocal = true
-            loaded = true
-            return
-        }
         // A Mac that is older than this phone has no dashboards route. The list is empty for it, not a failed read.
         let list = await read { () async throws -> [RemoteDashboard] in
             do { return try await self.client.dashboards() } catch ClientError.api(_, _, _), ClientError.invalidResponse { return [] }
@@ -42,7 +34,7 @@ final class DashboardsModel: SocketModel {
         if let list {
             showsLocal = false
             dashboards = list
-        } else if let local, lastError.map(RequestRetry.isTransient) ?? false {
+        } else if let local, couldNotReach {
             // The Mac did not answer. The list is what the phone synced, until it does.
             dashboards = (try? local.list()) ?? []
             showsLocal = true
@@ -97,7 +89,7 @@ final class DashboardViewModel: SocketModel {
     let id: String
     private(set) var view: RemoteDashboardView?
     /// The phone's copy of the dashboards. When the Mac does not answer, the last view it rendered shows from here, read-only.
-    @ObservationIgnored var local: LocalDashboards?
+    @ObservationIgnored var local: CachedDashboards?
     /// True while `view` is the phone's copy of the Mac's last view. Taps do nothing then.
     private(set) var showsLocal = false
     /// The phone's tabs read only the synced copy: the view never asks a Mac.

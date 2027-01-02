@@ -71,7 +71,7 @@ let package = Package(
     ] + serverDependencies + macDependencies,
     targets: [
         // The wire types, the client and the sprite atlas that the iOS app and the Mac app share. Every Apple-only import (CryptoKit, Security, CoreGraphics, ImageIO, SwiftUI, AppKit) sits behind `canImport`, so it builds for iOS and for Linux.
-        // SQLite (`Database`, the change log and the standalone phone's data) comes from the SDK on Apple platforms and from CSQLite on Linux and Windows.
+        // SQLite (`Database`, the change log and the phone's cache) comes from the SDK on Apple platforms and from CSQLite on Linux and Windows.
         .target(name: "IronPetKit", dependencies: [.product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
                                                    .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows]))] + kitSpeechDependencies, path: "Sources/IronPetKit"),
         // SQLite for Linux and Windows. Apple platforms use the SQLite3 module from the SDK, so nothing links this there.

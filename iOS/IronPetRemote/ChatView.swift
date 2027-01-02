@@ -14,7 +14,7 @@ struct ChatView: View {
     var petName = ""
     /// The agents of the Mac. Nil, or one agent, and the chat looks as it did before there were several.
     var agents: AgentChatsModel?
-    /// Opens the standalone phone's Chats list instead of the Mac's, for a chat in a session of a Mac (sync step 4d).
+    /// Opens the paired phone's Chats list instead of the Mac's, for a chat in a session of a Mac (sync step 4d).
     var showChats: (() -> Void)?
     @State private var showThreads = false
     @State private var showSettings = false

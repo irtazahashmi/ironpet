@@ -1,6 +1,6 @@
 import Foundation
 
-/// Keeps the standalone phone and its Mac in step: one `PeerSync` run when it starts (the phone connected or came to the front), one
+/// Keeps a phone cache and its server in step: one `PeerSync` run when it starts (the phone connected or came to the front), one
 /// shortly after a change of the phone's own, and one every `interval`. One run at a time; a request during a run runs once more after it.
 ///
 /// A run that fails leaves what it did in the logs, and the next run starts from the vectors again, so the loop keeps no position of

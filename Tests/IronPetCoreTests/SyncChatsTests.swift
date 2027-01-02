@@ -20,7 +20,7 @@ final class SyncChatsTests: XCTestCase {
     private var threadsBefore: URL!
     private var a: Mac!
     private var b: Mac!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     private var apiA: SyncAPI!
     private var peerA: Serving!
 
@@ -30,7 +30,7 @@ final class SyncChatsTests: XCTestCase {
         threadsBefore = ThreadStore.directory
         a = try mac("a")
         b = try mac("b")
-        phone = StandaloneDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
+        phone = PhoneCacheDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
         apiA = SyncAPI(database: a.database)
         peerA = Serving(apiA)
         on(a)
@@ -120,11 +120,11 @@ final class SyncChatsTests: XCTestCase {
         let records = try await peerA.syncChanges(since: try phone.syncVector(), limit: 1000, stream: .records)
         try phone.apply(records.changes)
         XCTAssertGreaterThan(try phone.syncVector()[a.node] ?? 0, try chatChanges(a.database, node: a.node).compactMap(\.sequence).max() ?? 0)
-        XCTAssertTrue(LocalChatStore(database: phone).sessions().isEmpty)
+        XCTAssertTrue(CachedChatStore(database: phone).sessions().isEmpty)
 
         let report = try await syncPhone()
         XCTAssertGreaterThan(report.pulled, 60)
-        let chats = LocalChatStore(database: phone)
+        let chats = CachedChatStore(database: phone)
         let sessions = chats.sessions()
         XCTAssertEqual(sessions.count, 60, "every session, past the phone's cap of 50")
         XCTAssertTrue(sessions.allSatisfy { $0.owner == a.node && !$0.isLocal })
@@ -145,12 +145,12 @@ final class SyncChatsTests: XCTestCase {
         chats.save(StoredConversation(id: "mine", messages: [.init(role: .user, text: "Hi")]))
         XCTAssertEqual(chats.sessions().count, 61)
         XCTAssertEqual(chats.current()?.id, "mine")
-        XCTAssertEqual(chats.sessions().first { $0.id == "mine" }?.isLocal, true)
+        XCTAssertEqual(chats.sessions().first { $0.id == "mine" }?.isLocal, false, "the cache has no local sessions")
     }
 
     /// Scenario 2: a phone session reaches Mac A as a thread owned by the phone. A never logs it as its own, and never runs a turn in it.
     func testAPhoneSessionReachesTheMacAndNeverRunsThere() async throws {
-        let chats = LocalChatStore(database: phone)
+        let chats = CachedChatStore(database: phone)
         chats.save(StoredConversation(id: "phone-chat", messages: [
             .init(role: .user, text: "What is on today?"), .init(role: .tool, text: "Read calendar"), .init(role: .assistant, text: "Two meetings."),
         ]))
@@ -243,7 +243,7 @@ final class SyncChatsTests: XCTestCase {
 
         try await syncPhone()
         try await syncB()
-        let chats = LocalChatStore(database: phone)
+        let chats = CachedChatStore(database: phone)
         XCTAssertEqual(chats.conversation(id: "streamed")?.messages.map(\.text), ["Explain", "Hello world"])
         XCTAssertEqual(chats.conversation(id: "repeats")?.messages.map(\.text), ["Q", "The answer"])
         on(b)
@@ -299,7 +299,7 @@ final class SyncChatsTests: XCTestCase {
         a.files.current(agent: "agent_default", thread: "a-open")
         a.files.current(agent: "agent_x", thread: "a-other")
         a.files.wait()
-        LocalChatStore(database: phone).save(StoredConversation(id: "phone-open", messages: [.init(role: .user, text: "Hi")]))
+        CachedChatStore(database: phone).save(StoredConversation(id: "phone-open", messages: [.init(role: .user, text: "Hi")]))
         b.files.current(agent: "agent_default", thread: "b-open")
         b.files.wait()
 
@@ -317,7 +317,7 @@ final class SyncChatsTests: XCTestCase {
         XCTAssertEqual(ChatSessionsAPI().current(), expected)
         on(b)
         XCTAssertEqual(ChatSessionsAPI().current(), expected)
-        XCTAssertEqual(LocalChatStore(database: phone).currentSessions(), expected)
+        XCTAssertEqual(CachedChatStore(database: phone).currentSessions(), expected)
 
         // A chat that is left empty clears the device's entry.
         a.files.current(agent: "agent_x", thread: nil)
@@ -434,11 +434,11 @@ final class SyncChatsTests: XCTestCase {
         applyOnA()
         try await syncPhone()
         XCTAssertNotNil(ThreadStore.load("b-own"))
-        XCTAssertEqual(LocalChatStore(database: phone).sessions().first { $0.id == "b-own" }?.owner, b.node)
+        XCTAssertEqual(CachedChatStore(database: phone).sessions().first { $0.id == "b-own" }?.owner, b.node)
 
         // The phone's store refuses to delete another device's session, so an older build's delete is logged here by hand.
-        LocalChatStore(database: phone).delete(id: "b-own")
-        XCTAssertNotNil(LocalChatStore(database: phone).conversation(id: "b-own"), "the phone deletes only its own sessions")
+        CachedChatStore(database: phone).delete(id: "b-own")
+        XCTAssertNotNil(CachedChatStore(database: phone).conversation(id: "b-own"), "the phone deletes only its own sessions")
         try phone.database.write { try SyncLog.logDelete($0, SyncLog.chatThread, "b-own", agent: .default) }
         try await syncPhone()
         applyOnA()
@@ -467,7 +467,7 @@ final class SyncChatsTests: XCTestCase {
         applyOnA()
         XCTAssertNil(ThreadStore.load("b-own"))
         try await syncPhone()
-        XCTAssertNil(LocalChatStore(database: phone).conversation(id: "b-own"))
+        XCTAssertNil(CachedChatStore(database: phone).conversation(id: "b-own"))
     }
 
     /// The merge settles a session's owner from the whole batch: a page is ordered by node, so a delete from a node that sorts before
@@ -497,7 +497,7 @@ final class SyncChatsTests: XCTestCase {
 
     /// Scenario 6: phone, Mac A and Mac B, with B paired to A only. A message the phone adds to its session reaches B after both syncs.
     func testAPhoneMessageReachesAMacPairedOnlyToTheOtherMac() async throws {
-        let chats = LocalChatStore(database: phone)
+        let chats = CachedChatStore(database: phone)
         var conversation = StoredConversation(id: "relayed", messages: [.init(role: .user, text: "First")])
         chats.save(conversation)
         try await syncPhone()
@@ -520,7 +520,7 @@ final class SyncChatsTests: XCTestCase {
     /// A Mac from before step 4 ignores the stream and answers `records`: the run leaves chats out with it instead of failing, and
     /// counts the phone's chat changes as done, so its loop does not run again for them.
     func testAPeerBeforeStepFourSkipsTheChats() async throws {
-        LocalChatStore(database: phone).save(StoredConversation(id: "kept", messages: [.init(role: .user, text: "Hi")]))
+        CachedChatStore(database: phone).save(StoredConversation(id: "kept", messages: [.init(role: .user, text: "Hi")]))
         let report = try await PeerSync.run(local: phone, peer: OldMac(apiA))
         XCTAssertEqual(report.pushedThrough, try XCTUnwrap(phone.ownSequence()))
         XCTAssertTrue(try a.database.read { try SyncExchange.vector($0, stream: .chats) }[phoneNode] == nil)

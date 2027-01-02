@@ -23,7 +23,7 @@ final class SessionsAcrossDevicesTests: XCTestCase {
     private var threadsBefore: URL!
     private var a: Mac!
     private var b: Mac!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     private var peerA: ServingMac!
     private let phoneName = "Ana's iPhone"
 
@@ -33,13 +33,13 @@ final class SessionsAcrossDevicesTests: XCTestCase {
         threadsBefore = ThreadStore.directory
         a = try mac("a")
         b = try mac("b")
-        phone = StandaloneDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
+        phone = PhoneCacheDatabase(directory: dir.appendingPathComponent("phone", isDirectory: true))
         peerA = ServingMac(SyncAPI(database: a.database))
         // Each device logs its name as the app does at launch: the Macs when their chat windows get the devices, the phone when
         // standalone sync starts.
         _ = devices(on: a, name: "Mac A")
         _ = devices(on: b, name: "Mac B")
-        LocalChatStore(database: phone).logDevice(name: phoneName)
+        CachedChatStore(database: phone).logDevice(name: phoneName)
         on(a)
     }
 
@@ -119,7 +119,7 @@ final class SessionsAcrossDevicesTests: XCTestCase {
 
         try await syncPhone()
         try await syncB()
-        let chats = LocalChatStore(database: phone)
+        let chats = CachedChatStore(database: phone)
         let sessions = chats.sessions().filter { $0.owner == a.node }
         XCTAssertEqual(sessions.count, 60, "every session of A, past the phone's cap of 50")
         XCTAssertTrue(sessions.allSatisfy { !$0.isLocal })
@@ -161,7 +161,7 @@ final class SessionsAcrossDevicesTests: XCTestCase {
         b.files.current(agent: AgentOwner.defaultID, thread: "b-open")
         b.files.wait()
         on(a)
-        LocalChatStore(database: phone).save(StoredConversation(id: "phone-open", messages: [.init(role: .user, text: "Hi")]))
+        CachedChatStore(database: phone).save(StoredConversation(id: "phone-open", messages: [.init(role: .user, text: "Hi")]))
         try await syncAll()
 
         let expected = [
@@ -171,7 +171,7 @@ final class SessionsAcrossDevicesTests: XCTestCase {
         ].sorted { $0.node < $1.node }
         let names = [SyncedDevice(node: a.node, name: "Mac A", kind: .mac), SyncedDevice(node: b.node, name: "Mac B", kind: .mac),
                      SyncedDevice(node: phoneNode, name: phoneName, kind: .phone)].sorted { $0.node < $1.node }
-        let chats = LocalChatStore(database: phone)
+        let chats = CachedChatStore(database: phone)
         XCTAssertEqual(chats.currentSessions(), expected)
         XCTAssertEqual(chats.devices(), names, "the phone knows B's name though it is not paired with B")
         for mac in [a!, b!] {
@@ -193,7 +193,7 @@ final class SessionsAcrossDevicesTests: XCTestCase {
     /// Scenario 6: a phone session reaches both Macs, B through A. Each shows it read-only, labelled with the phone's name, and no
     /// turn runs in it there.
     func testAPhoneSessionIsReadOnlyOnBothMacsWithThePhonesName() async throws {
-        LocalChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [
+        CachedChatStore(database: phone).save(StoredConversation(id: "phone-chat", messages: [
             .init(role: .user, text: "What is on today?"), .init(role: .assistant, text: "Two meetings."),
         ]))
         try await syncAll()
@@ -236,7 +236,7 @@ final class SessionsAcrossDevicesTests: XCTestCase {
             XCTAssertEqual(appends.count, 1, "the log on \(name) holds the reply once")
             XCTAssertTrue(appends.first?.value.contains("Hello world") == true)
         }
-        XCTAssertEqual(LocalChatStore(database: phone).conversation(id: "streamed")?.messages.map(\.text), ["Explain", "Hello world"])
+        XCTAssertEqual(CachedChatStore(database: phone).conversation(id: "streamed")?.messages.map(\.text), ["Explain", "Hello world"])
         on(b)
         XCTAssertEqual(ThreadStore.load("streamed")?.items.map(\.kind), [.user("Explain"), .assistant("Hello world")])
         on(a)
@@ -252,8 +252,8 @@ final class SessionsAcrossDevicesTests: XCTestCase {
         try await syncAll()
         XCTAssertEqual(devices(on: b, name: "Mac B").device(phoneNode).name, phoneName)
 
-        LocalChatStore(database: phone).logDevice(name: "Work iPhone")
-        LocalChatStore(database: phone).logDevice(name: "Work iPhone")
+        CachedChatStore(database: phone).logDevice(name: "Work iPhone")
+        CachedChatStore(database: phone).logDevice(name: "Work iPhone")
         _ = devices(on: a, name: "Studio")
         try await syncAll()
         let names = try phone.database.read { try SyncLog.changes($0) }.filter { $0.recordType == SyncLog.device && $0.recordID == phoneNode }
@@ -262,7 +262,7 @@ final class SessionsAcrossDevicesTests: XCTestCase {
         XCTAssertEqual(onB.device(phoneNode).name, "Work iPhone")
         XCTAssertEqual(onB.access(owner: phoneNode), .readOnly("This chat runs on Work iPhone. Continue it there."))
         XCTAssertEqual(onB.device(a.node).name, "Mac A", "B shows A by its Devices row")
-        XCTAssertEqual(LocalChatStore(database: phone).devices().first { $0.node == a.node }?.name, "Studio")
+        XCTAssertEqual(CachedChatStore(database: phone).devices().first { $0.node == a.node }?.name, "Studio")
     }
 
     /// Only a device names itself: a newer `device` record another node logged under the phone's node is not taken as the phone's

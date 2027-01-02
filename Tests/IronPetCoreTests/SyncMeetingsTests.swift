@@ -43,10 +43,10 @@ final class SyncMeetingsTests: XCTestCase {
         return Mac(name: name, database: database, log: SyncFiles(database: database), root: root)
     }
 
-    private func phone(_ name: String = "phone") -> StandaloneDatabase {
+    private func phone(_ name: String = "phone") -> PhoneCacheDatabase {
         let folder = dir.appendingPathComponent(name, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return StandaloneDatabase(directory: folder)
+        return PhoneCacheDatabase(directory: folder)
     }
 
     private static let transcript = "# Meeting 2026-12-01 10:30 (Zoom)\n[10:30:05] Me: Shall we ship on Friday?\n[10:31:40] Them: Yes.\n"
@@ -75,7 +75,7 @@ final class SyncMeetingsTests: XCTestCase {
         SyncedMeetings.apply(root: to.root, log: to.log, discard: { try? FileManager.default.removeItem(at: $0) })
     }
 
-    private func sync(_ phone: StandaloneDatabase, to: Mac) throws {
+    private func sync(_ phone: PhoneCacheDatabase, to: Mac) throws {
         let batch = try phone.changes()
         try to.database.write { try SyncLog.apply($0, batch) }
         SyncedMeetings.apply(root: to.root, log: to.log, discard: { try? FileManager.default.removeItem(at: $0) })
@@ -89,8 +89,8 @@ final class SyncMeetingsTests: XCTestCase {
         ((try? FileManager.default.contentsOfDirectory(at: mac.root, includingPropertiesForKeys: nil)) ?? []).sorted { $0.path < $1.path }
     }
 
-    private func phoneMeeting(id: String = "rec-1", title: String? = nil) -> LocalMeeting {
-        LocalMeeting(id: id, startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 125,
+    private func phoneMeeting(id: String = "rec-1", title: String? = nil) -> CachedMeeting {
+        CachedMeeting(id: id, startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 125,
                      lines: [.init(start: 0, speakerID: 1, speaker: "Speaker 1", text: "Ship it on Friday.")],
                      speakers: [.init(id: 1, seconds: 30, centroid: [0.5])], summary: "Ship on Friday.", title: title)
     }
@@ -103,7 +103,7 @@ final class SyncMeetingsTests: XCTestCase {
         let phone = phone()
         try phone.apply(try changes(a.database))
 
-        let meeting = try XCTUnwrap(LocalMeetingStore(database: phone).meetings().first)
+        let meeting = try XCTUnwrap(CachedMeetingStore(database: phone).meetings().first)
         XCTAssertEqual(meeting.id, try ref(folder))
         XCTAssertEqual(meeting.title, "Friday release")
         XCTAssertEqual(meeting.summary, "- Ship on Friday.\n")
@@ -118,7 +118,7 @@ final class SyncMeetingsTests: XCTestCase {
     func testASummaryFromAnotherDeviceIsReportedOnceForTheJobHostsScan() async throws {
         let a = try mac("a")
         let phone = phone()
-        LocalMeetingStore(database: phone).save(phoneMeeting())
+        CachedMeetingStore(database: phone).save(phoneMeeting())
         let batch = try phone.changes()
         try a.database.write { try SyncLog.apply($0, batch) }
 
@@ -135,7 +135,7 @@ final class SyncMeetingsTests: XCTestCase {
     func testAPhoneMeetingShowsOnTheMacWithItsTextAndNoAudio() async throws {
         let a = try mac("a")
         let phone = phone()
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(phoneMeeting())
         let saved = try XCTUnwrap(store.meetings().first)
 
@@ -175,7 +175,7 @@ final class SyncMeetingsTests: XCTestCase {
         // B renames it, then the phone deletes it.
         try MeetingSuggestions.setTitle("Renamed on B", in: folderB)
         b.log.meeting(folderB)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.delete(id: id)
 
         try sync(b, to: a)
@@ -197,7 +197,7 @@ final class SyncMeetingsTests: XCTestCase {
         try phone.apply(try changes(a.database))
         let id = try ref(folder)
 
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.rename(id: id, title: "Renamed on the phone")
         store.delete(id: id)
         let start = try changes(a.database).count
@@ -289,7 +289,7 @@ final class SyncMeetingsTests: XCTestCase {
         let other = try mac("b")
         let phone = phone()
         MeetingStore.database = a.database
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(phoneMeeting(title: "Planning"))
         let ref = try XCTUnwrap(store.meetings().first?.ref)
         try sync(phone, to: a)
@@ -380,7 +380,7 @@ final class SyncMeetingsTests: XCTestCase {
         let b = try mac("b")
         let phone = phone()
         MeetingStore.database = nil
-        LocalMeetingStore(database: phone).save(phoneMeeting(title: "Planning"))
+        CachedMeetingStore(database: phone).save(phoneMeeting(title: "Planning"))
         try sync(phone, to: a)
         let folder = try XCTUnwrap(folders(a).first)
         let meetingRef = try ref(folder)

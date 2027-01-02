@@ -110,13 +110,13 @@ final class SyncNudgeTests: XCTestCase {
         XCTAssertEqual(syncs, 1)
     }
 
-    /// The nudge asks `StandaloneSync` for a run, and a phone with no server ignores it.
+    /// The nudge asks `ServerSync` for a run, and a phone with no server ignores it.
     func testSyncNowIgnoresAPhoneWithNoServer() {
         let name = "nudge-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        let agent = StandaloneAgentModel(settings: StandaloneSettings(defaults: defaults), directory: directory)
-        let sync = StandaloneSync(model: AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults), database: agent.database, directory: directory)
+        let agent = PhoneCache(directory: directory)
+        let sync = ServerSync(model: AppModel(store: MemoryCredentialStore(), resumeDefaults: defaults), database: agent.database, directory: directory)
         sync.syncNow()
         XCTAssertEqual(sync.revision, 0)
         try? FileManager.default.removeItem(at: directory)

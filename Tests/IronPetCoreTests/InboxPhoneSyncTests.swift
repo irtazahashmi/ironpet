@@ -7,7 +7,7 @@ import IronPetKit
 final class InboxPhoneSyncTests: XCTestCase {
     private var directory: URL!
     private var mac: Database!
-    private var phone: StandaloneDatabase!
+    private var phone: PhoneCacheDatabase!
     private var peer: MacPeer!
     private var tasks: TaskStore!
     private let t0 = Date(timeIntervalSinceNow: 3_600)
@@ -16,7 +16,7 @@ final class InboxPhoneSyncTests: XCTestCase {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-phone-sync-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         mac = try Database(path: nil, migrations: AppMigrations.all)
-        phone = StandaloneDatabase(directory: directory.appendingPathComponent("phone", isDirectory: true))
+        phone = PhoneCacheDatabase(directory: directory.appendingPathComponent("phone", isDirectory: true))
         SyncFiles.shared = SyncFiles(database: mac)
         tasks = TaskStore(database: mac, now: { self.t0 })
         let api = SyncAPI(database: mac)
@@ -48,7 +48,7 @@ final class InboxPhoneSyncTests: XCTestCase {
         let (meeting, email) = try fileItems()
         try await sync()
 
-        let items = try await LocalInboxRemote(database: phone).entries().map { RemoteSuggestion($0) }
+        let items = try await CachedInboxRemote(database: phone).entries().map { RemoteSuggestion($0) }
         let onPhone = try XCTUnwrap(items.first { $0.id == email.id })
         XCTAssertEqual(onPhone.sources.map(\.kind), email.sources.map(\.kind.rawValue))
         XCTAssertEqual(onPhone.openURL, email.url)
@@ -68,7 +68,7 @@ final class InboxPhoneSyncTests: XCTestCase {
     func testAnItemTheMacFiledIsReopenedOnThePhoneAndComesBackToTheMacWithItsOrigin() async throws {
         let (meeting, _) = try fileItems()
         try await sync()
-        let remote = LocalInboxRemote(database: phone)
+        let remote = CachedInboxRemote(database: phone)
         try await remote.markDone(id: meeting.id)
         let reopened = try await remote.reopen(id: meeting.id)
         XCTAssertEqual(reopened.id, InboxReopen.id(after: meeting.id))
@@ -86,7 +86,7 @@ final class InboxPhoneSyncTests: XCTestCase {
 
     /// S6, for an item the user filed on the phone.
     func testAnItemTheUserFiledOnThePhoneIsReopenedAndReachesTheMacAsTheUsersOwn() async throws {
-        let remote = LocalInboxRemote(database: phone)
+        let remote = CachedInboxRemote(database: phone)
         let added = try await remote.addByHand(InboxForm(title: "Buy milk", notes: "Oat", due: "2026-12-30", labels: ["home"]))
         try await sync()
         XCTAssertEqual(tasks.suggestions.map(\.id), [added.id])

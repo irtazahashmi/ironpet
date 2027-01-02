@@ -1,6 +1,6 @@
 import Foundation
 
-/// The device a node syncs with: the Mac, seen from the standalone phone through `IronPetClient`. It answers pages of the changes the
+/// The device a node syncs with: the Mac, seen from the phone through `IronPetClient`. It answers pages of the changes the
 /// asker lacks and takes the changes it lacks (`SyncExchange`).
 public protocol SyncPeer: Sendable {
     func syncChanges(since vector: SyncVector, limit: Int?, stream: SyncStream) async throws -> SyncPage
@@ -9,7 +9,7 @@ public protocol SyncPeer: Sendable {
 
 extension IronPetClient: SyncPeer {}
 
-/// The node that runs the sync: the standalone phone (`StandaloneDatabase`). It reads its own log and applies what the peer sends.
+/// The node that runs the sync: the phone cache (`PhoneCacheDatabase`). It reads its own log and applies what the peer sends.
 public protocol SyncLocal: Sendable {
     /// This node's id. Nil when it has no change log.
     var nodeID: String? { get }
@@ -52,7 +52,7 @@ extension SyncLocal {
     }
 }
 
-extension StandaloneDatabase: SyncTrackingLocal {
+extension PhoneCacheDatabase: SyncTrackingLocal {
     public func syncVector(_ stream: SyncStream) throws -> SyncVector { try database.read { try SyncExchange.vector($0, stream: stream) } }
 
     public func syncPage(since: SyncVector, stream: SyncStream, limit: Int, maxBytes: Int) throws -> SyncPage {

@@ -42,8 +42,8 @@ final class SyncTodayTests: XCTestCase {
                date: now.addingTimeInterval(-minutes * 60), label: "CI failed", symbol: "xmark.octagon", mood: .failed, ask: "Why?", detail: "SECRET detail text")
     }
 
-    private func phoneToday(_ phone: StandaloneDatabase, of mac: Mac, _ kind: String) throws -> RemoteToday? {
-        try LocalToday(database: phone, node: { mac.node }).today(kind: kind)
+    private func phoneToday(_ phone: PhoneCacheDatabase, of mac: Mac, _ kind: String) throws -> RemoteToday? {
+        try CachedToday(database: phone, node: { mac.node }).today(kind: kind)
     }
 
     // MARK: S1
@@ -53,8 +53,8 @@ final class SyncTodayTests: XCTestCase {
         let mac = try Mac(root: directory, now: now)
         mac.signals.add(signal("ci"), notify: false)
         mac.log.flush()
-        do { try StandaloneDatabase(directory: directory).apply(try mac.changes()) }
-        let phone = StandaloneDatabase(directory: directory)
+        do { try PhoneCacheDatabase(directory: directory).apply(try mac.changes()) }
+        let phone = PhoneCacheDatabase(directory: directory)
         for kind in Brief.Kind.allCases {
             let expected = RemoteResources.todayDTO(mac.today.brief(BriefRequest(kind: kind)))
             XCTAssertEqual(try phoneToday(phone, of: mac, kind.rawValue), expected, kind.rawValue)
@@ -66,19 +66,19 @@ final class SyncTodayTests: XCTestCase {
     func testAPhoneThatNeverSyncedHasNoListAndNeverShowsAnotherMacs() async throws {
         let mac = try Mac(root: directory, now: now)
         mac.log.flush()
-        let phone = StandaloneDatabase(directory: directory)
+        let phone = PhoneCacheDatabase(directory: directory)
         XCTAssertNil(try phoneToday(phone, of: mac, "brief"), "nothing synced yet")
         try phone.apply(try mac.changes())
         XCTAssertNotNil(try phoneToday(phone, of: mac, "brief"))
-        XCTAssertNil(try LocalToday(database: phone, node: { "node_00000000000000cc" }).today(kind: "brief"))
-        XCTAssertNil(try LocalToday(database: phone, node: { nil }).today(kind: "brief"))
+        XCTAssertNil(try CachedToday(database: phone, node: { "node_00000000000000cc" }).today(kind: "brief"))
+        XCTAssertNil(try CachedToday(database: phone, node: { nil }).today(kind: "brief"))
     }
 
     // MARK: S2
 
     /// A change on the Mac replaces the record's fields, and a pass with nothing new logs nothing.
     func testAChangeOnTheMacReachesThePhoneAndAnIdlePassWritesNothing() async throws {
-        let mac = try Mac(root: directory, now: now), phone = StandaloneDatabase(directory: directory)
+        let mac = try Mac(root: directory, now: now), phone = PhoneCacheDatabase(directory: directory)
         mac.log.flush()
         try phone.apply(try mac.changes())
         XCTAssertTrue(try XCTUnwrap(phoneToday(phone, of: mac, "brief")).isEmpty)
@@ -140,12 +140,12 @@ final class SyncTodayTests: XCTestCase {
         let all = try mac.changes()
         XCTAssertFalse(all.isEmpty)
 
-        let older = StandaloneDatabase(directory: directory.appendingPathComponent("older"))
+        let older = PhoneCacheDatabase(directory: directory.appendingPathComponent("older"))
         try older.apply(all.filter { $0.recordType != SyncLog.today })
         XCTAssertNil(try phoneToday(older, of: mac, "brief"))
         XCTAssertNil(try phoneToday(older, of: mac, "recap"))
 
-        let broken = StandaloneDatabase(directory: directory.appendingPathComponent("broken"))
+        let broken = PhoneCacheDatabase(directory: directory.appendingPathComponent("broken"))
         try broken.apply(all.map { change in
             guard change.field == "sections" else { return change }
             return Change(id: change.id, recordType: change.recordType, recordID: change.recordID, field: change.field, op: change.op,

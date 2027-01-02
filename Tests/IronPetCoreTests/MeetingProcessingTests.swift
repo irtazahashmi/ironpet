@@ -78,10 +78,10 @@ final class MeetingProcessingTests: XCTestCase {
         return Mac(database: database, log: SyncFiles(database: database), root: root)
     }
 
-    private func phone() -> StandaloneDatabase {
+    private func phone() -> PhoneCacheDatabase {
         let folder = dir.appendingPathComponent("phone", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return StandaloneDatabase(directory: folder)
+        return PhoneCacheDatabase(directory: folder)
     }
 
     /// A meeting recorded on `mac` with audio only: nothing is processed yet.
@@ -94,12 +94,12 @@ final class MeetingProcessingTests: XCTestCase {
         return folder
     }
 
-    private func waitingMeeting() -> LocalMeeting {
-        LocalMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 125, lines: [], speakers: [])
+    private func waitingMeeting() -> CachedMeeting {
+        CachedMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 125, lines: [], speakers: [])
     }
 
-    private nonisolated func finishedMeeting() -> LocalMeeting {
-        LocalMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 125,
+    private nonisolated func finishedMeeting() -> CachedMeeting {
+        CachedMeeting(id: "rec-1", startedAt: Date(timeIntervalSince1970: 1_800_000_000), duration: 125,
                      lines: [.init(start: 0, speakerID: 1, speaker: "Speaker 1", text: "Ship it.")],
                      speakers: [.init(id: 1, seconds: 30, centroid: [0.5])], summary: "Ship on Friday.")
     }
@@ -112,9 +112,9 @@ final class MeetingProcessingTests: XCTestCase {
         SyncedMeetings.apply(root: to.root, log: to.log, discard: { try? FileManager.default.removeItem(at: $0) })
     }
 
-    private func sync(_ from: Mac, to phone: StandaloneDatabase) throws { try phone.apply(try changes(from.database)) }
+    private func sync(_ from: Mac, to phone: PhoneCacheDatabase) throws { try phone.apply(try changes(from.database)) }
 
-    private func sync(_ phone: StandaloneDatabase, to: Mac) throws {
+    private func sync(_ phone: PhoneCacheDatabase, to: Mac) throws {
         try to.database.write { try SyncLog.apply($0, try phone.changes()) }
         SyncedMeetings.apply(root: to.root, log: to.log, discard: { try? FileManager.default.removeItem(at: $0) })
     }
@@ -143,7 +143,7 @@ final class MeetingProcessingTests: XCTestCase {
         return regenerator
     }
 
-    private func makeHost(_ mac: Mac, among others: [Mac], phone: StandaloneDatabase? = nil) throws {
+    private func makeHost(_ mac: Mac, among others: [Mac], phone: PhoneCacheDatabase? = nil) throws {
         let node = mac.node
         try mac.database.write { try JobHost.record($0, node: node) }
         for other in others { try sync(mac, to: other) }
@@ -156,7 +156,7 @@ final class MeetingProcessingTests: XCTestCase {
         let mac = try mac("a")
         let phone = phone()
         try makeHost(mac, among: [], phone: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
 
@@ -181,7 +181,7 @@ final class MeetingProcessingTests: XCTestCase {
         let macNode = mac.node
         try mac.database.write { try JobHost.record($0, node: macNode) }
         try sync(mac, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let folder = try XCTUnwrap(MeetingProcessingMac.folder(ref: try XCTUnwrap(store.meetings().first?.ref), root: mac.root))
@@ -216,7 +216,7 @@ final class MeetingProcessingTests: XCTestCase {
             let macNode = mac.node
             try mac.database.write { try JobHost.record($0, node: macNode) }
             try sync(mac, to: phone)
-            let store = LocalMeetingStore(database: phone)
+            let store = CachedMeetingStore(database: phone)
             store.save(waitingMeeting())
             try sync(phone, to: mac)
             let ref = try XCTUnwrap(store.meetings().first?.ref)
@@ -298,7 +298,7 @@ final class MeetingProcessingTests: XCTestCase {
         let mac = try mac("a")
         let phone = phone()
         try makeHost(mac, among: [], phone: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(finishedMeeting())
         try sync(phone, to: mac)
 
@@ -327,7 +327,7 @@ final class MeetingProcessingTests: XCTestCase {
         let phone = phone()
         try makeHost(a, among: [b], phone: phone)
         try sync(b, to: a)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         let runs = Runs()
         let hostA = host(on: a, runs: runs, label: "a"), hostB = host(on: b, runs: runs, label: "b")
@@ -347,7 +347,7 @@ final class MeetingProcessingTests: XCTestCase {
         let a = try mac("a"), b = try mac("b")
         let phone = phone()
         try makeHost(a, among: [b], phone: phone)
-        LocalMeetingStore(database: phone).save(waitingMeeting())
+        CachedMeetingStore(database: phone).save(waitingMeeting())
         try sync(phone, to: a); try sync(phone, to: b)
         // A stale host record on b makes both Macs think they host, so both claim before either sees the other.
         let bNode = b.node
@@ -356,7 +356,7 @@ final class MeetingProcessingTests: XCTestCase {
         _ = await host(on: a, runs: runs, label: "a").runPending()
         _ = await host(on: b, runs: runs, label: "b").runPending()
         try sync(a, to: b); try sync(b, to: a)
-        let ref = try XCTUnwrap(LocalMeetingStore(database: phone).meetings().first?.ref)
+        let ref = try XCTUnwrap(CachedMeetingStore(database: phone).meetings().first?.ref)
         let claimA = try a.database.read { try MeetingProcessing.fields($0, ref: ref)?.processedBy }
         let claimB = try b.database.read { try MeetingProcessing.fields($0, ref: ref)?.processedBy }
         XCTAssertEqual(claimA, claimB, "both Macs agree on the one that holds it")
@@ -389,7 +389,7 @@ final class MeetingProcessingTests: XCTestCase {
         let mac = try mac("a")
         let phone = phone()
         try makeHost(mac, among: [], phone: phone)
-        LocalMeetingStore(database: phone).save(waitingMeeting())
+        CachedMeetingStore(database: phone).save(waitingMeeting())
         try sync(phone, to: mac)
         struct Boom: Error {}
         let failing = MeetingProcessingHost(database: mac.database, node: { mac.node }, jobHost: { mac.node }, hasAudio: { _ in true },
@@ -405,7 +405,7 @@ final class MeetingProcessingTests: XCTestCase {
         let mac = try mac("a")
         let phone = phone()
         try makeHost(mac, among: [], phone: phone)
-        LocalMeetingStore(database: phone).save(waitingMeeting())
+        CachedMeetingStore(database: phone).save(waitingMeeting())
         try sync(phone, to: mac)
         let node = mac.node
         let ref = try mac.database.read { try MeetingProcessing.pending($0, node: node, jobHost: node, hasAudio: { _ in true }) }.first ?? ""
@@ -505,7 +505,7 @@ final class MeetingProcessingTests: XCTestCase {
         let node = mac.node
         try mac.database.write { try JobHost.record($0, node: node) }
         try sync(mac, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let ref = try XCTUnwrap(store.meetings().first?.ref)
@@ -565,7 +565,7 @@ final class MeetingProcessingTests: XCTestCase {
         XCTAssertEqual(afterRestart, [])
         XCTAssertEqual(work.total, runs)
         try sync(a, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         XCTAssertEqual(store.meetings().first?.transcript, transcript)
         XCTAssertEqual(store.meetings().first?.summary, "## Summary\nShip on Friday.\n")
     }
@@ -589,7 +589,7 @@ final class MeetingProcessingTests: XCTestCase {
         XCTAssertEqual(merged.value("transcript") as? String, Self.savedTranscript)
         XCTAssertEqual(merged.value("summary") as? String, Self.savedSummary)
         try sync(mac, to: phone)
-        let meeting = try XCTUnwrap(LocalMeetingStore(database: phone).meetings().first)
+        let meeting = try XCTUnwrap(CachedMeetingStore(database: phone).meetings().first)
         XCTAssertEqual(meeting.transcript, Self.savedTranscript)
         XCTAssertEqual(meeting.summary, Self.savedSummary)
         let logged = try changes(mac.database).count
@@ -604,7 +604,7 @@ final class MeetingProcessingTests: XCTestCase {
         let node = mac.node
         try mac.database.write { try JobHost.record($0, node: node) }
         try sync(mac, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let ref = try XCTUnwrap(store.meetings().first?.ref)
@@ -647,7 +647,7 @@ final class MeetingProcessingTests: XCTestCase {
         let node = mac.node
         try mac.database.write { try JobHost.record($0, node: node) }
         try sync(mac, to: phone)
-        let store = LocalMeetingStore(database: phone)
+        let store = CachedMeetingStore(database: phone)
         store.save(waitingMeeting())
         try sync(phone, to: mac)
         let ref = try XCTUnwrap(store.meetings().first?.ref)
