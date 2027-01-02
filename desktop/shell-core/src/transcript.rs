@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::inbox::epoch;
-use crate::models::{ChatItem, ItemReply};
+use crate::models::{ChatItem, FormLine, ItemReply};
 
 /// A row of the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,12 +22,14 @@ pub enum Row {
     Error { id: String, text: String },
     /// A picture or another file sent with a message. The host has its bytes under the row's id.
     Attachment { id: String, name: String, is_image: bool, time: Option<String> },
+    /// The read-only record of a question of the agent that was answered or skipped.
+    Form { id: String, message: String, skipped: bool, lines: Vec<FormLine> },
 }
 
 impl Row {
     pub fn id(&self) -> &str {
         match self {
-            Row::User { id, .. } | Row::Assistant { id, .. } | Row::Widget { id, .. } | Row::Tools { id, .. } | Row::Error { id, .. } | Row::Attachment { id, .. } => id,
+            Row::User { id, .. } | Row::Assistant { id, .. } | Row::Widget { id, .. } | Row::Tools { id, .. } | Row::Error { id, .. } | Row::Attachment { id, .. } | Row::Form { id, .. } => id,
         }
     }
 }
@@ -255,6 +257,16 @@ pub fn rows(items: &[ChatItem], offset_secs: i32, cache: &mut MarkdownCache, pet
                 name: item.file_name.clone().unwrap_or_else(|| "Picture".into()),
                 is_image: item.is_image.unwrap_or(true),
                 time: item.date.as_deref().and_then(|d| clock(d, offset_secs)),
+            });
+            continue;
+        }
+        if item.kind == "form" {
+            flush(&mut rows, &mut tools);
+            rows.push(Row::Form {
+                id: item.id.clone(),
+                message: item.text.clone().unwrap_or_default(),
+                skipped: item.skipped.unwrap_or(false),
+                lines: item.lines.clone().unwrap_or_default(),
             });
             continue;
         }
@@ -771,6 +783,23 @@ mod tests {
         for text in ["[Docs](https://example.com)", "See [Connect Notion](ironpet://connect/notion) now", "[Connect](ironpet://pair?c=1)", "[](ironpet://connect/notion)"] {
             assert!(markdown(text).iter().all(|b| !matches!(b, Block::Connect { .. })), "{text}");
         }
+    }
+
+    #[test]
+    fn an_answered_or_skipped_question_is_a_read_only_row_with_its_lines() {
+        let answered: ChatItem = serde_json::from_value(serde_json::json!({
+            "id": "f1", "kind": "form", "text": "Please answer.", "skipped": false,
+            "lines": [{"question": "Test runner", "answer": "XCTest"}, {"question": "Checks", "answer": "lint, build"}]
+        }))
+        .unwrap();
+        let skipped: ChatItem = serde_json::from_value(serde_json::json!({ "id": "f2", "kind": "form", "text": "", "skipped": true, "lines": [] })).unwrap();
+        let rows = rows_of(&[item("u", "user", "hi"), answered, skipped]);
+        assert_eq!(rows.len(), 3);
+        let Row::Form { id, message, skipped, lines } = &rows[1] else { panic!("a form row") };
+        assert_eq!((id.as_str(), message.as_str(), *skipped), ("f1", "Please answer.", false));
+        assert_eq!(lines.len(), 2);
+        assert_eq!((lines[0].question.as_str(), lines[0].answer.as_str()), ("Test runner", "XCTest"));
+        assert!(matches!(&rows[2], Row::Form { skipped: true, lines, .. } if lines.is_empty()));
     }
 
     #[test]

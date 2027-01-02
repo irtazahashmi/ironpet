@@ -607,6 +607,21 @@ impl AppState {
         });
     }
 
+    /// Picks, clears or types an answer of a question that waits.
+    pub fn answer_form(&self, id: &str, answers: Vec<(String, Option<ironpet_shell_core::models::FormAnswer>)>) {
+        let _ = self.commands.send(Command::AnswerForm { agent: self.pets.selected_agent(), id: id.to_string(), answers });
+    }
+
+    /// Submit on a question. `answers` holds the text typed and not sent yet.
+    pub fn submit_form(&self, id: &str, answers: Vec<(String, Option<ironpet_shell_core::models::FormAnswer>)>) {
+        let _ = self.commands.send(Command::SubmitForm { agent: self.pets.selected_agent(), id: id.to_string(), answers });
+    }
+
+    /// Skip on a question.
+    pub fn skip_form(&self, id: &str) {
+        let _ = self.commands.send(Command::SkipForm { agent: self.pets.selected_agent(), id: id.to_string() });
+    }
+
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop {
             agent: self.pets.selected_agent(),
