@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ironpet_shell_core::client::{host_message, Client};
+use ironpet_shell_core::client::host_message;
 use ironpet_shell_core::transcript::{self, Block};
 use ironpet_shell_core::transcripts::{self as model, Library, Meeting, Page};
 
 use gpui::{div, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window};
 
+use crate::host_view::HostView;
 use crate::meeting_audio::{self, Player};
 use crate::state::AppState;
 use crate::text_input::TextInput;
@@ -64,6 +65,12 @@ impl Focusable for TranscriptsView {
     }
 }
 
+impl HostView for TranscriptsView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
+}
+
 impl TranscriptsView {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextInput::new("Search", cx));
@@ -113,24 +120,6 @@ impl TranscriptsView {
             view.fill_inputs(cx);
         }
         view
-    }
-
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else { return };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {

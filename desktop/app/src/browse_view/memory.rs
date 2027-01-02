@@ -7,6 +7,7 @@ use ironpet_shell_core::nav::NavItem;
 use gpui::{div, prelude::*, px, rgb, Context, Entity, SharedString, Window};
 
 use super::{BrowseView, OpenSection};
+use crate::host_view::HostView;
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
 

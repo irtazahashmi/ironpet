@@ -297,8 +297,7 @@ impl Client {
 
     /// `POST /v1/dashboards/:id/close`: the host stops the dashboard's instance and timers.
     pub fn dashboard_close(&self, id: &str) -> Result<(), crate::client::ClientError> {
-        self.post::<Value>(&format!("/v1/dashboards/{}/close", crate::client::path_segment(id)), json!({}))
-            .map(|_| ())
+        self.action_id("/v1/dashboards", id, "close")
     }
 
     /// `PATCH /v1/dashboards/:id`: a new name, icon or colour. Only the given fields go in the body.

@@ -15,10 +15,11 @@ use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState, Reply
 use ironpet_shell_core::models::ItemReply;
 use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
 use ironpet_shell_core::chat_options::{answer_is_for, OptionsModel, PetOptions};
-use ironpet_shell_core::client::{host_message, Client};
+use ironpet_shell_core::client::host_message;
 use ironpet_shell_core::models::Approval;
 use ironpet_shell_core::transcript::{self, MarkdownCache, Row};
 
+use crate::host_view::HostView;
 use crate::selectable_text::{self, SelectableText};
 use crate::state::{AppState, ChatRequest};
 use ironpet_shell_core::transcript::Block;
@@ -281,6 +282,12 @@ fn picture_key(pet: Option<&str>, message: &str) -> String {
 
 impl EventEmitter<OpenSettings> for ChatView {}
 impl EventEmitter<ConnectApp> for ChatView {}
+
+impl HostView for ChatView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
+}
 
 impl ChatView {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -599,27 +606,6 @@ impl ChatView {
         self.background.expanded = expanded.iter().map(|s| s.to_string()).collect();
         self.background.fixed_now = ironpet_shell_core::inbox::epoch(crate::previews::PREVIEW_NOW);
         self.state.update(cx, |state, _| state.mark_background_seen());
-    }
-
-    /// Runs a call against the host off the UI thread. A view without a host does nothing.
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// The attach button: the system's file dialog, then one chip and one upload for each file.

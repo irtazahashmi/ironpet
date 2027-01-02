@@ -11,6 +11,7 @@ use ironpet_shell_core::client::host_message;
 use ironpet_shell_core::dashboards::{fields, InputEcho, Node, Outgoing};
 
 use super::{time_label, ChatView};
+use crate::host_view::HostView;
 use crate::node_view::{self, card_frame, LocalState, NodeAction, NodeEnv, Sink};
 use crate::tasks_view::open_in_browser;
 use crate::text_input::{InputEvent, TextInput};

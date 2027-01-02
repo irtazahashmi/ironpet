@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ironpet_shell_core::client::{host_message, Client};
+use ironpet_shell_core::client::host_message;
 use ironpet_shell_core::terminal;
 use ironpet_shell_core::dashboards::{
     self, approval_card, child_path, color_rgb, fields, first_sheet, terminals, DashboardView, DashboardsModel, Effect, InputEcho, Node, Outgoing,
@@ -22,6 +22,7 @@ use gpui::{
     Focusable, RenderImage, SharedString, Subscription, Window,
 };
 
+use crate::host_view::HostView;
 use crate::chat_view::MONO;
 use crate::node_view::{self, badge, card_frame, LocalState, NodeAction, NodeEnv, Sink};
 use crate::state::AppState;
@@ -155,6 +156,12 @@ pub(crate) fn decode_picture_to(bytes: &[u8], longest: Option<u32>) -> Option<Ar
 
 impl EventEmitter<OpenChat> for DashboardsView {}
 
+impl HostView for DashboardsView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
+    }
+}
+
 impl DashboardsView {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
@@ -279,26 +286,6 @@ impl DashboardsView {
             3 => self.capabilities = true,
             _ => self.open_editor(cx),
         }
-    }
-
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Reads the list again, and the open dashboard with it.

@@ -18,6 +18,7 @@ mod dictator;
 #[cfg(feature = "e2e-hooks")]
 mod e2e;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod host_view;
 mod hotkey;
 mod paste;
 #[cfg(any(target_os = "linux", test))]

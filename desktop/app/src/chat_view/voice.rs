@@ -16,6 +16,7 @@ use ironpet_shell_core::voice_link::{Incoming, Outgoing, VoiceLink};
 use ironpet_shell_core::wispr::{self, Bridge};
 
 use super::ChatView;
+use crate::host_view::HostView;
 use crate::ui;
 use crate::voice_io::{Mic, MicEvent, Speaker};
 

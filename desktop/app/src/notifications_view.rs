@@ -3,12 +3,13 @@
 
 use std::time::Duration;
 
-use ironpet_shell_core::client::{host_message, Client};
+use ironpet_shell_core::client::host_message;
 use ironpet_shell_core::notifications::{self as model, Detail, List};
 use ironpet_shell_core::transcript;
 
 use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Window};
 
+use crate::host_view::HostView;
 use crate::browse_view::OpenSection;
 use crate::state::AppState;
 use crate::tasks_view::open_in_browser;
@@ -39,6 +40,12 @@ impl EventEmitter<OpenSection> for NotificationsView {}
 impl Focusable for NotificationsView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+impl HostView for NotificationsView {
+    fn app_state(&self) -> &Entity<AppState> {
+        &self.state
     }
 }
 
@@ -83,24 +90,6 @@ impl NotificationsView {
             _ => None,
         };
         view
-    }
-
-    fn on_host<T: Send + 'static>(
-        &mut self,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(&Client) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-    ) {
-        let Some(setup) = self.state.read(cx).setup.clone() else { return };
-        let task = cx.background_spawn(async move { work(&setup.client) });
-        cx.spawn(async move |this, cx| {
-            let value = task.await;
-            let _ = this.update(cx, |this, cx| {
-                done(this, value, cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {

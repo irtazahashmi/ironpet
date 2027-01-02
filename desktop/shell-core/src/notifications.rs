@@ -3,7 +3,6 @@
 //! and `POST /v1/notifications/read-all`, all for the local desktop only. No GUI code, so a test can drive it.
 
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::client::{path_segment, Client, ClientError};
 use crate::inbox::ago;
@@ -205,12 +204,12 @@ impl Client {
 
     /// `POST /v1/notifications/:id/read`.
     pub fn mark_notification_read(&self, id: &str) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(&format!("/v1/notifications/{}/read", path_segment(id)), json!({})).map(|_| ())
+        self.action_id("/v1/notifications", id, "read")
     }
 
     /// `POST /v1/notifications/read-all`.
     pub fn mark_all_notifications_read(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/notifications/read-all", json!({})).map(|_| ())
+        self.action("/v1/notifications/read-all")
     }
 }
 
