@@ -151,8 +151,8 @@ check "an alias that points nowhere ends within the connect timeout" test $(($(d
 # ---- A full run on the fake machine.
 run "${FAKE_ENV[@]}"
 check "a full run passes" test "$(status)" = passed
-check "every windows.yml step ran in order" test "$(jq -r '[.steps[].name] | join("|")' "$LOGD/result.json")" = "Check out the commit (git clone on the machine, LF line endings)|Toolchain|Install SQLite|Build the core|Build the host|Core tests|Build the desktop shell|Test the desktop shell|Host smoke test|Phone pairing through the TLS front"
-check "every step has a time" test "$(jq '[.steps[] | select(.seconds | type == "number")] | length' "$LOGD/result.json")" = 10
+check "every windows.yml step ran in order" test "$(jq -r '[.steps[].name] | join("|")' "$LOGD/result.json")" = "Check out the commit (git clone on the machine, LF line endings)|Toolchain|Install SQLite|Build the core|Build the host|Build the hook|Core tests|Build the desktop shell|Test the desktop shell|Host smoke test|Phone pairing through the TLS front"
+check "every step has a time" test "$(jq '[.steps[] | select(.seconds | type == "number")] | length' "$LOGD/result.json")" = 11
 check "the lock is released" test ! -e "$tmp/win/lock"
 check "the toolchain versions are in the report data" contains "$(jq -r '.info.swift' "$LOGD/result.json")" "Swift version 6.1"
 check "the commit is checked out on the machine" test "$(git -C "$tmp/win/src" rev-parse HEAD)" = "$C1"

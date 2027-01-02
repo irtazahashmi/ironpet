@@ -352,6 +352,7 @@ swift test $SWIFT_J -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\l
 else
   host_ok=false
   lc_skip_step "Build the host" "the core build failed"
+  lc_skip_step "Build the hook" "the core build failed"
   lc_skip_step "Core tests" "the core build failed"
 fi
 
