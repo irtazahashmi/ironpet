@@ -1135,7 +1135,7 @@ impl MainView {
             .px_2p5()
             .pt(px(if cfg!(target_os = "macos") { ui::HEADER_HEIGHT } else { 16.0 }))
             .pb_3()
-            .bg(gpui::rgba(backdrop::veil(ui::mode())))
+            .bg(ui::bar_fill())
             .border_r_1()
             .border_color(ui::divider())
             .on_mouse_down(

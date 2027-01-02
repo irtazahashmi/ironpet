@@ -222,30 +222,33 @@ pub fn button_fill() -> gpui::Rgba {
     }
 }
 
-/// The fill of a text field. It is translucent, so the backdrop shows through, but opaque enough that text on it reads over the
-/// doodles (82% in dark, 78% in light).
+/// The fill of a text field: `surface_fill`.
 pub fn field_fill() -> gpui::Rgba {
     field_fill_for(mode())
 }
 
 pub fn field_fill_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgba(0x2a2c31d1),
-        Mode::Light => gpui::rgba(0xffffffc7),
-    }
+    surface_fill_for(mode)
 }
 
-/// A quiet control: a filter button, a toolbar button, the "Ask about this" pill. GPUI cannot blur the backdrop, so the control gets
-/// enough fill for its label to read over the doodles (70% in dark, 65% white in light). It is never above `field_fill()`.
+/// The one fill of every surface over the backdrop: the sidebar, title bars, cards, rows, text fields, the message field, quiet
+/// controls, popovers and dialogs. It is the field colour at 40%, so the doodles show through, with the `divider()` edge where a
+/// surface draws one. GPUI cannot blur what is behind.
+pub fn surface_fill() -> gpui::Rgba {
+    surface_fill_for(mode())
+}
+
+pub fn surface_fill_for(mode: Mode) -> gpui::Rgba {
+    gpui::rgba((palette_for(mode).field_bg << 8) | 0x66)
+}
+
+/// A quiet control: a filter button, a toolbar button, the "Ask about this" pill. Its fill is `surface_fill`.
 pub fn quiet_fill() -> gpui::Rgba {
     quiet_fill_for(mode())
 }
 
 pub fn quiet_fill_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgba(0x2a2c31b3),
-        Mode::Light => gpui::rgba(0xffffffa6),
-    }
+    field_fill_for(mode)
 }
 
 /// The message field and the round buttons beside it. They use the text field's fill so the placeholder and typed text read over the
@@ -304,18 +307,14 @@ pub fn hover_fill() -> gpui::Rgba {
     }
 }
 
-/// The background of a menu or popover. These values and the next four are the Mac's `chat-settings` popover and `Clean up memory`
-/// sheet as the preview renderer draws them (`--only chrome-ref`), sampled per theme. They are opaque, because the content under a
-/// menu must not show through.
+/// The background of a menu, popover or dialog: `surface_fill`, like every other surface. The button and edge below are the Mac's
+/// `chat-settings` popover as the preview renderer draws it (`--only chrome-ref`), sampled per theme.
 pub fn popover_bg() -> gpui::Rgba {
     popover_bg_for(mode())
 }
 
 pub fn popover_bg_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgb(0x323232),
-        Mode::Light => gpui::rgb(0xececec),
-    }
+    surface_fill_for(mode)
 }
 
 /// The grouped block of rows inside a popover: the Project, Agent, Model and Mode pickers sit in it with no fill of their own.
@@ -324,10 +323,7 @@ pub fn popover_picker() -> gpui::Rgba {
 }
 
 pub fn popover_picker_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgb(0x3b3b3b),
-        Mode::Light => gpui::rgb(0xe2e2e2),
-    }
+    surface_fill_for(mode)
 }
 
 /// A button in a popover or a dialog, such as Open Settings, Done and Run again.
@@ -448,16 +444,13 @@ pub fn gutter(least: f32) -> gpui::Pixels {
     gutter_for(768.0, least)
 }
 
-/// The fill of a card or row: mostly opaque (78%), so its text reads over the pattern, which still shows faintly through.
+/// The fill of a card or row: `surface_fill`.
 pub fn card_fill() -> gpui::Rgba {
     card_fill_for(mode())
 }
 
 pub fn card_fill_for(mode: Mode) -> gpui::Rgba {
-    match mode {
-        Mode::Dark => gpui::rgba(0x2a2c31c7),
-        Mode::Light => gpui::rgba(0xffffffc7),
-    }
+    field_fill_for(mode)
 }
 
 /// A card under the pointer: the lighter step of `card_fill`, never more see-through than the card at rest.
@@ -488,9 +481,13 @@ pub fn divider_for(mode: Mode) -> gpui::Rgba {
     }
 }
 
-/// The fill of a title bar: the sidebar's fill, `backdrop::veil`.
+/// The fill of a title bar and of the sidebar: `surface_fill`.
+pub fn bar_fill() -> gpui::Rgba {
+    bar_fill_for(mode())
+}
+
 pub fn bar_fill_for(mode: Mode) -> gpui::Rgba {
-    gpui::rgba(crate::backdrop::veil(mode))
+    field_fill_for(mode)
 }
 
 /// A group heading in a list: small, medium weight and dim, in capitals. Every view uses it.
@@ -510,7 +507,7 @@ pub fn group_title(text: impl Into<SharedString>) -> Div {
 pub const HEADER_HEIGHT: f32 = 52.0;
 
 /// The bar at the top of a view. It is the Mac's title bar: it spans the whole width of the view and has the sidebar's fill
-/// (`backdrop::veil`) with the `divider()` hairline below it. No gradient, blur or shadow.
+/// (`bar_fill`) with the `divider()` hairline below it. No gradient, blur or shadow.
 pub fn bar() -> Div {
     div()
         .relative()
@@ -621,7 +618,7 @@ pub fn panel_card() -> Div {
         .rounded(px(10.0))
         .border_1()
         .border_color(divider())
-        .bg(gpui::rgba((palette().field_bg << 8) | 0x66))
+        .bg(surface_fill())
         .overflow_hidden()
 }
 
@@ -1002,28 +999,34 @@ mod tests {
     }
 
     #[test]
-    fn surfaces_are_opaque_enough_to_read_and_hover_is_never_fainter_than_rest() {
-        assert!(composer_fill_for(Mode::Dark).a >= 0.6 && field_fill_for(Mode::Dark).a >= 0.6);
-        assert!(quiet_fill_for(Mode::Dark).a >= 0.5);
-        assert!(card_fill_for(Mode::Dark).a >= 0.6);
+    fn every_surface_shares_one_see_through_fill_and_hover_is_never_fainter_than_rest() {
         for mode in [Mode::Dark, Mode::Light] {
+            let fill = surface_fill_for(mode);
+            assert!(fill.a > 0.3 && fill.a < 0.5, "{mode:?} the doodles show through");
             assert!(composer_edge_for(mode).a > 0.0, "{mode:?} the edge is still drawn");
-            assert!(quiet_fill_for(mode).a <= field_fill_for(mode).a, "{mode:?} quiet fill");
             assert!(field_hover_fill_for(mode).a >= field_fill_for(mode).a, "{mode:?} field hover");
-            assert!(card_fill_for(mode).a >= 0.6, "{mode:?} card");
             assert!(field_hover_fill_for(mode).a >= card_fill_for(mode).a, "{mode:?} card hover");
-            let veil = gpui::rgba(crate::backdrop::veil(mode));
             assert_eq!(composer_fill_for(mode), field_fill_for(mode), "{mode:?} message field fill is the text field's");
-            assert_eq!(bar_fill_for(mode), veil, "{mode:?} title bar fill is the sidebar's");
+            // One fill for every surface over the backdrop: the sidebar, title bars, cards, rows and quiet controls.
+            for (name, each) in [
+                ("field", field_fill_for(mode)),
+                ("message field", composer_fill_for(mode)),
+                ("bar", bar_fill_for(mode)),
+                ("card", card_fill_for(mode)),
+                ("quiet", quiet_fill_for(mode)),
+            ] {
+                assert_eq!(each, fill, "{mode:?} {name} fill is the surface fill");
+            }
             assert_eq!(composer_edge_for(mode), divider_for(mode), "{mode:?} message field edge");
         }
     }
 
     #[test]
-    fn popovers_follow_the_macs_colours_in_each_theme() {
-        assert_eq!(popover_bg_for(Mode::Dark), gpui::rgb(0x323232));
-        assert_eq!(popover_bg_for(Mode::Light), gpui::rgb(0xececec));
-        assert_eq!(popover_picker_for(Mode::Dark), gpui::rgb(0x3b3b3b));
+    fn popovers_share_the_surface_fill_and_keep_the_macs_buttons() {
+        for mode in [Mode::Dark, Mode::Light] {
+            assert_eq!(popover_bg_for(mode), surface_fill_for(mode), "{mode:?} popover");
+            assert_eq!(popover_picker_for(mode), surface_fill_for(mode), "{mode:?} popover picker");
+        }
         assert_eq!(popover_button_for(Mode::Light), gpui::rgb(0xffffff));
     }
 

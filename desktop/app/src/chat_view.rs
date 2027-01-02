@@ -79,9 +79,9 @@ struct ReplyDraft {
     selection: Option<String>,
 }
 
-/// The size of the "Ask about this" button: 11.5 point text and a 12 point icon with 10 by 5 padding.
-const ASK_WIDTH: f32 = 116.0;
-const ASK_HEIGHT: f32 = 26.0;
+/// The size of the "Ask about this" button: 11.5 point text and a 12 point icon with 20 by 7 padding.
+const ASK_WIDTH: f32 = 136.0;
+const ASK_HEIGHT: f32 = 30.0;
 
 /// How much of a quoted text the quote shows.
 const QUOTE_CHARS: usize = 300;
