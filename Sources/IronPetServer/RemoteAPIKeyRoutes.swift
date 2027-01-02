@@ -3,7 +3,7 @@ import IronPetCore
 
 extension RemoteServer {
     /// The saved API keys (Settings, API keys) for the desktop app. A value goes in and never comes out: no answer holds a key's value or any
-    /// form of it. Only the desktop app with Full control may ask, and only a server that has a secret store answers.
+    /// form of it. Only a paired phone or desktop app may ask, and only a server that has a secret store answers.
     func addAPIKeyRoutes(to router: Router) {
         router.get("/v1/api-keys") { [self] _, context in
             await self.apiKeysCall(context) { keys in Self.apiKeysBody(keys) }

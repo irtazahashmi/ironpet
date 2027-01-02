@@ -1,10 +1,10 @@
 import Foundation
 import IronPetKit
 
-/// The host routes only the desktop app uses: the journal, the prompts, the writing rules, the path of `automations.json` and the
-/// settings the Mac's own Settings pages edit. A phone cannot call the writes (`403 desktop_only`). The desktop app may call them when it
-/// runs on the same computer as the host, or on another computer that holds Full control (`RemoteScope.desktop`), which a desktop app
-/// that pairs with a code holds from the start. The few routes that only work on the server's computer answer `403 server_computer_only`. `docs/protocol.md` lists every route with its decision.
+/// The host routes that change the server: the journal, the prompts, the writing rules, the path of `automations.json` and the
+/// settings the Mac's own Settings pages edit. Every paired phone and desktop app may call them, on this computer or another one. Pairing
+/// admission (a valid code, or Allow on a trusted screen) is the only gate. A watch or a Mac sync peer gets `403 desktop_only`. The few
+/// routes that only work on the server's computer answer `403 server_computer_only`. `docs/protocol.md` lists every route with its decision.
 /// Reads of the journal, prompts and writing rules follow the device token like every other route.
 @MainActor
 package struct RemoteDesktopHost {
@@ -17,7 +17,7 @@ package struct RemoteDesktopHost {
     }
 
     package let api: IronPetAPI
-    /// Whether the caller is a desktop app that may write: the one on this computer, or one that holds Full control. Only that caller may write.
+    /// Whether the caller is a paired phone or desktop app, which may write. A watch or a Mac sync peer may not.
     package let desktop: Bool
     /// Whether the caller is the desktop app on the server's own computer. The routes that give access to the server need this.
     package let sameMachine: Bool
@@ -40,7 +40,7 @@ package struct RemoteDesktopHost {
         case sameMachine
         /// The desktop app on another computer: the agent acts on that computer through its tool channel.
         case remote
-        /// A phone, a watch, a Mac, a desktop app without Full control, or one with no open tool channel.
+        /// A phone, a watch, a Mac, or a desktop app with no open tool channel.
         case refused
         /// The desktop app on the server's own computer, on a server that has no adapters of its own (Windows or Linux): the agent acts through
         /// the app's tool channel, as for another computer, and this answer says the channel is not open. It never passes.
@@ -48,9 +48,8 @@ package struct RemoteDesktopHost {
     }
 
     /// The voice agent's gate. The desktop app on the server's own computer passes (`isSameMachineDesktop`). A desktop app on another
-    /// computer passes only with all three: device kind `windows` (the desktop app's kind), Full control (`RemoteScope.desktop`, set by
-    /// the user on the server's computer) and an open device tool channel from that device (`channelOpen`, read from the server's own
-    /// channel table). The client's own Desktop control switch is checked by the client, which refuses every call when it is off.
+    /// computer passes only with both: device kind `windows` (the desktop app's kind) and an open device tool channel from that device
+    /// (`channelOpen`, read from the server's own channel table). A phone also opens a tool channel, and the voice agent never acts through it. The client's own Desktop control switch is checked by the client, which refuses every call when it is off.
     ///
     /// `hostActsThroughDevice` is true on a server with no adapters of its own, which is the Windows or Linux server: the desktop app on its own
     /// computer then passes as `remote` with its tool channel, and is refused as `sameMachineNoChannel` while the channel is not open.
@@ -61,7 +60,7 @@ package struct RemoteDesktopHost {
             if !hostActsThroughDevice { return .sameMachine }
             return channelOpen ? .remote : .sameMachineNoChannel
         }
-        if device.kind == .windows, device.has(RemoteScope.desktop), channelOpen { return .remote }
+        if device.kind == .windows, channelOpen { return .remote }
         return .refused
     }
 
@@ -76,12 +75,11 @@ package struct RemoteDesktopHost {
     package static let channelClosedText = "Turn on Desktop control in the desktop app first."
 
     /// The one rule for every desktop-only route, including the runtime download of `POST /v1/chat/runtime`: the desktop app on the same
-    /// computer (`isSameMachineDesktop`), or a device of kind `windows` that holds Full control. Nothing the client sends sets the
-    /// scope: only the user, on the server's computer. The caller reads the device from the store on every request, so taking the grant
-    /// back refuses the next call. A phone, a watch or a Mac never passes, even with the scope written into the store by hand.
+    /// computer (`isSameMachineDesktop`), or any paired device of kind `windows` or `phone`. The caller reads the device from the store on
+    /// every request, so revoking it refuses the next call. A watch or a Mac sync peer never passes, whatever scopes its record holds.
     package nonisolated static func isLocalDesktop(_ device: RemoteDevice?, local: Bool) -> Bool {
         guard let device else { return false }
-        return isSameMachineDesktop(device, local: local) || (device.kind == .windows && device.has(RemoteScope.desktop))
+        return isSameMachineDesktop(device, local: local) || device.kind == .windows || device.kind == .phone
     }
 
     /// What the caller of the current request is called in `desktopOnly()`'s message. The gate sets it for the request.
@@ -98,12 +96,12 @@ package struct RemoteDesktopHost {
     @TaskLocal package static var caller: Caller?
 
     package static func desktopOnly() -> RemoteFailure {
-        let name = caller?.device ?? "this device", server = caller?.server ?? "the computer that runs ironpet"
+        let server = caller?.server ?? "the computer that runs ironpet"
         return RemoteFailure(status: 403, code: "desktop_only",
-                             message: "Turn on Full control for \(name) in ironpet Settings → Devices on \(server) to do this from another computer.")
+                             message: "Only a phone or a desktop app paired with \(server) can do this.")
     }
 
-    /// A route that stays on the server's own computer, even for a device that holds Full control. `reason` says why.
+    /// A route that stays on the server's own computer, even for a paired phone or desktop app. `reason` says why.
     package static func serverComputerOnly(reason: String) -> RemoteFailure {
         RemoteFailure(status: 403, code: "server_computer_only", message: "This can only be done on the computer that runs ironpet: \(reason)")
     }
@@ -810,7 +808,7 @@ package struct RemoteDesktopHost {
     }
 
     /// `GET /v1/settings/meetings/voice-key`: the key that seals the stored voices, as `{key}` text, for "Copy voice key". The route is for a
-    /// desktop app with Full control, and nothing logs the answer. A phone cannot ask.
+    /// paired phone or desktop app, and nothing logs the answer. A watch or a Mac sync peer cannot ask.
     package func meetingVoiceKey() throws -> [String: Any] {
         try requireDesktop()
         guard let key = try recordingMeetings().voiceKeyText() else { throw Self.unavailable("The voice key") }

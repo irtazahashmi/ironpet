@@ -108,7 +108,7 @@ pub fn note(decision: Decision, server_name: &str) -> Option<String> {
 pub fn failure_note(status: u16, server_name: &str) -> Option<String> {
     match status {
         403 => Some(format!(
-            "{server_name} does not let this computer use the voice agent. Give it Full control on {server_name}, and keep ironpet open here."
+            "{server_name} does not let this computer use the voice agent. Keep ironpet open here."
         )),
         409 => Some(format!("The voice agent on {server_name} is busy with another computer.")),
         _ => None,
@@ -182,7 +182,9 @@ mod tests {
             "The voice agent on Studio is off for this computer. Turn it on in Settings, Desktop agent, On this computer."
         );
         assert_eq!(note(Decision::DesktopControlOff, "Studio").unwrap(), "The voice agent needs Desktop control. Turn it on in Settings, Permissions.");
-        assert!(failure_note(403, "Studio").unwrap().contains("Full control"));
+        let refused = failure_note(403, "Studio").unwrap();
+        assert_eq!(refused, "Studio does not let this computer use the voice agent. Keep ironpet open here.");
+        assert!(!refused.contains("Full control"), "{refused}");
         assert!(failure_note(409, "Studio").unwrap().contains("busy with another computer"));
         assert_eq!(failure_note(500, "Studio"), None);
         assert!(switch_footer("Studio").starts_with("The voice agent on Studio acts on this computer."));

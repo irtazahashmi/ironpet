@@ -687,17 +687,6 @@ class Local:
         self.sh(["open", "-n", "-a", app, "--args", self.keychain])
         sc.expect(sc.wait(lambda: os.path.exists(marker), 30), "the keychain could not be unlocked for apps that LaunchServices starts")
 
-    def grant_desktop_scope(self):
-        """The saved-keys routes answer only a desktop app (Full control). The check's device is made one in the throwaway database, the
-        way the app's own device is, because Settings, Devices needs a click and the app's token is not readable here."""
-        import sqlite3
-        db = sqlite3.connect(os.path.join(self.root, "ironpet.db"), timeout=20)
-        try:
-            db.execute("UPDATE remote_devices SET kind='windows', scopes='desktop' WHERE name='Update check device'")
-            db.commit()
-        finally:
-            db.close()
-
     def sh_quiet(self, argv):
         p = subprocess.run(argv, capture_output=True, text=True)
         return p.stdout.strip() if p.returncode == 0 else ""
@@ -827,7 +816,6 @@ class Local:
         sc.expect(sc.wait(lambda: os.path.exists(os.path.join(self.config, "desktop-pairing.json")), 150), "the old app wrote no pairing")
         sc.expect(sc.wait(lambda: os.path.exists(os.path.join(self.root, "host.log")), 60), "the server wrote no host.log")
         self.phone_token = self.pair_test_phone()
-        self.grant_desktop_scope()
         sc.expect(self.api("GET", "/v1/suggestions")[0] == 200, "the server does not answer the check's token")
         self.seed_data()
         self.before = self.snapshot()

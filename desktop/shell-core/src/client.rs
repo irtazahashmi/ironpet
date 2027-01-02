@@ -319,16 +319,6 @@ impl Client {
         self.get("/v1/devices/me")
     }
 
-    /// `PUT /v1/devices/:id/full-control`: gives or takes back Full control for one desktop device. Only the desktop app on the
-    /// server's own computer may call it. The answer is the state the server now holds.
-    pub fn set_device_full_control(&self, id: &str, granted: bool) -> Result<bool, ClientError> {
-        let answer: serde_json::Value = self.put(
-            &format!("/v1/devices/{}/full-control", path_segment(id)),
-            json!({ "granted": granted }),
-        )?;
-        Ok(answer.get("full_control").and_then(|v| v.as_bool()).unwrap_or(granted))
-    }
-
     /// `DELETE /v1/devices/me`: the host forgets this device and its token.
     pub fn unpair(&self) -> Result<(), ClientError> {
         self.finish(self.request("DELETE", "/v1/devices/me").call()).map(|_| ())
@@ -2813,9 +2803,9 @@ mod tests {
             assert_eq!(model.phase, Phase::Unsupported(status));
         }
         // Any other failure keeps the host's words and is no reason to hide the groups.
-        let fake = serve(vec![(403, r#"{"error":{"code":"desktop_only","message":"Turn on Full control for PC."}}"#)]);
+        let fake = serve(vec![(403, r#"{"error":{"code":"desktop_only","message":"Only a phone or a desktop app paired with Studio can do this."}}"#)]);
         let client = Client::new(&fake.url, Some("t".into()));
-        assert_eq!(PagesHost::agent_setup(&client), Err(AgentSetupError::Failed("Turn on Full control for PC.".into())));
+        assert_eq!(PagesHost::agent_setup(&client), Err(AgentSetupError::Failed("Only a phone or a desktop app paired with Studio can do this.".into())));
     }
 
     #[test]

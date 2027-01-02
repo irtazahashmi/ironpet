@@ -1,7 +1,7 @@
 //! The voice agent that controls the Mac. The server runs it and publishes a view after each change. This module reads that view and
 //! decides what the desktop app draws: the avatar, the card with its buttons, the marker where the agent acts and the label. It also
 //! has the requests the shortcut, the card and the x send. The server is a Mac, Windows or Linux computer with the agent on. A phone or a
-//! device without Full control gets 403, and the app then shows nothing.
+//! device the server refuses gets 403, and the app then shows nothing.
 
 use serde::Deserialize;
 use serde_json::json;

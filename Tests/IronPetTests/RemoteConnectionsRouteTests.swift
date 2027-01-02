@@ -56,7 +56,7 @@ final class RemoteConnectionsRouteTests: XCTestCase {
     private let serverLog = Log()
     private let spawner = Spawns()
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
 
     override func setUp() async throws {
         TestMemory.isolate()
@@ -103,7 +103,7 @@ final class RemoteConnectionsRouteTests: XCTestCase {
         h.controller.server!.composioRedirect = { stub }
         try await h.start()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch(name: "Watch")
     }
 
     override func tearDown() async throws {
@@ -133,7 +133,7 @@ final class RemoteConnectionsRouteTests: XCTestCase {
         for (method, path) in [("GET", "/v1/connections"), ("POST", "/v1/connections/apps/notion/connect"), ("GET", "/v1/connections/sign-ins/x"),
                                ("DELETE", "/v1/connections/sign-ins/x"), ("POST", "/v1/connections/custom/test"), ("POST", "/v1/connections/custom"),
                                ("PUT", "/v1/connections/custom/x"), ("PATCH", "/v1/connections/x"), ("DELETE", "/v1/connections/x")] {
-            let reply = try await call(method, path, as: phone, ["GET", "DELETE"].contains(method) ? nil : ["name": "x", "enabled": true])
+            let reply = try await call(method, path, as: watch, ["GET", "DELETE"].contains(method) ? nil : ["name": "x", "enabled": true])
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
             XCTAssertEqual((reply.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
         }

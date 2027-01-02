@@ -5,7 +5,7 @@ import XCTest
 /// and a connection that drops mid-request (S7).
 @MainActor
 final class VoiceAgentOwnerTests: XCTestCase {
-    private func device(_ id: String, kind: SyncPeerKind = .windows, scopes: Set<String> = [RemoteScope.desktop], local: Bool = false) -> RemoteDevice {
+    private func device(_ id: String, kind: SyncPeerKind = .windows, scopes: Set<String> = [], local: Bool = false) -> RemoteDevice {
         RemoteDevice(id: id, name: "Device \(id)", created: Date(), scopes: scopes, kind: kind, localPairing: local)
     }
 
@@ -17,8 +17,8 @@ final class VoiceAgentOwnerTests: XCTestCase {
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(same, local: true, channelOpen: false), .sameMachine)
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(remote, local: false, channelOpen: true), .remote)
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(remote, local: false, channelOpen: false), .refused, "no open tool channel")
-        XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(device("c", scopes: []), local: false, channelOpen: true), .refused, "no Full control")
-        XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(device("d", kind: .phone), local: false, channelOpen: true), .refused, "a phone never passes")
+        XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(device("d", kind: .phone), local: false, channelOpen: true), .refused, "a phone never passes, even with an open /v1/phone-tools channel")
+        XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(device("w", kind: .watch), local: false, channelOpen: true), .refused)
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(device("e", kind: .mac), local: false, channelOpen: true), .refused)
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(device("f", kind: .phone, local: true), local: true, channelOpen: true), .refused)
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(nil, local: true, channelOpen: true), .refused)
@@ -42,7 +42,7 @@ final class VoiceAgentOwnerTests: XCTestCase {
         XCTAssertEqual(access(device("p", kind: .phone), local: false, open: true), .refused)
         XCTAssertEqual(access(device("b"), local: false, open: true), .remote, "another computer still passes with its channel")
         XCTAssertEqual(access(device("b"), local: false, open: false), .refused)
-        XCTAssertEqual(access(same, local: false, open: true), .refused, "a request that did not come in on the loopback listener")
+        XCTAssertEqual(access(same, local: false, open: true), .remote, "the kind and the open channel decide, not the listener")
         XCTAssertEqual(RemoteDesktopHost.voiceAgentAccess(same, local: true, channelOpen: false), .sameMachine, "a Mac server keeps its adapters")
     }
 

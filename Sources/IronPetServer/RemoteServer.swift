@@ -67,7 +67,7 @@ struct RemoteGate: RouterMiddleware {
         switch service.authenticate(authorization: request.headers[.authorization], origin: request.headers[.xForwardedFor]) {
         case .device(let device):
             context.device = device
-            // `desktopOnly()` names the device and this computer in its message.
+            // `desktopOnly()` names this computer in its message.
             let caller = RemoteDesktopHost.Caller(device: device.name, server: service.hostName())
             return try await RemoteDesktopHost.$caller.withValue(caller) { try await next(request, context) }
         case .unauthorized:
@@ -410,7 +410,7 @@ package final class RemoteServer {
                 let me = context.device?.id
                 var list: [String: Any] = ["devices": self.service.store.devices().map { device -> [String: Any] in
                     var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
-                                              "full_control": device.has(RemoteScope.desktop), "this_device": device.id == me]
+                                              "full_control": Self.fullControl(device), "this_device": device.id == me]
                     if let seen = device.lastSeen { row["last_seen"] = ISO8601Formats.string(from: seen) }
                     row["created"] = ISO8601Formats.string(from: device.created)
                     if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
@@ -535,28 +535,27 @@ package final class RemoteServer {
                 return ["id": id, "screen": enabled]
             }
         }
-        // Full control for a desktop app on another computer. A desktop app that holds it, or the one on this computer, may set it, but not
-        // for its own device. A phone, a watch or a Mac cannot hold it (400).
+        // Kept for an old desktop app, which still calls it. Every paired phone and desktop app has full control, so this changes nothing and
+        // answers `full_control: true`. The checks stay: not for the caller's own device (400), an unknown id is 404, a watch or a Mac is 400.
         router.put("/v1/devices/:id/full-control") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { host in
                 try host.requireDesktop()
                 guard id != context.device?.id else { throw RemoteFailure.invalid("that is this app's own device") }
-                guard let granted = body["granted"] as? Bool else { throw RemoteFailure.invalid("granted must be true or false") }
+                guard body["granted"] is Bool else { throw RemoteFailure.invalid("granted must be true or false") }
                 guard let device = self.service.store.devices().first(where: { $0.id == id }) else {
                     throw RemoteFailure(status: 404, code: "not_found", message: "no such device")
                 }
-                guard device.kind == .windows else { throw RemoteFailure.invalid("only a desktop app can hold Full control") }
-                guard self.service.setFullControlAccess(id, granted: granted) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
-                return ["id": id, "full_control": granted]
+                guard Self.fullControl(device) else { throw RemoteFailure.invalid("only a phone or a desktop app has full control") }
+                return ["id": id, "full_control": true]
             }
         }
         router.get("/v1/devices/me") { _, context -> Response in
             guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
             var object = Self.describe(device)
             // What the caller may do here, so a desktop app can explain a refusal. Both are read from the store for this request.
-            object["full_control"] = device.has(RemoteScope.desktop)
+            object["full_control"] = Self.fullControl(device)
             object["same_machine"] = RemoteDesktopHost.isSameMachineDesktop(device, local: context.local)
             return Self.json(200, object)
         }
@@ -767,7 +766,7 @@ package final class RemoteServer {
 
     /// The device's `screen` scope (403) and its hourly limit (429). Nil when the call may go on.
     private func screenGate(_ device: RemoteDevice, _ context: RemoteContext) -> Response? {
-        // The desktop app on the server's own computer and one with Full control need no grant. A phone needs the Screen text scope.
+        // A paired phone or desktop app needs no grant. A watch needs the Screen text scope.
         switch service.authorizeScreen(device, implicit: RemoteDesktopHost.isLocalDesktop(device, local: context.local)) {
         case .forbidden: return Self.error(403, "forbidden", "This device may not read the screen. Turn on Screen text for it in Settings → Devices on the Mac.")
         case .limited(let seconds): return Self.limited(seconds)
@@ -864,7 +863,7 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { try RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).resume(id) }
         }
-        // The Mac's Approve and Reject buttons, for the desktop app on this computer and one with Full control.
+        // The Mac's Approve and Reject buttons, for a paired phone or desktop app.
         router.post("/v1/automations/:id/approve") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { host in
@@ -1118,14 +1117,9 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in
                 guard RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) else {
-                    do {
-                        return try await RemotePhoneSettings(api: api).patch(body)
-                    } catch let failure as RemoteFailure where failure.status == 403 && context.device?.kind == .windows {
-                        // A desktop app without Full control gets the answer for the desktop routes, not one that blames a phone.
-                        throw RemoteDesktopHost.desktopOnly()
-                    }
+                    return try await RemotePhoneSettings(api: api).patch(body)
                 }
-                // The desktop app may set the phone's keys and the Mac's own pages' keys. Nothing is written when one is wrong.
+                // A paired phone or desktop app may set the phone's keys and the Mac's own pages' keys. Nothing is written when one is wrong.
                 guard !body.isEmpty else { throw RemoteFailure.invalid("the patch is empty") }
                 try RemoteDesktopHost(api: api, desktop: true, sameMachine: RemoteDesktopHost.isSameMachineDesktop(context.device, local: context.local)).checkDesktopPatch(body)
                 let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
@@ -1140,7 +1134,7 @@ package final class RemoteServer {
             }
         }
         addDesktopHostRoutes(to: router)
-        // The server process's own folder permissions, for the desktop app on this computer and one with Full control.
+        // The server process's own folder permissions, for a paired phone or desktop app.
         router.get("/v1/settings/permissions") { [self] _, context in
             await self.desktopHost(context) { host in
                 try host.requireDesktop()
@@ -2333,6 +2327,9 @@ package final class RemoteServer {
         if let part = event.part { object["part"] = part }
         return object
     }
+
+    /// `full_control` on the wire: true for a paired phone or desktop app, false for a watch or a Mac sync peer. Old desktop apps read it.
+    nonisolated static func fullControl(_ device: RemoteDevice) -> Bool { device.kind == .phone || device.kind == .windows }
 
     private nonisolated static func describe(_ device: RemoteDevice) -> [String: Any] {
         var object: [String: Any] = ["id": device.id, "name": device.name, "created": ISO8601Formats.string(from: device.created)]

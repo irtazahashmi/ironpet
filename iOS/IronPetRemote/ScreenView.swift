@@ -45,9 +45,9 @@ struct ScreenView: View {
     @ViewBuilder private var content: some View {
         if model.forbidden {
             ContentUnavailableView {
-                Label("Screen text is off for this phone", systemImage: SharedSymbols.approval)
+                Label("This server does not share screen text with this phone", systemImage: SharedSymbols.approval)
             } description: {
-                Text("On the Mac, open Settings, then Devices, and turn on Screen text for this phone.")
+                Text("The server refused the request. Update ironpet on the server, then check again.")
             } actions: {
                 Button("Check again") { Task { await model.refresh() } }.accessibilityIdentifier("screen-check-again")
             }

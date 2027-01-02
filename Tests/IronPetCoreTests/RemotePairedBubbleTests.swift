@@ -18,10 +18,13 @@ final class RemotePairedBubbleTests: XCTestCase {
         XCTAssertEqual(removed, 1)
     }
 
-    func testTheNoticeOfADesktopAppSaysItHasFullControl() {
+    func testTheNoticeOfAPhoneAndOfADesktopAppBothSayTheyHaveFullAccess() {
         let device = RemoteDevice(id: "d2", name: "Office PC", created: Date(), kind: .windows)
         let draft = BubbleBuilders.remotePairedBubble(device, machine: "Studio Mac", remove: {})
-        XCTAssertTrue(draft.body?.contains("Full control") ?? false)
+        XCTAssertEqual(draft.body, "It paired with a pairing code and has full access to ironpet on this server. Remove it if you did not pair it yourself.")
+        let phone = BubbleBuilders.remotePairedBubble(RemoteDevice(id: "d4", name: "P", created: Date()), machine: "M", remove: {})
+        XCTAssertEqual(phone.body, draft.body)
+        XCTAssertFalse((draft.body ?? "").contains("Full control"))
         XCTAssertNotEqual(draft.symbol, BubbleBuilders.remotePairedBubble(RemoteDevice(id: "d3", name: "P", created: Date()), machine: "M", remove: {}).symbol)
     }
 }

@@ -4,8 +4,8 @@ import XCTest
 @testable import IronPetCore
 @testable import IronPetServer
 
-/// A valid code is enough for a phone or a desktop app, over the real listener: no Allow, Full control for a desktop app, nothing for a
-/// phone, and a notice with Remove for every device that paired over the network.
+/// A valid code is enough for a phone or a desktop app, over the real listener: no Allow, and full access for a phone and a desktop
+/// app alike. Each device that paired over the network leaves a notice with Remove.
 @MainActor
 final class RemoteCodePairingServerTests: XCTestCase {
     private var h: RemoteServerHarness!
@@ -56,10 +56,9 @@ final class RemoteCodePairingServerTests: XCTestCase {
         let phone = try await h.pairDevice(name: "Ana's iPhone", headers: network)
         XCTAssertEqual(try XCTUnwrap(h.service.devices.first { $0.id == phone.deviceID }).scopes, [])
         let screen = try await h.request("GET", "/v1/screen/recent", token: phone.token, headers: network)
-        XCTAssertEqual(screen.status, 403)
+        XCTAssertNotEqual(screen.status, 403)
         let prompt = try await h.request("PUT", "/v1/prompts/memory-instructions", token: phone.token, body: ["text": "x"], headers: network)
-        XCTAssertEqual(prompt.status, 403)
-        XCTAssertEqual((prompt.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
+        XCTAssertEqual(prompt.status, 200, "full access rests on the kind, not on a scope")
         let claimed = try await h.pairDevice(name: "Phone as PC", extra: ["device_kind": "windows"], headers: network)
         let claimedSave = try await h.request("PUT", "/v1/prompts/memory-instructions", token: claimed.token, body: ["text": "x"], headers: network)
         XCTAssertEqual(claimedSave.status, 200, "the kind is what the client says, so a valid code makes a desktop app of it")
@@ -67,14 +66,17 @@ final class RemoteCodePairingServerTests: XCTestCase {
 
     // MARK: S7
 
-    func testADeviceThatPairedOverTheNetworkGetsANoticeWithRemoveForDesktopAppsOnly() async throws {
+    func testADeviceThatPairedOverTheNetworkGetsANoticeWithRemoveForPairedPhonesAndDesktopApps() async throws {
         let far = try await h.pairDevice(name: "Far PC", extra: ["device_kind": "windows"], headers: network)
         let phone = try await h.pairDevice(name: "Ana's iPhone", headers: network)
         let name = h.service.hostName()
         let forPhone = try await bubble(noticeID(phone.deviceID), as: phone.token, network: true)
         XCTAssertEqual(titles(forPhone).title, "Ana's iPhone paired with \(name)")
-        XCTAssertEqual(titles(forPhone).actions, [], "a phone sees the notice without the button")
-        for (who, token, remote) in [("Mac", local, false), ("same-computer desktop", local, false), ("Full control desktop", far.token, true)] {
+        XCTAssertEqual(titles(forPhone).actions, ["Remove"], "a paired phone sees the notice with the button")
+        let watch = try h.addWatch()
+        let watchView = try await bubble(noticeID(phone.deviceID), as: watch, network: false)
+        XCTAssertEqual(titles(watchView).actions, [], "a watch sees the text without the button")
+        for (who, token, remote) in [("Mac", local, false), ("same-computer desktop", local, false), ("far desktop", far.token, true)] {
             let notice = try await bubble(noticeID(phone.deviceID), as: token, network: remote)
             XCTAssertEqual(titles(notice).actions, ["Remove"], who)
         }
@@ -85,8 +87,8 @@ final class RemoteCodePairingServerTests: XCTestCase {
         XCTAssertFalse(h.service.devices.contains { $0.id == phone.deviceID })
         let after = try await h.request("GET", "/v1/devices/me", token: phone.token, headers: network)
         XCTAssertEqual(after.status, 401)
-        let phoneRemove = try await h.request("POST", "/v1/bubbles/\(noticeID(far.deviceID))/actions/remove", token: phone.token, body: [:], headers: network)
-        XCTAssertNotEqual(phoneRemove.status, 200)
+        let watchRemove = try await h.request("POST", "/v1/bubbles/\(noticeID(far.deviceID))/actions/remove", token: watch, body: [:])
+        XCTAssertNotEqual(watchRemove.status, 200)
         XCTAssertTrue(h.service.devices.contains { $0.id == far.deviceID })
     }
 

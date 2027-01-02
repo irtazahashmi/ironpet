@@ -1,5 +1,4 @@
-//! Which server this app uses: its name and address, whether it answers, whether this app has Full control there, how a refusal of a
-//! desktop-only route reads, and how the app switches to another server. No GUI code.
+//! Which server this app uses: its name and address, whether it answers, how a refusal of a desktop-only route reads, and how the app switches to another server. No GUI code.
 
 use std::time::Duration;
 
@@ -13,7 +12,8 @@ use crate::pairing::{request_pairing, revoke_unsaved, LinkError, PairError, Pair
 pub struct DeviceMe {
     #[serde(default)]
     pub name: String,
-    /// This device holds Full control on the server.
+    /// The server counts this device as a phone or a desktop app, which has full access. A server that predates this rule sends true only
+    /// for a desktop app that the user granted access, so the app keeps reading it to stay correct against an older server.
     #[serde(default)]
     pub full_control: bool,
     /// This app is on the server's own computer, so it needs no grant.
@@ -22,7 +22,8 @@ pub struct DeviceMe {
 }
 
 impl DeviceMe {
-    /// This app may do what the desktop app on the server's own computer does: it is on that computer, or it holds Full control.
+    /// This app may do what the desktop app on the server's own computer does: it is on that computer, or the server says it has full control
+    /// (every paired desktop app, on a current server).
     pub fn may_act(&self) -> bool {
         self.same_machine || self.full_control
     }
@@ -37,7 +38,7 @@ pub fn refusal_text(error: &ClientError) -> Option<String> {
     let message = message.trim();
     match code.as_str() {
         "desktop_only" if !message.is_empty() => Some(message.to_string()),
-        "desktop_only" => Some("Turn on Full control for this device in ironpet Settings \u{2192} Devices on the server to do this.".into()),
+        "desktop_only" => Some("The server refused this. Update ironpet on the server.".into()),
         "server_computer_only" if !message.is_empty() => Some(message.to_string()),
         "server_computer_only" => Some("This can only be done on the computer that runs the ironpet server.".into()),
         _ => None,
@@ -59,8 +60,7 @@ pub struct StatusRow {
     pub tone: Tone,
 }
 
-/// What Settings shows about the paired server. `reachable` and the Full control state stay unknown until the first answer, and an
-/// unreachable server keeps the last Full control state it gave.
+/// What Settings shows about the paired server. `reachable` stays unknown until the first answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerStatus {
     pub name: String,
@@ -70,7 +70,6 @@ pub struct ServerStatus {
     pub reachable: Option<bool>,
     /// Why the server did not answer.
     pub detail: Option<String>,
-    pub full_control: Option<bool>,
     pub same_machine: Option<bool>,
 }
 
@@ -87,7 +86,6 @@ impl ServerStatus {
             same_computer: crate::pairing::is_loopback_url(address),
             reachable: None,
             detail: None,
-            full_control: None,
             same_machine: None,
         }
     }
@@ -105,7 +103,6 @@ impl ServerStatus {
             Ok(me) => {
                 self.reachable = Some(true);
                 self.detail = None;
-                self.full_control = Some(me.full_control);
                 self.same_machine = Some(me.same_machine);
             }
             // The server answered, so it is up. It no longer knows this app.
@@ -120,13 +117,6 @@ impl ServerStatus {
         }
     }
 
-    /// The line under the rows when Full control is off: where to turn it on.
-    pub fn full_control_hint(&self) -> Option<String> {
-        let needed = !self.same_computer && self.same_machine != Some(true);
-        (needed && self.full_control == Some(false))
-            .then(|| format!("Turn on Full control for this device in ironpet Settings \u{2192} Devices on {}, or from a desktop app that has it.", self.name))
-    }
-
     /// The rows of the Server section.
     pub fn rows(&self) -> Vec<StatusRow> {
         let row = |label, value: String, tone| StatusRow { label, value, tone };
@@ -137,21 +127,7 @@ impl ServerStatus {
             (Some(false), Some(detail)) => row("Status", format!("Not reachable. {detail}"), Tone::Warn),
             (Some(false), None) => row("Status", "Not reachable".into(), Tone::Warn),
         };
-        let full_control = if self.same_computer || self.same_machine == Some(true) {
-            row("Full control", "Not needed, this app is on the server's computer".into(), Tone::Plain)
-        } else {
-            match self.full_control {
-                Some(true) => row("Full control", "On".into(), Tone::Good),
-                Some(false) => row("Full control", "Off".into(), Tone::Warn),
-                None => row("Full control", "Unknown".into(), Tone::Plain),
-            }
-        };
-        vec![
-            row("Server", self.name.clone(), Tone::Plain),
-            row("Address", self.address.clone(), Tone::Plain),
-            status,
-            full_control,
-        ]
+        vec![row("Server", self.name.clone(), Tone::Plain), row("Address", self.address.clone(), Tone::Plain), status]
     }
 }
 
@@ -338,9 +314,9 @@ mod tests {
 
     #[test]
     fn a_desktop_only_refusal_shows_the_servers_message() {
-        let message = "Turn on Full control for Office PC in ironpet Settings \u{2192} Devices on Studio Mac to do this from another computer.";
+        let message = "Only a phone or a desktop app paired with Studio Mac can do this.";
         assert_eq!(refusal_text(&api(403, "desktop_only", message)).as_deref(), Some(message));
-        assert!(crate::client::host_message(&api(403, "desktop_only", message)).contains("Turn on Full control for Office PC"));
+        assert!(crate::client::host_message(&api(403, "desktop_only", message)).contains("paired with Studio Mac"));
     }
 
     #[test]
@@ -359,9 +335,10 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_without_a_message_still_says_where_to_turn_it_on() {
+    fn a_refusal_without_a_message_tells_the_user_to_update_the_server() {
         let text = refusal_text(&api(403, "desktop_only", "")).unwrap();
-        assert!(text.contains("Full control") && text.contains("Settings"), "{text}");
+        assert_eq!(text, "The server refused this. Update ironpet on the server.");
+        assert!(!text.contains("Full control"), "{text}");
         let text = refusal_text(&api(403, "server_computer_only", " ")).unwrap();
         assert!(text.contains("computer that runs"), "{text}");
     }
@@ -374,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn an_app_may_act_on_the_server_computer_or_with_full_control_and_otherwise_not() {
+    fn an_app_may_act_on_the_server_computer_or_when_the_server_says_it_has_full_control() {
         let me = |full_control, same_machine| DeviceMe { name: "PC".into(), full_control, same_machine };
         assert!(me(false, true).may_act());
         assert!(me(true, false).may_act());
@@ -382,41 +359,28 @@ mod tests {
     }
 
     #[test]
-    fn settings_shows_name_address_reachability_and_full_control() {
+    fn settings_shows_name_address_and_reachability_and_no_full_control_row() {
         let mut status = ServerStatus::new(&pairing("https://192.168.1.20:47800", Some("Studio Mac")));
         assert_eq!(status.rows()[2].value, "Checking\u{2026}");
         status.apply(Ok(DeviceMe { name: "Office PC".into(), full_control: false, same_machine: false }));
         let rows = status.rows();
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0], StatusRow { label: "Server", value: "Studio Mac".into(), tone: Tone::Plain });
         assert_eq!(rows[1].value, "https://192.168.1.20:47800");
         assert_eq!(rows[2], StatusRow { label: "Status", value: "Reachable".into(), tone: Tone::Good });
-        assert_eq!(rows[3].label, "Full control");
-        assert_eq!(rows[3].value, "Off");
-        let hint = status.full_control_hint().unwrap();
-        assert!(hint.contains("Full control") && hint.contains("Devices on Studio Mac"), "{hint}");
-        status.apply(Ok(DeviceMe { name: "Office PC".into(), full_control: true, same_machine: false }));
-        assert_eq!(status.rows()[3].value, "On");
-        assert_eq!(status.full_control_hint(), None);
+        assert!(rows.iter().all(|r| r.label != "Full control"));
     }
 
     #[test]
-    fn an_unreachable_server_keeps_the_last_full_control_and_says_so() {
+    fn an_unreachable_server_says_so() {
         let mut status = ServerStatus::new(&pairing("https://192.168.1.20:47800", None));
         assert_eq!(status.rows()[0].value, "https://192.168.1.20:47800");
         status.apply(Ok(DeviceMe { full_control: true, ..Default::default() }));
         status.apply(Err(ClientError::Transport("connection refused".into())));
         let rows = status.rows();
         assert!(rows[2].value.starts_with("Not reachable") && rows[2].tone == Tone::Warn, "{:?}", rows[2]);
-        assert_eq!(rows[3].value, "On");
         status.apply(Ok(DeviceMe { full_control: true, ..Default::default() }));
         assert_eq!(status.rows()[2].value, "Reachable");
-    }
-
-    #[test]
-    fn a_server_on_this_computer_needs_no_grant() {
-        let mut status = ServerStatus::new(&pairing("http://127.0.0.1:47800", Some("This PC")));
-        status.apply(Ok(DeviceMe::default()));
-        assert!(status.rows()[3].value.starts_with("Not needed"));
     }
 
     #[test]

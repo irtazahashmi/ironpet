@@ -13,7 +13,7 @@ final class RemoteAPIKeyRouteTests: XCTestCase {
     private var secrets: InMemorySecretStore!
     private var keys: APIKeys!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var composioRequests = 0
     private let secret = "sk-secret-value-123456"
 
@@ -34,7 +34,7 @@ final class RemoteAPIKeyRouteTests: XCTestCase {
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch(name: "Watch")
     }
 
     override func tearDown() async throws { await h.stop() }
@@ -60,10 +60,10 @@ final class RemoteAPIKeyRouteTests: XCTestCase {
         return try XCTUnwrap(rows(reply).first { $0["title"] as? String == title }?["id"] as? String)
     }
 
-    func testEveryRouteRefusesAPhoneAndTouchesNothing() async throws {
+    func testEveryRouteRefusesAWatchAndTouchesNothing() async throws {
         for (method, path) in [("GET", "/v1/api-keys"), ("POST", "/v1/api-keys"), ("PATCH", "/v1/api-keys/x"), ("PUT", "/v1/api-keys/x/value"),
                                ("DELETE", "/v1/api-keys/x"), ("PUT", "/v1/api-keys/selected/voice")] {
-            let reply = try await call(method, path, as: phone, ["GET", "DELETE"].contains(method) ? nil : ["title": "t", "value": "v", "id": NSNull()])
+            let reply = try await call(method, path, as: watch, ["GET", "DELETE"].contains(method) ? nil : ["title": "t", "value": "v", "id": NSNull()])
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
             XCTAssertEqual((reply.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
         }

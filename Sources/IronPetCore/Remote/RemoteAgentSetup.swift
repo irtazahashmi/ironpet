@@ -4,7 +4,7 @@ import FoundationNetworking
 #endif
 
 /// Settings, General for the desktop app: Claude Code's download and account, the built-in agent and the program each agent runs. Every
-/// route is for the desktop app on this computer or one with Full control, and acts on the host's computer. No answer holds a code, a
+/// route is for the desktop app on this computer or a paired phone or desktop app, and acts on the host's computer. No answer holds a code, a
 /// token or a verifier. A sign-in answers its state, the account's label and, for ChatGPT, the address to open.
 extension RemoteDesktopHost {
     private func agentSetupControl() throws -> any AgentSetupControl {

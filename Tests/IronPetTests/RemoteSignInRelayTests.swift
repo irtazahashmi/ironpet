@@ -102,13 +102,9 @@ final class RemoteSignInRelayTests: XCTestCase {
         let second = try await h.pairDevice(name: "Second PC", extra: ["device_kind": "windows"], headers: network)
         other = second.token
         otherID = second.deviceID
-        let plainPaired = try await h.pairDevice(name: "Plain PC", extra: ["device_kind": "windows"], headers: network)
-        plain = plainPaired.token
+        // A watch pairs through its phone and holds no full control, so it proves the refusal.
+        plain = try h.addWatch(name: "Plain Watch")
         phone = try await h.pairDevice(name: "Phone").token
-        XCTAssertTrue(h.service.setFullControlAccess(farID, granted: true))
-        XCTAssertTrue(h.service.setFullControlAccess(otherID, granted: true))
-        // A desktop app that pairs with a code holds Full control from the start, so this one has it taken away.
-        XCTAssertTrue(h.service.setFullControlAccess(plainPaired.deviceID, granted: false))
     }
 
     override func tearDown() async throws {
@@ -310,17 +306,15 @@ final class RemoteSignInRelayTests: XCTestCase {
 
     // MARK: S5
 
-    func testWithoutFullControlTheStartRoutesAndTheCallbackAreRefusedWithAMessage() async throws {
+    func testAWatchIsRefusedTheStartRoutesWithAMessageThatNamesNoSwitch() async throws {
         for (method, path, body) in [("POST", "/v1/composio/sign-in", ["redirect": page]), ("POST", "/v1/connections/apps/notion/connect", ["redirect": page]),
                                      ("POST", "/v1/connections/custom", ["name": "x", "url": "https://mcp.example.com/mcp", "auth": "oauth", "redirect": page]),
                                      ("POST", "/v1/redirects/x", ["url": page]), ("DELETE", "/v1/composio/sign-in", [:])] as [(String, String, [String: Any])] {
             let reply = try await call(method, path, as: plain, body)
             XCTAssertEqual(reply.status, 403, path)
             XCTAssertEqual(code(reply), "desktop_only", path)
-            XCTAssertTrue(message(reply).contains("Plain PC"), message(reply))
-            XCTAssertTrue(message(reply).contains("Settings → Devices"), message(reply))
-            let refused = try await call(method, path, as: phone, body, network: false)
-            XCTAssertEqual(refused.status, 403, "a phone never passes: \(path)")
+            XCTAssertFalse(message(reply).contains("Full control"), message(reply))
+            XCTAssertTrue(message(reply).contains("Only a phone or a desktop app"), message(reply))
         }
         XCTAssertTrue(api.connections.isEmpty)
         let account = try await call("GET", "/v1/composio", as: far)

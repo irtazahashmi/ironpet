@@ -14,8 +14,10 @@ final class RemoteDesktopHostTests: XCTestCase {
     private var config: ConfigStore!
     private var usageStore: UsageStore!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var desktopID = ""
+    private var watchID = ""
+    private var phone = ""
     private var phoneID = ""
 
     override func setUp() async throws {
@@ -31,6 +33,10 @@ final class RemoteDesktopHostTests: XCTestCase {
         let pc = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"])
         desktop = pc.token
         desktopID = pc.deviceID
+        let wd = RemoteDevice(id: "watch-1", name: "Watch", created: Date(), kind: .watch)
+        try h.service.store.add(wd, tokenHash: RemoteHash.hex("watch-token"))
+        watch = "watch-token"
+        watchID = wd.id
         let ph = try await h.pairDevice(name: "Phone")
         phone = ph.token
         phoneID = ph.deviceID
@@ -88,7 +94,7 @@ final class RemoteDesktopHostTests: XCTestCase {
 
     func testAPhoneGetsDesktopOnlyOnTheSessionSettingsAndTheDesktopCanSetWhereOpenGoes() async throws {
         for method in ["GET", "PUT"] {
-            let reply = try await call(method, "/v1/settings/sessions", as: phone, method == "PUT" ? ["open_in": "dev.zed.Zed"] : nil)
+            let reply = try await call(method, "/v1/settings/sessions", as: watch, method == "PUT" ? ["open_in": "dev.zed.Zed"] : nil)
             XCTAssertEqual(reply.status, 403)
             XCTAssertEqual((reply.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
         }
@@ -102,19 +108,19 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testAPhoneCannotWriteAPrompt() async throws {
-        let phoneWrite = try await call("PUT", "/v1/prompts/chat-preamble", as: phone, ["text": "x"])
+        let phoneWrite = try await call("PUT", "/v1/prompts/chat-preamble", as: watch, ["text": "x"])
         XCTAssertEqual(phoneWrite.status, 403)
         XCTAssertEqual((phoneWrite.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
-        let reset = try await call("POST", "/v1/prompts/chat-preamble/reset", as: phone)
+        let reset = try await call("POST", "/v1/prompts/chat-preamble/reset", as: watch)
         XCTAssertEqual(reset.status, 403)
-        let keep = try await call("POST", "/v1/prompts/chat-preamble/keep", as: phone)
+        let keep = try await call("POST", "/v1/prompts/chat-preamble/keep", as: watch)
         XCTAssertEqual(keep.status, 403)
-        let patchRule = try await call("PATCH", "/v1/writing-style/any", as: phone, ["enabled": false])
+        let patchRule = try await call("PATCH", "/v1/writing-style/any", as: watch, ["enabled": false])
         XCTAssertEqual(patchRule.status, 403)
     }
 
     func testThePromptsReadAndTheDesktopSavesAndResetsOne() async throws {
-        let list = try await call("GET", "/v1/prompts", as: phone)
+        let list = try await call("GET", "/v1/prompts", as: watch)
         XCTAssertEqual(list.status, 200)
         let prompts = try XCTUnwrap(list.json["prompts"] as? [[String: Any]])
         XCTAssertTrue(prompts.contains { $0["id"] as? String == "chat-preamble" })
@@ -125,12 +131,12 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(empty.status, 400)
         let reset = try await call("POST", "/v1/prompts/memory-instructions/reset", as: desktop)
         XCTAssertEqual(reset.json["state"] as? String, "standard")
-        let missing = try await call("GET", "/v1/prompts/nope", as: phone)
+        let missing = try await call("GET", "/v1/prompts/nope", as: watch)
         XCTAssertEqual(missing.status, 404)
     }
 
     func testWritingRulesAreAddedEditedSwitchedAndDeletedByTheDesktopOnly() async throws {
-        let denied = try await call("POST", "/v1/writing-style", as: phone, ["text": "Be brief."])
+        let denied = try await call("POST", "/v1/writing-style", as: watch, ["text": "Be brief."])
         XCTAssertEqual(denied.status, 403)
         let added = try await call("POST", "/v1/writing-style", as: desktop, ["text": "Be brief.", "scope": "site:example.com"])
         XCTAssertEqual(added.status, 200)
@@ -143,9 +149,9 @@ final class RemoteDesktopHostTests: XCTestCase {
         let edited = try await call("PATCH", "/v1/writing-style/\(id)", as: desktop, ["text": "Be very brief.", "enabled": false])
         XCTAssertEqual(edited.json["text"] as? String, "Be very brief.")
         XCTAssertEqual(edited.json["enabled"] as? Bool, false)
-        let listed = try await call("GET", "/v1/writing-style", as: phone)
+        let listed = try await call("GET", "/v1/writing-style", as: watch)
         XCTAssertEqual((listed.json["rules"] as? [[String: Any]])?.count, 1)
-        let phoneDelete = try await call("DELETE", "/v1/writing-style/\(id)", as: phone)
+        let phoneDelete = try await call("DELETE", "/v1/writing-style/\(id)", as: watch)
         XCTAssertEqual(phoneDelete.status, 403)
         let deleted = try await call("DELETE", "/v1/writing-style/\(id)", as: desktop)
         XCTAssertEqual(deleted.status, 200)
@@ -154,13 +160,13 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testTheJournalReadsEmptyWithoutAStoreAndRejectsABadDay() async throws {
-        h.service.store.setScope(RemoteScope.screen, granted: true, device: phoneID)
-        let days = try await call("GET", "/v1/journal/days", as: phone)
+        h.service.store.setScope(RemoteScope.screen, granted: true, device: watchID)
+        let days = try await call("GET", "/v1/journal/days", as: watch)
         XCTAssertEqual(days.status, 200)
         XCTAssertEqual((days.json["days"] as? [Any])?.count, 0)
-        let bad = try await call("GET", "/v1/journal/yesterday", as: phone)
+        let bad = try await call("GET", "/v1/journal/yesterday", as: watch)
         XCTAssertEqual(bad.status, 400)
-        let missing = try await call("GET", "/v1/journal/2026-12-01", as: phone)
+        let missing = try await call("GET", "/v1/journal/2026-12-01", as: watch)
         XCTAssertEqual(missing.status, 404)
     }
 
@@ -184,7 +190,7 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testOnlyTheDesktopLearnsWhereAutomationsJsonIs() async throws {
-        let denied = try await call("GET", "/v1/automations/file", as: phone)
+        let denied = try await call("GET", "/v1/automations/file", as: watch)
         XCTAssertEqual(denied.status, 403)
         let found = try await call("GET", "/v1/automations/file", as: desktop)
         XCTAssertEqual(found.status, 200)
@@ -207,13 +213,13 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(none.status, 404)
         let unnamed = try await call("GET", "/v1/journal/apps/icon?id=com.apple.Safari", as: desktop)
         XCTAssertEqual(unnamed.status, 404)
-        let phoneWithout = try await call("GET", "/v1/journal/apps/icon?id=com.apple.Terminal", as: phone)
+        let phoneWithout = try await call("GET", "/v1/journal/apps/icon?id=com.apple.Terminal", as: watch)
         XCTAssertEqual(phoneWithout.status, 403)
     }
 
     func testOnlyTheDesktopWritesAJournalDayAgain() async throws {
         h.api.attach(journal: JournalAPI(store: JournalStore(database: h.database)))
-        let denied = try await call("POST", "/v1/journal/2026-12-12/regenerate", as: phone, [:])
+        let denied = try await call("POST", "/v1/journal/2026-12-12/regenerate", as: watch, [:])
         XCTAssertEqual(denied.status, 403)
         let bad = try await call("POST", "/v1/journal/yesterday/regenerate", as: desktop, [:])
         XCTAssertEqual(bad.status, 400)
@@ -230,7 +236,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         func logged() -> [String] { h.api.automations.logs().map(\.automation) }
         let before = logged()
         XCTAssertFalse(before.isEmpty)
-        let denied = try await call("DELETE", "/v1/automations/logs", as: phone)
+        let denied = try await call("DELETE", "/v1/automations/logs", as: watch)
         XCTAssertEqual(denied.status, 403)
         XCTAssertEqual(logged(), before)
         let one = try await call("DELETE", "/v1/automations/logs?id=a", as: desktop)
@@ -247,9 +253,9 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testThePhoneKeepsItsShortListOfSettings() async throws {
-        let reply = try await patch(["memory": ["reflect": true]], as: phone)
+        let reply = try await patch(["memory": ["reflect": true]], as: watch)
         XCTAssertEqual(reply.status, 403)
-        let read = try await call("GET", "/v1/settings", as: phone)
+        let read = try await call("GET", "/v1/settings", as: watch)
         XCTAssertNil(read.json["memory"])
     }
 
@@ -335,7 +341,7 @@ final class RemoteDesktopHostTests: XCTestCase {
             let reply = try await patch(readOnly, as: desktop)
             XCTAssertEqual(reply.status, 403, "\(readOnly)")
         }
-        let phoneReply = try await patch(["desktopControl": ["agentModel": "x"]], as: phone)
+        let phoneReply = try await patch(["desktopControl": ["agentModel": "x"]], as: watch)
         XCTAssertEqual(phoneReply.status, 403)
         XCTAssertEqual(h.api.settings.config, before)
         let blank = try await patch(["desktopControl": ["agentModel": "", "saveFramesFolder": ""]], as: desktop)
@@ -390,7 +396,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(automations?["autoFix"] as? Bool, false)
         XCTAssertEqual(automations?["logRetentionDays"] as? Int, 30)
         XCTAssertEqual(h.api.settings.config.chat.pasteAttachmentLines, 90)
-        let denied = try await call("GET", "/v1/settings/file", as: phone)
+        let denied = try await call("GET", "/v1/settings/file", as: watch)
         XCTAssertEqual(denied.status, 403)
         let file = try await call("GET", "/v1/settings/file", as: desktop)
         XCTAssertEqual(file.status, 200)
@@ -410,7 +416,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual((rules.json["rules"] as? [[String: String]])?.count, 1)
         let wrong = try await call("PUT", "/v1/settings/project-rules", as: desktop, ["rules": "nope"])
         XCTAssertEqual(wrong.status, 400)
-        let phoneTry = try await call("PUT", "/v1/settings/project-rules", as: phone, ["rules": []])
+        let phoneTry = try await call("PUT", "/v1/settings/project-rules", as: watch, ["rules": []])
         XCTAssertEqual(phoneTry.status, 403)
         let got = try await call("GET", "/v1/settings", as: desktop)
         XCTAssertEqual(((got.json["review"] as? [String: Any])?["projectRules"] as? [[String: String]])?.first?["project"], "Acme")
@@ -438,7 +444,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         }
         let wake = try await call("PATCH", "/v1/settings", as: desktop, ["voiceMode": ["wakeWord": true]])
         XCTAssertEqual(wake.status, 403, "Hey Ghost is not a desktop key until the desktop can hear it")
-        let phone = try await call("PATCH", "/v1/settings", as: phone, ["voiceMode": ["silenceSeconds": 20]])
+        let phone = try await call("PATCH", "/v1/settings", as: watch, ["voiceMode": ["silenceSeconds": 20]])
         XCTAssertEqual(phone.status, 403)
     }
 
@@ -478,12 +484,12 @@ final class RemoteDesktopHostTests: XCTestCase {
             XCTAssertEqual(refused.status, 400, "\(bad)")
         }
         XCTAssertEqual(h.api.settings.config.replyDraft, Config.ReplyDraft())
-        let phone = try await call("PATCH", "/v1/settings", as: phone, ["replyDraft": ["agent": "codex"]])
+        let phone = try await call("PATCH", "/v1/settings", as: watch, ["replyDraft": ["agent": "codex"]])
         XCTAssertEqual(phone.status, 403)
     }
 
     func testThePairingRouteRevokeAndRevokeOthers() async throws {
-        let denied = try await call("POST", "/v1/devices/pairing", as: phone)
+        let denied = try await call("POST", "/v1/devices/pairing", as: watch)
         XCTAssertEqual(denied.status, 403)
         let made = try await call("POST", "/v1/devices/pairing", as: desktop)
         XCTAssertEqual(made.status, 200)
@@ -499,11 +505,11 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(unconfirmed.status, 400)
         let others = try await call("POST", "/v1/devices/revoke-others", as: desktop, ["confirm": true])
         XCTAssertEqual(others.status, 200)
-        XCTAssertEqual(others.json["revoked"] as? Int, 1)
+        XCTAssertEqual(others.json["revoked"] as? Int, 2, "the watch and the phone")
         let list = try await call("GET", "/v1/devices", as: desktop)
         XCTAssertEqual((list.json["devices"] as? [[String: Any]])?.map { $0["id"] as? String }, [desktopID])
         XCTAssertNotNil((list.json["devices"] as? [[String: Any]])?.first?["created"])
-        let gone = try await call("GET", "/v1/devices/me", as: phone)
+        let gone = try await call("GET", "/v1/devices/me", as: watch)
         XCTAssertEqual(gone.status, 401)
     }
 
@@ -517,7 +523,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         let options = try XCTUnwrap(state.json["keep_options"] as? [[String: String]])
         XCTAssertEqual(options.map { $0["id"] }, ["7", "30", "90", "forever"])
         XCTAssertEqual(options.last?["label"], "Forever")
-        let phoneRead = try await call("GET", "/v1/settings/meetings", as: phone)
+        let phoneRead = try await call("GET", "/v1/settings/meetings", as: watch)
         XCTAssertEqual(phoneRead.status, 403)
 
         let noDatabase = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: desktop, ["value": "7"])
@@ -528,7 +534,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(saved.json["keep_recordings"] as? String, "7")
         let bad = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: desktop, ["value": "365"])
         XCTAssertEqual(bad.status, 400)
-        let phoneWrite = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: phone, ["value": "90"])
+        let phoneWrite = try await call("PUT", "/v1/settings/meetings/keep-recordings", as: watch, ["value": "90"])
         XCTAssertEqual(phoneWrite.status, 403)
         let again = try await call("GET", "/v1/settings/meetings", as: desktop)
         XCTAssertEqual(again.json["keep_recordings"] as? String, "7")
@@ -555,7 +561,7 @@ final class RemoteDesktopHostTests: XCTestCase {
                                      ("PATCH", "/v1/settings/meetings/voices/v1", ["name": "Sam"]),
                                      ("DELETE", "/v1/settings/meetings/voices/v1", [:]),
                                      ("POST", "/v1/settings/meetings/voices/forget-all", ["confirm": true])] {
-            let denied = try await call(method, path, as: phone, body.isEmpty ? nil : body)
+            let denied = try await call(method, path, as: watch, body.isEmpty ? nil : body)
             XCTAssertEqual(denied.status, 403, "\(method) \(path)")
         }
     }
@@ -588,7 +594,7 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
     func testShortCodeJobHostAndMacPairingRoutes() async throws {
-        let denied = try await call("POST", "/v1/devices/short-code", as: phone, ["code": "123456"])
+        let denied = try await call("POST", "/v1/devices/short-code", as: watch, ["code": "123456"])
         XCTAssertEqual(denied.status, 403)
         let wrong = try await call("POST", "/v1/devices/short-code", as: desktop, ["code": "123456"])
         XCTAssertEqual(wrong.status, 200)
@@ -600,12 +606,12 @@ final class RemoteDesktopHostTests: XCTestCase {
         let jobs = try await call("GET", "/v1/settings/job-host", as: desktop)
         XCTAssertEqual(jobs.status, 503, "the test host has no job host")
         XCTAssertTrue(((jobs.json["error"] as? [String: Any])?["message"] as? String ?? "").contains("is not available on this host"))
-        let jobsPhone = try await call("PUT", "/v1/settings/job-host", as: phone, ["node": "n"])
+        let jobsPhone = try await call("PUT", "/v1/settings/job-host", as: watch, ["node": "n"])
         XCTAssertEqual(jobsPhone.status, 403)
 
         let noSync = try await call("POST", "/v1/devices/pair-mac", as: desktop, ["link": "ironpet://pair?u=https://10.0.0.2:1&c=x"])
         XCTAssertEqual(noSync.status, 503)
-        let phonePair = try await call("POST", "/v1/devices/pair-mac", as: phone, ["link": "x"])
+        let phonePair = try await call("POST", "/v1/devices/pair-mac", as: watch, ["link": "x"])
         XCTAssertEqual(phonePair.status, 403)
     }
 
@@ -654,24 +660,21 @@ final class RemoteDesktopHostTests: XCTestCase {
         for word in ["apikey", "api_key", "token", "password", "secret"] { XCTAssertFalse(text.contains(word), word) }
     }
 
-    func testTheJournalNeedsTheScreenScopeButTheLocalDesktopHasItImplicitly() async throws {
+    func testTheJournalNeedsTheScreenScopeOnlyForAWatch() async throws {
         let owner = try await call("GET", "/v1/journal/days", as: desktop)
         XCTAssertEqual(owner.status, 200)
-        // A desktop app that paired with a code holds Full control, which includes screen text, wherever it calls from. A device that lost it
-        // is a stranger through a front.
+        // A paired desktop app and a paired phone read screen text with no scope, wherever they call from. A watch needs the scope.
         let forwarded = try await call("GET", "/v1/journal/days", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
         XCTAssertEqual(forwarded.status, 200)
-        h.service.setFullControlAccess(desktopID, granted: false)
-        let withoutIt = try await call("GET", "/v1/journal/days", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
-        XCTAssertEqual(withoutIt.status, 403)
-        h.service.setFullControlAccess(desktopID, granted: true)
-        let one = try await call("GET", "/v1/journal/2026-12-12", as: phone)
+        let phoneRead = try await call("GET", "/v1/journal/days", as: phone, headers: ["X-Forwarded-For": "100.64.0.9"])
+        XCTAssertEqual(phoneRead.status, 200)
+        let one = try await call("GET", "/v1/journal/2026-12-12", as: watch)
         XCTAssertEqual(one.status, 403)
-        h.service.store.setScope(RemoteScope.screen, granted: true, device: phoneID)
-        let allowed = try await call("GET", "/v1/journal/days", as: phone)
+        h.service.store.setScope(RemoteScope.screen, granted: true, device: watchID)
+        let allowed = try await call("GET", "/v1/journal/days", as: watch)
         XCTAssertEqual(allowed.status, 200)
-        h.service.store.setScope(RemoteScope.screen, granted: false, device: phoneID)
-        let taken = try await call("GET", "/v1/journal/days", as: phone)
+        h.service.store.setScope(RemoteScope.screen, granted: false, device: watchID)
+        let taken = try await call("GET", "/v1/journal/days", as: watch)
         XCTAssertEqual(taken.status, 403)
     }
 
@@ -681,7 +684,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertTrue(code == "desktop_only" || code == "mac_only", "\(String(describing: code))", file: file, line: line)
     }
 
-    func testAWindowsDevicePairedThroughAFrontHasFullControlButIsNotTheDesktopOnThisComputer() async throws {
+    func testAWindowsDevicePairedThroughAFrontHasFullAccessButIsNotTheDesktopOnThisComputer() async throws {
         let front = try await h.pairDevice(name: "Front PC", extra: ["device_kind": "windows"], headers: ["X-Forwarded-For": "100.64.0.9"])
         let saved = try await call("PUT", "/v1/prompts/memory-instructions", as: front.token, ["text": "x"])
         XCTAssertEqual(saved.status, 200)
@@ -692,30 +695,14 @@ final class RemoteDesktopHostTests: XCTestCase {
         let pairing = try await call("POST", "/v1/devices/pairing", as: front.token)
         XCTAssertEqual(pairing.status, 403)
         XCTAssertEqual((pairing.json["error"] as? [String: Any])?["code"] as? String, "server_computer_only")
-        // Without Full control its settings go the phone's way: a key only the desktop may set is refused, and a read has no desktop sections.
-        h.service.setFullControlAccess(front.deviceID, granted: false)
-        assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: front.token, ["text": "x"]))
-        assertDesktopOnly(try await call("POST", "/v1/memory/forget-all", as: front.token, ["confirm": true]))
-        assertDesktopOnly(try await call("GET", "/v1/composio", as: front.token))
-        assertDesktopOnly(try await call("POST", "/v1/chat/runtime", as: front.token, ["action": "decline"]))
-        let patch = try await call("PATCH", "/v1/settings", as: front.token, ["journal": ["retentionDays": 3]])
-        XCTAssertNotEqual(patch.status, 200)
-        let read = try await call("GET", "/v1/settings", as: front.token)
-        XCTAssertNil(read.json["memory"])
     }
 
-    func testAForwardedRequestFromTheLocalDesktopKeepsFullControlButLosesTheSameComputerRoutes() async throws {
+    func testAForwardedRequestFromTheLocalDesktopKeepsItsAccessButLosesTheSameComputerRoutes() async throws {
         let front = ["X-Forwarded-For": "100.64.0.9"]
         let forwarded = try await call("PUT", "/v1/prompts/memory-instructions", as: desktop, ["text": "x"], headers: front)
-        XCTAssertEqual(forwarded.status, 200, "it holds Full control from its pairing")
+        XCTAssertEqual(forwarded.status, 200, "pairing admitted it")
         let pairing = try await call("POST", "/v1/devices/pairing", as: desktop, headers: front)
         XCTAssertEqual(pairing.status, 403)
-        // Without Full control a forwarded request is a stranger's.
-        h.service.setFullControlAccess(desktopID, granted: false)
-        assertDesktopOnly(try await call("PUT", "/v1/prompts/memory-instructions", as: desktop, ["text": "x"], headers: front))
-        assertDesktopOnly(try await call("POST", "/v1/chat/runtime", as: desktop, ["action": "decline"], headers: front))
-        let read = try await call("GET", "/v1/settings", as: desktop, headers: ["Forwarded": "for=100.64.0.9"])
-        XCTAssertNil(read.json["memory"])
         // The same device and calls without a forwarded origin work.
         let saved = try await call("PUT", "/v1/prompts/memory-instructions", as: desktop, ["text": "Remember little."])
         XCTAssertEqual(saved.status, 200)
@@ -786,45 +773,35 @@ final class RemoteDesktopHostTests: XCTestCase {
         XCTAssertEqual(host.calls, ["view work", "click work h0", "back work", "answer work", "close work", "approve work", "deny work"])
     }
 
-    func testAForwardedDashboardRequestOfADeviceWithoutFullControlIsNeverRelayed() async throws {
+    func testAWatchsDashboardRequestIsNeverRelayedButAPhoneAndADesktopAppRelayFromAnywhere() async throws {
         let host = try hostedElsewhere()
-        // A desktop app that paired with a code holds Full control and relays from anywhere. One without it is a stranger.
-        h.service.setFullControlAccess(desktopID, granted: false)
-        let view = try await call("GET", "/v1/dashboards/work/view", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
+        let forwarded = ["X-Forwarded-For": "100.64.0.9"]
+        let view = try await call("GET", "/v1/dashboards/work/view", as: watch, headers: forwarded)
         XCTAssertEqual(view.json["notice"] as? String, "Runs on Mac A, not reachable")
-        _ = try await dashboardCalls(as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
-        _ = try await dashboardCalls(as: phone, headers: ["Forwarded": "for=100.64.0.9"])
-        XCTAssertEqual(host.calls, [], "nothing reaches Mac A")
-        let front = try await viaFront("GET", "/v1/dashboards/work/view", token: desktop)
-        XCTAssertEqual(front.json["notice"] as? String, "Runs on Mac A, not reachable", "the front listener counts as forwarded")
-        _ = try await viaFront("POST", "/v1/dashboards/work/click", token: desktop, ["handler": "h0"])
-        XCTAssertEqual(host.calls, [])
+        _ = try await dashboardCalls(as: watch, headers: ["Forwarded": "for=100.64.0.9"])
+        _ = try await dashboardCalls(as: watch)
+        XCTAssertEqual(host.calls, [], "nothing of a watch reaches Mac A")
+        _ = try await dashboardCalls(as: phone, headers: forwarded)
+        XCTAssertEqual(host.calls.count, 7, "a phone relays like a paired desktop app")
+        _ = try await viaFront("GET", "/v1/dashboards/work/view", token: desktop)
+        XCTAssertEqual(host.calls.count, 8)
     }
 
-    func testAPhoneOverLoopbackWithNoForwardedHeaderIsNotRelayed() async throws {
+    func testARequestFromANonLoopbackAddressIsNeverRelayedForAWatch() async throws {
         let host = try hostedElsewhere()
-        let view = try await call("GET", "/v1/dashboards/work/view", as: phone)
-        XCTAssertEqual(view.json["notice"] as? String, "Runs on Mac A, not reachable")
-        _ = try await dashboardCalls(as: phone)
-        XCTAssertEqual(host.calls, [], "only the local desktop app relays, not a phone on the same machine")
-    }
-
-    func testARequestFromANonLoopbackAddressIsNeverRelayedWithoutFullControl() async throws {
-        let host = try hostedElsewhere()
-        h.service.setFullControlAccess(desktopID, granted: false)
         let router = try XCTUnwrap(h.controller.server).makeRouter()
         var fields = HTTPFields()
-        fields.append(HTTPField(name: .authorization, value: "Bearer \(desktop)"))
+        fields.append(HTTPField(name: .authorization, value: "Bearer \(watch)"))
         fields.append(HTTPField(name: .contentType, value: "application/json"))
         let get = await router.respond(Request(method: .get, target: "/v1/dashboards/work/view", headers: fields), fromLoopback: false)
         XCTAssertEqual(get.status.code, 200)
         let tap = Request(method: .post, target: "/v1/dashboards/work/click", headers: fields,
                           body: RequestBody(buffer: ByteBuffer(string: #"{"handler":"h0"}"#)))
         _ = await router.respond(tap, fromLoopback: false)
-        XCTAssertEqual(host.calls, [], "the desktop's own token from another address reaches nothing on Mac A")
-        // The same token from loopback does relay.
+        XCTAssertEqual(host.calls, [], "a watch's token from another address reaches nothing on Mac A")
+        // A watch is no desktop app, so loopback does not change that.
         _ = await router.respond(Request(method: .get, target: "/v1/dashboards/work/view", headers: fields), fromLoopback: true)
-        XCTAssertEqual(host.calls, ["view work"])
+        XCTAssertEqual(host.calls, [])
     }
 
     /// A request on the listener the bundled TLS front connects to. Its connections always count as forwarded.
@@ -842,7 +819,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         return RemoteReply(status: http.statusCode, data: data, headers: [:])
     }
 
-    func testAWindowsDevicePairedThroughTheFrontListenerHasFullControlButNeverPairedLocally() async throws {
+    func testAWindowsDevicePairedThroughTheFrontListenerHasFullAccessButNeverPairedLocally() async throws {
         let code = h.service.newPairingCode().code
         let reply = try await viaFront("POST", "/v1/pair", ["code": code, "device_name": "Phone as PC", "device_kind": "windows"])
         XCTAssertEqual(reply.status, 202)
@@ -852,15 +829,15 @@ final class RemoteDesktopHostTests: XCTestCase {
         let token = try XCTUnwrap(poll.json["token"] as? String)
         let device = try XCTUnwrap(h.service.devices.first { $0.name == "Phone as PC" })
         XCTAssertFalse(device.localPairing)
-        XCTAssertTrue(device.has(RemoteScope.desktop))
-        // On the front listener and on the direct one it holds Full control, and the routes of this computer's own desktop stay closed.
+        XCTAssertEqual(device.scopes, [])
+        // On the front listener and on the direct one it has full access, and the routes of this computer's own desktop stay closed.
         let viaFrontSave = try await viaFront("PUT", "/v1/prompts/memory-instructions", token: token, ["text": "x"])
         XCTAssertEqual(viaFrontSave.status, 200)
         let direct = try await call("PUT", "/v1/prompts/memory-instructions", as: token, ["text": "x"])
         XCTAssertEqual(direct.status, 200)
         let pairing = try await viaFront("POST", "/v1/devices/pairing", token: token)
         XCTAssertEqual(pairing.status, 403)
-        // The local desktop's own token on the front listener: every connection there is forwarded, so only its Full control counts.
+        // The local desktop's own token on the front listener: every connection there is forwarded, so only its kind counts.
         let localSave = try await viaFront("PUT", "/v1/prompts/memory-instructions", token: desktop, ["text": "x"])
         XCTAssertEqual(localSave.status, 200)
         let localPairing = try await viaFront("POST", "/v1/devices/pairing", token: desktop)
@@ -871,32 +848,33 @@ final class RemoteDesktopHostTests: XCTestCase {
         let list = try await call("GET", "/v1/devices", as: desktop)
         XCTAssertEqual(list.status, 200)
         let devices = try XCTUnwrap(list.json["devices"] as? [[String: Any]])
-        let phoneRow = try XCTUnwrap(devices.first { $0["id"] as? String == phoneID })
+        let phoneRow = try XCTUnwrap(devices.first { $0["id"] as? String == watchID })
         XCTAssertEqual(phoneRow["screen"] as? Bool, false)
         XCTAssertEqual(devices.first { $0["id"] as? String == desktopID }?["this_device"] as? Bool, true)
         XCTAssertNil(phoneRow["token"], "no secret in the list")
-        let on = try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": true])
+        let on = try await call("PUT", "/v1/devices/\(watchID)/screen", as: desktop, ["enabled": true])
         XCTAssertEqual(on.status, 200)
-        let read = try await call("GET", "/v1/journal/days", as: phone)
+        let read = try await call("GET", "/v1/journal/days", as: watch)
         XCTAssertEqual(read.status, 200)
-        let off = try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": false])
+        let off = try await call("PUT", "/v1/devices/\(watchID)/screen", as: desktop, ["enabled": false])
         XCTAssertEqual(off.json["screen"] as? Bool, false)
-        let readAgain = try await call("GET", "/v1/journal/days", as: phone)
+        let readAgain = try await call("GET", "/v1/journal/days", as: watch)
         XCTAssertEqual(readAgain.status, 403)
-        let bad = try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": "yes"])
+        let bad = try await call("PUT", "/v1/devices/\(watchID)/screen", as: desktop, ["enabled": "yes"])
         XCTAssertEqual(bad.status, 400)
         let unknown = try await call("PUT", "/v1/devices/nope/screen", as: desktop, ["enabled": true])
         XCTAssertEqual(unknown.status, 404)
     }
 
     func testOnlyADesktopAppListsDevicesAndChangesScreenText() async throws {
-        assertDesktopOnly(try await call("GET", "/v1/devices", as: phone))
-        assertDesktopOnly(try await call("PUT", "/v1/devices/\(phoneID)/screen", as: phone, ["enabled": true]))
+        assertDesktopOnly(try await call("GET", "/v1/devices", as: watch))
+        assertDesktopOnly(try await call("PUT", "/v1/devices/\(watchID)/screen", as: watch, ["enabled": true]))
         let forwarded = try await call("GET", "/v1/devices", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
-        XCTAssertEqual(forwarded.status, 200, "a desktop app that paired with a code holds Full control from anywhere")
-        h.service.setFullControlAccess(desktopID, granted: false)
-        assertDesktopOnly(try await call("GET", "/v1/devices", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"]))
-        assertDesktopOnly(try await call("PUT", "/v1/devices/\(phoneID)/screen", as: desktop, ["enabled": true], headers: ["Forwarded": "for=1.2.3.4"]))
+        XCTAssertEqual(forwarded.status, 200, "a paired desktop app has full access from anywhere")
+        let viaPhone = try await call("GET", "/v1/devices", as: phone, headers: ["X-Forwarded-For": "100.64.0.9"])
+        XCTAssertEqual(viaPhone.status, 200, "and so does a paired phone")
+        let phoneScreen = try await call("PUT", "/v1/devices/\(watchID)/screen", as: phone, ["enabled": true], headers: ["Forwarded": "for=1.2.3.4"])
+        XCTAssertEqual(phoneScreen.status, 200)
     }
 
     func testTheLoopbackTestAcceptsTheAddressesOfThisMachineOnly() {
@@ -917,7 +895,7 @@ final class RemoteComposioRouteTests: XCTestCase {
     private var config: ConfigStore!
     private var secrets: InMemorySecretStore!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var requests: [URLRequest] = []
 
     override func setUp() async throws {
@@ -936,7 +914,7 @@ final class RemoteComposioRouteTests: XCTestCase {
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch()
     }
 
     override func tearDown() async throws { await h.stop() }
@@ -949,7 +927,7 @@ final class RemoteComposioRouteTests: XCTestCase {
         for (method, path) in [("GET", "/v1/composio"), ("PUT", "/v1/composio/key"), ("DELETE", "/v1/composio"), ("POST", "/v1/composio/sign-in"),
                                ("POST", "/v1/composio/apps/gmail/connect"), ("POST", "/v1/composio/apps/gmail/disconnect"),
                                ("GET", "/v1/composio/catalog"), ("GET", "/v1/composio/search?q=gmail"), ("PUT", "/v1/settings/voice-key")] {
-            let reply = try await call(method, path, as: phone, ["PUT", "POST"].contains(method) ? ["key": "k"] : nil)
+            let reply = try await call(method, path, as: watch, ["PUT", "POST"].contains(method) ? ["key": "k"] : nil)
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
             XCTAssertEqual((reply.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
         }
@@ -1135,7 +1113,7 @@ final class RemoteDesktopActionTests: XCTestCase {
     private var config: ConfigStore!
     private var secrets: InMemorySecretStore!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var memory: EntityMemoryStore!
     private var reviews = 0
     private let notificationStore = NotificationStore(database: APITestSupport.memoryDatabase())
@@ -1166,7 +1144,7 @@ final class RemoteDesktopActionTests: XCTestCase {
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch()
     }
 
     override func tearDown() async throws {
@@ -1181,7 +1159,7 @@ final class RemoteDesktopActionTests: XCTestCase {
     func testEveryActionRefusesOtherDevices() async throws {
         for (method, path) in [("GET", "/v1/memory/export"), ("POST", "/v1/memory/forget-all"), ("POST", "/v1/journal/clear"), ("POST", "/v1/memory/cleanup"), ("GET", "/v1/memory/pages/x/details"), ("POST", "/v1/memory/pages/x/rename"), ("POST", "/v1/memory/pages/x/merge"), ("POST", "/v1/memory/user/remove"), ("POST", "/v1/memory/cleanup/apply"), ("POST", "/v1/memory/cleanup/skip"),
                                ("POST", "/v1/screen/captures/delete"), ("POST", "/v1/screen/resume"), ("POST", "/v1/inbox/review"), ("POST", "/v1/settings/voice-test")] {
-            let reply = try await call(method, path, as: phone, method == "POST" ? ["confirm": true, "page": "me", "text": "x"] : nil)
+            let reply = try await call(method, path, as: watch, method == "POST" ? ["confirm": true, "page": "me", "text": "x"] : nil)
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
         }
         XCTAssertEqual(reviews, 0)
@@ -1200,15 +1178,15 @@ final class RemoteDesktopActionTests: XCTestCase {
 
     func testAPhoneAddsAndEditsANoteAndARepeatedAddWithTheSameIDAddsOne() async throws {
         let id = "claim_0123456789ab"
-        let first = try await call("POST", "/v1/memory/facts", as: phone, ["page": "me", "text": "Likes oat milk", "id": id])
+        let first = try await call("POST", "/v1/memory/facts", as: watch, ["page": "me", "text": "Likes oat milk", "id": id])
         XCTAssertEqual(first.status, 200, String(decoding: first.data, as: UTF8.self))
-        let again = try await call("POST", "/v1/memory/facts", as: phone, ["page": "me", "text": "Likes oat milk", "id": id])
+        let again = try await call("POST", "/v1/memory/facts", as: watch, ["page": "me", "text": "Likes oat milk", "id": id])
         XCTAssertEqual(again.status, 200, String(decoding: again.data, as: UTF8.self))
         XCTAssertEqual(again.json["ref"] as? String, first.json["ref"] as? String)
-        let bad = try await call("POST", "/v1/memory/facts", as: phone, ["page": "me", "text": "Other", "id": "inbox_0123456789ab"])
+        let bad = try await call("POST", "/v1/memory/facts", as: watch, ["page": "me", "text": "Other", "id": "inbox_0123456789ab"])
         XCTAssertEqual(bad.status, 400)
         let ref = try XCTUnwrap(first.json["ref"] as? String)
-        let edited = try await call("POST", "/v1/memory/facts/\(ref)/edit", as: phone, ["text": "Likes soy milk"])
+        let edited = try await call("POST", "/v1/memory/facts/\(ref)/edit", as: watch, ["text": "Likes soy milk"])
         XCTAssertEqual(edited.status, 200, String(decoding: edited.data, as: UTF8.self))
         XCTAssertEqual(edited.json["text"] as? String, "Likes soy milk")
         let export = try await call("GET", "/v1/memory/export", as: desktop)
@@ -1239,7 +1217,7 @@ final class RemoteDesktopActionTests: XCTestCase {
 
     func testTheScreenListGivesTheNewestCapturesOneByOneToTheDesktopAndNobodyElse() async throws {
         h.api.attach(capture: TwoCaptures())
-        let denied = try await call("GET", "/v1/screen/recent", as: phone)
+        let denied = try await call("GET", "/v1/screen/recent", as: watch)
         XCTAssertEqual(denied.status, 403)
         let list = try await call("GET", "/v1/screen/recent?limit=1", as: desktop)
         XCTAssertEqual(list.status, 200, String(decoding: list.data, as: UTF8.self))
@@ -1254,7 +1232,7 @@ final class RemoteDesktopActionTests: XCTestCase {
     func testTheDesktopListsTheAppsCaptureSawAndTheRecentDraftsAndNobodyElseCan() async throws {
         h.api.attach(capture: TwoCaptures())
         for path in ["/v1/screen/apps", "/v1/writing-style/drafts"] {
-            let denied = try await call("GET", path, as: phone)
+            let denied = try await call("GET", path, as: watch)
             XCTAssertEqual(denied.status, 403, path)
         }
         let apps = try await call("GET", "/v1/screen/apps", as: desktop)
@@ -1280,13 +1258,13 @@ final class RemoteDesktopActionTests: XCTestCase {
         let made = try h.api.dashboards.create(CreateDashboardRequest(title: "Work", script: "export default class extends Dashboard { view() { return Text('hi') } }"))
         let id = made.id
         for path in ["/v1/dashboards/\(id)/script"] {
-            let denied = try await call("GET", path, as: phone)
+            let denied = try await call("GET", path, as: watch)
             XCTAssertEqual(denied.status, 403)
         }
         let located = try await call("GET", "/v1/dashboards/\(id)/script", as: desktop)
         XCTAssertEqual(located.status, 200)
         XCTAssertTrue((located.json["path"] as? String)?.hasSuffix(".js") == true || (located.json["path"] as? String)?.contains(id) == true)
-        let refused = try await call("DELETE", "/v1/dashboards/\(id)", as: phone)
+        let refused = try await call("DELETE", "/v1/dashboards/\(id)", as: watch)
         XCTAssertEqual(refused.status, 403)
         let deleted = try await call("DELETE", "/v1/dashboards/\(id)", as: desktop)
         XCTAssertEqual(deleted.status, 200)
@@ -1301,7 +1279,7 @@ final class RemoteDesktopActionTests: XCTestCase {
         let second = try XCTUnwrap(notificationStore.add(NotificationDraft(source: NotificationItem.systemSource, type: .approval, title: "Ghost wants to: run swift test", summary: "Approve it", description: "swift test --filter DemoTests",
                                                                                  links: [NotificationLink(kind: "url", ref: "https://example.com", label: "Docs")].compactMap { $0 })))
         XCTAssertEqual(store.unreadCount, 2)
-        let denied = try await call("GET", "/v1/notifications", as: phone)
+        let denied = try await call("GET", "/v1/notifications", as: watch)
         XCTAssertEqual(denied.status, 403)
         let all = try await call("GET", "/v1/notifications", as: desktop)
         XCTAssertEqual(all.status, 200)
@@ -1323,7 +1301,7 @@ final class RemoteDesktopActionTests: XCTestCase {
         XCTAssertTrue((detail.json["ref"] as? String)?.hasPrefix("notif_") == true)
         let missing = try await call("GET", "/v1/notifications/nope", as: desktop)
         XCTAssertEqual(missing.status, 404)
-        let refused = try await call("POST", "/v1/notifications/\(first.id)/read", as: phone)
+        let refused = try await call("POST", "/v1/notifications/\(first.id)/read", as: watch)
         XCTAssertEqual(refused.status, 403)
         let read = try await call("POST", "/v1/notifications/\(first.id)/read", as: desktop)
         XCTAssertEqual(read.status, 200)
@@ -1335,7 +1313,7 @@ final class RemoteDesktopActionTests: XCTestCase {
 
     func testMeetingActionsRefuseOtherDevices() async throws {
         for (method, path) in [("GET", "/v1/meetings/details"), ("GET", "/v1/meetings/x/audio"), ("POST", "/v1/meetings/x/title"), ("POST", "/v1/meetings/x/speaker"), ("POST", "/v1/meetings/x/suggestions/dismiss")] {
-            let reply = try await call(method, path, as: phone, method == "POST" ? ["title": "x"] : nil)
+            let reply = try await call(method, path, as: watch, method == "POST" ? ["title": "x"] : nil)
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
         }
     }
@@ -1430,7 +1408,7 @@ final class RemoteDesktopActionTests: XCTestCase {
         XCTAssertEqual(none.status, 200)
         XCTAssertTrue(none.json["last_skip"] is NSNull, "a host with no capture has skipped nothing")
         XCTAssertEqual((none.json["actions"] as? [Any])?.count, 0)
-        let phoneRead = try await call("GET", "/v1/settings/screen", as: phone)
+        let phoneRead = try await call("GET", "/v1/settings/screen", as: watch)
         XCTAssertEqual(phoneRead.status, 403)
 
         let first = DesktopActionRecord(at: Date(timeIntervalSince1970: 1_800_000_100), app: "Notes", window: "Todo", role: "button", name: "Save",
@@ -1486,7 +1464,7 @@ final class RemoteTelegramRouteTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var config: ConfigStore!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var tokens: MemoryTokenStore!
     private var bridge: TelegramBridge!
 
@@ -1499,7 +1477,7 @@ final class RemoteTelegramRouteTests: XCTestCase {
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch()
         tokens = MemoryTokenStore()
     }
 
@@ -1526,7 +1504,7 @@ final class RemoteTelegramRouteTests: XCTestCase {
     func testAPhoneCannotUseTheRoutes() async throws {
         attach()
         for (method, path) in [("GET", "/v1/settings/telegram"), ("POST", "/v1/settings/telegram/test"), ("DELETE", "/v1/settings/telegram/users/5")] {
-            let denied = try await call(method, path, as: phone)
+            let denied = try await call(method, path, as: watch)
             XCTAssertEqual(denied.status, 403, "\(method) \(path)")
         }
     }
@@ -1580,11 +1558,11 @@ final class RemoteTelegramRouteTests: XCTestCase {
         XCTAssertEqual(bubble["mac_only"] as? Bool, false)
         XCTAssertEqual((bubble["actions"] as? [[String: Any]])?.map { $0["id"] as? String }, ["allow", "deny"])
 
-        let onPhone = try await call("GET", "/v1/bubbles", as: phone)
+        let onPhone = try await call("GET", "/v1/bubbles", as: watch)
         let phoneBubble = try XCTUnwrap((onPhone.json["bubbles"] as? [[String: Any]])?.first { $0["id"] as? String == id })
         XCTAssertEqual(phoneBubble["mac_only"] as? Bool, true)
         XCTAssertEqual((phoneBubble["actions"] as? [Any])?.count, 0)
-        let refused = try await call("POST", "/v1/bubbles/\(id)/actions/allow", as: phone)
+        let refused = try await call("POST", "/v1/bubbles/\(id)/actions/allow", as: watch)
         XCTAssertEqual(refused.status, 404)
         XCTAssertTrue(config.config.telegram.allowedUsers.isEmpty)
 
@@ -1632,7 +1610,7 @@ final class RemoteVoiceRouteTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var config: ConfigStore!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var saved: VoiceVocabulary!
 
     override func setUp() async throws {
@@ -1648,7 +1626,7 @@ final class RemoteVoiceRouteTests: XCTestCase {
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch()
     }
 
     override func tearDown() async throws {
@@ -1662,7 +1640,7 @@ final class RemoteVoiceRouteTests: XCTestCase {
 
     func testAPhoneCannotReadOrChangeTheWordListOrPreview() async throws {
         for (method, path) in [("GET", "/v1/voice/words"), ("POST", "/v1/voice/words"), ("GET", "/v1/settings/voices"), ("POST", "/v1/settings/voice-preview")] {
-            let denied = try await call(method, path, as: phone, method == "GET" ? nil : ["term": "x"])
+            let denied = try await call(method, path, as: watch, method == "GET" ? nil : ["term": "x"])
             XCTAssertEqual(denied.status, 403, "\(method) \(path)")
         }
     }
@@ -1737,7 +1715,7 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var config: ConfigStore!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var fake: FakeSpeechModels!
 
     override func setUp() async throws {
@@ -1748,7 +1726,7 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch()
         fake = FakeSpeechModels()
     }
 
@@ -1762,7 +1740,7 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
         let none = try await call("GET", "/v1/settings/speech-models", as: desktop)
         XCTAssertEqual(none.status, 503)
         h.api.attach(speechModels: fake)
-        let denied = try await call("GET", "/v1/settings/speech-models", as: phone)
+        let denied = try await call("GET", "/v1/settings/speech-models", as: watch)
         XCTAssertEqual(denied.status, 403)
     }
 
@@ -1844,7 +1822,7 @@ final class RemoteSpeechModelsRouteTests: XCTestCase {
         let noneDownload = try await call("POST", "/v1/settings/models/download", as: desktop, ["id": "whisper"])
         XCTAssertEqual(noneDownload.status, 503)
         h.api.attach(speechModels: fake)
-        let denied = try await call("GET", "/v1/settings/models", as: phone)
+        let denied = try await call("GET", "/v1/settings/models", as: watch)
         XCTAssertEqual(denied.status, 403)
     }
 
@@ -1943,7 +1921,7 @@ final class RemoteOnboardingRouteTests: XCTestCase {
     private var h: RemoteServerHarness!
     private var config: ConfigStore!
     private var desktop = ""
-    private var phone = ""
+    private var watch = ""
     private var fake: FakeOnboardingHost!
 
     override func setUp() async throws {
@@ -1954,7 +1932,7 @@ final class RemoteOnboardingRouteTests: XCTestCase {
         config.update { $0.remote.enabled = true; $0.remote.port = h.port }
         await h.controller.settled()
         desktop = try await h.pairDevice(name: "PC", extra: ["device_kind": "windows"]).token
-        phone = try await h.pairDevice(name: "Phone").token
+        watch = try h.addWatch()
         fake = FakeOnboardingHost()
     }
 
@@ -1971,7 +1949,7 @@ final class RemoteOnboardingRouteTests: XCTestCase {
         h.api.attach(onboardingHost: fake)
         for (verb, path) in [("GET", "/v1/onboarding/agent-models?agent=claude"), ("GET", "/v1/onboarding/builtin-agent"),
                              ("POST", "/v1/onboarding/builtin-agent/install"), ("GET", "/v1/onboarding/pet")] {
-            let denied = try await call(verb, path, as: phone)
+            let denied = try await call(verb, path, as: watch)
             XCTAssertEqual(denied.status, 403, path)
         }
     }
