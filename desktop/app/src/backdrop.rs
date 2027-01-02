@@ -112,25 +112,9 @@ fn tile_path(scale: f32, origin: (f32, f32)) -> Option<Path> {
     path.build().ok()
 }
 
-/// A veil over the backdrop for a panel that sits one step off it, such as the sidebar: a touch lighter in dark, a touch darker in light.
-pub fn veil(mode: Mode) -> u32 {
-    match mode {
-        Mode::Dark => 0xffffff0d,
-        Mode::Light => 0x0000000a,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_sidebar_veil_is_lighter_in_dark_and_darker_in_light() {
-        assert_eq!(veil(Mode::Dark) >> 8, 0xffffff);
-        assert_eq!(veil(Mode::Light) >> 8, 0x000000);
-        // Both are faint: an alpha of about 4 to 5 percent.
-        assert!((veil(Mode::Dark) & 0xff) < 0x20 && (veil(Mode::Light) & 0xff) < 0x20);
-    }
 
     #[test]
     fn the_gradient_leans_as_the_macs_does() {
