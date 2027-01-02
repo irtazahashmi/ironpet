@@ -290,7 +290,8 @@ impl Notice {
 }
 
 /// The permissions macOS is asked for when the switch `key` is turned on, in the order they are asked. Turning a switch off, or any
-/// other key, asks nothing. The Mac app asks the same way (#1106).
+/// other key, asks nothing. The Mac app asks the same way (#1106): its Desktop control switch and button ask for Accessibility only
+/// (DesktopAgentSettings.swift, ScreenSettings.swift). Screen Recording is asked only by its own line button and the screenshot fallback, so its prompt cannot take the place of the Accessibility prompt (#1408).
 pub fn permission_asks(key: &str, turning_on: bool) -> &'static [Ask] {
     if !turning_on {
         return &[];
@@ -298,7 +299,7 @@ pub fn permission_asks(key: &str, turning_on: bool) -> &'static [Ask] {
     match key {
         "screenCapture.enabled" => &[Ask::Accessibility],
         "screenCapture.ocr" => &[Ask::ScreenRecording],
-        "desktopControl.enabled" => &[Ask::Accessibility, Ask::ScreenRecording],
+        "desktopControl.enabled" => &[Ask::Accessibility],
         _ => &[],
     }
 }
@@ -2002,7 +2003,7 @@ mod tests {
     fn turning_a_switch_on_asks_macos_for_its_permissions_and_turning_it_off_asks_nothing() {
         assert_eq!(permission_asks("screenCapture.enabled", true), [Ask::Accessibility]);
         assert_eq!(permission_asks("screenCapture.ocr", true), [Ask::ScreenRecording]);
-        assert_eq!(permission_asks("desktopControl.enabled", true), [Ask::Accessibility, Ask::ScreenRecording]);
+        assert_eq!(permission_asks("desktopControl.enabled", true), [Ask::Accessibility]);
         for key in ["screenCapture.enabled", "screenCapture.ocr", "desktopControl.enabled", "voice.enabled"] {
             assert!(permission_asks(key, false).is_empty());
         }
